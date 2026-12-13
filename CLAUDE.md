@@ -63,10 +63,14 @@ registry mirror) and `crypto_root.dart` (composition root).
   `crypto_root.dart` imports `provider/`; nobody exports it. A new dependency
   must be classified as crypto or non-crypto. The root's public names, the
   barrel's and `crypto_testing.dart`'s `show` lists, the testing-only entry
-  points and every `Random()`/`Random.secure()` outside `provider/` (pinned
-  per file) are checked too. Enforced by
-  `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`
-  (no exceptions list). It reads source text: directives and names, not
+  points and every `Random()`/`Random.secure()` outside `provider/` are
+  checked too. A library of `api/`, `suite/` or `crypto_root.dart` may be
+  exported only by the barrel (with `show` lists), `crypto_testing.dart`, and
+  inside `api/`/`suite/`. Enforced by
+  `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`:
+  no exceptions list for imports and provider names; `Random()`/
+  `Random.secure()` constructions outside `provider/` are capped per file by
+  count (`directRandomUses`). It reads source text: directives and names, not
   resolved types.
 - **Protocol code** imports `src/crypto/crypto_root.dart` (the app: the barrel,
   which shows only `crypto`, `CryptoRoot` and `AeadAuthenticationException`)
@@ -79,7 +83,10 @@ registry mirror) and `crypto_root.dart` (composition root).
     non-crypto (`uuid`). The client (nonces of signed mailbox requests, the id
     of a new mailbox, some message ids) and `lib/services/field_diagnostics.dart`
     (boot id) still draw from `Random.secure()` directly, as before — pinned
-    by count, not migrated.
+    by count, not migrated. A generator behind another name
+    (`typedef R = Random;`, a subclass) is not seen, and inside a listed file
+    a `Random()` can be swapped for a `Random.secure()` without changing the
+    count.
   - *Lengths from the ports.* A convention for the migrated call sites, not
     checked. Literals remain: the hop-key hex length in `hop_selector.dart`,
     the X25519 member-key checks in `group_control.dart`, and the
