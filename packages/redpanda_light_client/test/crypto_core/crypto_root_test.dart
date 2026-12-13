@@ -2,6 +2,7 @@
 // come from the barrel.
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
+import 'package:redpanda_light_client/src/crypto/suite/suite_registry.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_algorithms.dart';
@@ -146,4 +147,30 @@ void main() {
     final pair = await root.link.dh.generateKeyPair();
     expect(pair.privateKey.bytes, SeededRandomSource(1).bytes(32));
   });
+
+  test(
+    'CryptoRoot.fromRegistry takes random and digest from the provider '
+    'the registry was built over, so root.random sees every key draw',
+    () async {
+      final random = RecordingRandomSource(SeededRandomSource(7));
+      final provider = StandardCryptoProvider(random: random);
+      final registry = SuiteRegistry.standard(provider);
+      expect(registry.provider, same(provider));
+
+      final root = CryptoRoot.fromRegistry(registry);
+      expect(root.registry, same(registry));
+      expect(root.random, same(random));
+      expect(root.digest.hash(const [1, 2, 3]), crypto.digest.hash([1, 2, 3]));
+
+      await root.link.dh.generateKeyPair();
+      await root.signatures.signer.generateKeyPair();
+      root.random.bytes(12);
+      expect(random.draws.map((d) => d.length), [32, 32, 12]);
+
+      // There is no way left to pair a registry with another provider's
+      // random source: `of` builds the registry itself.
+      final viaOf = CryptoRoot.of(provider);
+      expect(viaOf.random, same(viaOf.registry.provider.random));
+    },
+  );
 }

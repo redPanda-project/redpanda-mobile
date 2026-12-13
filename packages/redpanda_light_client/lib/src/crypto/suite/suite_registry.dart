@@ -17,7 +17,7 @@ final class SuiteRegistry {
   /// contradicts its row's layer, an onion row without cell size, or a
   /// test-only suite (`0xFF00`–`0xFFFF`) without [allowTestSuites].
   SuiteRegistry({
-    required CryptoProvider provider,
+    required this.provider,
     required List<AlgorithmRow> algorithms,
     required List<SuiteRow> suites,
     required List<SignatureSetRow> signatureSets,
@@ -109,6 +109,11 @@ final class SuiteRegistry {
     suites: StandardSuites.suites,
     signatureSets: StandardSuites.signatureSets,
   );
+
+  /// The provider every suite and signature scheme of this registry was
+  /// resolved against. Its [CryptoProvider.random] is the source their key
+  /// generation draws from.
+  final CryptoProvider provider;
 
   /// The rows this registry was built from, for conformance and mirror
   /// tests.
