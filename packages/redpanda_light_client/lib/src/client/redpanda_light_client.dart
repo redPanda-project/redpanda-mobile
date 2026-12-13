@@ -12,7 +12,7 @@ import 'dart:convert' show jsonDecode, jsonEncode, utf8;
 import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
@@ -3050,7 +3050,10 @@ class RedPandaLightClient implements RedPandaClient {
     // have been overwritten by another node's peer list with a stale or
     // foreign key the node cannot decrypt with.
     final keyHex = submitVia.discoveredEncryptionKey;
-    if (keyHex == null || keyHex.length != 64) return null;
+    if (keyHex == null ||
+        keyHex.length != crypto.onion.dh.publicKeyLength * 2) {
+      return null;
+    }
     return GarlicHop(
       nodeId: _hexDecode(nodeIdHex),
       encryptionPublicKey: _hexDecode(keyHex),
@@ -3514,7 +3517,7 @@ class RedPandaLightClient implements RedPandaClient {
       return null;
     }
 
-    final ackTag = CryptoUtils.randomBytes(GarlicBuilder.sessionTagLength);
+    final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
     final ackTagHex = _hexEncode(ackTag);
     _ackTagStore.store(
       ackTagHex,
@@ -4461,7 +4464,7 @@ class RedPandaLightClient implements RedPandaClient {
     var sent = 0;
     for (final recordKey in [keys[day]]) {
       try {
-        final ackTag = CryptoUtils.randomBytes(GarlicBuilder.sessionTagLength);
+        final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
         final ackTagHex = _hexEncode(ackTag);
         _recordLookupTags[ackTagHex] = channelId;
         hold?.track(ackTagHex, decisive: day == 0);
@@ -5897,7 +5900,7 @@ class RedPandaLightClient implements RedPandaClient {
     if (messageId != null && messageId.isNotEmpty) {
       messageIdBytes = Uint8List.fromList(_hexDecode(messageId));
     } else {
-      messageIdBytes = CryptoUtils.randomBytes(16);
+      messageIdBytes = crypto.random.bytes(16);
     }
     final messageIdHex = _hexEncode(messageIdBytes);
 
@@ -6063,7 +6066,7 @@ class RedPandaLightClient implements RedPandaClient {
     }
 
     final newLabel = label ?? group.label;
-    final secret = CryptoUtils.randomBytes(CryptoUtils.aesKeyLength);
+    final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
     final newEpoch = group.session.epoch + 1;
     final control = GroupControl.rotation(
       KeyRotation(
@@ -6077,10 +6080,11 @@ class RedPandaLightClient implements RedPandaClient {
     // sig = Ed25519(admin) over utf8(group_id) ‖ control. The sealed box
     // alone does not authenticate the sender — any member knows every
     // X25519 public key.
-    final signature = await CryptoUtils.sign(group.mySignSeed, [
-      ...utf8.encode(groupId),
-      ...control,
-    ]);
+    final signer = crypto.signatures.signer;
+    final signature = await signer.sign(
+      signer.privateKeyFromBytes(group.mySignSeed),
+      [...utf8.encode(groupId), ...control],
+    );
     final signed =
         (BytesBuilder()
               ..add(_uint32beBytes(control.length))
@@ -6210,7 +6214,7 @@ class RedPandaLightClient implements RedPandaClient {
     }
 
     final message = ChannelMessage(
-      messageId: CryptoUtils.randomBytes(16),
+      messageId: crypto.random.bytes(16),
       timestampMs: DateTime.now().millisecondsSinceEpoch,
       content: '',
       groupHandshake: Uint8List.fromList(handshake),
@@ -6274,7 +6278,7 @@ class RedPandaLightClient implements RedPandaClient {
     group.label = label;
     final control = GroupControl.info(GroupInfoUpdate(name: label)).encode();
     final message = ChannelMessage(
-      messageId: CryptoUtils.randomBytes(16),
+      messageId: crypto.random.bytes(16),
       timestampMs: DateTime.now().millisecondsSinceEpoch,
       content: '',
       groupControl: control,
@@ -6426,11 +6430,12 @@ class RedPandaLightClient implements RedPandaClient {
         myX25519Priv: group.myX25519Priv,
         groupId: group.groupId,
       );
-      if (signed.length < 4 + CryptoUtils.signatureLength) {
+      if (signed.length < 4 + crypto.signatures.signatureLength) {
         throw const FormatException('sealed control: truncated');
       }
       final controlLength = ByteData.sublistView(signed, 0, 4).getUint32(0);
-      if (4 + controlLength + CryptoUtils.signatureLength != signed.length) {
+      if (4 + controlLength + crypto.signatures.signatureLength !=
+          signed.length) {
         throw const FormatException('sealed control: bad framing');
       }
       final control = Uint8List.sublistView(signed, 4, 4 + controlLength);
@@ -6446,8 +6451,9 @@ class RedPandaLightClient implements RedPandaClient {
         );
         return;
       }
-      final signatureValid = await CryptoUtils.verify(
-        _hexDecode(admin.memberIdHex),
+      final verifier = crypto.signatures.verifier;
+      final signatureValid = await verifier.verify(
+        verifier.publicKeyFromBytes(_hexDecode(admin.memberIdHex)),
         [...utf8.encode(group.groupId), ...control],
         signature,
       );
@@ -6575,7 +6581,7 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> _sendGroupAck(_GroupState group, Uint8List ackedId) async {
     if (!group.session.hasEpoch) return;
     final ackMessage = ChannelMessage(
-      messageId: CryptoUtils.randomBytes(16),
+      messageId: crypto.random.bytes(16),
       timestampMs: DateTime.now().millisecondsSinceEpoch,
       content: '',
       ackMessageId: ackedId,

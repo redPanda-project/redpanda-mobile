@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:hex/hex.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_rendezvous.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
@@ -253,7 +254,7 @@ void main() {
           CryptoUtils.randomBytes(32),
           content,
         ),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
   });
