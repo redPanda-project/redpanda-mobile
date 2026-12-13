@@ -25,8 +25,37 @@ import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 /// channel itself (`k_enc`, the auth seed, the record AEAD) uses the
 /// end-to-end suite (`crypto.e2e`); signatures use `crypto.signatures`; the
 /// plain SHA-256 derivations use `crypto.digest`.
+///
+/// The sizes of channel format v4 ([authSeedLength], [kEncLength],
+/// [nonceLength], [tagLength], [plaintextLength], [verifyKeyLength],
+/// [publicExportLength], [signatureLength]) are properties of the format, not
+/// of the suite plugged in: they are constants here, and only the operations
+/// go through the ports. `test/crypto_core/channel_format_v4_suites_test.dart`
+/// fails if a suite the root hands out no longer fits them.
 class ChannelRendezvous {
   ChannelRendezvous._();
+
+  /// Length of the channel auth seed (the Ed25519 seed of `channel_pk`).
+  static const int authSeedLength = 32;
+
+  /// Length of `k_enc`, the AEAD key of channel content and records.
+  static const int kEncLength = 32;
+
+  /// Length of the record nonce (AES-256-GCM).
+  static const int nonceLength = 12;
+
+  /// Length of the record AEAD tag (AES-256-GCM).
+  static const int tagLength = 16;
+
+  /// Length of the Ed25519 verify key, the first half of the public export.
+  static const int verifyKeyLength = 32;
+
+  /// Length of [recordPublicExport]: the Ed25519 verify key, then the
+  /// node-style X25519 key (32 + 32).
+  static const int publicExportLength = 64;
+
+  /// Length of the record signature (Ed25519).
+  static const int signatureLength = 64;
 
   /// Domain-separation tag for the rendezvous record signing key — matches the
   /// backend `ChannelDht.DOMAIN_TAG`. Keeps record keys in their own namespace,
@@ -54,7 +83,7 @@ class ChannelRendezvous {
       ikm: channelSecret,
       salt: const [],
       info: latin1Bytes(authSeedInfo),
-      length: crypto.signatures.privateKeyLength,
+      length: authSeedLength,
     );
   }
 
@@ -87,8 +116,7 @@ class ChannelRendezvous {
   /// `1024 - 12 nonce - 16 GCM tag`. All length/padding metadata is structural
   /// and lives inside this plaintext — no cleartext length field ever reveals
   /// the real payload size.
-  static int get plaintextLength =>
-      recordSizeBytes - crypto.e2e.aead.nonceLength - crypto.e2e.aead.tagLength;
+  static const int plaintextLength = recordSizeBytes - nonceLength - tagLength;
 
   /// Version byte of the encrypted plaintext framing.
   static const int plaintextVersion = 1;
@@ -101,11 +129,6 @@ class ChannelRendezvous {
   // ---------------------------------------------------------------------
   // Key derivation
   // ---------------------------------------------------------------------
-
-  /// Length of [recordPublicExport] (64): Ed25519 verify key, then the
-  /// node-style X25519 key.
-  static int get _publicExportLength =>
-      crypto.signatures.publicKeyLength + crypto.onion.dh.publicKeyLength;
 
   /// The 32-byte seed of the rendezvous record signing key:
   /// `SHA256(domainTag || channelSecret)`. Backend
@@ -146,7 +169,7 @@ class ChannelRendezvous {
       ikm: channelSecret,
       salt: const [],
       info: latin1Bytes(kEncInfo),
-      length: crypto.e2e.aead.keyLength,
+      length: kEncLength,
     );
   }
 
@@ -308,12 +331,16 @@ class ChannelRendezvous {
   ) async {
     final plaintext = encodeEntries(entries);
     final key = await kEnc(channelSecret);
-    final aead = crypto.e2e.aead;
-    final nonce = crypto.random.bytes(aead.nonceLength);
-    final ciphertext = await aead.seal(key, nonce, plaintext, const []);
+    final nonce = crypto.random.bytes(nonceLength);
+    final ciphertext = await crypto.e2e.aead.seal(
+      key,
+      nonce,
+      plaintext,
+      const [],
+    );
     final content = Uint8List(recordSizeBytes);
-    content.setRange(0, aead.nonceLength, nonce);
-    content.setRange(aead.nonceLength, recordSizeBytes, ciphertext);
+    content.setRange(0, nonceLength, nonce);
+    content.setRange(nonceLength, recordSizeBytes, ciphertext);
     return content;
   }
 
@@ -331,10 +358,14 @@ class ChannelRendezvous {
       );
     }
     final key = await kEnc(channelSecret);
-    final aead = crypto.e2e.aead;
-    final nonce = content.sublist(0, aead.nonceLength);
-    final ciphertext = content.sublist(aead.nonceLength);
-    final plaintext = await aead.open(key, nonce, ciphertext, const []);
+    final nonce = content.sublist(0, nonceLength);
+    final ciphertext = content.sublist(nonceLength);
+    final plaintext = await crypto.e2e.aead.open(
+      key,
+      nonce,
+      ciphertext,
+      const [],
+    );
     return decodeEntries(plaintext);
   }
 
@@ -386,20 +417,18 @@ class ChannelRendezvous {
   /// `SHA256(int64_be(ts) || content)` against its embedded verify key. Does
   /// not check TTL (that is the caller's decision at merge time).
   static Future<bool> verifyRecord(SignedRendezvousRecord record) async {
-    final signatures = crypto.signatures;
-    if (record.publicKey.length != _publicExportLength ||
+    if (record.publicKey.length != publicExportLength ||
         record.content.length != recordSizeBytes ||
-        record.signature.length != signatures.signatureLength) {
+        record.signature.length != signatureLength) {
       return false;
     }
     final hash = crypto.digest.hash([
       ..._uint64be(record.timestampMs),
       ...record.content,
     ]);
-    return signatures.verifier.verify(
-      signatures.verifier.publicKeyFromBytes(
-        record.publicKey.sublist(0, signatures.publicKeyLength),
-      ),
+    final verifier = crypto.signatures.verifier;
+    return verifier.verify(
+      verifier.publicKeyFromBytes(record.publicKey.sublist(0, verifyKeyLength)),
       hash,
       record.signature,
     );
