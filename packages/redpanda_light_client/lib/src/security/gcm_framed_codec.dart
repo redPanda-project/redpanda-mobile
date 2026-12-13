@@ -23,9 +23,10 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 ///
 /// A codec binds the AEAD of the LINK suite once, at construction, and uses
 /// it for every frame; it does not read the isolate-global `crypto` again
-/// (MS-CA round 1, 3-2). [deriveForInitiator] reads `crypto.link` once per
-/// call and hands its AEAD to the codec; the static [nonceFromCounter] still
-/// reads the global on every call.
+/// (MS-CA round 1, 3-2). [deriveForInitiator] uses the AEAD and KDF it is
+/// given (the LINK suite the caller captured, r1-review0304 F1) and reads
+/// `crypto.link` only for a port it is not given. The static public
+/// [nonceFromCounter] still reads the global on every call.
 class GcmFramedCodec {
   /// Maximum plaintext bytes per frame; larger writes are split into
   /// multiple frames.
@@ -65,30 +66,37 @@ class GcmFramedCodec {
   ///
   /// The "client" is the connection initiator. As a light client we always
   /// initiate, so our send key is the client key.
+  ///
+  /// [aead] and [kdf] are the ports of the LINK suite of the key exchange
+  /// (the one the caller drew its ephemeral key with); each defaults to
+  /// `crypto.link`'s, read once per call.
   static Future<GcmFramedCodec> deriveForInitiator({
     required List<int> sharedSecret,
     required List<int> ourVerifyKey,
     required List<int> theirVerifyKey,
+    Aead? aead,
+    Kdf? kdf,
   }) async {
     final ourIsMin = compareUnsigned(ourVerifyKey, theirVerifyKey) <= 0;
     final minKey = ourIsMin ? ourVerifyKey : theirVerifyKey;
     final maxKey = ourIsMin ? theirVerifyKey : ourVerifyKey;
 
-    final link = crypto.link;
-    final clientKey = await link.kdf.derive(
+    final linkAead = aead ?? crypto.link.aead;
+    final linkKdf = kdf ?? crypto.link.kdf;
+    final clientKey = await linkKdf.derive(
       ikm: sharedSecret,
       salt: minKey,
       info: latin1Bytes('tcp-client'),
-      length: link.aead.keyLength,
+      length: linkAead.keyLength,
     );
-    final serverKey = await link.kdf.derive(
+    final serverKey = await linkKdf.derive(
       ikm: sharedSecret,
       salt: maxKey,
       info: latin1Bytes('tcp-server'),
-      length: link.aead.keyLength,
+      length: linkAead.keyLength,
     );
 
-    return GcmFramedCodec._bound(link.aead, clientKey, serverKey);
+    return GcmFramedCodec._bound(linkAead, clientKey, serverKey);
   }
 
   /// Encrypts [plaintext] into one or more wire frames.
