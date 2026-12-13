@@ -20,6 +20,7 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:test/test.dart';
 
 import 'support/golden_file.dart';
+import 'support/randomness.dart';
 import 'support/reference_crypto.dart';
 import 'support/reference_group.dart';
 import 'support/reference_node.dart';
@@ -332,5 +333,33 @@ void main() {
       isFalse,
       reason: 'a rotation not signed by the admin is dropped',
     );
+  });
+
+  // The reference opens the box with whatever ephemeral key and nonce it
+  // carries and accepts whatever secret it holds. This pins that all three
+  // are fresh draws (false-failure bounds in support/randomness.dart).
+  test('random: every rotation draws its group secret, and every box its '
+      'ephemeral key and nonce', () async {
+    final boxes = <Uint8List>[];
+    final secrets = <Uint8List>[];
+    for (var i = 0; i < 3; i++) {
+      final update = await rotateOffline();
+      final box = Uint8List.fromList(update.pendingRotations[hex(bob)]!);
+      final rotation = await refOpenRotation(box);
+      expect(rotation.groupSecret, hasLength(32));
+      expectNotFiller(rotation.groupSecret, what: 'group secret');
+      boxes.add(box);
+      secrets.add(Uint8List.fromList(rotation.groupSecret));
+    }
+    expectAllDistinct(secrets, what: 'group secrets of three rotations');
+    expectAllDistinct([
+      for (final box in boxes) box.sublist(1, 33),
+      bobX25519Public,
+    ], what: 'ephemeral keys of the rotation boxes');
+    final nonces = [for (final box in boxes) box.sublist(33, 45)];
+    expectAllDistinct(nonces, what: 'nonces of the rotation boxes');
+    for (final nonce in nonces) {
+      expectNotFiller(nonce, what: 'nonce of a rotation box');
+    }
   });
 }

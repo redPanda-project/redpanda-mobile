@@ -9,6 +9,7 @@ import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
 import 'package:test/test.dart';
 
 import 'support/golden_file.dart';
+import 'support/randomness.dart';
 import 'support/reference_crypto.dart';
 import 'support/reference_group.dart';
 
@@ -584,6 +585,64 @@ void main() {
         ),
         throwsA(isA<FormatException>()),
       );
+    });
+  });
+
+  // The reference opens whatever nonces and ephemeral key an envelope or box
+  // carries. These pin that each one is a fresh draw (false-failure bounds
+  // in support/randomness.dart).
+  group('randomness of nonces and ephemeral keys', () {
+    test('random: encrypt draws an inner and an outer nonce per '
+        'envelope', () async {
+      // Two sessions in the same state send the same two messages.
+      final inner = <Uint8List>[];
+      final outer = <Uint8List>[];
+      for (var s = 0; s < 2; s++) {
+        final session = await sessionAtEpoch1();
+        for (var i = 0; i < 2; i++) {
+          final envelope = await session.encrypt(
+            messages[i],
+            myMemberIdHex: hex(alice),
+            mySignSeed: aliceSeed,
+          );
+          final opened = await refOpenGroupEnvelope(
+            envelope,
+            groupId: groupId,
+            secret: secret1,
+            memberSeed: aliceSeed,
+          );
+          expect(opened.counter, i);
+          inner.add(opened.innerNonce);
+          outer.add(envelope.sublist(5, 17));
+        }
+      }
+      expect(inner, hasLength(4));
+      // In particular: the outer nonce of an envelope is not its inner one.
+      expectAllDistinct([...inner, ...outer], what: 'group envelope nonces');
+      for (final nonce in [...inner, ...outer]) {
+        expectNotFiller(nonce, what: 'group envelope nonce');
+      }
+    });
+
+    test('random: seal draws an ephemeral key and a nonce per box', () async {
+      final control = pattern(180, 0x2a, 7);
+      final boxes = [
+        for (var i = 0; i < 3; i++)
+          await GroupCryptoSession.seal(
+            control,
+            memberX25519Pub: bobX25519Public,
+            groupId: groupId,
+          ),
+      ];
+      expectAllDistinct([
+        for (final box in boxes) box.sublist(1, 33),
+        bobX25519Public,
+      ], what: 'ephemeral keys of seal');
+      final nonces = [for (final box in boxes) box.sublist(33, 45)];
+      expectAllDistinct(nonces, what: 'nonces of seal');
+      for (final nonce in nonces) {
+        expectNotFiller(nonce, what: 'nonce of seal');
+      }
     });
   });
 }

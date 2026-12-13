@@ -7,19 +7,17 @@
 // and sizes, from one `dart:math` `Random(seed)` stream, and they sit where
 // the formats put their random fields.
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
+import 'support/golden_file.dart';
 import 'support/reference_crypto.dart';
 
 void main() {
   final document =
-      jsonDecode(
-            File('test/golden/fixtures/replay_vectors.json').readAsStringSync(),
-          )
+      jsonDecode(goldenFixture('replay_vectors.json').readAsStringSync())
           as Map<String, dynamic>;
   final steps = (document['steps'] as List).cast<Map<String, dynamic>>();
   final trace = (document['randomDrawTrace'] as List).cast<int>();
