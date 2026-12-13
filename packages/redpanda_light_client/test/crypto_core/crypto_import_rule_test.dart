@@ -12,6 +12,10 @@
 ///    `dart:` and `api/`.
 ///  * The names of the provider classes, and `CryptoUtils` with its
 ///    companion types, are not used outside `provider/` and the root.
+///  * `StandardSuites` is used only in `suite/` and the root, and no
+///    `AlgId(…)`/`SuiteId(…)` is constructed outside `api/`, `suite/`,
+///    `provider/` and the root (spec §8.2: protocol code cannot branch on an
+///    algorithm constant, because it cannot name one).
 ///
 /// Tests (`test/`) are out of scope on purpose: golden and differential
 /// tests need a reference that is independent of the code under test.
@@ -804,6 +808,76 @@ export 'registry_rows.dart';
           '$crypto/ratchet.dart',
           '// FooAdapter\nfinal s = "FooAdapter";',
         ),
+        isEmpty,
+      );
+    });
+
+    test('layering: provider/ imports only dart:, packages, api/ and '
+        'provider/', () {
+      for (final source in [
+        "import '../suite/suite.dart';",
+        "import '../crypto_root.dart';",
+        "import '../ratchet.dart';",
+      ]) {
+        expect(_kinds('$crypto/provider/x.dart', source), {
+          Violation.layering,
+        }, reason: source);
+      }
+    });
+
+    test('registry access: StandardSuites only in suite/ and the root', () {
+      const source = 'final id = StandardSuites.linkC1;';
+      for (final path in [
+        '$crypto/ratchet.dart',
+        '$lib/src/network/active_peer.dart',
+        'lib/services/group_service.dart',
+        '$crypto/api/ports.dart',
+        '$crypto/provider/x.dart',
+      ]) {
+        expect(_kinds(path, source), {Violation.registryAccess}, reason: path);
+      }
+      expect(_kinds('$crypto/suite/suite_registry.dart', source), isEmpty);
+      expect(_kinds('$crypto/crypto_root.dart', source), isEmpty);
+      expect(
+        _kinds('$crypto/ratchet.dart', '// StandardSuites\nfinal s = "x";'),
+        isEmpty,
+      );
+    });
+
+    test('registry access: no AlgId/SuiteId literal in protocol code', () {
+      for (final source in [
+        'const x = AlgId(0x0181);',
+        'final x = SuiteId(0x0101);',
+        'if (id == const SuiteId (0x0101)) {}',
+        'switch (id) { case AlgId(): break; }',
+      ]) {
+        for (final path in [
+          '$crypto/ratchet.dart',
+          '$lib/src/security/gcm_framed_codec.dart',
+          'lib/services/group_service.dart',
+        ]) {
+          expect(_kinds(path, source), {
+            Violation.registryAccess,
+          }, reason: '$path: $source');
+        }
+        for (final path in [
+          '$crypto/api/ids.dart',
+          '$crypto/suite/standard_suites.dart',
+          '$crypto/provider/x.dart',
+          '$crypto/crypto_root.dart',
+        ]) {
+          expect(_kinds(path, source), isEmpty, reason: '$path: $source');
+        }
+      }
+      // Codec access and type annotations are what protocol code may do.
+      expect(
+        _kinds('$crypto/ratchet.dart', '''
+SuiteId read(List<int> b) => SuiteId.readFrom(b);
+void write(AlgId id, BytesBuilder out) => id.writeTo(out);
+Map<AlgId, int> m = {};
+AlgId Function(int) f;
+// AlgId(1)
+'''),
         isEmpty,
       );
     });

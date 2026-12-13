@@ -203,8 +203,16 @@ enum Violation {
   legacySymbol,
 
   /// `api/` imports something other than `dart:`, `package:meta` and
-  /// `api/`; or `suite/` something other than `dart:`, `api/` and `suite/`.
+  /// `api/`; `suite/` something other than `dart:`, `api/` and `suite/`; or
+  /// `provider/` something other than `dart:`, packages, `api/` and
+  /// `provider/`.
   layering,
+
+  /// `StandardSuites` is used outside `suite/` and the composition root, or
+  /// an `AlgId(…)`/`SuiteId(…)` is constructed outside `api/`, `suite/`,
+  /// `provider/` and the root (MS-CA spec §8.2: protocol code gets ids from
+  /// codecs and suites from the registry, and cannot branch on a constant).
+  registryAccess,
 }
 
 /// One finding: what, and where.
@@ -252,6 +260,15 @@ final class CryptoImportRule {
     'X25519KeyPairBytes',
     'GcmAuthenticationException',
   };
+
+  /// The class that holds the registry rows and the id constants.
+  static const String registryMirror = 'StandardSuites';
+
+  /// `AlgId(` / `SuiteId(`: a constructor call or an object pattern, but
+  /// not `AlgId.readFrom(` and not a mere type annotation.
+  static final RegExp _idConstruction = RegExp(
+    r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\(',
+  );
 
   /// The names of the classes, mixins, enums and extensions [source]
   /// declares.
@@ -336,6 +353,13 @@ final class CryptoImportRule {
                 to.startsWith(suiteDir))) {
           findings.add(Finding(Violation.layering, 'suite/: $where'));
         }
+        if (inProvider &&
+            !(to == 'dart:' ||
+                to.startsWith('package:') ||
+                to.startsWith(apiDir) ||
+                to.startsWith(providerDir))) {
+          findings.add(Finding(Violation.layering, 'provider/: $where'));
+        }
       }
     }
 
@@ -344,6 +368,18 @@ final class CryptoImportRule {
         if (scanned.usesIdentifier(symbol)) {
           findings.add(Finding(Violation.providerSymbol, symbol));
         }
+      }
+    }
+    final inSuite = path.startsWith(suiteDir);
+    if (!inSuite && !isRoot && scanned.usesIdentifier(registryMirror)) {
+      findings.add(Finding(Violation.registryAccess, registryMirror));
+    }
+    if (!inSuite && !isRoot && !inProvider && !path.startsWith(apiDir)) {
+      final literal = _idConstruction.firstMatch(scanned.code);
+      if (literal != null) {
+        findings.add(
+          Finding(Violation.registryAccess, '${literal.group(1)}(…) literal'),
+        );
       }
     }
     for (final symbol in legacySymbols) {

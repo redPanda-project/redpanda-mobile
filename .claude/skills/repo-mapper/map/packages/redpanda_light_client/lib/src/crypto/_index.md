@@ -10,7 +10,7 @@
 
 * 📁 **suite/** — `LinkSuite`/`OnionSuite`/`E2eSuite`, `SignatureScheme`, `StandardSuites` (Registerspiegel), `SuiteRegistry`; importiert nur `api/`.
 
-* 📄 **crypto_root.dart** — Kompositionswurzel: `crypto` (`CryptoRoot`: heutige Suite je Schicht, Signatur, Zufall, Digest, Registry) und Test-Override. Die Import-Regel prüft `test/crypto_core/crypto_import_rule_test.dart`.
+* 📄 **crypto_root.dart** — Kompositionswurzel: `crypto` (`CryptoRoot`: heutige Suite je Schicht, Signatur, Zufall, Digest, Registry) und Test-Override. Die Import-Regel prüft `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`.
 
 ## Dateien
 
