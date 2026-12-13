@@ -29,6 +29,7 @@ import 'package:test/test.dart';
 
 import '../golden/support/reference_node.dart';
 import 'support/hex.dart';
+import 'support/replay_steps.dart';
 import 'support/test_random_sources.dart';
 
 typedef _Inputs = Map<String, dynamic>;
@@ -258,13 +259,18 @@ void main() {
     expect(seed, 18901);
     final names = [for (final step in steps) step['name'] as String];
     expect(names.toSet(), hasLength(names.length), reason: 'unique names');
-    expect(names, containsAll(_replayed.keys));
+    expect(
+      _replayed.keys.toSet(),
+      linkOnionReplaySteps,
+      reason: 'a body for exactly the steps this file claims',
+    );
+    expect(names, containsAll(linkOnionReplaySteps));
     expect(names, containsAll(_skippedBeforeLastReplayed));
     // Every step up to the last replayed one is either replayed or skipped
     // on purpose; nothing in between is passed over silently.
-    final last = names.lastIndexWhere(_replayed.containsKey);
+    final last = names.lastIndexWhere(linkOnionReplaySteps.contains);
     expect(names.sublist(0, last + 1).toSet(), {
-      ..._replayed.keys,
+      ...linkOnionReplaySteps,
       ..._skippedBeforeLastReplayed,
     });
     expect(names.first, 'KeyPair.generate');
@@ -283,7 +289,7 @@ void main() {
   group('each step alone, the stream fast-forwarded to its offset', () {
     for (var i = 0; i < steps.length; i++) {
       final name = steps[i]['name'] as String;
-      if (!_replayed.containsKey(name)) continue;
+      if (!linkOnionReplaySteps.contains(name)) continue;
       final offset = [
         for (final before in steps.sublist(0, i)) ...drawsOf(before),
       ].fold<int>(0, (a, b) => a + b);
@@ -301,15 +307,15 @@ void main() {
     var replayedCount = 0;
     for (final step in steps) {
       final name = step['name'] as String;
-      if (_replayed.containsKey(name)) {
+      if (linkOnionReplaySteps.contains(name)) {
         await replay(step);
         replayedCount++;
-        if (replayedCount == _replayed.length) break;
+        if (replayedCount == linkOnionReplaySteps.length) break;
       } else {
         expect(_skippedBeforeLastReplayed, contains(name));
         consume(step);
       }
     }
-    expect(replayedCount, _replayed.length);
+    expect(replayedCount, linkOnionReplaySteps.length);
   });
 }

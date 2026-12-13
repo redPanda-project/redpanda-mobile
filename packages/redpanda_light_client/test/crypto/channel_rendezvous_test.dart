@@ -279,4 +279,83 @@ void main() {
       expect(byId[HEX.encode(idB)]!.name, 'B-old'); // stale incoming ignored
     });
   });
+
+  // `verifyRecord` accepts exactly one shape: a 64-byte public export, 1024
+  // bytes of content and a 64-byte signature. Every record below carries a
+  // signature that IS valid for its timestamp and content under the key in
+  // the first 32 bytes of its public key, so only the length check can
+  // reject it.
+  group('verifyRecord rejects every other length', () {
+    const ts = _ts;
+    Uint8List content(int length) => Uint8List(length)..fillRange(0, length, 7);
+
+    /// [content] signed with the record key of [_sk], whatever its length
+    /// (`signContent` refuses anything but 1024 bytes).
+    Future<Uint8List> sign(Uint8List content) async {
+      final signer = crypto.signatures.signer;
+      final hash = crypto.digest.hash([
+        ...(ByteData(8)..setInt64(0, ts)).buffer.asUint8List(),
+        ...content,
+      ]);
+      return signer.sign(
+        signer.privateKeyFromBytes(ChannelRendezvous.recordSeed(_sk())),
+        hash,
+      );
+    }
+
+    late SignedRendezvousRecord valid;
+
+    setUp(() async {
+      valid = await ChannelRendezvous.signContent(_sk(), content(1024), ts);
+    });
+
+    test('the unchanged record and the local signing helper verify', () async {
+      expect(await ChannelRendezvous.verifyRecord(valid), isTrue);
+      expect(valid.publicKey, hasLength(64));
+      expect(valid.signature, hasLength(64));
+      expect(await sign(valid.content), valid.signature);
+    });
+
+    for (final length in [0, 63, 65, 96]) {
+      test('public key of $length bytes', () async {
+        // Shorter: the export cut off; longer: the export plus zero bytes.
+        // From 32 bytes on the Ed25519 key in front is the right one.
+        final publicKey = Uint8List(length)
+          ..setRange(0, length < 64 ? length : 64, valid.publicKey);
+        final record = SignedRendezvousRecord(
+          timestampMs: ts,
+          publicKey: publicKey,
+          content: valid.content,
+          signature: valid.signature,
+        );
+        expect(await ChannelRendezvous.verifyRecord(record), isFalse);
+      });
+    }
+
+    for (final length in [63, 65]) {
+      test('signature of $length bytes', () async {
+        final signature = Uint8List(length)
+          ..setRange(0, length < 64 ? length : 64, valid.signature);
+        final record = SignedRendezvousRecord(
+          timestampMs: ts,
+          publicKey: valid.publicKey,
+          content: valid.content,
+          signature: signature,
+        );
+        expect(await ChannelRendezvous.verifyRecord(record), isFalse);
+      });
+    }
+
+    for (final length in [1023, 1025]) {
+      test('content of $length bytes, validly signed', () async {
+        final record = SignedRendezvousRecord(
+          timestampMs: ts,
+          publicKey: valid.publicKey,
+          content: content(length),
+          signature: await sign(content(length)),
+        );
+        expect(await ChannelRendezvous.verifyRecord(record), isFalse);
+      });
+    }
+  });
 }
