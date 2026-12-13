@@ -8,10 +8,10 @@
 // recorded draw sizes exactly.
 //
 // The random stream is ONE sequence over the whole scenario. The steps of
-// formats that do not draw from the port yet (`OHKeypair.generate`,
-// `Channel.generate`, everything from the ratchet on) cannot be replayed
-// here; their recorded draws are consumed from the stream instead, so each
-// replayed step starts at its recorded offset.
+// the other formats (`OHKeypair.generate`, `Channel.generate`, everything
+// from the ratchet on) are replayed by `replay_direct_identities_test.dart`
+// and `replay_e2e_test.dart`; here their recorded draws are consumed from
+// the stream instead, so each replayed step starts at its recorded offset.
 import 'dart:convert';
 import 'dart:io';
 
@@ -200,8 +200,8 @@ final Map<String, _Body> _replayed = {
   },
 };
 
-/// The steps before the first replayed one that the ports do not cover yet.
-/// Their draws are consumed, their outputs are not checked.
+/// The steps before the last replayed one that belong to another replay
+/// test. Their draws are consumed, their outputs are not checked here.
 const Set<String> _skippedBeforeLastReplayed = {
   'OHKeypair.generate',
   'Channel.generate',

@@ -325,12 +325,11 @@ void main() {
     expect(replayedCount, _replayed.length);
   });
 
-  // `rotateGroupKey` as a whole cannot be replayed yet: inside the one
-  // operation the client draws the new group secret itself (not through the
-  // port so far) before it seals. Its `seal` part can: the plaintext the
-  // client sealed is recovered from the recorded box with the member's
-  // private key, and sealing it again at the recorded position of the
-  // stream must give the recorded box.
+  // `rotateGroupKey` as a whole is replayed in
+  // `replay_direct_identities_test.dart`. This case stays as the E2E view
+  // of it: the plaintext the client sealed is recovered from the recorded
+  // box with the member's private key, and sealing it again at the recorded
+  // position of the stream must give the recorded box.
   test('$_rotate: the seal for the member, at its offset inside the step '
       '(after identity 32 + 32 and the group secret 32)', () async {
     final index = names.indexOf(_rotate);
