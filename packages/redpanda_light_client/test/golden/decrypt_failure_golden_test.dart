@@ -455,6 +455,17 @@ void main() {
       return (client, node);
     }
 
+    /// The node saw exactly one fetch request (command 152): the explicit
+    /// one of the test. A second one would mean the client polls on its own
+    /// and the batch could have gone to either fetch.
+    void expectOneFetch(ReferenceNode node) {
+      expect(
+        node.clientCommands.where((c) => c.command == 152),
+        hasLength(1),
+        reason: 'the client fetched on its own',
+      );
+    }
+
     test('fixed: a group mailbox batch with undecryptable boxes and '
         'envelopes still delivers the good items', () async {
       final first = message(0, 'first — ä€');
@@ -530,11 +541,17 @@ void main() {
         expiresAtMs: 4102444800000,
         channelId: groupId,
       );
-      await client.restoreOutboundHandle(mailbox);
+      // The mailbox is NOT handed to the client (`restoreOutboundHandle`):
+      // that would start its poll loop, whose own fetch — due 2 s later —
+      // could take the node's only batch and deliver it on the message
+      // stream instead of here. `fetchMessages` works on the registration it
+      // is given; without a registered handle the client never fetches by
+      // itself, so this explicit fetch is the only one (checked below).
 
       // Must complete normally: no item's failure escapes the batch.
       final delivered = await client.fetchMessages(mailbox);
       expect(node.failure, isNull);
+      expectOneFetch(node);
       expect(
         [for (final m in delivered) m.content],
         [first.content, second.content],
@@ -598,10 +615,11 @@ void main() {
         expiresAtMs: 4102444800000,
         channelId: channelId,
       );
-      await client.restoreOutboundHandle(mailbox);
+      // No `restoreOutboundHandle` — see the group test above.
 
       final delivered = await client.fetchMessages(mailbox);
       expect(node.failure, isNull);
+      expectOneFetch(node);
       expect([for (final m in delivered) m.content], [a0.content, a1.content]);
       expect(
         [for (final m in delivered) m.id],
@@ -611,6 +629,193 @@ void main() {
         expect(m.channelId, channelId);
       }
     });
+
+    // The verifier contract on the rotation path: a signature block or an
+    // admin key of the wrong length is "not valid" — the box is dropped like
+    // one with a wrong signature, nothing is thrown out of the batch.
+    test('fixed: a sealed rotation whose signature block is 63 or 65 bytes '
+        'long installs nothing; the rest of the batch is processed', () async {
+      /// The rotation to [epoch], sealed for bob by the reference, with the
+      /// signature block replaced by [block] of the genuine signature.
+      Future<Uint8List> boxWithSignatureBlock(
+        int epoch,
+        List<int> Function(Uint8List signature) block,
+      ) async {
+        final control = GroupControl.rotation(
+          KeyRotation(
+            groupSecret: pattern(32, epoch, 1),
+            keyEpoch: epoch,
+            members: members,
+            groupName: 'Epoch $epoch',
+          ),
+        ).encode();
+        return refSeal(
+          ephemeralPrivate: pattern(32, 0x35 + epoch, 17),
+          memberPublic: bobX25519Public,
+          nonce: pattern(12, 0xd3 + epoch, 1),
+          plaintext: cat([
+            u32(control.length),
+            control,
+            block(await refEdSignControl(aliceSeed, groupId, control)),
+          ]),
+          groupId: groupId,
+        );
+      }
+
+      final first = message(0, 'first — ä€');
+      final second = message(1, 'second');
+      final batch = <Uint8List>[
+        await boxWithSignatureBlock(7, (s) => s.sublist(0, 63)),
+        await boxWithSignatureBlock(8, (s) => [...s, 0]),
+        await boxWithSignatureBlock(9, (s) => [0, ...s]),
+        await boxWithSignatureBlock(10, (s) => const []),
+        await aliceEnvelope(
+          epoch: 1,
+          secret: secret1,
+          counter: 0,
+          plaintext: first.encode(),
+        ),
+        await rotationBox(epoch: 2, secret: secret2),
+        await aliceEnvelope(
+          epoch: 2,
+          secret: secret2,
+          counter: 0,
+          plaintext: second.encode(),
+          nonceStart: 0xb0,
+        ),
+      ];
+      final (client, node) = await connectedClient([batch]);
+      final updates = <GroupStateUpdate>[];
+      final subscription = client.stateUpdates.listen((update) {
+        if (update is GroupStateUpdate) updates.add(update);
+      });
+      addTearDown(subscription.cancel);
+      client.registerGroup(
+        GroupRegistration(
+          groupId: groupId,
+          label: 'Golden group',
+          isAdmin: false,
+          myMemberIdHex: hex(bob),
+          mySignSeed: bobSeed,
+          myX25519Priv: bobX25519Private,
+          keyEpoch: 1,
+          members: members,
+          cryptoStateJson: groupState(1, secret1),
+        ),
+      );
+      final mailbox = OHRegistration(
+        ohId: bobOhId,
+        keypair: await OHKeypair.fromPrivateKeyBytes(pattern(32, 0x0c, 9)),
+        expiresAtMs: 4102444800000,
+        channelId: groupId,
+      );
+
+      final delivered = await client.fetchMessages(mailbox);
+      expect(node.failure, isNull);
+      expectOneFetch(node);
+      expect(
+        [for (final m in delivered) m.content],
+        [first.content, second.content],
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(updates, isNotEmpty);
+      expect(
+        {for (final u in updates) u.keyEpoch},
+        {1, 2},
+        reason: 'a box with a malformed signature block installed an epoch',
+      );
+      expect(updates.last.keyEpoch, 2);
+      expect(updates.last.label, 'Epoch 2');
+      final state =
+          jsonDecode(updates.last.cryptoStateJson) as Map<String, dynamic>;
+      expect(state['ko'], hex(refOuterKey(secret2)));
+    });
+
+    for (final adminIdLength in [31, 33]) {
+      test('fixed: a sealed rotation checked against a pinned admin id of '
+          '$adminIdLength bytes installs nothing; the rest of the batch is '
+          'processed', () async {
+        // The group as bob stored it, with an admin entry whose member id is
+        // not a 32-byte key; alice is an ordinary member.
+        final brokenAdmin = GroupMemberInfo(
+          memberIdHex: hex(pattern(adminIdLength, 0x21, 3)),
+          displayName: 'Admin',
+          x25519PubHex: hex(pattern(32, 0x22, 3)),
+          role: GroupMemberInfo.roleAdmin,
+        );
+        final aliceAsMember = GroupMemberInfo(
+          memberIdHex: hex(alice),
+          displayName: 'Alice',
+          x25519PubHex: members[0].x25519PubHex,
+          role: GroupMemberInfo.roleMember,
+        );
+        final first = message(0, 'first — ä€');
+        final second = message(1, 'second');
+        final batch = <Uint8List>[
+          // Well-formed and signed by alice; it cannot verify under a key of
+          // the wrong length.
+          await rotationBox(epoch: 2, secret: secret2),
+          await aliceEnvelope(
+            epoch: 1,
+            secret: secret1,
+            counter: 0,
+            plaintext: first.encode(),
+          ),
+          await aliceEnvelope(
+            epoch: 1,
+            secret: secret1,
+            counter: 1,
+            plaintext: second.encode(),
+            nonceStart: 0xb0,
+          ),
+        ];
+        final (client, node) = await connectedClient([batch]);
+        final updates = <GroupStateUpdate>[];
+        final subscription = client.stateUpdates.listen((update) {
+          if (update is GroupStateUpdate) updates.add(update);
+        });
+        addTearDown(subscription.cancel);
+        client.registerGroup(
+          GroupRegistration(
+            groupId: groupId,
+            label: 'Golden group',
+            isAdmin: false,
+            myMemberIdHex: hex(bob),
+            mySignSeed: bobSeed,
+            myX25519Priv: bobX25519Private,
+            keyEpoch: 1,
+            members: [brokenAdmin, aliceAsMember, members[1]],
+            cryptoStateJson: groupState(1, secret1),
+          ),
+        );
+        final mailbox = OHRegistration(
+          ohId: bobOhId,
+          keypair: await OHKeypair.fromPrivateKeyBytes(pattern(32, 0x0c, 9)),
+          expiresAtMs: 4102444800000,
+          channelId: groupId,
+        );
+
+        final delivered = await client.fetchMessages(mailbox);
+        expect(node.failure, isNull);
+        expectOneFetch(node);
+        expect(
+          [for (final m in delivered) m.content],
+          [first.content, second.content],
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(updates, isNotEmpty);
+        expect(
+          {for (final u in updates) u.keyEpoch},
+          {1},
+          reason: 'the rotation was installed',
+        );
+        expect(updates.last.label, 'Golden group');
+        final state =
+            jsonDecode(updates.last.cryptoStateJson) as Map<String, dynamic>;
+        expect(state['epoch'], 1);
+        expect(state['ko'], hex(refOuterKey(secret1)));
+      });
+    }
   });
 }
 
