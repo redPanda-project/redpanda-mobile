@@ -26,6 +26,7 @@ import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:test/test.dart';
 
 import 'support/hex.dart';
+import 'support/replay_steps.dart';
 import 'support/test_random_sources.dart';
 
 typedef _Inputs = Map<String, dynamic>;
@@ -268,15 +269,20 @@ void main() {
   test('the vectors are the ones this test was written for', () {
     expect(seed, 18901);
     expect(names.toSet(), hasLength(names.length), reason: 'unique names');
-    expect(names, containsAll(_replayed.keys));
+    expect(
+      _replayed.keys.toSet(),
+      e2eReplaySteps,
+      reason: 'a body for exactly the steps this file claims',
+    );
+    expect(names, containsAll(e2eReplaySteps));
     expect(names, contains(_rotate));
-    expect(_replayed.keys, containsAll({..._aliceSends, ..._bobSends}));
+    expect(e2eReplaySteps, containsAll({..._aliceSends, ..._bobSends}));
     // From the first to the last replayed step nothing is passed over
     // silently, and the ratchet steps are in the order the bodies assume.
-    final first = names.indexWhere(_replayed.containsKey);
-    final last = names.lastIndexWhere(_replayed.containsKey);
+    final first = names.indexWhere(e2eReplaySteps.contains);
+    final last = names.lastIndexWhere(e2eReplaySteps.contains);
     expect(names.sublist(first, last + 1).toSet(), {
-      ..._replayed.keys,
+      ...e2eReplaySteps,
       ..._skippedInBetween,
     });
     expect(names.sublist(first, first + 6), [_create, _a0, _a1, _b0, _a2, _b1]);
@@ -295,7 +301,7 @@ void main() {
   group('each step alone, the stream fast-forwarded to its offset, the '
       'ratchet sessions loaded from the recorded states', () {
     for (var i = 0; i < steps.length; i++) {
-      if (!_replayed.containsKey(names[i])) continue;
+      if (!e2eReplaySteps.contains(names[i])) continue;
       test('${names[i]} (offset ${offsetOf(i)})', () async {
         seedCrypto();
         steps.sublist(0, i).forEach(consume);
@@ -309,20 +315,20 @@ void main() {
     seedCrypto();
     final sessions = _Sessions();
     var replayedCount = 0;
-    final first = names.indexWhere(_replayed.containsKey);
+    final first = names.indexWhere(e2eReplaySteps.contains);
     steps.sublist(0, first).forEach(consume);
     for (final step in steps.sublist(first)) {
       final name = step['name'] as String;
-      if (_replayed.containsKey(name)) {
+      if (e2eReplaySteps.contains(name)) {
         await replay(step, sessions);
         replayedCount++;
-        if (replayedCount == _replayed.length) break;
+        if (replayedCount == e2eReplaySteps.length) break;
       } else {
         expect(_skippedInBetween, contains(name));
         consume(step);
       }
     }
-    expect(replayedCount, _replayed.length);
+    expect(replayedCount, e2eReplaySteps.length);
   });
 
   // `rotateGroupKey` as a whole is replayed in

@@ -1,12 +1,21 @@
 // The complete seeded replay of `test/golden/fixtures/replay_vectors.json`
 // (T189 / MS-CA phase 1).
 //
-// Every format draws its randomness from the `RandomSource` port now, so the
-// whole scenario runs as it was recorded: `runReplayScenario` (the function
+// What it covers: the 26 recorded steps of the scenario, and nothing else.
+// Every random draw those steps make goes through the `RandomSource` port,
+// so the scenario runs as it was recorded: `runReplayScenario` (the function
 // the generator ran on the patched `main`) from the first step to the last
 // on ONE stream of `Random(18901)`, no draw consumed by the test itself.
 // Every step must report the recorded inputs and outputs, and between two
 // steps the source must have handed out exactly the recorded draws.
+//
+// What it does not cover: `redpanda_light_client.dart` still draws from
+// `Random.secure()` directly in places no step of the scenario reaches —
+// the nonces of mailbox requests, some message ids (among them pending
+// mailbox updates and acks) and the id of a newly registered mailbox. Those
+// draws are outside the port and outside this scenario; a seeded
+// `CryptoRoot` does not make them reproducible, and this test cannot see
+// them.
 //
 // The step-wise tests (`replay_link_onion_test.dart`, `replay_e2e_test.dart`,
 // `replay_direct_identities_test.dart`) tell which step broke when the
