@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' as c;
 
+import 'api/ports.dart' show AeadAuthenticationException;
+
 /// An Ed25519 signing keypair as raw bytes.
 ///
 /// [privateSeed] is the 32-byte private seed (RFC 8032); [publicKey] is the
@@ -278,9 +280,8 @@ class CryptoUtils {
 
 /// Thrown when an AES-GCM tag fails to verify — the ciphertext was tampered
 /// with or encrypted with different key/nonce/AAD.
-class GcmAuthenticationException implements Exception {
-  final String message;
-  GcmAuthenticationException(this.message);
+class GcmAuthenticationException extends AeadAuthenticationException {
+  GcmAuthenticationException(super.message);
 
   @override
   String toString() => 'GcmAuthenticationException: $message';
