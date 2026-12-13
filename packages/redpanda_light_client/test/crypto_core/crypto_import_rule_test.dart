@@ -228,19 +228,46 @@ const Map<String, int> directRandomUses = {
   'lib/services/field_diagnostics.dart': 1,
 };
 
-/// The `show` lists of the exports in [source], by URI. An export without
-/// `show` maps to null.
-Map<String, Set<String>?> _exportShows(String source) => {
-  for (final match in RegExp(
-    r'''export\s*['"]([^'"]+)['"]\s*(?:show\s+([^;]*))?;''',
-  ).allMatches(source))
-    match.group(1)!: match
-        .group(2)
-        ?.split(',')
-        .map((name) => name.trim())
-        .where((name) => name.isNotEmpty)
-        .toSet(),
-};
+/// Whether [target] (see [CryptoImportRule.target]) is a library of the
+/// crypto core, or the testing library that re-exports it.
+bool _isCryptoCore(String target) =>
+    target.startsWith(CryptoImportRule.apiDir) ||
+    target.startsWith(CryptoImportRule.suiteDir) ||
+    target.startsWith(CryptoImportRule.providerDir) ||
+    target == CryptoImportRule.compositionRoot ||
+    target == CryptoImportRule.testingLibrary;
+
+/// The exports of the crypto core in the library at [path], read through
+/// the rule's own directive scanner (so `hide`, conditional exports,
+/// comments and odd spacing are seen): target → `show` names, plus a
+/// problem for every such export that has no single `show` list, has a
+/// `hide`, or repeats a library (review finding r1-02 F2).
+({Map<String, Set<String>> shows, List<String> problems}) _cryptoCoreExports(
+  String path,
+  String source,
+) {
+  final shows = <String, Set<String>>{};
+  final problems = <String>[];
+  for (final directive in scanDartSource(source).directives) {
+    if (directive.keyword != 'export') continue;
+    for (final uri in directive.uris) {
+      final to = CryptoImportRule.target(path, uri);
+      if (!_isCryptoCore(to)) continue;
+      final combinators = directive.combinators;
+      if (combinators.length != 1 || combinators.single.keyword != 'show') {
+        problems.add(
+          '$directive: an export of the crypto core needs exactly one show '
+          'list and no hide',
+        );
+      } else if (shows.containsKey(to)) {
+        problems.add('$directive: $to is exported twice');
+      } else {
+        shows[to] = combinators.single.names;
+      }
+    }
+  }
+  return (shows: shows, problems: problems);
+}
 
 /// A [legacyUses] entry as source text, ready to paste.
 String _entry(String path, Map<String, int> uses) {
@@ -499,17 +526,11 @@ void main() {
         ('${lib}redpanda_light_client.dart', barrelCryptoExports),
         (CryptoImportRule.testingLibrary, testingLibraryExports),
       ]) {
-        final shows = _exportShows(sources[file]!);
-        final ofCryptoCore = {
-          for (final entry in shows.entries)
-            if (entry.key.contains('crypto/api/') ||
-                entry.key.contains('crypto/suite/') ||
-                entry.key.contains('crypto/provider/') ||
-                entry.key.contains('crypto_root') ||
-                entry.key.contains('crypto_testing'))
-              entry.key: entry.value,
-        };
-        expect(ofCryptoCore, expected, reason: file);
+        final exports = _cryptoCoreExports(file, sources[file]!);
+        expect(exports.problems, isEmpty, reason: file);
+        expect(exports.shows, {
+          for (final entry in expected.entries) '$lib${entry.key}': entry.value,
+        }, reason: file);
       }
       // No library in scope re-exports the crypto core besides these two.
       final reExporters = [
@@ -724,6 +745,97 @@ Object probe() => AesGcm.with256bits();
         ).single,
         contains('new direct crypto in a file that is not on the legacy list'),
       );
+    });
+
+    test('a script tag on the first line is a comment: the directive after '
+        'it is seen (review finding r1-02 F1)', () {
+      const probe = '''
+#!/usr/bin/env dart
+
+import 'package:cryptography/cryptography.dart';
+Object probe() => AesGcm.with256bits();
+''';
+      final directives = scanDartSource(probe).directives;
+      expect(directives.map((d) => '${d.keyword} ${d.uris.single}'), [
+        'import package:cryptography/cryptography.dart',
+      ]);
+      expect(directives.single.line, 3);
+      expect(uris('﻿$probe'), [
+        'import package:cryptography/cryptography.dart',
+      ]);
+      expect(uris("#!/usr/bin/env dart\nimport 'a.dart';"), ['import a.dart']);
+      expect(_kinds('$_pkg/models/zz_shebang.dart', probe), {
+        Violation.cryptoPackage,
+      });
+      // Only a first-line script tag is one; `#!` elsewhere is not hidden
+      // behind.
+      expect(uris('#!x'), isEmpty);
+    });
+
+    test('show and hide combinators are read in order, with their names '
+        '(review finding r1-02 F2)', () {
+      List<String> combinators(String source) => [
+        for (final d in scanDartSource(source).directives)
+          [
+            for (final c in d.combinators)
+              '${c.keyword} ${(c.names.toList()..sort()).join(',')}',
+          ].join(' '),
+      ];
+      expect(
+        combinators('''
+export 'a.dart' show A, B;
+export 'b.dart' hide C;
+export 'c.dart';
+export 'd.dart' show D hide E;
+import 'e.dart' deferred as e show F;
+export 'f.dart' if (dart.library.io) 'g.dart' show /* x */ G ,H;
+export'h.dart'show I;
+'''),
+        [
+          'show A,B',
+          'hide C',
+          '',
+          'show D hide E',
+          'show F',
+          'show G,H',
+          'show I',
+        ],
+      );
+    });
+
+    test('crypto-core exports of a library: one show list, no hide, read '
+        'through the scanner (review finding r1-02 F2)', () {
+      const barrel = '${CryptoImportRule.packageLib}redpanda_light_client.dart';
+      List<String> problems(String source) =>
+          _cryptoCoreExports(barrel, source).problems;
+      expect(
+        _cryptoCoreExports(barrel, '''
+export 'src/models/key_pair.dart';
+export 'src/crypto/api/api.dart' show AeadAuthenticationException;
+export 'src/crypto/crypto_root.dart' show CryptoRoot, crypto;
+''').shows,
+        {
+          '${CryptoImportRule.apiDir}api.dart': {'AeadAuthenticationException'},
+          CryptoImportRule.compositionRoot: {'CryptoRoot', 'crypto'},
+        },
+      );
+      for (final source in [
+        "export 'src/crypto/api/api.dart' hide Layer;",
+        "export 'src/crypto/crypto_root.dart' hide crypto;",
+        "export 'src/crypto/api/api.dart';",
+        "export 'src/crypto/api/api.dart' show A hide B;",
+        "export 'src/crypto/api/api.dart' show A show B;",
+        "export /* c */ 'src/crypto/api/api.dart' hide Layer;",
+        "export 'src/x.dart' if (dart.library.io) 'src/crypto/api/api.dart';",
+        "export './src/crypto/suite/../api/api.dart' hide Layer;",
+        "export 'src/crypto/suite/suites.dart';",
+        "export 'src/crypto/provider/x.dart' hide A;",
+        "export 'crypto_testing.dart';",
+        "export 'src/crypto/api/api.dart' show A;\n"
+            "export 'src/crypto/api/api.dart' show B;",
+      ]) {
+        expect(problems(source), isNotEmpty, reason: source);
+      }
     });
 
     test('conditional imports and exports without whitespace or line '
@@ -1943,6 +2055,43 @@ CryptoRoot get crypto => _crypto ??= CryptoRoot.standard();
           ),
           {Violation.testingOnly},
         );
+      });
+
+      test('a typedef of CryptoRoot or SuiteRegistry, anywhere in scope '
+          '(review finding r1-02 F3)', () {
+        for (final source in [
+          'typedef R = CryptoRoot;\nCryptoRoot weak() => R.standard();',
+          'typedef R = CryptoRoot;',
+          'typedef  R<T>  =  c . CryptoRoot ;',
+          'typedef S = SuiteRegistry;\nfinal s = S.withTestSuites();',
+        ]) {
+          for (final path in [
+            '$_pkg/client/x.dart',
+            '$crypto/crypto_root.dart',
+            '$crypto/suite/x.dart',
+            '$crypto/provider/x.dart',
+            'lib/services/x.dart',
+            'integration_test/x_test.dart',
+            'tool/x.dart',
+          ]) {
+            expect(_kinds(path, source), {
+              Violation.testingOnly,
+            }, reason: '$source in $path');
+          }
+        }
+        // A function type that returns a root, and other typedefs, are fine.
+        for (final source in [
+          'typedef MakeRoot = CryptoRoot Function();',
+          'typedef CryptoRootList = List<CryptoRoot>;',
+          'typedef X = MyCryptoRoot;',
+          '// typedef R = CryptoRoot;',
+        ]) {
+          expect(
+            _kinds('$_pkg/client/x.dart', source),
+            isEmpty,
+            reason: source,
+          );
+        }
       });
 
       test('nothing in scope imports or exports crypto_testing.dart', () {

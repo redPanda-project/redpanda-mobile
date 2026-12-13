@@ -190,11 +190,15 @@ class ActivePeer {
   /// Our ephemeral X25519 keypair for this connection's key exchange.
   CryptoKeyPair? _ephemeralFromUs;
 
-  /// The DH of the LINK suite, taken from `crypto.link` once when this
-  /// connection's key exchange starts ([_initiateEncryptionHandshake]) and
-  /// used for [_ephemeralFromUs] and in [_finalizeEncryption]; set together
-  /// with [_ephemeralFromUs] (MS-CA round 1, 3-2).
-  DiffieHellman? _linkDh;
+  /// The LINK suite of this connection, taken from `crypto.link` once, when
+  /// the peer is built (MS-CA round 1, 3-2; r1-review0304 F1). One
+  /// [ActivePeer] serves one connection, and the node may send its
+  /// ACTIVATE_ENCRYPTION before our key exchange starts, so construction is
+  /// the first point every LINK read of the exchange can share: the length
+  /// of the peer's ephemeral key, our ephemeral key pair, the agreement and
+  /// the KDF and AEAD of [GcmFramedCodec.deriveForInitiator] all use this
+  /// suite, never the isolate-global `crypto` again.
+  final _link = crypto.link;
   bool _pongSent = false;
   bool _isProcessingBuffer = false;
 
@@ -363,7 +367,7 @@ class ActivePeer {
           } else if (command == _cmdActivateEncryption) {
             RpLog.debug('ActivePeer($address): Received activateEncryption');
             // v23: payload is the peer's 32-byte ephemeral X25519 key.
-            final ephemeralLength = crypto.link.dh.publicKeyLength;
+            final ephemeralLength = _link.dh.publicKeyLength;
             if (_buffer.length < 1 + ephemeralLength) {
               break;
             }
@@ -382,11 +386,10 @@ class ActivePeer {
           } else if (command == _cmdSendPublicKey) {
             RpLog.debug('ActivePeer($address): Received sendPublicKey');
             // v23: 64-byte export [32 verifyKey][32 encryptionPubKey].
-            // The command's length is KeyPair.publicKeyLength — the node's
-            // public export: signature verify key + ONION DH key — not a
-            // LINK length; ACTIVATE_ENCRYPTION above carries the LINK
-            // ephemeral key (crypto.link.dh.publicKeyLength). Both keys are
-            // 32 bytes today (MS-CA round 1, 3-3).
+            // Payload length KeyPair.publicKeyLength (64 today = 32 verify
+            // key + 32 ONION DH key), the node's public export, not a LINK
+            // length. ACTIVATE_ENCRYPTION's payload above is the LINK
+            // ephemeral key (32 today) (MS-CA round 1, 3-3).
             if (_buffer.length < 1 + KeyPair.publicKeyLength) {
               break;
             }
@@ -582,8 +585,7 @@ class ActivePeer {
   Future<void> _initiateEncryptionHandshake() async {
     if (_ephemeralFromUs != null) return; // Already initiated
     RpLog.debug('ActivePeer($address): Initiating Encryption Handshake...');
-    final dh = _linkDh = crypto.link.dh;
-    _ephemeralFromUs = await dh.generateKeyPair();
+    _ephemeralFromUs = await _link.dh.generateKeyPair();
     // Small delay so this command does not coalesce into the same TCP
     // segment as the previous one (the node parses one handshake command
     // per read).
@@ -623,7 +625,7 @@ class ActivePeer {
       // shared = X25519(our ephemeral, their ephemeral); per-direction keys
       // via HKDF with the sorted verify keys as salt. We initiated the TCP
       // connection, so we are the "client" of the v23 key schedule.
-      final dh = _linkDh!;
+      final dh = _link.dh;
       final shared = await dh.agree(
         _ephemeralFromUs!.privateKey,
         dh.publicKeyFromBytes(ephemeralFromThem),
@@ -632,6 +634,8 @@ class ActivePeer {
         sharedSecret: shared,
         ourVerifyKey: selfKeys.verifyKeyBytes,
         theirVerifyKey: _peerPublicExport!.sublist(0, KeyPair.verifyKeyLength),
+        aead: _link.aead,
+        kdf: _link.kdf,
       );
       // Shut down while the key exchange was in flight (node closed, timer,
       // rotation, client disconnect): "disconnected" was already reported —
