@@ -1,16 +1,28 @@
 // Generator of `test/golden/fixtures/replay_vectors.json` (T189 / MS-CA
-// phase 1). NOT part of the test run: the file name does not end in
-// `_test.dart`, and the body is skipped unless RP_REPLAY_GENERATE=1.
+// phase 1), and the scenario itself as a library function.
 //
-// It runs one fixed, strictly sequential scenario through every format with
-// internal randomness and writes each output as hex. It only makes sense on
-// a tree where the randomness is seeded and traced, i.e. with
-// `test/golden/fixtures/replay_seeded_random.patch` applied (see
-// test/golden/README.md for the exact commands). Without the patch no draw
-// is traced and the generator refuses to write.
+// NOT part of the test run: the file name does not end in `_test.dart`, and
+// the body of `main` is skipped unless RP_REPLAY_GENERATE=1.
 //
-// The scenario deliberately uses only the entry points the golden tests use,
-// so it can be re-expressed against the API of a later step.
+// [runReplayScenario] runs one fixed, strictly sequential scenario through
+// every format with internal randomness and reports each step's outputs as
+// hex. It knows nothing about where the randomness comes from:
+//
+// - The generator (`main`) only makes sense on a tree where the randomness is
+//   seeded and traced, i.e. with
+//   `test/golden/fixtures/replay_seeded_random.patch` applied (see
+//   test/golden/README.md for the exact commands). Without the patch no draw
+//   is traced and the generator refuses to write.
+// - The replay test of a later step lives OUTSIDE `test/golden` (in
+//   `test/crypto_core/`), imports this file
+//   (`import '../golden/tool/generate_replay_vectors.dart' show
+//   runReplayScenario;`), installs its seeded random source, runs the same
+//   scenario and compares every step with the JSON. It must not re-type the
+//   scenario.
+//
+// The scenario deliberately uses only the entry points the golden tests use
+// and none of the key-pair types, so this file compiles unchanged against
+// the API of the later steps.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -39,6 +51,7 @@ import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:test/test.dart';
 
+import '../support/golden_file.dart';
 import '../support/reference_crypto.dart';
 import '../support/reference_node.dart';
 
@@ -49,8 +62,6 @@ const int seed = 18901;
 /// size of every draw — must equal the patch file.
 const Symbol traceKey = #rpReplayRandomTrace;
 
-const String outputPath = 'test/golden/fixtures/replay_vectors.json';
-
 void main() {
   final enabled = Platform.environment['RP_REPLAY_GENERATE'] == '1';
 
@@ -60,8 +71,17 @@ void main() {
     () async {
       final trace = <int>[];
       final steps = <Map<String, dynamic>>[];
+      var traced = 0;
       await runZoned(
-        () => _scenario(steps, trace),
+        () => runReplayScenario((name, inputs, outputs) {
+          steps.add({
+            'name': name,
+            'inputs': inputs,
+            'outputs': outputs,
+            'randomDraws': trace.sublist(traced),
+          });
+          traced = trace.length;
+        }),
         zoneValues: {traceKey: trace},
       );
 
@@ -71,13 +91,21 @@ void main() {
           'test/golden/fixtures/replay_seeded_random.patch first',
         );
       }
-      // The byte stream every draw was cut from, for a self-check of the
-      // later replay: the first bytes of Random(seed).
+      // Self-check that the tree really drew from Random(seed): the first
+      // step is `KeyPair.generate`, whose two draws (Ed25519 seed, X25519
+      // private key) are the first 64 bytes of the stream, and its public
+      // export is what the reference derives from exactly those bytes.
       final random = Random(seed);
       final firstBytes = List<int>.generate(64, (_) => random.nextInt(256));
+      expect(steps.first['name'], 'KeyPair.generate');
       expect(
-        (steps.first['outputs'] as Map)['randomBytesOfFirstDraws'],
-        hex(firstBytes),
+        (steps.first['outputs'] as Map)['publicKeyBytes'],
+        hex(
+          cat([
+            await refEd25519Public(firstBytes.sublist(0, 32)),
+            await refX25519Public(firstBytes.sublist(32)),
+          ]),
+        ),
         reason: 'the tree does not draw from Random($seed)',
       );
 
@@ -98,33 +126,41 @@ void main() {
         'randomDrawTrace': trace,
         'steps': steps,
       };
-      File(outputPath).writeAsStringSync(
+      goldenFixture('replay_vectors.json').writeAsStringSync(
         '${const JsonEncoder.withIndent(' ').convert(document)}\n',
       );
     },
   );
 }
 
-Future<void> _scenario(
-  List<Map<String, dynamic>> steps,
-  List<int> trace,
-) async {
-  var traced = 0;
+/// Receives one finished step of [runReplayScenario]: its name in the
+/// vectors, its fixed inputs and the outputs to compare (hex or JSON
+/// strings). It is called right after the step completed and before the next
+/// one starts, so a caller that counts random draws can cut its trace here.
+typedef ReplayStepSink =
+    void Function(
+      String name,
+      Map<String, dynamic> inputs,
+      Map<String, dynamic> outputs,
+    );
 
-  /// Runs one step, awaits it and records its outputs and its draws.
+/// The replay scenario: every step of `fixtures/replay_vectors.json`, in
+/// order, each awaited before the next, in the calling isolate.
+///
+/// All randomness comes from the code under test, so the caller decides
+/// which stream it draws from — the generator through the patch, a replay
+/// test through the `RandomSource` it installed before the call. With the
+/// stream of the README's contract every reported `outputs` map equals the
+/// recorded one, and the draws between two [onStep] calls are that step's
+/// `randomDraws`.
+Future<void> runReplayScenario(ReplayStepSink onStep) async {
+  /// Runs one step, awaits it and reports it.
   Future<void> step(
     String name,
     Map<String, dynamic> inputs,
     Future<Map<String, dynamic>> Function() body,
   ) async {
-    final outputs = await body();
-    steps.add({
-      'name': name,
-      'inputs': inputs,
-      'outputs': outputs,
-      'randomDraws': trace.sublist(traced),
-    });
-    traced = trace.length;
+    onStep(name, inputs, await body());
   }
 
   // ---- fixed inputs ------------------------------------------------------
@@ -168,16 +204,10 @@ Future<void> _scenario(
   // ---- key generation ----------------------------------------------------
   await step('KeyPair.generate', const {}, () async {
     final keys = await KeyPair.generate();
-    final random = Random(seed);
     return {
       'publicKeyBytes': hex(keys.publicKeyBytes),
       'verifyKeyBytes': hex(keys.verifyKeyBytes),
       'nodeId': NodeId.fromPublicKey(keys).toHex(),
-      // The two 32-byte draws themselves (Ed25519 seed, X25519 private
-      // key), i.e. the first 64 bytes of the stream.
-      'randomBytesOfFirstDraws': hex(
-        List<int>.generate(64, (_) => random.nextInt(256)),
-      ),
     };
   });
 
