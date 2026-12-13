@@ -175,12 +175,14 @@ step "0b. vendored protos in sync with redpandaj (T107)"
 
 # The crypto registry lives in redpandaj; the copy under
 # packages/redpanda_light_client/crypto-registry is a vendored artefact
-# (T189). Offline integrity only (it still hashes to its UPSTREAM.lock):
-# freshness is checked on demand with `tool/sync_crypto_registry.sh --check`,
-# because the pinned commit is not on redpandaj `main` yet. What the Dart
-# registry must equal is enforced by test/crypto_core/registry_mirror_test.dart.
-step "0b2. vendored crypto registry matches its lock (T189)"
-"$REPO_ROOT/tool/sync_crypto_registry.sh" --check --no-upstream
+# (T189). Like step 0b: (a) integrity, always (it still hashes to its
+# UPSTREAM.lock); (b) freshness when a redpandaj checkout that carries the
+# file ($REDPANDAJ_DIR or ../redpandaj) or the GitHub API is reachable,
+# skipped with a notice otherwise. What the Dart registry must equal is
+# enforced by test/crypto_core/registry_mirror_test.dart.
+# TD???(registry-freshness): after redpandaj main carries crypto-registry.json: re-sync with `--ref main`, then switch CI to `--check --ref main` with GH_TOKEN, as the proto step does
+step "0b2. vendored crypto registry in sync with redpandaj (T189)"
+"$REPO_ROOT/tool/sync_crypto_registry.sh" --check
 
 # The repo-mapper skill map must not point agents at files that are gone (TD100).
 step "0c. repo map has no dead paths (T130)"

@@ -5,4 +5,5 @@
 # Mirror test: test/crypto_core/registry_mirror_test.dart
 # upstream-ref: ms-ca-p1-02-suites
 # upstream-commit: 0d03d6d5921df4b7b4d97a89282c3e61eee9afc9
+# TD???(registry-freshness): after redpandaj main carries crypto-registry.json: re-sync with `--ref main`, then switch CI to `--check --ref main` with GH_TOKEN, as the proto step does
 2d1ca7e9cd82648309b3c5f2e2663b9f4e375fb6658dc28ac0dbf46804940f53  crypto-registry.json

@@ -96,15 +96,20 @@ The crypto registry (algorithms, suites, signature sets) is owned by
 **vendored copy** — never hand-edit it. `tool/pre_push_validation.sh` runs:
 
 ```bash
-tool/sync_crypto_registry.sh --check --no-upstream
+tool/sync_crypto_registry.sh --check
 ```
 
-which fails when the vendored file no longer hashes to
-`crypto-registry/UPSTREAM.lock`. This is the offline integrity check only, and
-CI's `repo-checks` job runs the same command: the pinned registry is not on
-redpandaj `main` yet, so freshness is checked on demand with
-`tool/sync_crypto_registry.sh --check` (local checkout, `--ref <ref>`, or
-`--git-dir <path> --ref <ref>`). That the Dart rows in
+which, like step 0b, checks two things: **integrity** always (the vendored
+file still hashes to `crypto-registry/UPSTREAM.lock`), and **freshness** when a
+redpandaj checkout that carries the file (`$REDPANDAJ_DIR` or `../redpandaj`)
+or the GitHub API is reachable — skipped with a notice otherwise. An explicit
+source is `--ref <ref>` or `--git-dir <path> --ref <ref>`. CI's `repo-checks`
+job runs integrity only (`--check --no-upstream`), because the pinned registry
+is not on redpandaj `main` yet.
+
+TD???(registry-freshness): after redpandaj main carries crypto-registry.json: re-sync with `--ref main`, then switch CI to `--check --ref main` with GH_TOKEN, as the proto step does.
+
+That the Dart rows in
 `lib/src/crypto/suite/standard_suites.dart` equal the vendored file is enforced
 by `test/crypto_core/registry_mirror_test.dart` (step 1d).
 
@@ -240,7 +245,7 @@ together with real changes.
 | `use_super_parameters` | Use `super.paramName` instead of positional forwarding |
 | `build_runner` output differs | Commit the regenerated `.g.dart` files |
 | `build_runner` crashes with `InvalidOutputException … not in the build` | Stale incremental state: `rm .dart_tool/build/asset_graph.json`, build again (the script does this once by itself) |
-| Step 0b2 fails (crypto registry vs. lock) | The vendored JSON was edited by hand: restore it, or re-sync with `tool/sync_crypto_registry.sh` |
+| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the reachable redpandaj checkout: re-sync with `tool/sync_crypto_registry.sh`, run the mirror test |
 | Analysis errors / warnings | Fix source code, re-run `flutter analyze` |
 | Tests fail | Fix tests or adjust code, re-run `flutter test` |
 

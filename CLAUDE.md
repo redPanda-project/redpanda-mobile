@@ -59,9 +59,9 @@ registry mirror) and `crypto_root.dart` (composition root).
 - **Rule (enforced)**: crypto packages and the names declared in `provider/`
   appear only under `provider/` — in the package (`lib/`, `bin/`, `tool/`) and
   in the app (`lib/`, `integration_test/`, `tool/`). Layering: `api/` imports
-  only the SDK (and `package:meta`), `suite/` only `api/`, and only `crypto_root.dart` imports
-  `provider/`; nobody exports it. A new dependency must be classified as
-  crypto or non-crypto. Enforced by
+  only the SDK (and `package:meta`), `suite/` only `api/`, and only
+  `crypto_root.dart` imports `provider/`; nobody exports it. A new dependency
+  must be classified as crypto or non-crypto. Enforced by
   `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`
   (no exceptions list). It looks at imports, exports and names only.
 - **Protocol code** imports `src/crypto/crypto_root.dart` (the app: the barrel,
@@ -88,6 +88,11 @@ registry mirror) and `crypto_root.dart` (composition root).
   rows in `lib/src/crypto/suite/standard_suites.dart` must equal it;
   `test/crypto_core/registry_mirror_test.dart` fails on any divergence. Change
   the registry in redpandaj first, re-sync, then adapt the Dart rows.
+  Pre-push checks the lock hash always and freshness when a redpandaj checkout
+  with the file is reachable; CI checks the lock hash only until
+  TD???(registry-freshness) is done (after redpandaj main carries
+  crypto-registry.json: re-sync with `--ref main`, then switch CI to
+  `--check --ref main` with GH_TOKEN, as the proto step does).
 - **Deterministic randomness in tests**:
   `overrideCryptoForTesting(CryptoRoot.standard(random: SeededRandomSource(seed)))`
   with `tearDown(resetCryptoForTesting)`; `SeededRandomSource` and

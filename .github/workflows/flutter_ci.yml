@@ -44,6 +44,7 @@ jobs:
       # hashes to crypto-registry/UPSTREAM.lock. Deliberately NOT the freshness
       # check (`--check --ref main`): the pinned registry is not on redpandaj
       # main yet, so that mode would be red for a reason outside this repo.
+      # TD???(registry-freshness): after redpandaj main carries crypto-registry.json: re-sync with `--ref main`, then switch CI to `--check --ref main` with GH_TOKEN, as the proto step does
       # The Dart registry is held to the vendored file by
       # test/crypto_core/registry_mirror_test.dart in the build job.
       - name: Vendored crypto registry matches its lock

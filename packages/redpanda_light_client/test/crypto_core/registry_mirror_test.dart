@@ -82,17 +82,13 @@ const _ignoredSignatureSchemeKeys = {'usedFor'};
 
 typedef _Json = Map<String, dynamic>;
 
-/// The vendored directory, found from the package root and from the
-/// repository root as working directory (`flutter test` runs with either).
+/// The vendored directory. Run the tests from the package root.
 Directory _vendorDirectory() {
-  for (final root in const ['.', 'packages/redpanda_light_client']) {
-    final directory = Directory('$root/crypto-registry');
-    if (directory.existsSync()) return directory;
-  }
+  final directory = Directory('crypto-registry');
+  if (directory.existsSync()) return directory;
   throw StateError(
     'crypto-registry/ not found from ${Directory.current.path} — run the '
-    'tests with the package root or the repository root as working '
-    'directory',
+    'tests from the package root',
   );
 }
 
