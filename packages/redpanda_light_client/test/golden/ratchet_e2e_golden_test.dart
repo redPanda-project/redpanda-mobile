@@ -12,6 +12,7 @@ import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:test/test.dart';
 
 import 'support/golden_file.dart';
+import 'support/randomness.dart';
 import 'support/reference_crypto.dart';
 
 // --- reference: the key schedule of the ratchet, written out --------------
@@ -735,5 +736,134 @@ void main() {
         }
       },
     );
+  });
+
+  // The reference checks above accept whatever nonce and fresh key the code
+  // chose. These pin that each one is a fresh draw (false-failure bounds in
+  // support/randomness.dart).
+  group('randomness of nonces and ratchet keys', () {
+    test('random: a joiner draws its ratchet key and stores it as '
+        'drawn', () async {
+      final states = [
+        for (var i = 0; i < 16; i++)
+          stateOf(
+            await RatchetSession.create(
+              channelKey: channelKey,
+              isChannelCreator: false,
+            ),
+          ),
+      ];
+      final privateKeys = [
+        for (final s in states) unhex(s['ownPriv'] as String),
+      ];
+      expectAllDistinct(privateKeys, what: 'joiner ratchet private keys');
+      for (final s in states) {
+        final ownPrivate = unhex(s['ownPriv'] as String);
+        expectNotFiller(ownPrivate, what: 'joiner ratchet private key');
+        expect(s['ownPriv'], isNot(hex(bootPrivate)));
+        expect(s['ownPub'], hex(await refX25519Public(ownPrivate)));
+      }
+      // The persisted private key is the 32 bytes that were drawn, not their
+      // clamped form.
+      expectStoredAsDrawn(privateKeys, what: 'joiner ratchet private keys');
+    });
+
+    test('random: the DH ratchet step draws a fresh key that the state '
+        'before the step does not determine', () async {
+      final alice = await RatchetSession.create(
+        channelKey: channelKey,
+        isChannelCreator: true,
+      );
+      final bob = await RatchetSession.create(
+        channelKey: channelKey,
+        isChannelCreator: false,
+      );
+      final b0 = await bob.encrypt(b[0], channelId);
+      final frozenAlice = alice.toJson();
+      final before = jsonDecode(frozenAlice) as Map<String, dynamic>;
+
+      // The same step, from the same state, on the same envelope.
+      final after = <Map<String, dynamic>>[];
+      for (var i = 0; i < 16; i++) {
+        final session = RatchetSession.fromJson(frozenAlice);
+        expectMessage(await session.decrypt(b0, channelId), b[0]);
+        after.add(stateOf(session));
+      }
+      for (final s in after) {
+        await expectDhStep(before, s, RefV4(b0).ratchetPublicKey);
+      }
+      final freshKeys = [for (final s in after) unhex(s['ownPriv'] as String)];
+      expectAllDistinct(freshKeys, what: 'fresh ratchet private keys');
+      expectAllDistinct([
+        for (final s in after) unhex(s['ownPub'] as String),
+      ], what: 'fresh ratchet public keys');
+      // Not a value the state held before, or holds now, under another name.
+      for (final s in after) {
+        expectAllDistinct([
+          unhex(s['ownPriv'] as String),
+          unhex(s['rk'] as String),
+          unhex(s['cks'] as String),
+          unhex(s['ckr'] as String),
+          unhex(before['rk'] as String),
+          unhex(before['cks'] as String),
+          unhex(before['ownPriv'] as String),
+          channelKey,
+        ], what: 'fresh ratchet private key and the other secrets');
+      }
+      expectStoredAsDrawn(freshKeys, what: 'fresh ratchet private keys');
+    });
+
+    test('random: encrypt draws a nonce per envelope', () async {
+      final alice = await RatchetSession.create(
+        channelKey: channelKey,
+        isChannelCreator: true,
+      );
+      final frozenAlice = alice.toJson();
+      // The same message from the same state twice, then the next message.
+      final again = RatchetSession.fromJson(frozenAlice);
+      final envelopes = [
+        await alice.encrypt(a[0], channelId),
+        await again.encrypt(a[0], channelId),
+        await alice.encrypt(a[1], channelId),
+      ];
+      expect(hex(RefV4(envelopes[0]).header), hex(RefV4(envelopes[1]).header));
+      final nonces = [for (final e in envelopes) RefV4(e).nonce];
+      expectAllDistinct(nonces, what: 'ratchet envelope nonces');
+      for (final nonce in nonces) {
+        expectNotFiller(nonce, what: 'ratchet envelope nonce');
+      }
+    });
+
+    test('random: MessageCryptoV4.seal and MessageCryptoV3.encrypt draw a '
+        'nonce per call', () async {
+      final v4 = [
+        for (var i = 0; i < 3; i++)
+          RefV4(
+            await MessageCryptoV4.seal(
+              messageKey: pattern(32, 0x77, 5),
+              ratchetPublicKey: pattern(32, 0x09, 7),
+              previousChainLength: 7,
+              chainCounter: 9,
+              plaintext: a[0].encode(),
+              channelId: channelId,
+            ),
+          ).nonce,
+      ];
+      expectAllDistinct(v4, what: 'v4 nonces');
+      // v3 seals every message under the one channel key: a repeated nonce
+      // there is a repeated (key, nonce) pair.
+      final v3 = [
+        for (var i = 0; i < 3; i++)
+          (await MessageCryptoV3.encrypt(
+            a[1],
+            channelKey,
+            channelId,
+          )).sublist(1, 13),
+      ];
+      expectAllDistinct(v3, what: 'v3 nonces');
+      for (final nonce in [...v4, ...v3]) {
+        expectNotFiller(nonce, what: 'envelope nonce');
+      }
+    });
   });
 }
