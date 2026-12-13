@@ -2,6 +2,16 @@
 
 > Kanal-, Gruppen- und OH-Kryptografie (Ed25519/X25519/HKDF/AES-256-GCM), Ratchet und T44-Rendezvous.
 
+## Krypto-Kern (MS-CA Etappe 1)
+
+* 📁 **api/** — Ports (`DiffieHellman`, `Signer`, `Verifier`, `Aead`, `Kdf`, `Kem`, `RandomSource`, `Digest`, `CryptoProvider`) und Werttypen (`AlgId`, `SuiteId`, `Layer`, `PublicKey`, `PrivateKey`, `CryptoKeyPair`); importiert nur das Dart-SDK.
+
+* 📁 **provider/** — Adapter über `package:cryptography`/`package:crypto` (X25519, Ed25519, AES-256-GCM, HKDF-SHA-256, SHA-256, `Random.secure()`); einziger Ort mit Krypto-Paketen, nur von `crypto_root.dart` importiert.
+
+* 📁 **suite/** — `LinkSuite`/`OnionSuite`/`E2eSuite`, `SignatureScheme`, `StandardSuites` (Registerspiegel), `SuiteRegistry`; importiert nur `api/`.
+
+* 📄 **crypto_root.dart** — Kompositionswurzel: `crypto` (`CryptoRoot`: heutige Suite je Schicht, Signatur, Zufall, Digest, Registry) und Test-Override. Die Import-Regel prüft `test/crypto_core/crypto_import_rule_test.dart`.
+
 ## Dateien
 
 * 📄 **channel_message.dart** — `ChannelMessage`: innerer Klartext eines Message-Format-v2-Payloads (proto3-kompatibler Codec).
