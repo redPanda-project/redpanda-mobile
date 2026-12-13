@@ -48,25 +48,36 @@ the `messagesStreamProvider` stream and `channelProvider` future, and the
 Drift row types in its UI). Move that code behind repositories only when you
 touch it anyway (TD077/TD084).
 
-## Crypto architecture (enforced)
+## Crypto architecture (import rule enforced)
 
-All cryptography of package and app sits behind ports, under
+The cryptographic primitives of package and app sit behind ports, under
 `packages/redpanda_light_client/lib/src/crypto/`:
 `api/` (ports and value types, SDK imports only), `provider/` (the adapters
 over `package:cryptography` / `package:crypto`), `suite/` (suites per layer,
 registry mirror) and `crypto_root.dart` (composition root).
 
-- **Rule**: crypto packages and the names declared in `provider/` appear only
-  under `provider/` — in the package (`lib/`, `bin/`, `tool/`) and in the app
-  (`lib/`, `integration_test/`, `tool/`). Only `crypto_root.dart` imports
+- **Rule (enforced)**: crypto packages and the names declared in `provider/`
+  appear only under `provider/` — in the package (`lib/`, `bin/`, `tool/`) and
+  in the app (`lib/`, `integration_test/`, `tool/`). Layering: `api/` imports
+  only the SDK (and `package:meta`), `suite/` only `api/`, and only `crypto_root.dart` imports
   `provider/`; nobody exports it. A new dependency must be classified as
   crypto or non-crypto. Enforced by
   `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`
-  (no exceptions list).
-- **Protocol code** imports `src/crypto/crypto_root.dart` (the app: the barrel)
-  and takes `crypto.link` / `crypto.onion` / `crypto.e2e` (`.dh`, `.aead`,
-  `.kdf`), `crypto.signatures`, `crypto.random`, `crypto.digest`. Lengths come
-  from the ports, never from literals or algorithm names.
+  (no exceptions list). It looks at imports, exports and names only.
+- **Protocol code** imports `src/crypto/crypto_root.dart` (the app: the barrel,
+  which hides `Layer`) and takes `crypto.link` / `crypto.onion` / `crypto.e2e`
+  (`.dh`, `.aead`, `.kdf`), `crypto.signatures`, `crypto.random`,
+  `crypto.digest`.
+- **Not enforced**:
+  - *Randomness outside the ports.* `dart:` imports are always allowed, so the
+    rule does not see `dart:math` `Random.secure()`. Everything that went
+    through `CryptoUtils.randomBytes` goes through `crypto.random`; the client
+    still draws the nonces of signed mailbox requests, the id of a new mailbox
+    and some message ids directly from `Random.secure()`, as before.
+  - *Lengths from the ports.* A convention for the migrated call sites, not
+    checked. Literals remain: the hop-key hex length in `hop_selector.dart`,
+    the X25519 member-key checks in `group_control.dart`, and the
+    channel-secret and participant-id lengths.
 - **Frozen bytes**: `test/golden/**` (package and app) and
   `test/golden/fixtures/replay_vectors.json` pin today's wire and stored bytes
   and the order and size of every random draw. Do not edit them in passing and

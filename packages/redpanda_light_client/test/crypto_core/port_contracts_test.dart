@@ -3,6 +3,10 @@
 /// sources (see `vectors/`).
 ///
 /// `Kem` has no implementation in this step, so no contract runs for it.
+///
+/// The tests named "today's behaviour" pin what the adapters do at the edges
+/// (low-order X25519 peer keys, GCM nonce and key lengths). They are not a
+/// statement that this behaviour is desirable.
 library;
 
 import 'dart:typed_data';
@@ -17,6 +21,7 @@ import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provid
 import 'package:redpanda_light_client/src/crypto/provider/x25519_raw_adapter.dart';
 import 'package:test/test.dart';
 
+import '../golden/support/reference_crypto.dart' as ref;
 import 'port_contracts.dart';
 import 'support/hex.dart';
 import 'support/test_random_sources.dart';
@@ -98,6 +103,55 @@ void main() {
       final future = X25519RawAdapter(random).generateKeyPair();
       expect(random.draws, hasLength(1));
       return future;
+    });
+
+    // TODAY'S BEHAVIOUR, pinned on purpose. Protocol behaviour depends on it:
+    // a peer's X25519 key is checked for its length only, so sealing to an
+    // all-zero or low-order key yields a box instead of an error. Making
+    // `agree` reject such keys is a wire/behaviour change, not a clean-up.
+    test("today's behaviour: agree with an all-zero or low-order peer key "
+        'returns the all-zero secret and does not throw', () async {
+      final dh = X25519RawAdapter(SecureRandomSource());
+      final privateKey = ref.pattern(32, 1);
+      final peers = {
+        'all zero': Uint8List(32),
+        'u = 1': Uint8List(32)..[0] = 1,
+        'low-order point e0eb7a7c..': unhex(
+          'e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800',
+        ),
+        'u = p - 1': unhex(
+          'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+        ),
+        'u = p (non-canonical zero)': unhex(
+          'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+        ),
+      };
+      for (final MapEntry(key: name, value: peer) in peers.entries) {
+        final secret = await dh.agree(
+          dh.privateKeyFromBytes(privateKey),
+          dh.publicKeyFromBytes(peer),
+        );
+        expect(secret, Uint8List(32), reason: name);
+        expect(secret, await ref.refX25519(privateKey, peer), reason: name);
+      }
+    });
+
+    // TODAY'S BEHAVIOUR: a non-canonical peer key (u >= p) is reduced, not
+    // rejected. Same remark as above: changing it is a behaviour change.
+    test("today's behaviour: agree accepts the non-canonical peer key "
+        '0xff..ff', () async {
+      final dh = X25519RawAdapter(SecureRandomSource());
+      final privateKey = ref.pattern(32, 1);
+      final peer = Uint8List.fromList(List.filled(32, 0xff));
+      final secret = await dh.agree(
+        dh.privateKeyFromBytes(privateKey),
+        dh.publicKeyFromBytes(peer),
+      );
+      expect(
+        hex(secret),
+        'bc1a5eacfb62da8bffcf2bb301bd98686b9b43b694db9d62ef9440c2332ce759',
+      );
+      expect(secret, await ref.refX25519(privateKey, peer));
     });
   });
 
@@ -206,6 +260,62 @@ void main() {
     test('the Wycheproof selection contains valid and invalid cases', () {
       expect(wycheproofAes256GcmVectors.where((v) => v.valid), isNotEmpty);
       expect(wycheproofAes256GcmVectors.where((v) => !v.valid), isNotEmpty);
+    });
+
+    // TODAY'S BEHAVIOUR, pinned on purpose. Protocol behaviour depends on it:
+    // the adapter does not check the nonce length (`nonceLength` is what the
+    // call sites use, it is not enforced here). Starting to reject other
+    // lengths, or mapping them differently, is a wire/behaviour change.
+    test("today's behaviour: seal and open accept a nonce of another length "
+        'than 12', () async {
+      final aead = Aes256GcmAdapter();
+      final key = ref.pattern(32, 0x40);
+      const plaintext = [1, 2, 3];
+      const aad = [9];
+      const expected = {
+        0: '26a1773434d7e128ef2663fa4b375658e59a81',
+        8: '5976f22dff15d58212578dccb13f6b824ae6ef',
+        16: 'a1ef65e42a8484b125d873e9c382a05e2c93e5',
+        33: '0a85bcb8450e24ada3eb5f3ab6a07e68a940c5',
+      };
+      for (final MapEntry(key: length, value: sealedHex) in expected.entries) {
+        final nonce = ref.pattern(length, 0x90);
+        final sealed = await aead.seal(key, nonce, plaintext, aad);
+        expect(hex(sealed), sealedHex, reason: 'nonce $length B');
+        expect(
+          sealed,
+          await ref.refGcmSeal(
+            key: key,
+            nonce: nonce,
+            plaintext: plaintext,
+            aad: aad,
+          ),
+          reason: 'nonce $length B',
+        );
+        expect(
+          await aead.open(key, nonce, sealed, aad),
+          plaintext,
+          reason: 'nonce $length B',
+        );
+      }
+    });
+
+    // TODAY'S BEHAVIOUR, pinned on purpose. Protocol behaviour depends on the
+    // error class and on where it surfaces: a key of another length fails
+    // with ArgumentError through the returned future, never synchronously
+    // and never as AeadAuthenticationException. Changing it is a behaviour
+    // change for every caller that tells the two apart.
+    test("today's behaviour: a key of another length than 32 throws "
+        'ArgumentError through the future, for seal and open', () async {
+      final aead = Aes256GcmAdapter();
+      final nonce = Uint8List(12);
+      for (final length in [0, 16, 24, 31, 33, 64]) {
+        final key = Uint8List(length);
+        final sealing = aead.seal(key, nonce, [1], const []);
+        await expectLater(sealing, throwsArgumentError, reason: '$length B');
+        final opening = aead.open(key, nonce, Uint8List(20), const []);
+        await expectLater(opening, throwsArgumentError, reason: '$length B');
+      }
     });
   });
 
