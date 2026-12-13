@@ -55,10 +55,18 @@ class GroupDecryptResult {
 /// `group_secret_e`:
 ///
 /// ```
-/// ck_0(M)  = HKDF(secret_e, info = "ms08-chain-v1" ‖ member_id_M)
-/// K_out(e) = HKDF(secret_e, info = "ms08-outer-v1")
-/// MK_N     = HKDF(ck_N, "ms08-msg-v1");  ck_{N+1} = HKDF(ck_N, "ms08-adv-v1")
+/// ck_0(M)   = HKDF(ikm = secret_e, salt = member_id_M (hex-decoded),
+///                  info = "ms08-chain-v1", L = KDF hash length (32))
+/// K_out(e)  = HKDF(ikm = secret_e, salt = empty, info = "ms08-outer-v1",
+///                  L = E2E AEAD key length (32))
+/// MK_N      = HKDF(ikm = ck_N, salt = empty, info = "ms08-msg-v1",
+///                  L = E2E AEAD key length (32))
+/// ck_{N+1}  = HKDF(ikm = ck_N, salt = empty, info = "ms08-adv-v1",
+///                  L = KDF hash length (32))
 /// ```
+///
+/// HKDF is the KDF of the E2E suite (HKDF-SHA-256); the info strings are
+/// Latin-1 bytes.
 ///
 /// The secret itself is **not stored** — [installEpoch] derives every
 /// member's chain seed plus the outer key and lets the secret go out of
