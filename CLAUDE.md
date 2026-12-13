@@ -59,32 +59,46 @@ registry mirror) and `crypto_root.dart` (composition root).
 - **Rule (enforced)**: crypto packages and the names declared in `provider/`
   appear only under `provider/` — in the package (`lib/`, `bin/`, `tool/`) and
   in the app (`lib/`, `integration_test/`, `tool/`). Layering: `api/` imports
-  only the SDK (and `package:meta`), `suite/` only `api/`, and only `crypto_root.dart` imports
-  `provider/`; nobody exports it. A new dependency must be classified as
-  crypto or non-crypto. Enforced by
+  only the SDK, `suite/` only `api/` and `package:meta`, and only
+  `crypto_root.dart` imports `provider/`; nobody exports it. A new dependency
+  must be classified as crypto or non-crypto. The root's public names, the
+  barrel's and `crypto_testing.dart`'s `show` lists, the testing-only entry
+  points and every `Random()`/`Random.secure()` outside `provider/` (pinned
+  per file) are checked too. Enforced by
   `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`
-  (no exceptions list). It looks at imports, exports and names only.
+  (no exceptions list). It reads source text: directives and names, not
+  resolved types.
 - **Protocol code** imports `src/crypto/crypto_root.dart` (the app: the barrel,
-  which hides `Layer`) and takes `crypto.link` / `crypto.onion` / `crypto.e2e`
+  which shows only `crypto`, `CryptoRoot` and `AeadAuthenticationException`)
+  and takes `crypto.link` / `crypto.onion` / `crypto.e2e`
   (`.dh`, `.aead`, `.kdf`), `crypto.signatures`, `crypto.random`,
   `crypto.digest`.
 - **Not enforced**:
-  - *Randomness outside the ports.* `dart:` imports are always allowed, so the
-    rule does not see `dart:math` `Random.secure()`. Everything that went
-    through `CryptoUtils.randomBytes` goes through `crypto.random`; the client
-    still draws the nonces of signed mailbox requests, the id of a new mailbox
-    and some message ids directly from `Random.secure()`, as before.
+  - *Randomness the rule cannot see*: a `Random` passed in from elsewhere,
+    `dart:ffi` or the platform, and crypto inside packages classified
+    non-crypto (`uuid`). The client (nonces of signed mailbox requests, the id
+    of a new mailbox, some message ids) and `lib/services/field_diagnostics.dart`
+    (boot id) still draw from `Random.secure()` directly, as before — pinned
+    by count, not migrated.
   - *Lengths from the ports.* A convention for the migrated call sites, not
     checked. Literals remain: the hop-key hex length in `hop_selector.dart`,
     the X25519 member-key checks in `group_control.dart`, and the
-    channel-secret and participant-id lengths.
+    channel-secret and participant-id lengths. The sizes of channel format v4
+    are constants of the format (`ChannelRendezvous`), not suite lengths;
+    `test/crypto_core/channel_format_v4_suites_test.dart` fails if a suite no
+    longer fits them.
 - **Frozen bytes**: `test/golden/**` (package and app) and
   `test/golden/fixtures/replay_vectors.json` pin today's wire and stored bytes
   and the order and size of every random draw. Do not edit them in passing and
-  never re-record to turn a red test green (`test/golden/README.md`).
+  never re-record to turn a red test green (`test/golden/README.md`). The
+  replay vectors cannot be regenerated any more (the generator patch targeted
+  `CryptoUtils._random`), by design: a red replay is a regression, never a
+  reason to re-record.
 - **Deterministic randomness in tests**:
   `overrideCryptoForTesting(CryptoRoot.standard(random: SeededRandomSource(seed)))`
-  with `tearDown(resetCryptoForTesting)`; `SeededRandomSource` and
+  with `tearDown(resetCryptoForTesting)`, imported from
+  `package:redpanda_light_client/crypto_testing.dart` (the barrel does not
+  export them); `SeededRandomSource` and
   `RecordingRandomSource` are in the package's
   `test/crypto_core/support/test_random_sources.dart`.
   The override does not cross isolates.

@@ -162,7 +162,7 @@ const Map<String, Set<String>> testingLibraryExports = {
 /// themselves (`Random()`, `Random.secure()`): file → number of
 /// constructions. Randomness for keys, nonces and ids goes through
 /// `crypto.random`; these are the call sites that existed before the ports
-/// and were not migrated (see CLAUDE.md "Randomness outside the ports").
+/// and were not migrated (see CLAUDE.md "Crypto architecture", "Not enforced").
 ///
 /// Never add a file and never raise a number; lower a number, or delete the
 /// entry, when the test says so.
