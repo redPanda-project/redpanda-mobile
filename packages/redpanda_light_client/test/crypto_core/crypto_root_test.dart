@@ -1,0 +1,149 @@
+// The public surface, as the app sees it: api types and the root accessor
+// come from the barrel.
+import 'package:redpanda_light_client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
+import 'package:test/test.dart';
+
+import 'support/fake_algorithms.dart';
+import 'support/test_random_sources.dart';
+
+void main() {
+  tearDown(resetCryptoForTesting);
+
+  test('crypto is built lazily, once per isolate', () {
+    final first = crypto;
+    expect(crypto, same(first));
+    resetCryptoForTesting();
+    expect(crypto, isNot(same(first)));
+  });
+
+  test('wires today\'s suite per layer, Ed25519, SHA-256 and the registry', () {
+    expect(crypto.link.id, crypto.registry.shipped(Layer.link).single);
+    expect(crypto.onion.id, crypto.registry.shipped(Layer.onion).single);
+    expect(crypto.e2e.id, crypto.registry.shipped(Layer.e2e).single);
+    expect(crypto.link.id.layer, Layer.link);
+    expect(crypto.onion.id.layer, Layer.onion);
+    expect(crypto.e2e.id.layer, Layer.e2e);
+    expect(crypto.link, same(crypto.registry.link(crypto.link.id)));
+    expect(crypto.onion, same(crypto.registry.onion(crypto.onion.id)));
+    expect(crypto.e2e, same(crypto.registry.e2e(crypto.e2e.id)));
+
+    // The lengths protocol code reads instead of the CryptoUtils constants.
+    for (final (dh, aead, kdf) in [
+      (crypto.link.dh, crypto.link.aead, crypto.link.kdf),
+      (crypto.onion.dh, crypto.onion.aead, crypto.onion.kdf),
+      (crypto.e2e.dh, crypto.e2e.aead, crypto.e2e.kdf),
+    ]) {
+      expect(dh.publicKeyLength, 32);
+      expect(dh.privateKeyLength, 32);
+      expect(dh.sharedSecretLength, 32);
+      expect(aead.keyLength, 32);
+      expect(aead.nonceLength, 12);
+      expect(aead.tagLength, 16);
+      expect(kdf.hashLength, 32);
+    }
+    expect(crypto.onion.cellSize, 2048);
+    expect(crypto.signatures.publicKeyLength, 32);
+    expect(crypto.signatures.privateKeyLength, 32);
+    expect(crypto.signatures.signatureLength, 64);
+    expect(crypto.signatures.signer.id, crypto.signatures.id);
+    expect(crypto.signatures.verifier.id, crypto.signatures.id);
+    expect(crypto.digest.length, 32);
+    expect(crypto.random.bytes(12), hasLength(12));
+  });
+
+  test('digest is SHA-256', () {
+    expect(crypto.digest.hash('abc'.codeUnits).sublist(0, 4), [
+      0xba,
+      0x78,
+      0x16,
+      0xbf,
+    ]);
+  });
+
+  test('an end-to-end use through the root only', () async {
+    final alice = await crypto.e2e.dh.generateKeyPair();
+    final bob = await crypto.e2e.dh.generateKeyPair();
+    final shared = await crypto.e2e.dh.agree(alice.privateKey, bob.publicKey);
+    final key = await crypto.e2e.kdf.derive(
+      ikm: shared,
+      salt: const [],
+      info: latin1Bytes('root-test'),
+      length: crypto.e2e.aead.keyLength,
+    );
+    final nonce = crypto.random.bytes(crypto.e2e.aead.nonceLength);
+    final sealed = await crypto.e2e.aead.seal(key, nonce, [1, 2, 3], const []);
+    expect(await crypto.e2e.aead.open(key, nonce, sealed, const []), [1, 2, 3]);
+
+    final identity = await crypto.signatures.signer.generateKeyPair();
+    final signature = await crypto.signatures.signer.sign(
+      identity.privateKey,
+      sealed,
+    );
+    expect(
+      await crypto.signatures.verifier.verify(
+        crypto.signatures.verifier.publicKeyFromBytes(identity.publicKey.bytes),
+        sealed,
+        signature,
+      ),
+      isTrue,
+    );
+  });
+
+  test('an override with a seeded random source makes keys and nonces '
+      'reproducible', () async {
+    Future<List<List<int>>> run() async {
+      overrideCryptoForTesting(
+        CryptoRoot.standard(random: SeededRandomSource(42)),
+      );
+      final dh = await crypto.e2e.dh.generateKeyPair();
+      final signing = await crypto.signatures.signer.generateKeyPair();
+      return [
+        dh.privateKey.bytes,
+        dh.publicKey.bytes,
+        signing.privateKey.bytes,
+        signing.publicKey.bytes,
+        crypto.random.bytes(12),
+      ];
+    }
+
+    final first = await run();
+    expect(await run(), first);
+    expect(first[0], SeededRandomSource(42).bytes(32));
+  });
+
+  test('every port of the root draws from the one random source, in call '
+      'order', () async {
+    final random = RecordingRandomSource(SeededRandomSource(7));
+    overrideCryptoForTesting(CryptoRoot.standard(random: random));
+    expect(crypto.random, same(random));
+    await crypto.link.dh.generateKeyPair();
+    crypto.random.bytes(12);
+    await crypto.signatures.signer.generateKeyPair();
+    await crypto.onion.dh.generateKeyPair();
+    crypto.random.bytes(8);
+    await crypto.e2e.dh.generateKeyPair();
+    expect(random.draws.map((d) => d.length), [32, 12, 32, 32, 8, 32]);
+  });
+
+  test('reset drops the override', () {
+    final random = SeededRandomSource(1);
+    overrideCryptoForTesting(CryptoRoot.standard(random: random));
+    expect(crypto.random, same(random));
+    resetCryptoForTesting();
+    expect(crypto.random, isNot(same(random)));
+  });
+
+  test('CryptoRoot.of wires any provider and registry (fakes)', () async {
+    final random = SeededRandomSource(1);
+    final provider = FakeAlgorithmsProvider(
+      StandardCryptoProvider(random: random),
+    );
+    final root = CryptoRoot.of(provider);
+    expect(root.random, same(random));
+    expect(root.link.id, crypto.link.id);
+    expect(root.registry.shipped(Layer.link), hasLength(1));
+    final pair = await root.link.dh.generateKeyPair();
+    expect(pair.privateKey.bytes, SeededRandomSource(1).bytes(32));
+  });
+}
