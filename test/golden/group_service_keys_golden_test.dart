@@ -19,8 +19,17 @@
 //
 // The checks on random values fail on correct code with a probability below
 // 2^-64 — see the comments at each check.
+//
+// Like the light client's golden tests this file imports nothing from
+// `test/helpers`: the in-memory database and the stand-in for the light
+// client are below, cut down to what `createGroup` / `acceptInvite` use, so
+// a change to the shared test helpers cannot change what this test checks.
+import 'dart:async';
+import 'dart:ffi';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
@@ -28,9 +37,74 @@ import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+import 'package:sqlite3/open.dart';
 
-import '../helpers/fake_redpanda_client.dart';
-import '../helpers/test_database.dart';
+/// An in-memory [AppDatabase]. On Linux the sqlite3 package only tries
+/// `libsqlite3.so`, which needs the dev package; fall back to the runtime
+/// library.
+AppDatabase _openDatabase() {
+  if (Platform.isLinux) {
+    open.overrideFor(OperatingSystem.linux, () {
+      try {
+        return DynamicLibrary.open('libsqlite3.so');
+      } on ArgumentError {
+        return DynamicLibrary.open('libsqlite3.so.0');
+      }
+    });
+  }
+  return AppDatabase.forTesting(NativeDatabase.memory());
+}
+
+/// The light client as far as `GroupService.createGroup` / `acceptInvite`
+/// use it: it hands out a mailbox, records the group registrations and the
+/// handshakes it is given, and lets the test push state updates. Every other
+/// member of [RedPandaClient] fails the test if it is called.
+class _RecordingClient implements RedPandaClient {
+  final stateController = StreamController<StateUpdate>.broadcast();
+  final List<GroupRegistration> registeredGroups = [];
+  final List<({String channelId, List<int> handshake})> sentHandshakes = [];
+
+  @override
+  Stream<StateUpdate> get stateUpdates => stateController.stream;
+
+  @override
+  Future<OHRegistration> registerOutboundHandle({String? channelId}) async {
+    return OHRegistration(
+      ohId: List.filled(20, 7),
+      keypair: await OHKeypair.generate(),
+      expiresAtMs: DateTime.now()
+          .add(const Duration(days: 7))
+          .millisecondsSinceEpoch,
+      channelId: channelId,
+      serverEndpoint: 'localhost:59558',
+    );
+  }
+
+  @override
+  void registerGroup(GroupRegistration registration) {
+    registeredGroups.add(registration);
+  }
+
+  @override
+  Future<void> rotateGroupKey(
+    String groupId, {
+    required List<GroupMemberInfo> members,
+    String? label,
+  }) async {}
+
+  @override
+  Future<void> sendGroupHandshake(String channelId, List<int> handshake) async {
+    sentHandshakes.add((channelId: channelId, handshake: handshake));
+  }
+
+  @override
+  Future<void> disconnect() => stateController.close();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
+    'the golden test does not expect a call of ${invocation.memberName}',
+  );
+}
 
 /// What one `createGroup` / `acceptInvite` call left behind.
 class _GroupKeys {
@@ -57,22 +131,13 @@ bool _isClamped(List<int> key) => key[0] & 0x07 == 0 && key[31] & 0xc0 == 0x40;
 
 void main() {
   late AppDatabase db;
-  late FakeRedPandaClient client;
+  late _RecordingClient client;
   late GroupRepository groups;
   late GroupService service;
 
   setUp(() {
-    db = createTestDatabase();
-    client = FakeRedPandaClient();
-    client.ohRegistrationFactory = (channelId) async => OHRegistration(
-      ohId: List.filled(20, 7),
-      keypair: await OHKeypair.generate(),
-      expiresAtMs: DateTime.now()
-          .add(const Duration(days: 7))
-          .millisecondsSinceEpoch,
-      channelId: channelId,
-      serverEndpoint: 'localhost:59558',
-    );
+    db = _openDatabase();
+    client = _RecordingClient();
     groups = GroupRepository(db);
     service = GroupService(client, groups, OutboundHandleRepository(db));
     service.start();
@@ -113,6 +178,18 @@ void main() {
 
     // The stored X25519 private key opens what is sealed to the stored
     // public key.
+    //
+    // This check is CIRCULAR: product code is on both sides (`seal` derives
+    // the shared secret from the public key, `unseal` from the private key,
+    // through the same X25519 implementation). It shows that the two stored
+    // halves fit each other under the light client's X25519 — not that this
+    // X25519 is the right function. That is pinned independently by the
+    // light client's golden tests, which open `seal`'s output and seal
+    // `unseal`'s input with the reference implementation
+    // (`group_e2e_golden_test.dart`, group "sealed control v6", and
+    // `group_rotation_golden_test.dart`). The same holds for the member id
+    // above (`OHKeypair` on both sides; pinned against the reference by
+    // `mailbox_auth_golden_test.dart`).
     final probe = Uint8List.fromList(List.generate(48, (i) => 0x30 + i));
     final box = await GroupCryptoSession.seal(
       probe,

@@ -1,0 +1,563 @@
+{
+ "description": "Replay vectors with seeded randomness, scenario 2: out-of-order delivery (T189 / MS-CA phase 1). See test/golden/README.md.",
+ "generatedOn": "redpanda-mobile main 4f7f329 + test/golden/fixtures/replay_seeded_random_2.patch",
+ "seed": 29017,
+ "randomContract": "bytes(n) = List.generate(n, (_) => random.nextInt(256)) with one shared dart:math Random(seed), draws in exactly the order and sizes of randomDrawTrace",
+ "stateContract": "every persisted state is reported with its wall-clock fields (\"ts\" of skipped keys and archived epochs) set to 0",
+ "randomStreamFirst64Bytes": "9bfc863a7ac7b7a19a5c2cc6a7123cb1eeac03737bbea427561ca3fcfeb477e3c3357338b5cb1b9c548f8d39c146b8f89999c9f4876ec849a2bb0a9c61d41a10",
+ "totalRandomBytes": 428,
+ "randomDrawTrace": [
+  32,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  32,
+  12,
+  12,
+  32,
+  12,
+  32,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12,
+  12
+ ],
+ "steps": [
+  {
+   "name": "RatchetSession.create creator, then joiner",
+   "inputs": {
+    "channelKey": "4245484b4e5154575a5d606366696c6f7275787b7e8184878a8d909396999c9f",
+    "note": "the creator draws nothing; the joiner draws its key (32)"
+   },
+   "outputs": {
+    "aliceState": "{\"v\":1,\"rk\":\"02153928e688b5a0c435444025efb6b498f8b885431ce4c289bbfe12f3ba8b6c\",\"ownPriv\":\"0a27f13a13522426f39e0e7d136c9dd786fafdb33a8c060cd7915ee266427d64\",\"ownPub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"remotePub\":null,\"cks\":\"5ec9447cb598b0fde1f42520f2bcb32940eab5dd6acfc596dd0bfe9812950d6b\",\"ns\":0,\"ckr\":null,\"nr\":0,\"pn\":0,\"skipped\":[]}",
+    "bobState": "{\"v\":1,\"rk\":\"6850542c36048a8836106ffb0416e123f2b2a9997ae047bd74079070c23c0a4d\",\"ownPriv\":\"9bfc863a7ac7b7a19a5c2cc6a7123cb1eeac03737bbea427561ca3fcfeb477e3\",\"ownPub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"remotePub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"cks\":\"484f9cfd76e89cf781e66b5094698f06875b4e0ff36884a095642f21dd75df40\",\"ns\":0,\"ckr\":\"5ec9447cb598b0fde1f42520f2bcb32940eab5dd6acfc596dd0bfe9812950d6b\",\"nr\":0,\"pn\":0,\"skipped\":[]}"
+   },
+   "randomDraws": [
+    32
+   ]
+  },
+  {
+   "name": "ratchet: alice.encrypt a0, a1, a2 (bootstrap chain)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "messagesEncoded": [
+     "0a1030353a3f44494e53585d62676c71767b1080e4afaca6341a19616c696365206d657373616765203020e2809420c3a4e282ac",
+     "0a1031363b40454a4f54595e63686d72777c1081e4afaca6341a19616c696365206d657373616765203120e2809420c3a4e282ac",
+     "0a1032373c41464b50555a5f64696e73787d1082e4afaca6341a19616c696365206d657373616765203220e2809420c3a4e282ac"
+    ]
+   },
+   "outputs": {
+    "envelopes": [
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e0000000000000000c3357338b5cb1b9c548f8d39552f8b4d175331932a7c61b874751d57d13ba50f4df96af36da34c1c4a49bf9b4ca42b3dc6e4aa2c21adaf91a337aaf523b8103499f2da2180035fb1d12e65c28c9088d0",
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e0000000000000001c146b8f89999c9f4876ec8499dedbeb85fbb422d6b8726668602951545224e196d72fdf4041a0331219ec84f4b832f8fe536e82909a2ea228afaae3d498b3931472a37473fb4b75fd2da85d83ffb37d4",
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e0000000000000002a2bb0a9c61d41a10aeb89187f8391f4dac782471f1f5fc2e19cc83449cf8d17d754af5248b788957fd4df73325c0808b0687f0bcd9ae5d7a0711aba38c5b41451cc0548eb56c148133f6312c0f0a5eea"
+    ],
+    "senderStateAfter": "{\"v\":1,\"rk\":\"02153928e688b5a0c435444025efb6b498f8b885431ce4c289bbfe12f3ba8b6c\",\"ownPriv\":\"0a27f13a13522426f39e0e7d136c9dd786fafdb33a8c060cd7915ee266427d64\",\"ownPub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"remotePub\":null,\"cks\":\"aee62265221b643a79778ac3c9fcdc6e74756525bbdb4efdbbfd2e1f6c31ddd3\",\"ns\":3,\"ckr\":null,\"nr\":0,\"pn\":0,\"skipped\":[]}"
+   },
+   "randomDraws": [
+    12,
+    12,
+    12
+   ]
+  },
+  {
+   "name": "ratchet: bob.decrypt a0",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "envelopes": [
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e0000000000000000c3357338b5cb1b9c548f8d39552f8b4d175331932a7c61b874751d57d13ba50f4df96af36da34c1c4a49bf9b4ca42b3dc6e4aa2c21adaf91a337aaf523b8103499f2da2180035fb1d12e65c28c9088d0"
+    ]
+   },
+   "outputs": {
+    "decryptedEncoded": [
+     "0a1030353a3f44494e53585d62676c71767b1080e4afaca6341a19616c696365206d657373616765203020e2809420c3a4e282ac"
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"rk\":\"6850542c36048a8836106ffb0416e123f2b2a9997ae047bd74079070c23c0a4d\",\"ownPriv\":\"9bfc863a7ac7b7a19a5c2cc6a7123cb1eeac03737bbea427561ca3fcfeb477e3\",\"ownPub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"remotePub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"cks\":\"484f9cfd76e89cf781e66b5094698f06875b4e0ff36884a095642f21dd75df40\",\"ns\":0,\"ckr\":\"8a125ec1148d3690dc7cebfe47388ec574a0d8ce8d5a0a920446d887dba3d012\",\"nr\":1,\"pn\":0,\"skipped\":[]}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "ratchet: bob.decrypt a2 (the key of a1 goes to the skipped-key store)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "envelopes": [
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e0000000000000002a2bb0a9c61d41a10aeb89187f8391f4dac782471f1f5fc2e19cc83449cf8d17d754af5248b788957fd4df73325c0808b0687f0bcd9ae5d7a0711aba38c5b41451cc0548eb56c148133f6312c0f0a5eea"
+    ]
+   },
+   "outputs": {
+    "decryptedEncoded": [
+     "0a1032373c41464b50555a5f64696e73787d1082e4afaca6341a19616c696365206d657373616765203220e2809420c3a4e282ac"
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"rk\":\"6850542c36048a8836106ffb0416e123f2b2a9997ae047bd74079070c23c0a4d\",\"ownPriv\":\"9bfc863a7ac7b7a19a5c2cc6a7123cb1eeac03737bbea427561ca3fcfeb477e3\",\"ownPub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"remotePub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"cks\":\"484f9cfd76e89cf781e66b5094698f06875b4e0ff36884a095642f21dd75df40\",\"ns\":0,\"ckr\":\"aee62265221b643a79778ac3c9fcdc6e74756525bbdb4efdbbfd2e1f6c31ddd3\",\"nr\":3,\"pn\":0,\"skipped\":[{\"pub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"n\":1,\"mk\":\"bafd428247abb95512a886503c2d911d51139c480365cb9b8a33bdd961f7119f\",\"ts\":0}]}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "ratchet: bob.decrypt a1 (served from the skipped-key store)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "envelopes": [
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e0000000000000001c146b8f89999c9f4876ec8499dedbeb85fbb422d6b8726668602951545224e196d72fdf4041a0331219ec84f4b832f8fe536e82909a2ea228afaae3d498b3931472a37473fb4b75fd2da85d83ffb37d4"
+    ]
+   },
+   "outputs": {
+    "decryptedEncoded": [
+     "0a1031363b40454a4f54595e63686d72777c1081e4afaca6341a19616c696365206d657373616765203120e2809420c3a4e282ac"
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"rk\":\"6850542c36048a8836106ffb0416e123f2b2a9997ae047bd74079070c23c0a4d\",\"ownPriv\":\"9bfc863a7ac7b7a19a5c2cc6a7123cb1eeac03737bbea427561ca3fcfeb477e3\",\"ownPub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"remotePub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"cks\":\"484f9cfd76e89cf781e66b5094698f06875b4e0ff36884a095642f21dd75df40\",\"ns\":0,\"ckr\":\"aee62265221b643a79778ac3c9fcdc6e74756525bbdb4efdbbfd2e1f6c31ddd3\",\"nr\":3,\"pn\":0,\"skipped\":[]}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "ratchet: alice.encrypt a3, a4 (bootstrap chain, delivered late)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "messagesEncoded": [
+     "0a1033383d42474c51565b60656a6f74797e1083e4afaca6341a19616c696365206d657373616765203320e2809420c3a4e282ac",
+     "0a1034393e43484d52575c61666b70757a7f1084e4afaca6341a19616c696365206d657373616765203420e2809420c3a4e282ac"
+    ]
+   },
+   "outputs": {
+    "envelopes": [
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e0000000000000003d8c0c661334daa1f9d92fa29b4270e2cc4f31479615e505eb98e9a66f90ab323d8c3575c9a646530a6e0d49c569e54bf105d14cf02e77ee37c25b59be99543e950d6ec4612e1b4f40bdfcce179a02b5d",
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e00000000000000044dc7e0d73afbbd17e5064802240407de90ac8246f799435d443fd8872a6263e84f0d0b363bd55b0784112a81b2481c5ab3ac32f19002294eac6962fd8ccc2420f8695b4f41fb7fc9ab0f547004047175"
+    ],
+    "senderStateAfter": "{\"v\":1,\"rk\":\"02153928e688b5a0c435444025efb6b498f8b885431ce4c289bbfe12f3ba8b6c\",\"ownPriv\":\"0a27f13a13522426f39e0e7d136c9dd786fafdb33a8c060cd7915ee266427d64\",\"ownPub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"remotePub\":null,\"cks\":\"f9a8cc76ba5a2d69fd3008c1b851fff7458e80bf7b97942927f5465c167629be\",\"ns\":5,\"ckr\":null,\"nr\":0,\"pn\":0,\"skipped\":[]}"
+   },
+   "randomDraws": [
+    12,
+    12
+   ]
+  },
+  {
+   "name": "ratchet: bob.encrypt b0, b1, b2",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "messagesEncoded": [
+     "0a1094999ea3a8adb2b7bcc1c6cbd0d5dadf10e4e4afaca6341a0d626f62206d6573736167652030",
+     "0a10959a9fa4a9aeb3b8bdc2c7ccd1d6dbe010e5e4afaca6341a0d626f62206d6573736167652031",
+     "0a10969ba0a5aaafb4b9bec3c8cdd2d7dce110e6e4afaca6341a0d626f62206d6573736167652032"
+    ]
+   },
+   "outputs": {
+    "envelopes": [
+     "04e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f0000000000000000e145d6a9d62630a411213738665eeb1c40a19f4e95a1ab3ba105e0c5dcb51ab1cbffce67ba7a1941118ee62e66e94a002df4825fe1503f72027e273bbcdfc9c7a505bf75",
+     "04e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f0000000000000001060d41415c9d818a771677623d39c1348d51ca71d219ad2f3aa35a0af3deb5d916bec7a4a50f219c0ee02eb2c2d43f14e2c6e0729b14e3b24f9e12972869967069542dcf",
+     "04e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f0000000000000002dbb50a42bb07c3b7b0bbcb9a665d0cda69384ebb2d55379d8d26dfb9a83953473505e72bdad66a097970d4a1039307007e6948d0dfdb4a03bc2c21174536313707ca9785"
+    ],
+    "senderStateAfter": "{\"v\":1,\"rk\":\"6850542c36048a8836106ffb0416e123f2b2a9997ae047bd74079070c23c0a4d\",\"ownPriv\":\"9bfc863a7ac7b7a19a5c2cc6a7123cb1eeac03737bbea427561ca3fcfeb477e3\",\"ownPub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"remotePub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"cks\":\"3314b4a1c41e4e3975f1961bff08cdfdb4343ff16418029442280b33444bd1b9\",\"ns\":3,\"ckr\":\"aee62265221b643a79778ac3c9fcdc6e74756525bbdb4efdbbfd2e1f6c31ddd3\",\"nr\":3,\"pn\":0,\"skipped\":[]}"
+   },
+   "randomDraws": [
+    12,
+    12,
+    12
+   ]
+  },
+  {
+   "name": "ratchet: alice.decrypt b1 (DH ratchet step: fresh key 32; the key of b0 is skipped on the new chain)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "envelopes": [
+     "04e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f0000000000000001060d41415c9d818a771677623d39c1348d51ca71d219ad2f3aa35a0af3deb5d916bec7a4a50f219c0ee02eb2c2d43f14e2c6e0729b14e3b24f9e12972869967069542dcf"
+    ]
+   },
+   "outputs": {
+    "decryptedEncoded": [
+     "0a10959a9fa4a9aeb3b8bdc2c7ccd1d6dbe010e5e4afaca6341a0d626f62206d6573736167652031"
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"rk\":\"d98f9b7a1b5dd98329a710db979883756fd81ae13cd239042043634a83528e9f\",\"ownPriv\":\"353afaa99c57706ca3005948bbb4b311bf44014729f4fa7d7c9273e93a2d06a0\",\"ownPub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"remotePub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"cks\":\"a758926420e73a05822edecd2dad6cf1cb962af20be1bc8ba1d4cd2beb14232b\",\"ns\":0,\"ckr\":\"03ac1b03b835cba461c7ca15f1010624dafe3d6b6d9d7660638444300fb2a9bc\",\"nr\":2,\"pn\":5,\"skipped\":[{\"pub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"n\":0,\"mk\":\"983effa65ac43637acc2efad6b0f53100454073b1749127485eb9940ec391bd1\",\"ts\":0}]}"
+    ]
+   },
+   "randomDraws": [
+    32
+   ]
+  },
+  {
+   "name": "ratchet: alice.decrypt b0 (served from the skipped-key store)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "envelopes": [
+     "04e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f0000000000000000e145d6a9d62630a411213738665eeb1c40a19f4e95a1ab3ba105e0c5dcb51ab1cbffce67ba7a1941118ee62e66e94a002df4825fe1503f72027e273bbcdfc9c7a505bf75"
+    ]
+   },
+   "outputs": {
+    "decryptedEncoded": [
+     "0a1094999ea3a8adb2b7bcc1c6cbd0d5dadf10e4e4afaca6341a0d626f62206d6573736167652030"
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"rk\":\"d98f9b7a1b5dd98329a710db979883756fd81ae13cd239042043634a83528e9f\",\"ownPriv\":\"353afaa99c57706ca3005948bbb4b311bf44014729f4fa7d7c9273e93a2d06a0\",\"ownPub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"remotePub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"cks\":\"a758926420e73a05822edecd2dad6cf1cb962af20be1bc8ba1d4cd2beb14232b\",\"ns\":0,\"ckr\":\"03ac1b03b835cba461c7ca15f1010624dafe3d6b6d9d7660638444300fb2a9bc\",\"nr\":2,\"pn\":5,\"skipped\":[]}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "ratchet: alice.encrypt a5, a6 (fresh key, PN = 5)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "messagesEncoded": [
+     "0a10353a3f44494e53585d62676c71767b801085e4afaca6341a19616c696365206d657373616765203520e2809420c3a4e282ac",
+     "0a10363b40454a4f54595e63686d72777c811086e4afaca6341a19616c696365206d657373616765203620e2809420c3a4e282ac"
+    ]
+   },
+   "outputs": {
+    "envelopes": [
+     "044f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c5600000005000000008dc2a94b0a2cf664a0bfd33554ea509b9a9b5912e44435d31a0fde2c969e2d6cf55ed2c5ac25993b3b69067ee1acfdb8a928124a5f05dcf0ad1605e695f83a18ea7ada85dfafe399bd856e98c999bbb9",
+     "044f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c5600000005000000017025bc62bba6b9807799ab06e659e8a68d315ba2f82d752551855524084444a6eae2df1ead89b661546af6521ca27e67948667ce46a9577b0243fe01c602433cfbb6bafa6755ef87b975f79b1fffe439"
+    ],
+    "senderStateAfter": "{\"v\":1,\"rk\":\"d98f9b7a1b5dd98329a710db979883756fd81ae13cd239042043634a83528e9f\",\"ownPriv\":\"353afaa99c57706ca3005948bbb4b311bf44014729f4fa7d7c9273e93a2d06a0\",\"ownPub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"remotePub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"cks\":\"5204b4e2a0975a081fd3dc230ee7d2c9aa0982f943c285ab16d2b713b1bad93b\",\"ns\":2,\"ckr\":\"03ac1b03b835cba461c7ca15f1010624dafe3d6b6d9d7660638444300fb2a9bc\",\"nr\":2,\"pn\":5,\"skipped\":[]}"
+   },
+   "randomDraws": [
+    12,
+    12
+   ]
+  },
+  {
+   "name": "ratchet: bob.decrypt a6 (DH ratchet step: the keys of a3, a4 are skipped on the old chain, the key of a5 on the new one; fresh key 32)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "envelopes": [
+     "044f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c5600000005000000017025bc62bba6b9807799ab06e659e8a68d315ba2f82d752551855524084444a6eae2df1ead89b661546af6521ca27e67948667ce46a9577b0243fe01c602433cfbb6bafa6755ef87b975f79b1fffe439"
+    ]
+   },
+   "outputs": {
+    "decryptedEncoded": [
+     "0a10363b40454a4f54595e63686d72777c811086e4afaca6341a19616c696365206d657373616765203620e2809420c3a4e282ac"
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"rk\":\"2fb03cd721758f675b4b7ea9441fdcc2fbf3a1e98c57fe81c54fa4116bc5a7d8\",\"ownPriv\":\"f03cba833745a89a4ca58f3a6354cd3c9fe3d816d969182554a717c9afac0b73\",\"ownPub\":\"d1bb2a36a0f6fe5587d498d61a0cb6ed3b877254dbfeb6e67b9d7ab553450f15\",\"remotePub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"cks\":\"6f981b07af5237a0a0fb10aa0321067fbe2994c4d21c8dd1a37aed6754cd3e2b\",\"ns\":0,\"ckr\":\"5204b4e2a0975a081fd3dc230ee7d2c9aa0982f943c285ab16d2b713b1bad93b\",\"nr\":2,\"pn\":3,\"skipped\":[{\"pub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"n\":3,\"mk\":\"bd01d7293616077b0b580f2f10b1e852cf44ae611aee4fe2df55d6a19748e4f1\",\"ts\":0},{\"pub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"n\":4,\"mk\":\"5ec92f73c250d8bf7dad8ff4fbc9a2927765949464e9da5221ce571d7c101b6d\",\"ts\":0},{\"pub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"n\":0,\"mk\":\"600e9a1f6087a4493a3968799d71a5732b34ea50a4123d619abeea750fe376fe\",\"ts\":0}]}"
+    ]
+   },
+   "randomDraws": [
+    32
+   ]
+  },
+  {
+   "name": "ratchet: bob.decrypt a4, a5, a3 (served from the skipped-key store, old and new chain)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "envelopes": [
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e00000000000000044dc7e0d73afbbd17e5064802240407de90ac8246f799435d443fd8872a6263e84f0d0b363bd55b0784112a81b2481c5ab3ac32f19002294eac6962fd8ccc2420f8695b4f41fb7fc9ab0f547004047175",
+     "044f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c5600000005000000008dc2a94b0a2cf664a0bfd33554ea509b9a9b5912e44435d31a0fde2c969e2d6cf55ed2c5ac25993b3b69067ee1acfdb8a928124a5f05dcf0ad1605e695f83a18ea7ada85dfafe399bd856e98c999bbb9",
+     "04153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e0000000000000003d8c0c661334daa1f9d92fa29b4270e2cc4f31479615e505eb98e9a66f90ab323d8c3575c9a646530a6e0d49c569e54bf105d14cf02e77ee37c25b59be99543e950d6ec4612e1b4f40bdfcce179a02b5d"
+    ]
+   },
+   "outputs": {
+    "decryptedEncoded": [
+     "0a1034393e43484d52575c61666b70757a7f1084e4afaca6341a19616c696365206d657373616765203420e2809420c3a4e282ac",
+     "0a10353a3f44494e53585d62676c71767b801085e4afaca6341a19616c696365206d657373616765203520e2809420c3a4e282ac",
+     "0a1033383d42474c51565b60656a6f74797e1083e4afaca6341a19616c696365206d657373616765203320e2809420c3a4e282ac"
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"rk\":\"2fb03cd721758f675b4b7ea9441fdcc2fbf3a1e98c57fe81c54fa4116bc5a7d8\",\"ownPriv\":\"f03cba833745a89a4ca58f3a6354cd3c9fe3d816d969182554a717c9afac0b73\",\"ownPub\":\"d1bb2a36a0f6fe5587d498d61a0cb6ed3b877254dbfeb6e67b9d7ab553450f15\",\"remotePub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"cks\":\"6f981b07af5237a0a0fb10aa0321067fbe2994c4d21c8dd1a37aed6754cd3e2b\",\"ns\":0,\"ckr\":\"5204b4e2a0975a081fd3dc230ee7d2c9aa0982f943c285ab16d2b713b1bad93b\",\"nr\":2,\"pn\":3,\"skipped\":[{\"pub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"n\":3,\"mk\":\"bd01d7293616077b0b580f2f10b1e852cf44ae611aee4fe2df55d6a19748e4f1\",\"ts\":0},{\"pub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"n\":0,\"mk\":\"600e9a1f6087a4493a3968799d71a5732b34ea50a4123d619abeea750fe376fe\",\"ts\":0}]}",
+     "{\"v\":1,\"rk\":\"2fb03cd721758f675b4b7ea9441fdcc2fbf3a1e98c57fe81c54fa4116bc5a7d8\",\"ownPriv\":\"f03cba833745a89a4ca58f3a6354cd3c9fe3d816d969182554a717c9afac0b73\",\"ownPub\":\"d1bb2a36a0f6fe5587d498d61a0cb6ed3b877254dbfeb6e67b9d7ab553450f15\",\"remotePub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"cks\":\"6f981b07af5237a0a0fb10aa0321067fbe2994c4d21c8dd1a37aed6754cd3e2b\",\"ns\":0,\"ckr\":\"5204b4e2a0975a081fd3dc230ee7d2c9aa0982f943c285ab16d2b713b1bad93b\",\"nr\":2,\"pn\":3,\"skipped\":[{\"pub\":\"153fcbe12dcc655378c36da1d66e57eaddb172b8a1b751f4df74cff726c1152e\",\"n\":3,\"mk\":\"bd01d7293616077b0b580f2f10b1e852cf44ae611aee4fe2df55d6a19748e4f1\",\"ts\":0}]}",
+     "{\"v\":1,\"rk\":\"2fb03cd721758f675b4b7ea9441fdcc2fbf3a1e98c57fe81c54fa4116bc5a7d8\",\"ownPriv\":\"f03cba833745a89a4ca58f3a6354cd3c9fe3d816d969182554a717c9afac0b73\",\"ownPub\":\"d1bb2a36a0f6fe5587d498d61a0cb6ed3b877254dbfeb6e67b9d7ab553450f15\",\"remotePub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"cks\":\"6f981b07af5237a0a0fb10aa0321067fbe2994c4d21c8dd1a37aed6754cd3e2b\",\"ns\":0,\"ckr\":\"5204b4e2a0975a081fd3dc230ee7d2c9aa0982f943c285ab16d2b713b1bad93b\",\"nr\":2,\"pn\":3,\"skipped\":[]}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "ratchet: bob.encrypt b3 (fresh key, PN = 3)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "messagesEncoded": [
+     "0a10979ca1a6abb0b5babfc4c9ced3d8dde210e7e4afaca6341a0d626f62206d6573736167652033"
+    ]
+   },
+   "outputs": {
+    "envelopes": [
+     "04d1bb2a36a0f6fe5587d498d61a0cb6ed3b877254dbfeb6e67b9d7ab553450f150000000300000000bb6c63769d4e869be1eda38fa9be7486e420f1c1570f1d61c7a68252f6871cb46a09857df528afaca1305fd37dc7ee87ef4b5f8ed4a11fc36bfe9c0578f5214f77c568d4"
+    ],
+    "senderStateAfter": "{\"v\":1,\"rk\":\"2fb03cd721758f675b4b7ea9441fdcc2fbf3a1e98c57fe81c54fa4116bc5a7d8\",\"ownPriv\":\"f03cba833745a89a4ca58f3a6354cd3c9fe3d816d969182554a717c9afac0b73\",\"ownPub\":\"d1bb2a36a0f6fe5587d498d61a0cb6ed3b877254dbfeb6e67b9d7ab553450f15\",\"remotePub\":\"4f2a10519122884bb3430fd3b87c2c78c5df463eba2cc4947c9b860054315c56\",\"cks\":\"85c6aa0f9129374e03b47b370da11be113a94e58dc9b5be1b616b4f3f98910ba\",\"ns\":1,\"ckr\":\"5204b4e2a0975a081fd3dc230ee7d2c9aa0982f943c285ab16d2b713b1bad93b\",\"nr\":2,\"pn\":3,\"skipped\":[]}"
+   },
+   "randomDraws": [
+    12
+   ]
+  },
+  {
+   "name": "ratchet: alice.decrypt b3 (DH ratchet step: the key of b2 is skipped on the old chain; fresh key 32)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "envelopes": [
+     "04d1bb2a36a0f6fe5587d498d61a0cb6ed3b877254dbfeb6e67b9d7ab553450f150000000300000000bb6c63769d4e869be1eda38fa9be7486e420f1c1570f1d61c7a68252f6871cb46a09857df528afaca1305fd37dc7ee87ef4b5f8ed4a11fc36bfe9c0578f5214f77c568d4"
+    ]
+   },
+   "outputs": {
+    "decryptedEncoded": [
+     "0a10979ca1a6abb0b5babfc4c9ced3d8dde210e7e4afaca6341a0d626f62206d6573736167652033"
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"rk\":\"c286e59960a47ba4102e32f536ef66cf4e0f7e5faecd2eb1bd80af249606a528\",\"ownPriv\":\"a75ed4db66767de3117b9f60e4ca1ea281a4517cacdfa865438a99d627d7945f\",\"ownPub\":\"dc01d43ad9743344e4771784bfdb0cb80c5b2c6d929e89dc496c807bd6b05d0f\",\"remotePub\":\"d1bb2a36a0f6fe5587d498d61a0cb6ed3b877254dbfeb6e67b9d7ab553450f15\",\"cks\":\"39ad5b39213b4f6fc75318bc2a3e07664213c2bd85f1d7cea23314e2af7e588b\",\"ns\":0,\"ckr\":\"85c6aa0f9129374e03b47b370da11be113a94e58dc9b5be1b616b4f3f98910ba\",\"nr\":1,\"pn\":2,\"skipped\":[{\"pub\":\"e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f\",\"n\":2,\"mk\":\"79f440f69d5de4303e48b08ba9f67230091c4aa84b8fe4afa86709100d3a6b7a\",\"ts\":0}]}"
+    ]
+   },
+   "randomDraws": [
+    32
+   ]
+  },
+  {
+   "name": "ratchet: alice.decrypt b2 (served from the skipped-key store)",
+   "inputs": {
+    "channelId": "5d0c1f0e9a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+    "envelopes": [
+     "04e7ee9d0b8c5c4b87fac882dc074e0d0314b23434f0c70b3eff360cdb330fc43f0000000000000002dbb50a42bb07c3b7b0bbcb9a665d0cda69384ebb2d55379d8d26dfb9a83953473505e72bdad66a097970d4a1039307007e6948d0dfdb4a03bc2c21174536313707ca9785"
+    ]
+   },
+   "outputs": {
+    "decryptedEncoded": [
+     "0a10969ba0a5aaafb4b9bec3c8cdd2d7dce110e6e4afaca6341a0d626f62206d6573736167652032"
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"rk\":\"c286e59960a47ba4102e32f536ef66cf4e0f7e5faecd2eb1bd80af249606a528\",\"ownPriv\":\"a75ed4db66767de3117b9f60e4ca1ea281a4517cacdfa865438a99d627d7945f\",\"ownPub\":\"dc01d43ad9743344e4771784bfdb0cb80c5b2c6d929e89dc496c807bd6b05d0f\",\"remotePub\":\"d1bb2a36a0f6fe5587d498d61a0cb6ed3b877254dbfeb6e67b9d7ab553450f15\",\"cks\":\"39ad5b39213b4f6fc75318bc2a3e07664213c2bd85f1d7cea23314e2af7e588b\",\"ns\":0,\"ckr\":\"85c6aa0f9129374e03b47b370da11be113a94e58dc9b5be1b616b4f3f98910ba\",\"nr\":1,\"pn\":2,\"skipped\":[]}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "group: installEpoch 1 at alice and bob",
+   "inputs": {
+    "groupId": "9f3c2b1a0d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d8e",
+    "epoch": 1,
+    "groupSecret": "61686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a",
+    "members": [
+     "5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e",
+     "8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d",
+     "93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6"
+    ]
+   },
+   "outputs": {
+    "aliceState": "{\"v\":1,\"epoch\":1,\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"a59a51d36e11b7b42a55e2a27581c183d56de44cced307507fee441e1e74a271\",\"n\":0,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"archive\":{}}",
+    "bobState": "{\"v\":1,\"epoch\":1,\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"a59a51d36e11b7b42a55e2a27581c183d56de44cced307507fee441e1e74a271\",\"n\":0,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"archive\":{}}"
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "group: alice.encrypt e0..e4 (epoch 1)",
+   "inputs": {
+    "senderSignSeed": "0104070a0d101316191c1f2225282b2e3134373a3d404346494c4f5255585b5e",
+    "plaintexts": {
+     "e0": "67726f7570206d65737361676520653020e2809420c3a4e282ac",
+     "e1": "67726f7570206d65737361676520653120e2809420c3a4e282ac",
+     "e2": "67726f7570206d65737361676520653220e2809420c3a4e282ac",
+     "e3": "67726f7570206d65737361676520653320e2809420c3a4e282ac",
+     "e4": "67726f7570206d65737361676520653420e2809420c3a4e282ac"
+    }
+   },
+   "outputs": {
+    "envelopes": {
+     "e0": "0500000001981153c33783d0ac27f7ae5276a2ef66bc8ebdb1efff94348573259336afbc0b5c9f132f4a406324cce8a02b3438e6e5fe0beb32c06641e48186712d9e449c77765574dff38ccf9b9bb41b86f6b31ec2958abe4078e7a0bc26ba32451cc4bb02414ea30ac7f081c7a24a2d3875fa828a676dda8545352d9f45c3062fc98fbae3aab6ad456555b098f3f5a5a792b65a47372c762d69bad4049224b6220ab0aeb471e6a04d60d87825e0301c124741c8bdd754c0f82138",
+     "e1": "05000000015766225bd295904be76f7f7433da3fcb0f2ee33e57b54c311ed529934b01236aa1f3a63523a24dcd1c4491fa20fe18355372c5cf1e7637988f7024126996e7ed50a3455916056083f686e387c0f8f2079d40efc08596840512de5cec040a01921eb3d94e6ef724f725da6071c74979f90718cd5831d6a231d18eb569fd257f4ca7dbbf7d6017eba10cf8a341ea34618138b0fc9a81ed9cbacc6497cd7eb25c2e187f1bf028677420e141ed39b580a80a256ffca6b9ea",
+     "e2": "05000000013dda2279c0144fbd7f2e3086081c7986f90225facb2f89c4fc56cebf7097fc90748c7de97b0bfe0d8184ed45bbb15e64cba167b508001e7e51f3934ceb755dbf3d58208d8096e67a039c8339ae02e1a2a4587166517082632892572258923060e18f44ec1484959079c0cae1a18430526a9777ded344892ca07255b2284daff1678c4484b29d4ca202893c902f1336bbdb0f342c6297d3ec1709616a87f46556e1223cead37f0b9661baf4c942bbdb91f67301543609",
+     "e3": "050000000170078c32099653ac50da85a1651bc5ca73e60e2d27474381eaf8b17600f4b6832111decf2b9175183aa56d1f139b616088f955b4085e0521f60f9fc1449eef42ff81a73a8dd2de7cf77d76258b7f5c19c21b43aefa98feed173095a9f2f3a65248fbfaa555c87bbb044bf0632e93bb6a8ce384df0855a1ca9eaf06fc7a4e60e808ef2112c4983d342be3db7f6839836847120d006d635e2207d09da69c38e288a5a9b11cfb38997a73ca6918f39c68ae05c261bb6035",
+     "e4": "05000000017a0af6e84c202de7d48caa9581cc1a958e3fd0fca941e433689b0ee900603bdb177ebb072de559bf6aa1a0bb2f851273f92fb12ed27e220be98b329be3a659bad6f65c193fd12027d5f1e7854621d97d11927da2b3a56d08a3e1b32ae7c1f8b05e64dcdf5e785e0bf6768ce392c57dc41ba0bbbde69f61bd723777efffd52ec47ef117a385a67ad947bf60202cfde3eff0131bb1419028700d636af0ac874f0ef9c612de8303b9635f7bf392878524a7fbfe7ad4a500"
+    },
+    "senderStateAfter": "{\"v\":1,\"epoch\":1,\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"9027959715458730aa696a4b2ecc4369735757d84b44447e080d8080bb2595bc\",\"n\":5,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"archive\":{}}"
+   },
+   "randomDraws": [
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12
+   ]
+  },
+  {
+   "name": "group: bob.decrypt e0, e3 (the keys of e1, e2 go to the skipped-key store)",
+   "inputs": {
+    "envelopes": {
+     "e0": "0500000001981153c33783d0ac27f7ae5276a2ef66bc8ebdb1efff94348573259336afbc0b5c9f132f4a406324cce8a02b3438e6e5fe0beb32c06641e48186712d9e449c77765574dff38ccf9b9bb41b86f6b31ec2958abe4078e7a0bc26ba32451cc4bb02414ea30ac7f081c7a24a2d3875fa828a676dda8545352d9f45c3062fc98fbae3aab6ad456555b098f3f5a5a792b65a47372c762d69bad4049224b6220ab0aeb471e6a04d60d87825e0301c124741c8bdd754c0f82138",
+     "e3": "050000000170078c32099653ac50da85a1651bc5ca73e60e2d27474381eaf8b17600f4b6832111decf2b9175183aa56d1f139b616088f955b4085e0521f60f9fc1449eef42ff81a73a8dd2de7cf77d76258b7f5c19c21b43aefa98feed173095a9f2f3a65248fbfaa555c87bbb044bf0632e93bb6a8ce384df0855a1ca9eaf06fc7a4e60e808ef2112c4983d342be3db7f6839836847120d006d635e2207d09da69c38e288a5a9b11cfb38997a73ca6918f39c68ae05c261bb6035"
+    }
+   },
+   "outputs": {
+    "decrypted": [
+     {
+      "plaintext": "67726f7570206d65737361676520653020e2809420c3a4e282ac",
+      "senderMemberIdHex": "5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e",
+      "epoch": 1
+     },
+     {
+      "plaintext": "67726f7570206d65737361676520653320e2809420c3a4e282ac",
+      "senderMemberIdHex": "5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e",
+      "epoch": 1
+     }
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"epoch\":1,\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"5216d0f0e82aa469df7602bd7ee1bd4b6a477e8160b40dd70d2fd0d398b057a4\",\"n\":1,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"archive\":{}}",
+     "{\"v\":1,\"epoch\":1,\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"7cbdb4af17356d2f24d2c61eb9fdcb0af385591d1a10ddc125192e9312255f53\",\"n\":4,\"skipped\":[{\"n\":1,\"mk\":\"7384761f27b66553e4cfd708f8fd6a0c496ffc279864c692ced7e5c1c1922773\",\"ts\":0},{\"n\":2,\"mk\":\"e496b18a883cb8fa0e27a4e8298e70c4bc31bef6327eb451c3b5f9c11555bd76\",\"ts\":0}]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"archive\":{}}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "group: bob.decrypt e2 (served from the skipped-key store)",
+   "inputs": {
+    "envelopes": {
+     "e2": "05000000013dda2279c0144fbd7f2e3086081c7986f90225facb2f89c4fc56cebf7097fc90748c7de97b0bfe0d8184ed45bbb15e64cba167b508001e7e51f3934ceb755dbf3d58208d8096e67a039c8339ae02e1a2a4587166517082632892572258923060e18f44ec1484959079c0cae1a18430526a9777ded344892ca07255b2284daff1678c4484b29d4ca202893c902f1336bbdb0f342c6297d3ec1709616a87f46556e1223cead37f0b9661baf4c942bbdb91f67301543609"
+    }
+   },
+   "outputs": {
+    "decrypted": [
+     {
+      "plaintext": "67726f7570206d65737361676520653220e2809420c3a4e282ac",
+      "senderMemberIdHex": "5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e",
+      "epoch": 1
+     }
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"epoch\":1,\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"7cbdb4af17356d2f24d2c61eb9fdcb0af385591d1a10ddc125192e9312255f53\",\"n\":4,\"skipped\":[{\"n\":1,\"mk\":\"7384761f27b66553e4cfd708f8fd6a0c496ffc279864c692ced7e5c1c1922773\",\"ts\":0}]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"archive\":{}}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "group: installEpoch 2 at alice and bob (epoch 1 is archived with the open key of e1)",
+   "inputs": {
+    "epoch": 2,
+    "groupSecret": "1d28333e49545f6a75808b96a1acb7c2cdd8e3eef9040f1a25303b46515c6772",
+    "members": [
+     "5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e",
+     "8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d"
+    ]
+   },
+   "outputs": {
+    "aliceState": "{\"v\":1,\"epoch\":2,\"ko\":\"73a52e442be289678ddad87d7a1d67e9b39adcba67e3125d5898bb691923caaa\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"4af12752844a6191ec6a8b4a751b28b3b7eb51308d795bf85d89f7b992861cf7\",\"n\":0,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"5369f77a06f65d94d00e673820f995a236252ffce4145fa114f29969f13e726c\",\"n\":0,\"skipped\":[]}},\"archive\":{\"1\":{\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"9027959715458730aa696a4b2ecc4369735757d84b44447e080d8080bb2595bc\",\"n\":5,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"ts\":0}}}",
+    "bobState": "{\"v\":1,\"epoch\":2,\"ko\":\"73a52e442be289678ddad87d7a1d67e9b39adcba67e3125d5898bb691923caaa\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"4af12752844a6191ec6a8b4a751b28b3b7eb51308d795bf85d89f7b992861cf7\",\"n\":0,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"5369f77a06f65d94d00e673820f995a236252ffce4145fa114f29969f13e726c\",\"n\":0,\"skipped\":[]}},\"archive\":{\"1\":{\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"7cbdb4af17356d2f24d2c61eb9fdcb0af385591d1a10ddc125192e9312255f53\",\"n\":4,\"skipped\":[{\"n\":1,\"mk\":\"7384761f27b66553e4cfd708f8fd6a0c496ffc279864c692ced7e5c1c1922773\",\"ts\":0}]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"ts\":0}}}"
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "group: alice.encrypt f0, f1 (epoch 2)",
+   "inputs": {
+    "senderSignSeed": "0104070a0d101316191c1f2225282b2e3134373a3d404346494c4f5255585b5e",
+    "plaintexts": {
+     "f0": "67726f7570206d65737361676520663020e2809420c3a4e282ac",
+     "f1": "67726f7570206d65737361676520663120e2809420c3a4e282ac"
+    }
+   },
+   "outputs": {
+    "envelopes": {
+     "f0": "050000000208b2a2d875e4dae336a16c69f1155af8990dc130a66076847b5f96b6f7f0acfe700765d3fd901f95893dfce5ba8b61ac9e9d8d11518bf71a934b54c3859c4e75cfc712d0750c07bfc11aca5e120bf7278fa9450d2dd04166345d1c09a7822a48068781c0aef46ce1989804e11ffef6df251d47376753defd33e0099967c5c024d287a956d09a32ad39c65e6271d5df16406fbf281138c062118bb77f5b861f2ea94c68213d6fef188ed7f923eb48af1854099319209c",
+     "f1": "0500000002557d20cbe6600ee5975e0a0e1a181d2cd33e97b458efe28c261c1ce6886d92153d4603f7ea9df3b8ba5828e455d02065dcc00873146cfdf99501eb58ef15017580da0079983fbe1793027ab0f6120ec1cd142e3e9e6879577f5a3d73f8e403bf7391d485ea92e6e253dfa0318fe6e76e8742bf55b3e92796b198faa6158e49cbed1661af9601feab35a39f3809272e031fb528135e975a29924493b7be384c9deca29b96608a88d32ee0ace39faa675a661830373fda"
+    },
+    "senderStateAfter": "{\"v\":1,\"epoch\":2,\"ko\":\"73a52e442be289678ddad87d7a1d67e9b39adcba67e3125d5898bb691923caaa\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"e62f965a43e5960a01e65f96e887236812eb164bfeb2290cfd6af5a9d389fa7d\",\"n\":2,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"5369f77a06f65d94d00e673820f995a236252ffce4145fa114f29969f13e726c\",\"n\":0,\"skipped\":[]}},\"archive\":{\"1\":{\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"9027959715458730aa696a4b2ecc4369735757d84b44447e080d8080bb2595bc\",\"n\":5,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"ts\":0}}}"
+   },
+   "randomDraws": [
+    12,
+    12,
+    12,
+    12
+   ]
+  },
+  {
+   "name": "group: bob.decrypt f1 (the key of f0 goes to the skipped-key store)",
+   "inputs": {
+    "envelopes": {
+     "f1": "0500000002557d20cbe6600ee5975e0a0e1a181d2cd33e97b458efe28c261c1ce6886d92153d4603f7ea9df3b8ba5828e455d02065dcc00873146cfdf99501eb58ef15017580da0079983fbe1793027ab0f6120ec1cd142e3e9e6879577f5a3d73f8e403bf7391d485ea92e6e253dfa0318fe6e76e8742bf55b3e92796b198faa6158e49cbed1661af9601feab35a39f3809272e031fb528135e975a29924493b7be384c9deca29b96608a88d32ee0ace39faa675a661830373fda"
+    }
+   },
+   "outputs": {
+    "decrypted": [
+     {
+      "plaintext": "67726f7570206d65737361676520663120e2809420c3a4e282ac",
+      "senderMemberIdHex": "5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e",
+      "epoch": 2
+     }
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"epoch\":2,\"ko\":\"73a52e442be289678ddad87d7a1d67e9b39adcba67e3125d5898bb691923caaa\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"e62f965a43e5960a01e65f96e887236812eb164bfeb2290cfd6af5a9d389fa7d\",\"n\":2,\"skipped\":[{\"n\":0,\"mk\":\"8eabd54eb26a6895b0d5894ab1133c3648e2f440050ce6804e336a46f391baf0\",\"ts\":0}]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"5369f77a06f65d94d00e673820f995a236252ffce4145fa114f29969f13e726c\",\"n\":0,\"skipped\":[]}},\"archive\":{\"1\":{\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"7cbdb4af17356d2f24d2c61eb9fdcb0af385591d1a10ddc125192e9312255f53\",\"n\":4,\"skipped\":[{\"n\":1,\"mk\":\"7384761f27b66553e4cfd708f8fd6a0c496ffc279864c692ced7e5c1c1922773\",\"ts\":0}]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"ts\":0}}}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "group: bob.decrypt e1 (late, archived epoch, served from the archived skipped-key store)",
+   "inputs": {
+    "envelopes": {
+     "e1": "05000000015766225bd295904be76f7f7433da3fcb0f2ee33e57b54c311ed529934b01236aa1f3a63523a24dcd1c4491fa20fe18355372c5cf1e7637988f7024126996e7ed50a3455916056083f686e387c0f8f2079d40efc08596840512de5cec040a01921eb3d94e6ef724f725da6071c74979f90718cd5831d6a231d18eb569fd257f4ca7dbbf7d6017eba10cf8a341ea34618138b0fc9a81ed9cbacc6497cd7eb25c2e187f1bf028677420e141ed39b580a80a256ffca6b9ea"
+    }
+   },
+   "outputs": {
+    "decrypted": [
+     {
+      "plaintext": "67726f7570206d65737361676520653120e2809420c3a4e282ac",
+      "senderMemberIdHex": "5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e",
+      "epoch": 1
+     }
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"epoch\":2,\"ko\":\"73a52e442be289678ddad87d7a1d67e9b39adcba67e3125d5898bb691923caaa\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"e62f965a43e5960a01e65f96e887236812eb164bfeb2290cfd6af5a9d389fa7d\",\"n\":2,\"skipped\":[{\"n\":0,\"mk\":\"8eabd54eb26a6895b0d5894ab1133c3648e2f440050ce6804e336a46f391baf0\",\"ts\":0}]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"5369f77a06f65d94d00e673820f995a236252ffce4145fa114f29969f13e726c\",\"n\":0,\"skipped\":[]}},\"archive\":{\"1\":{\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"7cbdb4af17356d2f24d2c61eb9fdcb0af385591d1a10ddc125192e9312255f53\",\"n\":4,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"ts\":0}}}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "group: bob.decrypt e4 (late, archived epoch, advances the archived chain)",
+   "inputs": {
+    "envelopes": {
+     "e4": "05000000017a0af6e84c202de7d48caa9581cc1a958e3fd0fca941e433689b0ee900603bdb177ebb072de559bf6aa1a0bb2f851273f92fb12ed27e220be98b329be3a659bad6f65c193fd12027d5f1e7854621d97d11927da2b3a56d08a3e1b32ae7c1f8b05e64dcdf5e785e0bf6768ce392c57dc41ba0bbbde69f61bd723777efffd52ec47ef117a385a67ad947bf60202cfde3eff0131bb1419028700d636af0ac874f0ef9c612de8303b9635f7bf392878524a7fbfe7ad4a500"
+    }
+   },
+   "outputs": {
+    "decrypted": [
+     {
+      "plaintext": "67726f7570206d65737361676520653420e2809420c3a4e282ac",
+      "senderMemberIdHex": "5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e",
+      "epoch": 1
+     }
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"epoch\":2,\"ko\":\"73a52e442be289678ddad87d7a1d67e9b39adcba67e3125d5898bb691923caaa\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"e62f965a43e5960a01e65f96e887236812eb164bfeb2290cfd6af5a9d389fa7d\",\"n\":2,\"skipped\":[{\"n\":0,\"mk\":\"8eabd54eb26a6895b0d5894ab1133c3648e2f440050ce6804e336a46f391baf0\",\"ts\":0}]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"5369f77a06f65d94d00e673820f995a236252ffce4145fa114f29969f13e726c\",\"n\":0,\"skipped\":[]}},\"archive\":{\"1\":{\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"9027959715458730aa696a4b2ecc4369735757d84b44447e080d8080bb2595bc\",\"n\":5,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"ts\":0}}}"
+    ]
+   },
+   "randomDraws": []
+  },
+  {
+   "name": "group: bob.decrypt f0 (served from the skipped-key store)",
+   "inputs": {
+    "envelopes": {
+     "f0": "050000000208b2a2d875e4dae336a16c69f1155af8990dc130a66076847b5f96b6f7f0acfe700765d3fd901f95893dfce5ba8b61ac9e9d8d11518bf71a934b54c3859c4e75cfc712d0750c07bfc11aca5e120bf7278fa9450d2dd04166345d1c09a7822a48068781c0aef46ce1989804e11ffef6df251d47376753defd33e0099967c5c024d287a956d09a32ad39c65e6271d5df16406fbf281138c062118bb77f5b861f2ea94c68213d6fef188ed7f923eb48af1854099319209c"
+    }
+   },
+   "outputs": {
+    "decrypted": [
+     {
+      "plaintext": "67726f7570206d65737361676520663020e2809420c3a4e282ac",
+      "senderMemberIdHex": "5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e",
+      "epoch": 2
+     }
+    ],
+    "receiverStatesAfter": [
+     "{\"v\":1,\"epoch\":2,\"ko\":\"73a52e442be289678ddad87d7a1d67e9b39adcba67e3125d5898bb691923caaa\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"e62f965a43e5960a01e65f96e887236812eb164bfeb2290cfd6af5a9d389fa7d\",\"n\":2,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"5369f77a06f65d94d00e673820f995a236252ffce4145fa114f29969f13e726c\",\"n\":0,\"skipped\":[]}},\"archive\":{\"1\":{\"ko\":\"6a0e56bd841daad940c9754e69ace66f7a361f17f60fdcc51ca6a099c4a68f12\",\"chains\":{\"5c8ee580f7c1d08f801e472165889625f16d98f237b3abdfa858c50893148e1e\":{\"ck\":\"9027959715458730aa696a4b2ecc4369735757d84b44447e080d8080bb2595bc\",\"n\":5,\"skipped\":[]},\"8fdc80faaefe5f5c496e0d20e292e4ace4a06f9ee36d7010ad0db77d5050e03d\":{\"ck\":\"fc324b5ccf31d52b74e0a42c2ef8864db6d9a6870991ad3e381a3ed0133e2c38\",\"n\":0,\"skipped\":[]},\"93b7d90ddcb4dce3e57779882a3c7aa7dcbd1005c2198c683b8cad893f93d6a6\":{\"ck\":\"83e40a1131245c35c10694b0bba50b2f8b40c39a15081a9804f56e369c19121b\",\"n\":0,\"skipped\":[]}},\"ts\":0}}}"
+    ]
+   },
+   "randomDraws": []
+  }
+ ]
+}

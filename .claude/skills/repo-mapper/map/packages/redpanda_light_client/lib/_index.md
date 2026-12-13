@@ -9,3 +9,4 @@
 ## Dateien
 
 * 📄 **redpanda_light_client.dart** — Library-Export der öffentlichen API.
+* 📄 **crypto_testing.dart** — Nur für Tests (Paket und App): `overrideCryptoForTesting`, `resetCryptoForTesting`, `CryptoRoot`, `RandomSource`. Ausgelieferter Code darf die Datei nicht importieren (Import-Regel).

@@ -35,6 +35,12 @@ class UnknownCryptoIdError extends Error {
 /// Opaque on purpose: protocol code moves it through codecs
 /// ([writeTo]/[readFrom]) and hands it to a registry, but never branches on
 /// it. The id constants live in `suite/` (spec §8.2).
+///
+/// `==`/[hashCode] exist for registry lookups, [toString] for diagnostics
+/// and [toBytes] for the registry rows' JSON form (`suite/`). Protocol code
+/// must not branch on any of them (`id.toString() == '0x0181'`,
+/// `id.toBytes()[1]`); the import rule cannot see such a comparison, it is
+/// a matter of review.
 final class AlgId {
   final int _value;
 
@@ -67,7 +73,9 @@ final class AlgId {
 /// Identifies one registry row of one layer (u16, MS-CA spec §2.3). The high
 /// byte is the layer; `0xFF00`–`0xFFFF` are test-only.
 ///
-/// Opaque like [AlgId].
+/// Opaque like [AlgId], with the same caveat: `==`, [hashCode], [toString]
+/// and [toBytes] serve the registry and diagnostics, and protocol code must
+/// not branch on them.
 final class SuiteId {
   final int _value;
 
