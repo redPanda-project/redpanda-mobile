@@ -308,10 +308,11 @@ enum Violation {
   /// would hand the adapters to the app.
   ///
   /// A body is `{…}` or `=> …;` directly after a parameter list
-  /// ([CryptoImportRule.declaredSurface]). Limit: an adapter instance handed out behind a port or `Object` type by a method
-  /// is not a finding (that is the intended access path for ports); the
-  /// positive list of the root's public top-level names and review cover
-  /// what a new member returns.
+  /// ([CryptoImportRule.declaredSurface]). Limit: an adapter instance
+  /// handed out behind a port or `Object` type by a method is not a finding
+  /// (that is the intended access path for ports); the positive list of the
+  /// root's public top-level names and review cover what a new member
+  /// returns.
   providerLeak,
 
   /// A testing-only entry point is used in shipped code: the
