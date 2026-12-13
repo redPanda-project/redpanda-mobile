@@ -48,9 +48,13 @@ class ReferenceNode implements Socket {
 
   ReferenceNode._();
 
-  static Future<ReferenceNode> create() async {
+  /// A node with the fixed keys above. [signSeed] replaces the Ed25519
+  /// identity seed (and with it the verify key and the node id) for tests
+  /// that need a node whose verify key sorts on a chosen side of the
+  /// client's.
+  static Future<ReferenceNode> create({List<int>? signSeed}) async {
     final node = ReferenceNode._();
-    node.verifyKey = await refEd25519Public(identitySignSeed);
+    node.verifyKey = await refEd25519Public(signSeed ?? identitySignSeed);
     node.encryptionPublicKey = await refX25519Public(identityEncryptionPrivate);
     node.ephemeralPublic = await refX25519Public(ephemeralPrivate);
     return node;
