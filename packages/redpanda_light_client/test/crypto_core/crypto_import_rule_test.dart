@@ -27,6 +27,10 @@
 ///  * The composition root declares exactly the public names on a positive
 ///    list and names a provider type only inside function bodies; the
 ///    barrel and `crypto_testing.dart` export exactly the listed names.
+///  * A library of `api/`, `suite/` or the root is exported only by the
+///    barrel, `crypto_testing.dart`, `api/` (of `api/`) and `suite/` (of
+///    `suite/`), so no protocol file the barrel re-exports in full can
+///    bypass its `show` lists.
 ///  * The testing-only entry points (`overrideCryptoForTesting`,
 ///    `resetCryptoForTesting`, `CryptoRoot.standard`/`.of`/`.fromRegistry`,
 ///    `SuiteRegistry.withTestSuites`, the library `crypto_testing.dart`) are
@@ -1461,6 +1465,65 @@ import '../crypto/crypto_root.dart';
         {Violation.providerExport},
       );
       expect(_kinds('$crypto/provider/all.dart', "export 'x.dart';"), isEmpty);
+    });
+
+    test('the crypto core is exported only by the barrel, '
+        'crypto_testing.dart, api/ (of api/) and suite/ (of suite/) '
+        '(review finding r1-0506 F1)', () {
+      // The reviewer's experiment: protocol files the barrel re-exports in
+      // full, each exporting a crypto-core library.
+      for (final (path, source) in [
+        ('$crypto/ratchet.dart', "export 'api/api.dart';"),
+        ('$crypto/channel_message.dart', "export 'crypto_root.dart';"),
+        ('$crypto/channel_message.dart', "export 'suite/suite.dart';"),
+        ('$crypto/ratchet.dart', "export 'api/ports.dart' show Aead;"),
+        ('$crypto/ratchet.dart', "export './suite/../api/api.dart';"),
+        (
+          '$crypto/ratchet.dart',
+          "export 'package:redpanda_light_client/src/crypto/api/api.dart';",
+        ),
+        (
+          '$crypto/ratchet.dart',
+          "export 'x.dart' if (dart.library.io) 'api/api.dart';",
+        ),
+        ('$lib/src/models/key_pair.dart', "export '../crypto/api/api.dart';"),
+        (
+          'lib/x.dart',
+          "export 'package:redpanda_light_client/src/crypto/crypto_root.dart' "
+              'show crypto;',
+        ),
+        ('$crypto/crypto_root.dart', "export 'api/api.dart';"),
+        ('$crypto/api/ports.dart', "export '../suite/suite.dart';"),
+        ('$crypto/suite/suite.dart', "export '../api/api.dart';"),
+        ('$crypto/suite/suite.dart', "export '../crypto_root.dart';"),
+      ]) {
+        expect(
+          _kinds(path, source),
+          contains(Violation.coreExport),
+          reason: '$path: $source',
+        );
+      }
+      for (final (path, source) in [
+        ('$crypto/api/api.dart', "export 'ports.dart';"),
+        ('$crypto/suite/suite.dart', "export 'suites.dart';"),
+        (
+          '$lib/redpanda_light_client.dart',
+          "export 'src/crypto/api/api.dart' show AeadAuthenticationException;",
+        ),
+        (
+          '$lib/crypto_testing.dart',
+          "export 'src/crypto/crypto_root.dart' show overrideCryptoForTesting;",
+        ),
+        // Imports are the layering's business, not this check's.
+        ('$crypto/ratchet.dart', "import 'crypto_root.dart';"),
+        ('$crypto/ratchet.dart', "export 'channel_message.dart';"),
+      ]) {
+        expect(
+          _kinds(path, source),
+          isNot(contains(Violation.coreExport)),
+          reason: '$path: $source',
+        );
+      }
     });
 
     test('layering: api/ imports only dart: and api/', () {
