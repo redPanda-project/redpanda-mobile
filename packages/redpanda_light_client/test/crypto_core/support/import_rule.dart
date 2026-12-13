@@ -390,6 +390,14 @@ enum Violation {
   /// code as a value is by design (that is what the override does).
   testingOnly,
 
+  /// A library of the crypto core (`api/`, `suite/`, `crypto_root.dart`)
+  /// is exported from a file other than the barrel, `crypto_testing.dart`
+  /// (both with checked `show` lists), a file in `api/` exporting `api/`, or
+  /// a file in `suite/` exporting `suite/`. The barrel re-exports protocol
+  /// files under `src/crypto/` in full; an `export 'api/api.dart';` in one
+  /// of them would bypass its `show` lists (review finding r1-0506 F1).
+  coreExport,
+
   /// `api/` imports something other than `dart:` and `api/`; `suite/`
   /// something other than `dart:`, `package:meta`, `api/` and `suite/`; or
   /// `provider/` something other than `dart:`, packages, `api/` and
@@ -477,6 +485,9 @@ final class CryptoImportRule {
   /// The public library that re-exports the testing-only entry points for
   /// tests of the package and of the app. Nothing in scope may import it.
   static const String testingLibrary = '${packageLib}crypto_testing.dart';
+
+  /// The package's public library, the barrel.
+  static const String barrel = '${packageLib}redpanda_light_client.dart';
 
   /// The functions that swap the crypto core of the isolate.
   static const Set<String> testingOnlyFunctions = {
@@ -866,6 +877,17 @@ final class CryptoImportRule {
           } else if (!isRoot) {
             findings.add(Finding(Violation.providerImport, where));
           }
+        }
+
+        if (directive.keyword == 'export' &&
+            (to.startsWith(apiDir) ||
+                to.startsWith(suiteDir) ||
+                to == compositionRoot) &&
+            !(path == barrel ||
+                path == testingLibrary ||
+                (path.startsWith(apiDir) && to.startsWith(apiDir)) ||
+                (path.startsWith(suiteDir) && to.startsWith(suiteDir)))) {
+          findings.add(Finding(Violation.coreExport, where));
         }
 
         if (to == testingLibrary && path != testingLibrary) {
