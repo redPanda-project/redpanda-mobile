@@ -3,8 +3,7 @@ import 'dart:typed_data';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:test/test.dart';
 
-/// The pure byte helpers of `api/bytes.dart` (ported from the helper cases of
-/// `test/unit/crypto_utils_test.dart`) and the id value types.
+/// The pure byte helpers of `api/bytes.dart` and the id value types.
 void main() {
   group('constantTimeEquals', () {
     test('equal, different content, different length', () {

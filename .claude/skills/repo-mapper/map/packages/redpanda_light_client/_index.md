@@ -20,6 +20,17 @@
 
 ## Tests
 
+* 📁 **test/golden/** — Goldtests und Fixtures: frieren die heutigen Bytes aller Formate ein
+  (Transport, Garlic, 1:1, Gruppen, Postfach-Auth, Kanal-Ableitungen) und bringen eine vom Prüfling
+  unabhängige Referenz-Krypto mit (`test/golden/support/reference_crypto.dart`). Eingefroren: nicht
+  nebenbei ändern, nie neu aufzeichnen, um einen roten Test grün zu machen (`test/golden/README.md`).
+* 📁 **test/crypto_core/** — Krypto-Kern: Vertragstests je Port mit veröffentlichten Vektoren
+  (`test/crypto_core/port_contracts_test.dart`), Import-Regel
+  (`test/crypto_core/crypto_import_rule_test.dart`), Schichtentrennung
+  (`test/crypto_core/layer_separation_test.dart`), Replay mit festem Zufall gegen
+  `test/golden/fixtures/replay_vectors.json` (`test/crypto_core/replay_full_scenario_test.dart`),
+  Test-Zufallsquellen (`test/crypto_core/support/test_random_sources.dart`).
+
 Unit-Tests: Handshake, Backoff, Peer-Deduplication, Peer-Liste, Connection-Logik,
 Encryption, Channel, Multi-Peer.
 E2E-Tests: Client-Connect, Ping-Pong, Launcher.

@@ -44,6 +44,36 @@ the `messagesStreamProvider` stream and `channelProvider` future, and the
 Drift row types in its UI). Move that code behind repositories only when you
 touch it anyway (TD077/TD084).
 
+## Crypto architecture (enforced)
+
+All cryptography of package and app sits behind ports, under
+`packages/redpanda_light_client/lib/src/crypto/`:
+`api/` (ports and value types, SDK imports only), `provider/` (the adapters
+over `package:cryptography` / `package:crypto`), `suite/` (suites per layer,
+registry mirror) and `crypto_root.dart` (composition root).
+
+- **Rule**: crypto packages and the names declared in `provider/` appear only
+  under `provider/` — in the package (`lib/`, `bin/`, `tool/`) and in the app
+  (`lib/`, `integration_test/`, `tool/`). Only `crypto_root.dart` imports
+  `provider/`; nobody exports it. A new dependency must be classified as
+  crypto or non-crypto. Enforced by
+  `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`
+  (no exceptions list).
+- **Protocol code** imports `src/crypto/crypto_root.dart` (the app: the barrel)
+  and takes `crypto.link` / `crypto.onion` / `crypto.e2e` (`.dh`, `.aead`,
+  `.kdf`), `crypto.signatures`, `crypto.random`, `crypto.digest`. Lengths come
+  from the ports, never from literals or algorithm names.
+- **Frozen bytes**: `test/golden/**` (package and app) and
+  `test/golden/fixtures/replay_vectors.json` pin today's wire and stored bytes
+  and the order and size of every random draw. Do not edit them in passing and
+  never re-record to turn a red test green (`test/golden/README.md`).
+- **Deterministic randomness in tests**:
+  `overrideCryptoForTesting(CryptoRoot.standard(random: SeededRandomSource(seed)))`
+  with `tearDown(resetCryptoForTesting)`; `SeededRandomSource` and
+  `RecordingRandomSource` are in the package's
+  `test/crypto_core/support/test_random_sources.dart`.
+  The override does not cross isolates.
+
 ## Validation Steps Summary
 
 1. **Light Client** (`packages/redpanda_light_client`):

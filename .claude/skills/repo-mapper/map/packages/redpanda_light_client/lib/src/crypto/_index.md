@@ -4,6 +4,10 @@
 
 ## Krypto-Kern (MS-CA Etappe 1)
 
+Jeder kryptografische Aufruf läuft über die Ports: Protokoll-Code holt sie aus `crypto_root.dart`
+(`crypto.link`, `crypto.onion`, `crypto.e2e`, `crypto.signatures`, `crypto.random`, `crypto.digest`).
+Eine Sammelklasse für Primitive (`CryptoUtils`) gibt es nicht mehr.
+
 * 📁 **api/** — Ports (`DiffieHellman`, `Signer`, `Verifier`, `Aead`, `Kdf`, `Kem`, `RandomSource`, `Digest`, `CryptoProvider`) und Werttypen (`AlgId`, `SuiteId`, `Layer`, `PublicKey`, `PrivateKey`, `CryptoKeyPair`); importiert nur das Dart-SDK.
 
 * 📁 **provider/** — Adapter über `package:cryptography`/`package:crypto` (X25519, Ed25519, AES-256-GCM, HKDF-SHA-256, SHA-256, `Random.secure()`); einziger Ort mit Krypto-Paketen, nur von `crypto_root.dart` importiert.
@@ -17,8 +21,6 @@
 * 📄 **channel_message.dart** — `ChannelMessage`: innerer Klartext eines Message-Format-v2-Payloads (proto3-kompatibler Codec).
 
 * 📄 **channel_rendezvous.dart** — `ChannelRendezvous`, `RendezvousEntry`, `SignedRendezvousRecord`: T44-Channel-Rendezvous-DHT-Primitive (Gegenstück zu `ChannelDht` im Backend).
-
-* 📄 **crypto_utils.dart** — `CryptoUtils` + Keypair-Bytes-Typen: Ed25519, X25519, HKDF-SHA256, AES-256-GCM (`cryptography`-Package).
 
 * 📄 **group_control.dart** — `GroupControl`, `KeyRotation`, `GroupInfoUpdate`, `GroupHandshake`: proto3-kompatible Codecs der MS08-Control-Plane.
 
