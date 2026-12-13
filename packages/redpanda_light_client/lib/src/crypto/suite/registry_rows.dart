@@ -4,7 +4,15 @@ import '../api/api.dart';
 /// own: the KDF row is also the suite's hash.
 enum AlgorithmRole { dh, sig, aead, kdf }
 
-int _u16(List<int> bytes) => (bytes[0] << 8) | bytes[1];
+/// How a signature set puts its signatures on the wire. `raw`: the one
+/// algorithm signs the message as given and the signature travels without
+/// framing (the composite encoding of MS-CA spec §2.4 is a later phase).
+enum SignatureEncoding { raw }
+
+/// An id as `crypto-registry.json` writes it: `0xNNNN`, four upper-case hex
+/// digits.
+String _id(List<int> bytes) =>
+    '0x${((bytes[0] << 8) | bytes[1]).toRadixString(16).toUpperCase().padLeft(4, '0')}';
 
 /// One row of the algorithm table (MS-CA spec §2.2): an id with its sizes in
 /// bytes. A size that does not apply to the role is null.
@@ -14,6 +22,9 @@ final class AlgorithmRow {
   final AlgorithmRole role;
   final int? publicKeyLength;
   final int? privateKeyLength;
+
+  /// Length of the seed `deriveKeyPair` takes (dh and sig rows).
+  final int? seedLength;
   final int? sharedSecretLength;
   final int? signatureLength;
   final int? keyLength;
@@ -21,36 +32,45 @@ final class AlgorithmRow {
   final int? tagLength;
   final int? hashLength;
 
+  /// The most bytes one `Kdf.expand` call returns (kdf rows).
+  final int? maxExpandLength;
+
   const AlgorithmRow({
     required this.id,
     required this.name,
     required this.role,
     this.publicKeyLength,
     this.privateKeyLength,
+    this.seedLength,
     this.sharedSecretLength,
     this.signatureLength,
     this.keyLength,
     this.nonceLength,
     this.tagLength,
     this.hashLength,
+    this.maxExpandLength,
   });
 
-  /// Plain-data view for the registry mirror test, which today compares
-  /// with literals written out in the test; a later step compares with a
-  /// vendored copy of `crypto-registry.json` (not produced yet). Ids are
-  /// numbers; sizes that do not apply are left out.
+  /// The row in the shape of an `algorithms` entry of `crypto-registry.json`
+  /// (the registry `redpandaj` generates; vendored under
+  /// `crypto-registry/`), which `registry_mirror_test.dart` compares it
+  /// with. Lengths that do not apply are left out.
   Map<String, Object> toJson() => {
-    'id': _u16(id.toBytes()),
+    'id': _id(id.toBytes()),
     'name': name,
-    'role': role.name,
-    'publicKeyLength': ?publicKeyLength,
-    'privateKeyLength': ?privateKeyLength,
-    'sharedSecretLength': ?sharedSecretLength,
-    'signatureLength': ?signatureLength,
-    'keyLength': ?keyLength,
-    'nonceLength': ?nonceLength,
-    'tagLength': ?tagLength,
-    'hashLength': ?hashLength,
+    'role': role.name.toUpperCase(),
+    'lengths': <String, int>{
+      'publicKey': ?publicKeyLength,
+      'privateKey': ?privateKeyLength,
+      'seed': ?seedLength,
+      'sharedSecret': ?sharedSecretLength,
+      'signature': ?signatureLength,
+      'key': ?keyLength,
+      'nonce': ?nonceLength,
+      'tag': ?tagLength,
+      'hash': ?hashLength,
+      'maxExpand': ?maxExpandLength,
+    },
   };
 }
 
@@ -60,6 +80,8 @@ final class SuiteRow {
   final SuiteId id;
   final String name;
   final Layer layer;
+
+  /// The key agreement: one raw Diffie-Hellman (an [AlgorithmRole.dh] row).
   final AlgId keyAgreement;
   final AlgId aead;
   final AlgId kdf;
@@ -77,15 +99,18 @@ final class SuiteRow {
     this.cellSize,
   });
 
-  /// Plain-data view, see [AlgorithmRow.toJson].
+  /// The row in the shape of a `suites` entry, see [AlgorithmRow.toJson].
   Map<String, Object> toJson() => {
-    'id': _u16(id.toBytes()),
+    'id': _id(id.toBytes()),
     'name': name,
-    'layer': layer.name,
-    'keyAgreement': _u16(keyAgreement.toBytes()),
-    'aead': _u16(aead.toBytes()),
-    'kdf': _u16(kdf.toBytes()),
-    'cellSize': ?cellSize,
+    'layer': layer.name.toUpperCase(),
+    'keyAgreement': <String, Object>{
+      'role': AlgorithmRole.dh.name.toUpperCase(),
+      'algorithms': [_id(keyAgreement.toBytes())],
+    },
+    'aead': _id(aead.toBytes()),
+    'kdf': _id(kdf.toBytes()),
+    'sizes': <String, int>{'cellSize': ?cellSize},
   };
 }
 
@@ -94,12 +119,19 @@ final class SuiteRow {
 final class SignatureSetRow {
   final String name;
   final List<AlgId> algorithms;
+  final SignatureEncoding signatureEncoding;
 
-  const SignatureSetRow({required this.name, required this.algorithms});
+  const SignatureSetRow({
+    required this.name,
+    required this.algorithms,
+    this.signatureEncoding = SignatureEncoding.raw,
+  });
 
-  /// Plain-data view, see [AlgorithmRow.toJson].
+  /// The row in the shape of a `signatureSchemes` entry, see
+  /// [AlgorithmRow.toJson].
   Map<String, Object> toJson() => {
     'name': name,
-    'algorithms': [for (final id in algorithms) _u16(id.toBytes())],
+    'algorithms': [for (final id in algorithms) _id(id.toBytes())],
+    'signatureEncoding': signatureEncoding.name,
   };
 }

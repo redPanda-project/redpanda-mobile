@@ -5,6 +5,10 @@ import 'registry_rows.dart';
 /// (`im.redpanda.crypto.suite.StandardSuites`, MS-CA spec §2): pure data,
 /// only the rows that run today.
 ///
+/// `test/crypto_core/registry_mirror_test.dart` compares these rows with the
+/// vendored `crypto-registry/crypto-registry.json` that `redpandaj`
+/// generates; a change here without the same change there turns it red.
+///
 /// The id constants here must not be referenced by protocol code (spec
 /// §8.2); it gets suites from the registry and the composition root.
 abstract final class StandardSuites {
@@ -29,6 +33,7 @@ abstract final class StandardSuites {
       role: AlgorithmRole.dh,
       publicKeyLength: 32,
       privateKeyLength: 32,
+      seedLength: 32,
       sharedSecretLength: 32,
     ),
     AlgorithmRow(
@@ -37,6 +42,7 @@ abstract final class StandardSuites {
       role: AlgorithmRole.sig,
       publicKeyLength: 32,
       privateKeyLength: 32,
+      seedLength: 32,
       signatureLength: 64,
     ),
     AlgorithmRow(
@@ -52,6 +58,7 @@ abstract final class StandardSuites {
       name: 'HKDF-SHA-256',
       role: AlgorithmRole.kdf,
       hashLength: 32,
+      maxExpandLength: 8160,
     ),
   ];
 

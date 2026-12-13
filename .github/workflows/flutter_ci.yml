@@ -40,6 +40,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+      # Vendored crypto registry (T189): integrity only — the file still
+      # hashes to crypto-registry/UPSTREAM.lock. Deliberately NOT the freshness
+      # check (`--check --ref main`): the pinned registry is not on redpandaj
+      # main yet, so that mode would be red for a reason outside this repo.
+      # The Dart registry is held to the vendored file by
+      # test/crypto_core/registry_mirror_test.dart in the build job.
+      - name: Vendored crypto registry matches its lock
+        run: tool/sync_crypto_registry.sh --check --no-upstream
+
   build:
     runs-on: ubuntu-latest
     # Hard ceiling: a hung E2E node (leaked java subprocess keeping the test

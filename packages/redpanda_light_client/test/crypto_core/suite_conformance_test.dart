@@ -211,74 +211,51 @@ void main() {
   final unknownId = throwsA(isA<UnknownCryptoIdError>());
 
   group('StandardSuites (registry mirror)', () {
-    test('suite rows: L-C1, O-C1, E-C1 with today\'s algorithms', () {
-      expect(StandardSuites.suites.map((r) => r.toJson()), [
-        {
-          'id': 0x0101,
-          'name': 'L-C1',
-          'layer': 'link',
-          'keyAgreement': 0x0181,
-          'aead': 0x0301,
-          'kdf': 0x0401,
+    // The rows themselves are compared with the vendored
+    // `crypto-registry.json` in registry_mirror_test.dart; here only the
+    // shape of toJson() that comparison relies on.
+    test('toJson() has the shape of a crypto-registry.json row', () {
+      expect(StandardSuites.suites[1].toJson(), {
+        'id': '0x0201',
+        'name': 'O-C1',
+        'layer': 'ONION',
+        'keyAgreement': {
+          'role': 'DH',
+          'algorithms': ['0x0181'],
         },
-        {
-          'id': 0x0201,
-          'name': 'O-C1',
-          'layer': 'onion',
-          'keyAgreement': 0x0181,
-          'aead': 0x0301,
-          'kdf': 0x0401,
-          'cellSize': 2048,
+        'aead': '0x0301',
+        'kdf': '0x0401',
+        'sizes': {'cellSize': 2048},
+      });
+      expect(StandardSuites.suites[0].toJson()['sizes'], isEmpty);
+      expect(StandardSuites.algorithms[0].toJson(), {
+        'id': '0x0181',
+        'name': 'X25519 Diffie-Hellman (raw)',
+        'role': 'DH',
+        'lengths': {
+          'publicKey': 32,
+          'privateKey': 32,
+          'seed': 32,
+          'sharedSecret': 32,
         },
-        {
-          'id': 0x0301,
-          'name': 'E-C1',
-          'layer': 'e2e',
-          'keyAgreement': 0x0181,
-          'aead': 0x0301,
-          'kdf': 0x0401,
-        },
-      ]);
-    });
-
-    test('algorithm rows: raw X25519, Ed25519, AES-256-GCM, HKDF-SHA-256 '
-        'with their sizes', () {
-      expect(StandardSuites.algorithms.map((r) => r.toJson()), [
-        {
-          'id': 0x0181,
-          'name': 'X25519 Diffie-Hellman (raw)',
-          'role': 'dh',
-          'publicKeyLength': 32,
-          'privateKeyLength': 32,
-          'sharedSecretLength': 32,
-        },
-        {
-          'id': 0x0201,
-          'name': 'Ed25519',
-          'role': 'sig',
-          'publicKeyLength': 32,
-          'privateKeyLength': 32,
-          'signatureLength': 64,
-        },
-        {
-          'id': 0x0301,
-          'name': 'AES-256-GCM',
-          'role': 'aead',
-          'keyLength': 32,
-          'nonceLength': 12,
-          'tagLength': 16,
-        },
-        {'id': 0x0401, 'name': 'HKDF-SHA-256', 'role': 'kdf', 'hashLength': 32},
-      ]);
-    });
-
-    test('signature sets: S-C = [Ed25519]', () {
-      expect(StandardSuites.signatureSets.map((r) => r.toJson()), [
-        {
-          'name': 'S-C',
-          'algorithms': [0x0201],
-        },
-      ]);
+      });
+      expect(StandardSuites.signatureSets.single.toJson(), {
+        'name': 'S-C',
+        'algorithms': ['0x0201'],
+        'signatureEncoding': 'raw',
+      });
+      // Ids are written with four upper-case hex digits.
+      expect(
+        const SuiteRow(
+          id: SuiteId(0xff0a),
+          name: 'x',
+          layer: Layer.link,
+          keyAgreement: AlgId(0x00ab),
+          aead: AlgId(0),
+          kdf: AlgId(0xffff),
+        ).toJson(),
+        containsPair('id', '0xFF0A'),
+      );
     });
 
     test('every suite id carries its row\'s layer in the high byte', () {
@@ -297,9 +274,9 @@ void main() {
           case AlgorithmRole.dh:
             final dh = provider.diffieHellman(row.id);
             declared = {
-              'publicKeyLength': dh.publicKeyLength,
-              'privateKeyLength': dh.privateKeyLength,
-              'sharedSecretLength': dh.sharedSecretLength,
+              'publicKey': dh.publicKeyLength,
+              'privateKey': dh.privateKeyLength,
+              'sharedSecret': dh.sharedSecretLength,
             };
           case AlgorithmRole.sig:
             final signer = provider.signer(row.id);
@@ -307,27 +284,28 @@ void main() {
             expect(verifier.publicKeyLength, signer.publicKeyLength);
             expect(verifier.signatureLength, signer.signatureLength);
             declared = {
-              'publicKeyLength': signer.publicKeyLength,
-              'privateKeyLength': signer.privateKeyLength,
-              'signatureLength': signer.signatureLength,
+              'publicKey': signer.publicKeyLength,
+              'privateKey': signer.privateKeyLength,
+              'signature': signer.signatureLength,
             };
           case AlgorithmRole.aead:
             final aead = provider.aead(row.id);
             declared = {
-              'keyLength': aead.keyLength,
-              'nonceLength': aead.nonceLength,
-              'tagLength': aead.tagLength,
+              'key': aead.keyLength,
+              'nonce': aead.nonceLength,
+              'tag': aead.tagLength,
             };
           case AlgorithmRole.kdf:
             final kdf = provider.kdf(row.id);
             expect(provider.digest(row.id).length, kdf.hashLength);
-            declared = {'hashLength': kdf.hashLength};
+            declared = {'hash': kdf.hashLength};
         }
-        final json = row.toJson()
-          ..remove('id')
-          ..remove('name')
-          ..remove('role');
-        expect(json, declared, reason: row.name);
+        // `seed` and `maxExpand` have no getter on the ports; the mirror
+        // test checks them against what the adapters do.
+        final lengths = {...row.toJson()['lengths'] as Map<String, int>}
+          ..remove('seed')
+          ..remove('maxExpand');
+        expect(lengths, declared, reason: row.name);
       }
     });
   });
