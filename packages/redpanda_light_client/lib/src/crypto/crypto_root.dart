@@ -16,20 +16,25 @@ import 'suite/suite.dart';
 /// algorithm. Selecting a suite by id and policy later replaces exactly this
 /// class.
 final class CryptoRoot {
-  /// Wires [provider] with the standard rows, or with [registry] when a test
-  /// registers its own.
-  factory CryptoRoot.of(CryptoProvider provider, {SuiteRegistry? registry}) {
-    final suites = registry ?? SuiteRegistry.standard(provider);
-    return CryptoRoot._(
-      registry: suites,
-      link: suites.link(StandardSuites.linkC1),
-      onion: suites.onion(StandardSuites.onionC1),
-      e2e: suites.e2e(StandardSuites.e2eC1),
-      signatures: suites.signatureScheme(StandardSuites.ed25519),
-      random: provider.random,
-      digest: provider.digest(StandardSuites.hkdfSha256),
-    );
-  }
+  /// Wires [provider] with the standard rows.
+  factory CryptoRoot.of(CryptoProvider provider) =>
+      CryptoRoot.fromRegistry(SuiteRegistry.standard(provider));
+
+  /// Wires a ready [registry], for a test that registers rows of its own
+  /// next to the standard ones.
+  ///
+  /// [random] and [digest] come from [SuiteRegistry.provider], the provider
+  /// the registry resolved its suites against, so that key generation in
+  /// the suites and [random] always draw from the same source.
+  factory CryptoRoot.fromRegistry(SuiteRegistry registry) => CryptoRoot._(
+    registry: registry,
+    link: registry.link(StandardSuites.linkC1),
+    onion: registry.onion(StandardSuites.onionC1),
+    e2e: registry.e2e(StandardSuites.e2eC1),
+    signatures: registry.signatureScheme(StandardSuites.ed25519),
+    random: registry.provider.random,
+    digest: registry.provider.digest(StandardSuites.hkdfSha256),
+  );
 
   /// The real algorithms. [random] replaces the secure system source, for
   /// tests that need reproducible keys and nonces.
@@ -60,6 +65,8 @@ final class CryptoRoot {
   /// Today's signature scheme (Ed25519).
   final SignatureScheme signatures;
 
+  /// The random source of the provider behind [registry]: the one the
+  /// suites' and [signatures]' key generation draws from.
   final RandomSource random;
 
   /// SHA-256, synchronous.
@@ -72,6 +79,11 @@ CryptoRoot? _crypto;
 CryptoRoot get crypto => _crypto ??= CryptoRoot.standard();
 
 /// Replaces [crypto] for the current isolate until [resetCryptoForTesting].
+///
+/// The override does not cross isolates: code that runs in a spawned
+/// isolate (the worker of `IsolateClient`) builds its own standard root
+/// with the secure random source. A test that needs reproducible bytes must
+/// drive the in-isolate client, or hand the seed to the worker itself.
 @visibleForTesting
 void overrideCryptoForTesting(CryptoRoot root) {
   _crypto = root;

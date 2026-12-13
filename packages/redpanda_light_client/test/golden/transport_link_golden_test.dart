@@ -11,6 +11,7 @@ import 'package:redpanda_light_client/src/security/gcm_framed_codec.dart';
 import 'package:test/test.dart';
 
 import 'support/golden_file.dart';
+import 'support/randomness.dart';
 import 'support/reference_crypto.dart';
 import 'support/reference_node.dart';
 
@@ -410,5 +411,107 @@ void main() {
     golden.pin('nodeId.fromVerifyKey', id.toHex());
     final export = Uint8List.fromList([...verifyKey, ...pattern(32, 1)]);
     expect(NodeId.fromPublicKeyBytes(export).toHex(), id.toHex());
+  });
+
+  // The handshake test above derives the keys from whatever ephemeral key
+  // the client sent, and no test above looks at the private half of an
+  // identity. These pin that the keys are fresh, independent draws
+  // (false-failure bounds in support/randomness.dart).
+  group('randomness of identities, node ids and ephemeral keys', () {
+    test('random: KeyPair.generate draws two independent keys and keeps '
+        'them as drawn', () async {
+      final identities = [
+        for (var i = 0; i < 16; i++) await KeyPair.generate(),
+      ];
+      final seeds = <Uint8List>[];
+      final x25519Privates = <Uint8List>[];
+      for (final keys in identities) {
+        final private = privateHalvesOf(keys);
+        seeds.add(private.signSeed);
+        x25519Privates.add(private.x25519Private);
+        final export = keys.publicKeyBytes;
+        expect(export, hasLength(64));
+        expect(hex(export.sublist(0, 32)), hex(keys.verifyKeyBytes));
+        // Each public half belongs to its own private half …
+        expect(
+          hex(export.sublist(0, 32)),
+          hex(await refEd25519Public(private.signSeed)),
+        );
+        expect(
+          hex(export.sublist(32)),
+          hex(await refX25519Public(private.x25519Private)),
+        );
+        // … and the X25519 key is not derived from the Ed25519 seed (key
+        // separation): neither the same bytes nor the key those bytes give.
+        expect(
+          hex(export.sublist(32)),
+          isNot(hex(await refX25519Public(private.signSeed))),
+          reason: 'X25519 key derived from the Ed25519 seed',
+        );
+        expectNotFiller(private.signSeed, what: 'Ed25519 seed');
+        expectNotFiller(private.x25519Private, what: 'X25519 private key');
+      }
+      expectAllDistinct([
+        ...seeds,
+        ...x25519Privates,
+      ], what: 'seeds and X25519 private keys of 16 identities');
+      expectAllDistinct([
+        for (final keys in identities) keys.publicKeyBytes.sublist(32),
+      ], what: 'X25519 public keys of 16 identities');
+      // The 32 drawn bytes ARE the private key; nothing clamps them first.
+      expectStoredAsDrawn(x25519Privates, what: 'identity X25519 keys');
+    });
+
+    test('random: NodeId.random draws 20 bytes per call', () {
+      final ids = [for (var i = 0; i < 3; i++) NodeId.random().bytes];
+      expectAllDistinct(ids, what: 'random node ids');
+      for (final id in ids) {
+        expect(id, hasLength(20));
+        expectNotFiller(id, what: 'random node id');
+      }
+    });
+
+    test('random: every connection has its own ephemeral key', () async {
+      final ephemerals = <Uint8List>[];
+      final identityKeys = <Uint8List>[];
+      for (var i = 0; i < 2; i++) {
+        final node = await ReferenceNode.create();
+        final keys = await KeyPair.generate();
+        final peer = ActivePeer(
+          address: 'golden:23',
+          selfNodeId: NodeId.fromPublicKey(keys),
+          selfKeys: keys,
+          socketFactory: (h, p) async => node,
+          onStatusChange: (ConnectionStatus _) {},
+          onDisconnect: () {},
+        );
+        await peer.connect();
+        addTearDown(peer.disconnect);
+        await node.keysReady.future.timeout(const Duration(seconds: 10));
+        expect(node.failure, isNull);
+        ephemerals.add(node.clientEphemeral!);
+        identityKeys.add(keys.publicKeyBytes.sublist(32));
+        // The same identity again: the ephemeral key is still a new one.
+        final node2 = await ReferenceNode.create();
+        final peer2 = ActivePeer(
+          address: 'golden:23',
+          selfNodeId: NodeId.fromPublicKey(keys),
+          selfKeys: keys,
+          socketFactory: (h, p) async => node2,
+          onStatusChange: (ConnectionStatus _) {},
+          onDisconnect: () {},
+        );
+        await peer2.connect();
+        addTearDown(peer2.disconnect);
+        await node2.keysReady.future.timeout(const Duration(seconds: 10));
+        expect(node2.failure, isNull);
+        ephemerals.add(node2.clientEphemeral!);
+      }
+      // Pairwise distinct, and never the identity's long-term X25519 key.
+      expectAllDistinct([
+        ...ephemerals,
+        ...identityKeys,
+      ], what: 'ephemeral keys of the key exchange');
+    });
   });
 }

@@ -91,8 +91,7 @@
    "outputs": {
     "publicKeyBytes": "df856adba8a7e44e176ae848bcd62996dd59bd6484550a2208cccc441199ad193433bd03315e553ddaff6af0ba4e520a29409b51eedd59bc4ddb2d0e242da577",
     "verifyKeyBytes": "df856adba8a7e44e176ae848bcd62996dd59bd6484550a2208cccc441199ad19",
-    "nodeId": "d0a588ee6a205848c58384c1dd0cc370aa861fa7",
-    "randomBytesOfFirstDraws": "88512e1374caa5fe76e81b3ca61d13d228e4ea401a89167b47e74fe6b39defb5ff529143d5f850aa39cb188cfd097f971b2572aed4f178ef312766f9649a0f51"
+    "nodeId": "d0a588ee6a205848c58384c1dd0cc370aa861fa7"
    },
    "randomDraws": [
     32,

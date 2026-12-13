@@ -1,7 +1,9 @@
 /// The crypto import rule as a ratchet (MS-CA spec §8.1 and acceptance
 /// criterion 2; PLAN §2 "Import-Regel").
 ///
-/// Scope: the package's `lib/`, `bin/`, `tool/` and the app's `lib/`.
+/// Scope: the package's `lib/`, `bin/`, `tool/` and the app's `lib/`,
+/// `integration_test/` and `tool/` — everything that ships or drives the
+/// shipped code.
 ///
 ///  * Crypto packages are imported or exported only under
 ///    `lib/src/crypto/provider/`.
@@ -10,22 +12,37 @@
 ///    else — not by the root, not by the barrel. The app cannot reach them.
 ///  * `api/` imports only `dart:` (and `package:meta`); `suite/` only
 ///    `dart:` and `api/`.
-///  * The names of the provider classes, and `CryptoUtils` with its
-///    companion types, are not used outside `provider/` and the root.
-///  * `StandardSuites` is used only in `suite/` and the root, and no
-///    `AlgId(…)`/`SuiteId(…)` is constructed outside `api/`, `suite/`,
-///    `provider/` and the root (spec §8.2: protocol code cannot branch on an
-///    algorithm constant, because it cannot name one).
+///  * The public top-level names of `provider/` (classes, functions,
+///    variables, typedefs), and `CryptoUtils` with its companion types, are
+///    not used outside `provider/` and the root.
+///  * `StandardSuites` is used only in `suite/` and the root, and no id is
+///    made from a literal outside `api/`, `suite/`, `provider/` and the
+///    root: no `AlgId(…)`/`SuiteId(…)`, no `AlgId.new`/`SuiteId.new`, no
+///    `readFrom([…])` of a list literal (spec §8.2). That covers the plain
+///    ways to name an algorithm constant. It is a text check, not a proof:
+///    comparing `id.toString()` or `id.toBytes()` with a literal, or
+///    decoding a constant defined elsewhere, is not detected and stays a
+///    matter of review.
+///  * Every directive URI resolves to a library the rule can classify.
 ///
 /// Tests (`test/`) are out of scope on purpose: golden and differential
 /// tests need a reference that is independent of the code under test.
 ///
-/// **Ratchet.** [legacyViolations] lists the files that still break the
-/// rule, with the kinds of violation each one has. The test fails when a
-/// file not on the list breaks the rule, when a listed file breaks it in a
-/// new way, **and** when a listed file no longer does — so the list can
-/// only shrink, and cannot go stale. The step that dissolves `CryptoUtils`
-/// empties it.
+/// **Ratchet.** [legacyUses] lists the files that still break the rule and
+/// pins, per file, exactly what is grandfathered: each imported crypto
+/// package with the number of directives, and each `CryptoUtils`-family
+/// symbol with the number of occurrences in code. The test fails when a
+/// file not on the list breaks the rule, when a listed file has **more**
+/// uses or another kind of use than pinned, **and** when it has fewer (lower
+/// the number, or remove the entry when the file is clean) — so the pinned
+/// uses can only shrink, and the list cannot go stale. Other kinds of
+/// violation are never grandfathered. The step that dissolves `CryptoUtils`
+/// empties the list.
+///
+/// What a pin does not see: in a listed file that already imports a crypto
+/// package, further calls into that package (another `sha256.convert`). The
+/// import is pinned, its uses are not; that gap closes when the file leaves
+/// the list.
 library;
 
 import 'dart:io';
@@ -112,32 +129,101 @@ const Set<String> nonCryptoPackages = {
 };
 
 const _pkg = 'packages/redpanda_light_client/lib/src';
-const Set<Violation> _symbol = {Violation.legacySymbol};
-const Set<Violation> _symbolAndPackage = {
-  Violation.legacySymbol,
-  Violation.cryptoPackage,
+
+/// The files that still break the rule: file → pinned use → count.
+///
+/// A pinned use is `package:<crypto package>` (count: directives that
+/// import or export it) or a symbol of the legacy `crypto_utils.dart`
+/// (count: occurrences in code, comments and strings excluded).
+///
+/// One entry per file. When you migrate a file completely, delete its entry
+/// and lower [legacyFileCount] by one; when you migrate part of it, lower
+/// its numbers to what the failing test prints. Never add an entry and never
+/// raise a number.
+const Map<String, Map<String, int>> legacyUses = {
+  // The class itself: imports package:cryptography, declares the symbols.
+  '$_pkg/crypto/crypto_utils.dart': {
+    'package:cryptography': 1,
+    'CryptoUtils': 2,
+    'Ed25519KeyPairBytes': 5,
+    'X25519KeyPairBytes': 5,
+    'GcmAuthenticationException': 4,
+  },
+  // Signatures / direct identities
+  '$_pkg/crypto/oh_keypair.dart': {'CryptoUtils': 4, 'Ed25519KeyPairBytes': 1},
+  '$_pkg/crypto/channel_rendezvous.dart': {
+    'package:crypto': 1,
+    'CryptoUtils': 19,
+  },
+  '$_pkg/crypto/rendezvous_manager.dart': {'CryptoUtils': 1},
+  '$_pkg/domain/channel.dart': {'package:crypto': 1, 'CryptoUtils': 2},
+  '$_pkg/client/redpanda_light_client.dart': {'CryptoUtils': 12},
+  // sha256 from package:crypto only.
+  '$_pkg/diagnostics/rp_diag.dart': {'package:crypto': 1},
 };
 
-/// The files that still break the rule, with exactly the kinds of violation
-/// each has today. Shorten it when you migrate a file; never add to it.
-///
-/// 5 users of `CryptoUtils` (all in the package), the class itself, and the
-/// 3 direct importers of `package:crypto` (2 of which are also `CryptoUtils`
-/// users): 7 files. The transport, garlic and end-to-end files (ratchet,
-/// envelopes, groups, the app's group service) are migrated and off the
-/// list.
-const Map<String, Set<Violation>> legacyViolations = {
-  // The class itself: imports package:cryptography, declares the symbols.
-  '$_pkg/crypto/crypto_utils.dart': _symbolAndPackage,
-  // Signatures / direct identities
-  '$_pkg/crypto/oh_keypair.dart': _symbol,
-  '$_pkg/crypto/channel_rendezvous.dart': _symbolAndPackage,
-  '$_pkg/crypto/rendezvous_manager.dart': _symbol,
-  '$_pkg/domain/channel.dart': _symbolAndPackage,
-  '$_pkg/client/redpanda_light_client.dart': _symbol,
-  // sha256 from package:crypto only.
-  '$_pkg/diagnostics/rp_diag.dart': {Violation.cryptoPackage},
-};
+/// The number of entries in [legacyUses]. The only number that depends on
+/// the length of the list; it exists so that adding an entry takes a second,
+/// deliberate edit. Lower it with every entry you delete.
+const int legacyFileCount = 7;
+
+/// A [legacyUses] entry as source text, ready to paste.
+String _entry(String path, Map<String, int> uses) {
+  final key = path.startsWith('$_pkg/')
+      ? "'\$_pkg/${path.substring(_pkg.length + 1)}'"
+      : "'$path'";
+  final pins = [
+    for (final use in uses.entries) "'${use.key}': ${use.value}",
+  ].join(', ');
+  return '$key: {$pins},';
+}
+
+/// What the ratchet has to say about the file at [path], given the
+/// [findings] of the rule and what is [pinned] for it (null: not listed).
+/// Empty when the file is exactly as clean, or as legacy, as pinned.
+List<String> ratchetProblems(
+  String path,
+  List<Finding> findings,
+  Map<String, int>? pinned,
+) {
+  final problems = <String>[
+    for (final finding in findings)
+      if (finding.pin == null)
+        '$path: $finding — this kind of violation is never grandfathered',
+  ];
+  final actual = pinnedUses(findings);
+  final expected = pinned ?? const <String, int>{};
+  final grown = <String>[];
+  var shrunk = false;
+  for (final use in {...actual.keys, ...expected.keys}) {
+    final now = actual[use] ?? 0;
+    final then = expected[use] ?? 0;
+    if (now > then) grown.add('$use: $now, pinned $then');
+    if (now < then) shrunk = true;
+  }
+  if (grown.isNotEmpty) {
+    problems.add(
+      pinned == null
+          ? '$path: new direct crypto in a file that is not on the legacy '
+                'list (${grown.join('; ')}) — go through the ports of '
+                'crypto_root.dart instead'
+          : '$path: a legacy file gained direct crypto (${grown.join('; ')}) '
+                '— new code goes through the ports of crypto_root.dart; the '
+                'pinned numbers are never raised',
+    );
+  } else if (pinned != null && actual.isEmpty) {
+    problems.add(
+      '$path: clean now — delete its entry from legacyUses and lower '
+      'legacyFileCount by one',
+    );
+  } else if (shrunk) {
+    problems.add(
+      '$path: fewer legacy uses than pinned — lower the entry in '
+      'legacyUses to\n      ${_entry(path, actual)}',
+    );
+  }
+  return problems;
+}
 
 /// The repo root, whether the test runs from the package directory or from
 /// the repo root.
@@ -163,6 +249,8 @@ Map<String, String> _sourcesInScope(Directory root) {
     'packages/redpanda_light_client/bin',
     'packages/redpanda_light_client/tool',
     'lib',
+    'integration_test',
+    'tool',
   ];
   final sources = <String, String>{};
   for (final dir in scope) {
@@ -203,7 +291,10 @@ void main() {
         providerSymbols: {
           for (final entry in sources.entries)
             if (entry.key.startsWith(CryptoImportRule.providerDir))
-              ...CryptoImportRule.declaredTypeNames(entry.value),
+              for (final name in CryptoImportRule.declaredTopLevelNames(
+                entry.value,
+              ))
+                if (!name.startsWith('_')) name,
         },
       );
     });
@@ -219,6 +310,8 @@ void main() {
           '${CryptoImportRule.apiDir}ports.dart',
           '${CryptoImportRule.suiteDir}suite_registry.dart',
           'lib/main.dart',
+          'integration_test/app_test.dart',
+          'tool/emu_duo_e2e/coord_server.dart',
         ]),
       );
       expect(
@@ -231,6 +324,10 @@ void main() {
           'Sha256DigestAdapter',
           'SecureRandomSource',
           'StandardCryptoProvider',
+          // Top-level functions count as well.
+          'checkLength',
+          'checkAlg',
+          'checkDeriveArguments',
         ]),
       );
       // A provider class named like an api type would make every user of
@@ -276,44 +373,19 @@ void main() {
     });
 
     test('no file outside the legacy list breaks the rule; every file on it '
-        'still does, in exactly the listed ways', () {
-      final actual = <String, List<Finding>>{};
-      for (final entry in sources.entries) {
-        final findings = rule.check(entry.key, entry.value);
-        if (findings.isNotEmpty) actual[entry.key] = findings;
-      }
-
-      final problems = <String>[];
-      for (final entry in actual.entries) {
-        final expected = legacyViolations[entry.key] ?? const <Violation>{};
-        final kinds = {for (final f in entry.value) f.violation};
-        final added = kinds.difference(expected);
-        if (added.isNotEmpty) {
-          problems.add(
-            '${entry.key}: new violation\n'
-            '${entry.value.where((f) => added.contains(f.violation)).map((f) => '    $f').join('\n')}',
-          );
-        }
-      }
-      for (final entry in legacyViolations.entries) {
-        if (!sources.containsKey(entry.key)) {
-          problems.add(
-            '${entry.key}: on the legacy list but the file is gone — remove '
-            'the entry',
-          );
-          continue;
-        }
-        final kinds = {
-          for (final f in actual[entry.key] ?? const <Finding>[]) f.violation,
-        };
-        final fixed = entry.value.difference(kinds);
-        if (fixed.isNotEmpty) {
-          problems.add(
-            '${entry.key}: no longer has ${fixed.map((v) => v.name).join(', ')}'
-            ' — shorten the legacy list (the ratchet only turns one way)',
-          );
-        }
-      }
+        'has exactly the pinned uses', () {
+      final problems = <String>[
+        for (final entry in sources.entries)
+          ...ratchetProblems(
+            entry.key,
+            rule.check(entry.key, entry.value),
+            legacyUses[entry.key],
+          ),
+        for (final path in legacyUses.keys)
+          if (!sources.containsKey(path))
+            '$path: on the legacy list but the file is gone — delete its '
+                'entry from legacyUses and lower legacyFileCount by one',
+      ];
       expect(
         problems,
         isEmpty,
@@ -323,27 +395,21 @@ void main() {
       );
     });
 
-    test('the legacy list names 7 files: 6 with CryptoUtils symbols, 4 '
-        'with a crypto package import', () {
-      expect(legacyViolations, hasLength(7));
-      expect(
-        legacyViolations.values.where(
-          (v) => v.contains(Violation.legacySymbol),
-        ),
-        hasLength(6),
-      );
-      expect(
-        legacyViolations.values.where(
-          (v) => v.contains(Violation.cryptoPackage),
-        ),
-        hasLength(4),
-      );
-      for (final kinds in legacyViolations.values) {
-        expect(
-          kinds.difference(_symbolAndPackage),
-          isEmpty,
-          reason: 'only the two legacy kinds may be grandfathered',
-        );
+    test('the legacy list has legacyFileCount entries and pins only crypto '
+        'packages and CryptoUtils symbols', () {
+      expect(legacyUses, hasLength(legacyFileCount));
+      for (final entry in legacyUses.entries) {
+        expect(entry.value, isNotEmpty, reason: entry.key);
+        for (final use in entry.value.entries) {
+          expect(
+            CryptoImportRule.legacySymbols.contains(use.key) ||
+                (use.key.startsWith('package:') &&
+                    cryptoPackages.contains(use.key.substring(8))),
+            isTrue,
+            reason: '${entry.key}: ${use.key} cannot be grandfathered',
+          );
+          expect(use.value, greaterThan(0), reason: '${entry.key}: ${use.key}');
+        }
       }
     });
   });
@@ -496,6 +562,34 @@ import 'b.dart';
     test('raw-string URIs are read', () {
       expect(uris("import r'a.dart';"), ['import a.dart']);
     });
+
+    test('adjacent string literals are one URI', () {
+      expect(
+        uris("""
+import '../crypto/prov' 'ider/ed25519_adapter.dart';
+import 'a'
+    "b"
+    r'c.dart' as abc;
+export 'x' 'y.dart' show X;
+"""),
+        [
+          'import ../crypto/provider/ed25519_adapter.dart',
+          'import abc.dart',
+          'export xy.dart',
+        ],
+      );
+    });
+
+    test('the string a conditional import compares with is not a URI', () {
+      expect(
+        uris("""
+import 'stub.dart'
+    if (dart.library.io == 'true') 'io' '.dart'
+    if (dart.library.html) 'web.dart';
+"""),
+        ['import stub.dart', 'import io.dart', 'import web.dart'],
+      );
+    });
   });
 
   group('scanner self-test: identifiers', () {
@@ -558,6 +652,90 @@ final s = 'a ${m['k']} b'; // CryptoUtils
       expect(uses('x.CryptoUtils'), isTrue);
     });
 
+    test('occurrences are counted', () {
+      int count(String source) =>
+          scanDartSource(source).countIdentifier('CryptoUtils');
+      expect(count('final x = 1;'), 0);
+      expect(
+        count(r'''
+// CryptoUtils
+final a = CryptoUtils.randomBytes(CryptoUtils.keyLength);
+final s = 'CryptoUtils ${CryptoUtils.nonceLength}';
+MyCryptoUtils? b;
+'''),
+        3,
+      );
+    });
+
+    test('declared top-level names: types, typedefs, functions, getters, '
+        'setters, variables', () {
+      expect(
+        CryptoImportRule.declaredTopLevelNames(r"""
+library;
+
+import 'dart:typed_data';
+export 'x.dart' show X;
+part 'y.g.dart';
+
+final class A<T extends Comparable<T>> implements B, C {
+  static const int inner = 1;
+  void method(int a, int b) {}
+  int get getter => 1;
+}
+mixin class D {}
+mixin E on A {}
+enum F { a, b; const F(); }
+extension G on A {}
+extension on A {}
+extension type H(int i) {}
+typedef I = void Function(int a, int b);
+typedef J<T> = Map<String, T>;
+typedef void K(int a);
+void checkLength(List<int> bytes, int length, String what) {
+  if (bytes.length != length) throw ArgumentError('$what');
+}
+Future<Map<String, int>> l(int a, {int b = 1}) async => {'a': a, 'b': b};
+Stream<int> m() async* {
+  yield 1;
+}
+(int, int) n() => (1, 2);
+void Function(int) o() => (_) {};
+@visibleForTesting
+@Deprecated('use p2')
+external int p();
+int get q => 1;
+set r(int value) {}
+const s = 1;
+final Map<String, int> t = {'a': 1, 'b': 2};
+late final List<int> u;
+var v = () {
+  return 1;
+};
+final w = f(1, 2) < g(3, 4);
+void Function(int) x = print;
+int _private() => 1;
+// void commented() {}
+const text = 'void inString() {}';
+"""),
+        {
+          'A', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'checkLength', 'l', //
+          'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', '_private',
+          'x', 'text',
+        },
+      );
+    });
+
+    test('a top-level declaration whose name cannot be told is an error, '
+        'not a silent miss', () {
+      for (final source in ['int a = 1, b = 2;', 'int a, b;']) {
+        expect(
+          () => CryptoImportRule.declaredTopLevelNames(source),
+          throwsFormatException,
+          reason: source,
+        );
+      }
+    });
+
     test('declared type names', () {
       expect(
         CryptoImportRule.declaredTypeNames('''
@@ -613,6 +791,119 @@ const s = 'class InString {}';
         'package:crypto',
       );
       expect(CryptoImportRule.target('lib/main.dart', 'dart:io'), 'dart:');
+    });
+
+    test('paths: package URIs are normalised and percent-decoded', () {
+      const from = 'lib/services/group_service.dart';
+      for (final uri in [
+        'package:redpanda_light_client/src/crypto/api/../provider/a.dart',
+        'package:redpanda_light_client/src/crypto/%70rovider/a.dart',
+        'package:redpanda_light_client/src/crypto/./provider//a.dart',
+        'package:redpanda_light_client/src%2Fcrypto%2Fprovider/a.dart',
+        'package:redpanda_light_client/src/crypto/api/%2E%2E/provider/a.dart',
+        'package:redpanda%5Flight%5Fclient/src/crypto/provider/a.dart',
+      ]) {
+        expect(
+          CryptoImportRule.target(from, uri),
+          '$crypto/provider/a.dart',
+          reason: uri,
+        );
+      }
+      expect(
+        CryptoImportRule.target(from, 'package:%63rypto/crypto.dart'),
+        'package:crypto',
+      );
+      expect(
+        CryptoImportRule.target(
+          '$lib/src/models/a.dart',
+          '../crypto/api/../%70rovider/a.dart',
+        ),
+        '$crypto/provider/a.dart',
+      );
+    });
+
+    test('a URI the rule cannot resolve is a violation by itself', () {
+      for (final source in [
+        r"import 'package:redpanda_light_client/src/crypto/\x70rovider/a.dart';",
+        r"import '../crypto/\u0070rovider/a.dart';",
+        "import 'package:crypto/%zz.dart';",
+        "import 'PACKAGE:crypto/crypto.dart';",
+        "import 'file:///work/lib/src/crypto/provider/a.dart';",
+        "import '/work/lib/src/crypto/provider/a.dart';",
+        "export 'https://example.org/a.dart';",
+      ]) {
+        for (final path in [
+          '$lib/src/models/a.dart',
+          '$crypto/provider/x.dart',
+          '$crypto/crypto_root.dart',
+          'integration_test/app_test.dart',
+        ]) {
+          expect(_kinds(path, source), {
+            Violation.opaqueUri,
+          }, reason: '$path: $source');
+        }
+      }
+    });
+
+    test('provider files reached through a disguised URI (review of step '
+        '02, finding 2 a–c)', () {
+      for (final source in [
+        // (a) dot segments inside a package: URI
+        "import 'package:redpanda_light_client/src/crypto/api/../provider/"
+            "x25519_raw_adapter.dart';",
+        // (b) adjacent string literals
+        "import '../crypto/prov' 'ider/ed25519_adapter.dart';",
+        // (c) percent-encoding
+        "import 'package:redpanda_light_client/src/crypto/%70rovider/"
+            "aes256_gcm_adapter.dart';",
+      ]) {
+        expect(_kinds('$lib/src/models/a.dart', source), {
+          Violation.providerImport,
+        }, reason: source);
+        expect(
+          _kinds('$lib/src/models/a.dart', source.replaceFirst('im', 'ex')),
+          {Violation.providerExport},
+          reason: source,
+        );
+      }
+      for (final source in [
+        "import 'package:crypto/cry' 'pto.dart';",
+        "import 'package:%63ryptography/cryptography.dart';",
+        "import 'package:cryptography/../cryptography/cryptography.dart';",
+      ]) {
+        expect(_kinds('$lib/src/models/a.dart', source), {
+          Violation.cryptoPackage,
+        }, reason: source);
+      }
+    });
+
+    test('api/ reaching a provider top-level function through a disguised '
+        'URI: layering, provider import and provider symbol', () {
+      final rule = _rule(providerSymbols: {'FooAdapter', 'checkLength'});
+      final findings = rule.check('$crypto/api/zz_probe.dart', """
+import 'package:redpanda_light_client/src/crypto/api/../provider/key_checks.dart';
+
+void probe(List<int> bytes) => checkLength(bytes, 32, 'probe');
+""");
+      expect(
+        {for (final f in findings) f.violation},
+        {
+          Violation.layering,
+          Violation.providerImport,
+          Violation.providerSymbol,
+        },
+      );
+      // The name alone is a finding, whatever the import looks like.
+      expect(
+        {
+          for (final f in rule.check(
+            '$lib/src/models/a.dart',
+            "void probe(List<int> b) => checkLength(b, 32, 'probe');",
+          ))
+            f.violation,
+        },
+        {Violation.providerSymbol},
+      );
     });
 
     test('a crypto package outside provider/ — import, export, as, show, '
@@ -857,6 +1148,38 @@ export 'registry_rows.dart';
           expect(_kinds(path, source), isEmpty, reason: '$path: $source');
         }
       }
+      // The cheap ways around the constructor call.
+      for (final source in [
+        'final mk = AlgId.new;',
+        'final ids = codes.map(SuiteId.new).toList();',
+        'final id = AlgId . new(0x0181);',
+        'final s = SuiteId.readFrom(const [0x01, 0x01]);',
+        'final s = SuiteId.readFrom([1, 1]);',
+        'final a = AlgId.readFrom(const <int>[0x01, 0x81], 0);',
+        'final a = AlgId.readFrom(\n  <int>[1, 0x81],\n);',
+      ]) {
+        expect(_kinds('$crypto/ratchet.dart', source), {
+          Violation.registryAccess,
+        }, reason: source);
+        expect(_kinds('lib/services/x.dart', source), {
+          Violation.registryAccess,
+        }, reason: source);
+        expect(_kinds('$crypto/suite/x.dart', source), isEmpty, reason: source);
+        expect(
+          _kinds('$crypto/crypto_root.dart', source),
+          isEmpty,
+          reason: source,
+        );
+      }
+      // Known limit, stated in the doc of Violation.registryAccess: these
+      // branch on a constant and are NOT detected.
+      for (final source in [
+        "bool isOld(AlgId id) => id.toString() == '0x0181';",
+        'bool isOld(AlgId id) => id.toBytes()[1] == 0x81;',
+        'final s = SuiteId.readFrom(someConstantBytes);',
+      ]) {
+        expect(_kinds('$crypto/ratchet.dart', source), isEmpty, reason: source);
+      }
       // Codec access and type annotations are what protocol code may do.
       expect(
         _kinds('$crypto/ratchet.dart', '''
@@ -890,6 +1213,127 @@ AlgId Function(int) f;
         }
       }
       expect(_kinds('$crypto/ratchet.dart', '/// See [CryptoUtils].'), isEmpty);
+    });
+
+    test('pinned uses: crypto packages by directive, legacy symbols by '
+        'occurrence', () {
+      final findings = _rule().check('$crypto/ratchet.dart', '''
+import 'package:crypto/crypto.dart';
+import 'package:crypto/crypto.dart' as c;
+import 'package:cryptography/cryptography.dart';
+import 'provider/x.dart';
+
+final a = CryptoUtils.randomBytes(CryptoUtils.keyLength);
+X25519KeyPairBytes? pair;
+''');
+      expect(pinnedUses(findings), {
+        'package:crypto': 2,
+        'package:cryptography': 1,
+        'CryptoUtils': 2,
+        'X25519KeyPairBytes': 1,
+      });
+      expect(findings.where((f) => f.pin == null).map((f) => f.violation), [
+        Violation.providerImport,
+      ]);
+    });
+
+    group('ratchet', () {
+      const path = '$crypto/ratchet.dart';
+      const pinned = {'package:crypto': 1, 'CryptoUtils': 2};
+      const asPinned = '''
+import 'package:crypto/crypto.dart';
+
+final a = CryptoUtils.randomBytes(CryptoUtils.keyLength);
+''';
+      List<String> problems(String source, Map<String, int>? pinned) =>
+          ratchetProblems(path, _rule().check(path, source), pinned);
+
+      test('exactly the pinned uses: fine', () {
+        expect(problems(asPinned, pinned), isEmpty);
+        expect(problems('final a = 1;', null), isEmpty);
+      });
+
+      test('a listed file gains another occurrence of a pinned symbol', () {
+        final result = problems(
+          '$asPinned\nObject probe() => CryptoUtils.randomBytes(1);',
+          pinned,
+        );
+        expect(result, hasLength(1));
+        expect(result.single, contains('gained direct crypto'));
+        expect(result.single, contains('CryptoUtils: 3, pinned 2'));
+      });
+
+      test('a listed file gains a crypto import or a second import of a '
+          'pinned package', () {
+        for (final added in [
+          "import 'package:cryptography/cryptography.dart' as cg;",
+          "import 'package:crypto/crypto.dart' as again;",
+        ]) {
+          final result = problems('$added\n$asPinned', pinned);
+          expect(result, hasLength(1), reason: added);
+          expect(result.single, contains('gained direct crypto'));
+        }
+      });
+
+      test('a listed file gains a symbol it did not have', () {
+        final result = problems(
+          '$asPinned\nGcmAuthenticationException? e;',
+          pinned,
+        );
+        expect(
+          result.single,
+          contains('GcmAuthenticationException: 1, pinned 0'),
+        );
+      });
+
+      test('growth is reported even when another use shrank', () {
+        final result = problems('''
+import 'package:crypto/crypto.dart';
+
+final a = CryptoUtils.randomBytes(1);
+X25519KeyPairBytes? pair;
+''', pinned);
+        expect(result.single, contains('gained direct crypto'));
+      });
+
+      test('fewer uses than pinned: lower the numbers', () {
+        final result = problems('''
+import 'package:crypto/crypto.dart';
+
+final a = CryptoUtils.randomBytes(1);
+''', pinned);
+        expect(result, hasLength(1));
+        expect(result.single, contains('fewer legacy uses than pinned'));
+        expect(
+          result.single,
+          contains(
+            r"'$_pkg/crypto/ratchet.dart': "
+            "{'package:crypto': 1, 'CryptoUtils': 1},",
+          ),
+        );
+      });
+
+      test('a listed file that is clean: delete the entry', () {
+        expect(
+          problems('final a = 1;', pinned).single,
+          contains('delete its entry'),
+        );
+      });
+
+      test('a file that is not listed has a legacy use', () {
+        final result = problems('final a = CryptoUtils.randomBytes(1);', null);
+        expect(result.single, contains('not on the legacy list'));
+      });
+
+      test('other kinds are never grandfathered, listed or not', () {
+        const source = "$asPinned\nimport 'provider/x.dart';";
+        for (final pins in [pinned, null]) {
+          expect(
+            problems(source, pins),
+            contains(contains('never grandfathered')),
+          );
+        }
+      });
     });
 
     test('pubspec dependency names', () {

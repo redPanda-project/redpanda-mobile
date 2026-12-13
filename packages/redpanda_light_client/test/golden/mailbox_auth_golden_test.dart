@@ -15,6 +15,7 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:test/test.dart';
 
 import 'support/golden_file.dart';
+import 'support/randomness.dart';
 import 'support/reference_crypto.dart';
 import 'support/reference_node.dart';
 
@@ -382,5 +383,20 @@ void main() {
       expect(hex(firstFetch.ohId), hex(ohId));
       expect(firstFetch.cursor.toInt(), 41);
     });
+  });
+
+  test('random: OHKeypair.generate draws a seed per mailbox', () async {
+    final keypairs = [for (var i = 0; i < 3; i++) await OHKeypair.generate()];
+    expectAllDistinct([
+      for (final keypair in keypairs) keypair.privateKeyBytes,
+    ], what: 'mailbox seeds');
+    for (final keypair in keypairs) {
+      expect(keypair.privateKeyBytes, hasLength(32));
+      expectNotFiller(keypair.privateKeyBytes, what: 'mailbox seed');
+      expect(
+        hex(keypair.publicKeyBytes),
+        hex(await refEd25519Public(keypair.privateKeyBytes)),
+      );
+    }
   });
 }

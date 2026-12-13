@@ -159,11 +159,12 @@ class GcmFramedCodec {
     return out.toBytes();
   }
 
-  /// Builds the 12-byte big-endian nonce for the given frame counter
-  /// (4 zero bytes + uint64).
+  /// Builds the nonce for the given frame counter: the counter as a
+  /// big-endian uint64 in the last 8 bytes, zeros before it (12 bytes today:
+  /// 4 zero bytes + uint64).
   static Uint8List nonceFromCounter(int counter) {
     final nonce = Uint8List(crypto.link.aead.nonceLength);
-    ByteData.sublistView(nonce, 4).setUint64(0, counter);
+    ByteData.sublistView(nonce, nonce.length - 8).setUint64(0, counter);
     return nonce;
   }
 }
