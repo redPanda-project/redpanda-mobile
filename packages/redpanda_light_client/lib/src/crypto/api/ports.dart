@@ -1,0 +1,222 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'ids.dart';
+import 'keys.dart';
+
+/// Raw Diffie-Hellman key agreement (MS-CA spec §8).
+abstract interface class DiffieHellman {
+  AlgId get id;
+
+  int get publicKeyLength;
+  int get privateKeyLength;
+  int get sharedSecretLength;
+
+  /// Wraps wire or persisted bytes as a public key of this algorithm.
+  /// Throws [ArgumentError] unless [bytes] is [publicKeyLength] long.
+  PublicKey publicKeyFromBytes(List<int> bytes);
+
+  /// Wraps persisted bytes as a private key of this algorithm.
+  /// Throws [ArgumentError] unless [bytes] is [privateKeyLength] long.
+  PrivateKey privateKeyFromBytes(List<int> bytes);
+
+  /// A fresh random key pair.
+  Future<CryptoKeyPair> generateKeyPair();
+
+  /// The key pair determined by [seed].
+  ///
+  /// [label] selects the per-algorithm seed expansion. Only `''` is defined
+  /// so far: the seed is used as the private key directly. Any other label
+  /// and a seed of the wrong length throw [ArgumentError].
+  Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label);
+
+  /// The shared secret ([sharedSecretLength] bytes) between [privateKey] and
+  /// [peerPublicKey]. Throws [ArgumentError] for keys of another algorithm.
+  Future<Uint8List> agree(PrivateKey privateKey, PublicKey peerPublicKey);
+}
+
+/// The signing half of a signature algorithm.
+abstract interface class Signer {
+  AlgId get id;
+
+  int get publicKeyLength;
+  int get privateKeyLength;
+  int get signatureLength;
+
+  /// Wraps persisted bytes as a private key of this algorithm.
+  /// Throws [ArgumentError] unless [bytes] is [privateKeyLength] long.
+  PrivateKey privateKeyFromBytes(List<int> bytes);
+
+  /// A fresh random key pair.
+  Future<CryptoKeyPair> generateKeyPair();
+
+  /// The key pair determined by [seed]; see [DiffieHellman.deriveKeyPair] for
+  /// [label].
+  Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label);
+
+  /// Signs [message]; the result is [signatureLength] bytes. Throws
+  /// [ArgumentError] for a key of another algorithm.
+  Future<Uint8List> sign(PrivateKey privateKey, List<int> message);
+}
+
+/// The verifying half of a signature algorithm.
+abstract interface class Verifier {
+  AlgId get id;
+
+  int get publicKeyLength;
+  int get signatureLength;
+
+  /// Wraps wire bytes as a public key of this algorithm **without** a length
+  /// check: [verify] answers `false` for a malformed key, so that untrusted
+  /// input never throws on the receive path.
+  PublicKey publicKeyFromBytes(List<int> bytes);
+
+  /// True iff [signature] is a valid signature of [message] under
+  /// [publicKey]. Returns `false` for any malformed input (wrong lengths,
+  /// key of another algorithm) instead of throwing.
+  Future<bool> verify(
+    PublicKey publicKey,
+    List<int> message,
+    List<int> signature,
+  );
+}
+
+/// Thrown by [Aead.open] when the tag does not verify (tampered ciphertext,
+/// wrong key, nonce or AAD) or the input is shorter than the tag.
+class AeadAuthenticationException implements Exception {
+  final String message;
+
+  AeadAuthenticationException(this.message);
+
+  @override
+  String toString() => 'AeadAuthenticationException: $message';
+}
+
+/// Authenticated encryption with associated data.
+abstract interface class Aead {
+  AlgId get id;
+
+  int get keyLength;
+  int get nonceLength;
+  int get tagLength;
+
+  /// Encrypts [plaintext]; returns `ciphertext ‖ tag`
+  /// (`plaintext.length + tagLength` bytes).
+  Future<Uint8List> seal(
+    List<int> key,
+    List<int> nonce,
+    List<int> plaintext,
+    List<int> aad,
+  );
+
+  /// Decrypts `ciphertext ‖ tag`. Throws [AeadAuthenticationException] if the
+  /// tag does not verify or the input is shorter than [tagLength].
+  Future<Uint8List> open(
+    List<int> key,
+    List<int> nonce,
+    List<int> ciphertextWithTag,
+    List<int> aad,
+  );
+}
+
+/// Extract-and-expand key derivation (RFC 5869 shape) plus the suite's hash.
+abstract interface class Kdf {
+  AlgId get id;
+
+  /// Output length of [hash] and [extract].
+  int get hashLength;
+
+  /// Extract: a pseudorandom key of [hashLength] bytes from [ikm] and
+  /// [salt]. An empty salt means [hashLength] zero bytes (RFC 5869 §2.2).
+  Future<Uint8List> extract(List<int> salt, List<int> ikm);
+
+  /// Expand: [length] bytes from [prk] bound to [info]. Throws
+  /// [ArgumentError] for a length above `255 * hashLength`.
+  Future<Uint8List> expand(List<int> prk, List<int> info, int length);
+
+  /// The suite's hash of [data].
+  Future<Uint8List> hash(List<int> data);
+}
+
+/// Convenience over [Kdf] for the callers that never keep the PRK.
+extension KdfDerive on Kdf {
+  /// Extract-then-expand: `expand(extract(salt, ikm), info, length)`.
+  Future<Uint8List> derive({
+    required List<int> ikm,
+    required List<int> salt,
+    required List<int> info,
+    required int length,
+  }) async => expand(await extract(salt, ikm), info, length);
+}
+
+/// Encodes a protocol info/label string as bytes, one byte per char
+/// (Latin-1; the protocol strings are plain ASCII).
+Uint8List latin1Bytes(String text) => latin1.encode(text);
+
+/// Result of [Kem.encapsulate]: what goes on the wire and the secret that
+/// stays local.
+final class Encapsulation {
+  final Uint8List ciphertext;
+  final Uint8List sharedSecret;
+
+  const Encapsulation({required this.ciphertext, required this.sharedSecret});
+}
+
+/// Key encapsulation (MS-CA spec §8). Interface only: no algorithm
+/// implements it yet.
+abstract interface class Kem {
+  AlgId get id;
+
+  int get publicKeyLength;
+  int get privateKeyLength;
+  int get ciphertextLength;
+  int get sharedSecretLength;
+
+  /// A fresh random key pair.
+  Future<CryptoKeyPair> generateKeyPair();
+
+  /// The key pair determined by [seed]; [label] selects the per-algorithm
+  /// seed expansion.
+  Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label);
+
+  /// A fresh shared secret encapsulated to [publicKey].
+  Future<Encapsulation> encapsulate(PublicKey publicKey);
+
+  /// The shared secret inside [ciphertext].
+  Future<Uint8List> decapsulate(PrivateKey privateKey, List<int> ciphertext);
+}
+
+/// Source of cryptographically secure random bytes.
+///
+/// Synchronous because today's callers draw nonces and ids in synchronous
+/// code. Replaceable in tests; the order and sizes of the draws are part of
+/// the behaviour that seeded replay vectors pin.
+abstract interface class RandomSource {
+  /// [count] random bytes.
+  Uint8List bytes(int count);
+}
+
+/// A synchronous hash, for the call sites that hash inside synchronous
+/// functions and factories (node ids, participant ids). [Kdf.hash] is the
+/// asynchronous counterpart and returns the same bytes.
+abstract interface class Digest {
+  AlgId get id;
+
+  /// Output length in bytes.
+  int get length;
+
+  Uint8List hash(List<int> data);
+}
+
+/// Looks up the port instance for an algorithm id. Implemented in
+/// `provider/`; every method throws [UnknownCryptoIdError] for an id the
+/// provider does not implement in that role.
+abstract interface class CryptoProvider {
+  DiffieHellman diffieHellman(AlgId id);
+  Signer signer(AlgId id);
+  Verifier verifier(AlgId id);
+  Aead aead(AlgId id);
+  Kdf kdf(AlgId id);
+  Digest digest(AlgId id);
+  RandomSource get random;
+}

@@ -1,0 +1,89 @@
+import '../api/api.dart';
+import 'registry_rows.dart';
+
+/// Dart mirror of the registry in `redpandaj`
+/// (`im.redpanda.crypto.suite.StandardSuites`, MS-CA spec §2): pure data,
+/// only the rows that run today.
+///
+/// The id constants here must not be referenced by protocol code (spec
+/// §8.2); it gets suites from the registry and the composition root.
+abstract final class StandardSuites {
+  // Algorithm ids (spec §2.2).
+  static const AlgId x25519Raw = AlgId(0x0181);
+  static const AlgId ed25519 = AlgId(0x0201);
+  static const AlgId aes256Gcm = AlgId(0x0301);
+  static const AlgId hkdfSha256 = AlgId(0x0401);
+
+  // Suite ids (spec §2.3).
+  static const SuiteId linkC1 = SuiteId(0x0101);
+  static const SuiteId onionC1 = SuiteId(0x0201);
+  static const SuiteId e2eC1 = SuiteId(0x0301);
+
+  /// Name of the signature set of today's direct identities.
+  static const String signatureSetC = 'S-C';
+
+  static const List<AlgorithmRow> algorithms = [
+    AlgorithmRow(
+      id: x25519Raw,
+      name: 'X25519 Diffie-Hellman (raw)',
+      role: AlgorithmRole.dh,
+      publicKeyLength: 32,
+      privateKeyLength: 32,
+      sharedSecretLength: 32,
+    ),
+    AlgorithmRow(
+      id: ed25519,
+      name: 'Ed25519',
+      role: AlgorithmRole.sig,
+      publicKeyLength: 32,
+      privateKeyLength: 32,
+      signatureLength: 64,
+    ),
+    AlgorithmRow(
+      id: aes256Gcm,
+      name: 'AES-256-GCM',
+      role: AlgorithmRole.aead,
+      keyLength: 32,
+      nonceLength: 12,
+      tagLength: 16,
+    ),
+    AlgorithmRow(
+      id: hkdfSha256,
+      name: 'HKDF-SHA-256',
+      role: AlgorithmRole.kdf,
+      hashLength: 32,
+    ),
+  ];
+
+  static const List<SuiteRow> suites = [
+    SuiteRow(
+      id: linkC1,
+      name: 'L-C1',
+      layer: Layer.link,
+      keyAgreement: x25519Raw,
+      aead: aes256Gcm,
+      kdf: hkdfSha256,
+    ),
+    SuiteRow(
+      id: onionC1,
+      name: 'O-C1',
+      layer: Layer.onion,
+      keyAgreement: x25519Raw,
+      aead: aes256Gcm,
+      kdf: hkdfSha256,
+      cellSize: 2048,
+    ),
+    SuiteRow(
+      id: e2eC1,
+      name: 'E-C1',
+      layer: Layer.e2e,
+      keyAgreement: x25519Raw,
+      aead: aes256Gcm,
+      kdf: hkdfSha256,
+    ),
+  ];
+
+  static const List<SignatureSetRow> signatureSets = [
+    SignatureSetRow(name: signatureSetC, algorithms: [ed25519]),
+  ];
+}

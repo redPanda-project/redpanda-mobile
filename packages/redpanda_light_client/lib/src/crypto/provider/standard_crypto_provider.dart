@@ -1,0 +1,55 @@
+import '../api/api.dart';
+import 'aes256_gcm_adapter.dart';
+import 'ed25519_adapter.dart';
+import 'hkdf_sha256_adapter.dart';
+import 'secure_random_source.dart';
+import 'sha256_digest_adapter.dart';
+import 'x25519_raw_adapter.dart';
+
+/// The [CryptoProvider] over `package:cryptography` and `package:crypto`:
+/// one adapter instance per algorithm that runs today.
+final class StandardCryptoProvider implements CryptoProvider {
+  /// [random] feeds key generation; defaults to the secure system source.
+  factory StandardCryptoProvider({RandomSource? random}) =>
+      StandardCryptoProvider._(random ?? SecureRandomSource());
+
+  StandardCryptoProvider._(this.random)
+    : _x25519 = X25519RawAdapter(random),
+      _ed25519 = Ed25519Adapter(random);
+
+  @override
+  final RandomSource random;
+
+  final X25519RawAdapter _x25519;
+  final Ed25519Adapter _ed25519;
+  final Aes256GcmAdapter _aes256Gcm = Aes256GcmAdapter();
+  final HkdfSha256Adapter _hkdfSha256 = HkdfSha256Adapter();
+  final Sha256DigestAdapter _sha256 = const Sha256DigestAdapter();
+
+  @override
+  DiffieHellman diffieHellman(AlgId id) =>
+      id == X25519RawAdapter.algId ? _x25519 : _unknown(id, 'Diffie-Hellman');
+
+  @override
+  Signer signer(AlgId id) =>
+      id == Ed25519Adapter.algId ? _ed25519 : _unknown(id, 'signature');
+
+  @override
+  Verifier verifier(AlgId id) =>
+      id == Ed25519Adapter.algId ? _ed25519 : _unknown(id, 'signature');
+
+  @override
+  Aead aead(AlgId id) =>
+      id == Aes256GcmAdapter.algId ? _aes256Gcm : _unknown(id, 'AEAD');
+
+  @override
+  Kdf kdf(AlgId id) =>
+      id == HkdfSha256Adapter.algId ? _hkdfSha256 : _unknown(id, 'KDF');
+
+  @override
+  Digest digest(AlgId id) =>
+      id == Sha256DigestAdapter.algId ? _sha256 : _unknown(id, 'hash');
+
+  static Never _unknown(AlgId id, String role) =>
+      throw UnknownCryptoIdError('no $role algorithm with id $id');
+}
