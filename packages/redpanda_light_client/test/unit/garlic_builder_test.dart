@@ -1,8 +1,9 @@
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart'
+    show SecretBoxAuthenticationError;
 import 'package:test/test.dart';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 
 import '../helpers/garlic_test_utils.dart';
@@ -186,7 +187,7 @@ void main() {
       // H2 holds a valid key but the layer is bound to H1 via AAD/key.
       await expectLater(
         ParsedPacket.parse(packet).decryptLayer(h2.keys.privateKey),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<SecretBoxAuthenticationError>()),
       );
     });
 
@@ -198,7 +199,7 @@ void main() {
         packet.setRange(5, 25, h2.nodeId);
         await expectLater(
           ParsedPacket.parse(packet).decryptLayer(h1.keys.privateKey),
-          throwsA(isA<GcmAuthenticationException>()),
+          throwsA(isA<SecretBoxAuthenticationError>()),
         );
       },
     );

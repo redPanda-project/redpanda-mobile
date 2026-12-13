@@ -78,14 +78,11 @@ final class ScannedSource {
       ], '\n'.allMatches(code.substring(0, match.start)).length + 1),
   ];
 
-  /// How often [identifier] occurs as a whole word in code (not in a
-  /// comment or string literal).
-  int countIdentifier(String identifier) => RegExp(
+  /// Whether [identifier] occurs as a whole word in code (not in a comment
+  /// or string literal).
+  bool usesIdentifier(String identifier) => RegExp(
     '(?<![A-Za-z0-9_\$])${RegExp.escape(identifier)}(?![A-Za-z0-9_\$])',
-  ).allMatches(code).length;
-
-  /// Whether [identifier] occurs as a whole word in code.
-  bool usesIdentifier(String identifier) => countIdentifier(identifier) > 0;
+  ).hasMatch(code);
 }
 
 /// Strips comments and string literals from Dart [source].
@@ -230,9 +227,6 @@ enum Violation {
   /// doc. Reported everywhere, also inside `provider/`.
   opaqueUri,
 
-  /// `CryptoUtils` or one of its companion types is used.
-  legacySymbol,
-
   /// `api/` imports something other than `dart:`, `package:meta` and
   /// `api/`; `suite/` something other than `dart:`, `api/` and `suite/`; or
   /// `provider/` something other than `dart:`, packages, `api/` and
@@ -258,29 +252,10 @@ final class Finding {
   final Violation violation;
   final String detail;
 
-  /// What the ratchet pins for a grandfathered kind: `package:<name>` for
-  /// [Violation.cryptoPackage], the symbol for [Violation.legacySymbol].
-  /// Null for the kinds that are never grandfathered.
-  final String? pin;
-
-  /// How many uses this finding stands for (occurrences of a legacy
-  /// symbol; 1 for a directive).
-  final int count;
-
-  const Finding(this.violation, this.detail, {this.pin, this.count = 1});
+  const Finding(this.violation, this.detail);
 
   @override
   String toString() => '${violation.name}: $detail';
-}
-
-/// The pinned uses of [findings]: pin → number of uses.
-Map<String, int> pinnedUses(Iterable<Finding> findings) {
-  final uses = <String, int>{};
-  for (final finding in findings) {
-    final pin = finding.pin;
-    if (pin != null) uses[pin] = (uses[pin] ?? 0) + finding.count;
-  }
-  return uses;
 }
 
 /// The rule. Paths are repo-relative with `/` separators.
@@ -310,14 +285,6 @@ final class CryptoImportRule {
   static const String apiDir = '${cryptoDir}api/';
   static const String suiteDir = '${cryptoDir}suite/';
   static const String compositionRoot = '${cryptoDir}crypto_root.dart';
-
-  /// The symbols of the legacy `crypto_utils.dart`.
-  static const Set<String> legacySymbols = {
-    'CryptoUtils',
-    'Ed25519KeyPairBytes',
-    'X25519KeyPairBytes',
-    'GcmAuthenticationException',
-  };
 
   /// The class that holds the registry rows and the id constants.
   static const String registryMirror = 'StandardSuites';
@@ -535,7 +502,7 @@ final class CryptoImportRule {
           final name = to.substring('package:'.length);
           if (cryptoPackages.contains(name)) {
             if (!inProvider) {
-              findings.add(Finding(Violation.cryptoPackage, where, pin: to));
+              findings.add(Finding(Violation.cryptoPackage, where));
             }
           } else if (!nonCryptoPackages.contains(name)) {
             findings.add(Finding(Violation.unclassifiedPackage, where));
@@ -600,19 +567,6 @@ final class CryptoImportRule {
           Finding(
             Violation.registryAccess,
             '${decoded.group(1)}.readFrom([…]) literal',
-          ),
-        );
-      }
-    }
-    for (final symbol in legacySymbols) {
-      final count = scanned.countIdentifier(symbol);
-      if (count > 0) {
-        findings.add(
-          Finding(
-            Violation.legacySymbol,
-            '$symbol (${count}x)',
-            pin: symbol,
-            count: count,
           ),
         );
       }

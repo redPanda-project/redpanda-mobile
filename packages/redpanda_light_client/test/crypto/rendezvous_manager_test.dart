@@ -1,18 +1,18 @@
 import 'package:redpanda_light_client/src/crypto/channel_rendezvous.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:test/test.dart';
 
 OHDescriptor _oh(String ep) => OHDescriptor(
   serverEndpoint: ep,
-  handleId: CryptoUtils.randomBytes(20),
-  authPublicKey: CryptoUtils.randomBytes(32),
+  handleId: crypto.random.bytes(20),
+  authPublicKey: crypto.random.bytes(32),
 );
 
 void main() {
   // Shared 32-byte channel secret (QR v4): both sides hold it.
-  final sk = CryptoUtils.randomBytes(32).toList();
+  final sk = crypto.random.bytes(32).toList();
   const chan = 'channel-1';
 
   RendezvousManager creator() {
@@ -125,7 +125,7 @@ void main() {
     final alice = RendezvousManager()
       ..register(
         chan,
-        channelSecret: CryptoUtils.randomBytes(32).toList(),
+        channelSecret: crypto.random.bytes(32).toList(),
         isCreator: false,
         ownName: 'Alice',
       );
@@ -153,7 +153,7 @@ void main() {
       ),
     ];
     final content = await ChannelRendezvous.encryptRecordContent(sk, entries);
-    final foreignSk = CryptoUtils.randomBytes(32).toList();
+    final foreignSk = crypto.random.bytes(32).toList();
     final forged = await ChannelRendezvous.signContent(foreignSk, content, now);
     expect(await ChannelRendezvous.verifyRecord(forged), isTrue);
 
@@ -527,7 +527,7 @@ void main() {
         final a = creator()..setOwnOhs(chan, [_oh('1.1.1.1:59558')]);
         final b = joiner()..setOwnOhs(chan, [_oh('2.2.2.2:59558')]);
         final carol = RendezvousEntry(
-          participantId: CryptoUtils.randomBytes(32),
+          participantId: crypto.random.bytes(32),
           name: 'Carol',
           entryTs: now - 5000,
           ohs: [_oh('4.4.4.4:59558')],

@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_rendezvous.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:test/test.dart';
 
@@ -30,8 +30,8 @@ Uint8List _sk() => Uint8List.fromList(HEX.decode(_skHex));
 
 OHDescriptor _oh(String ep) => OHDescriptor(
   serverEndpoint: ep,
-  handleId: CryptoUtils.randomBytes(20),
-  authPublicKey: CryptoUtils.randomBytes(32),
+  handleId: crypto.random.bytes(20),
+  authPublicKey: crypto.random.bytes(32),
 );
 
 RendezvousEntry _entry({
@@ -75,7 +75,7 @@ void main() {
       final b = await ChannelRendezvous.recordPublicExport(_sk());
       expect(a, b);
       final other = await ChannelRendezvous.recordPublicExport(
-        CryptoUtils.randomBytes(32),
+        crypto.random.bytes(32),
       );
       expect(a, isNot(equals(other)));
     });
@@ -92,13 +92,13 @@ void main() {
     test('round-trips entries and ignores padding', () {
       final entries = [
         _entry(
-          id: CryptoUtils.randomBytes(32),
+          id: crypto.random.bytes(32),
           name: 'Alice',
           ts: 1234,
           ohs: [_oh('1.2.3.4:59558'), _oh('5.6.7.8:59558')],
         ),
         _entry(
-          id: CryptoUtils.randomBytes(32),
+          id: crypto.random.bytes(32),
           name: 'Bob 🐼',
           ts: 5678,
           ohs: [_oh('9.9.9.9:59558')],
@@ -120,7 +120,7 @@ void main() {
       final entries = [
         for (var p = 0; p < 2; p++)
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'Participant $p',
             ts: 1000 + p,
             ohs: [
@@ -140,7 +140,7 @@ void main() {
       final entries = [
         for (var p = 0; p < 2; p++)
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'Participant $p',
             ts: 1000 + p,
             ohs: [
@@ -161,7 +161,7 @@ void main() {
       final entries = [
         for (var p = 0; p < 3; p++)
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'Participant $p',
             ts: 1000 + p,
             ohs: [for (var i = 0; i < 3; i++) _oh('123.123.123.12$i:59558')],
@@ -189,7 +189,7 @@ void main() {
       final entries = [
         for (var p = 0; p < 6; p++)
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'Participant number $p with a long name',
             ts: 1000,
             ohs: [for (var i = 0; i < 3; i++) _oh('some.host.example:59558')],
@@ -204,10 +204,10 @@ void main() {
 
   group('record encrypt/decrypt', () {
     test('round-trips through the fixed 1024-byte bucket', () async {
-      final sk = CryptoUtils.randomBytes(32);
+      final sk = crypto.random.bytes(32);
       final entries = [
         _entry(
-          id: CryptoUtils.randomBytes(32),
+          id: crypto.random.bytes(32),
           name: 'Alice',
           ts: 42,
           ohs: [_oh('1.1.1.1:59558')],
@@ -223,10 +223,10 @@ void main() {
     test(
       'every encryption is a fresh nonce (constant size, no leak)',
       () async {
-        final sk = CryptoUtils.randomBytes(32);
+        final sk = crypto.random.bytes(32);
         final entries = [
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'A',
             ts: 1,
             ohs: [_oh('1.1.1.1:59558')],
@@ -240,10 +240,10 @@ void main() {
     );
 
     test('wrong channel secret cannot decrypt', () async {
-      final sk = CryptoUtils.randomBytes(32);
+      final sk = crypto.random.bytes(32);
       final content = await ChannelRendezvous.encryptRecordContent(sk, [
         _entry(
-          id: CryptoUtils.randomBytes(32),
+          id: crypto.random.bytes(32),
           name: 'A',
           ts: 1,
           ohs: [_oh('1.1.1.1:59558')],
@@ -251,7 +251,7 @@ void main() {
       ]);
       expect(
         () => ChannelRendezvous.decryptRecordContent(
-          CryptoUtils.randomBytes(32),
+          crypto.random.bytes(32),
           content,
         ),
         throwsA(isA<AeadAuthenticationException>()),
@@ -261,8 +261,8 @@ void main() {
 
   group('newest-wins per-participant merge', () {
     test('keeps the newest entryTs per participant', () {
-      final idA = CryptoUtils.randomBytes(32);
-      final idB = CryptoUtils.randomBytes(32);
+      final idA = crypto.random.bytes(32);
+      final idB = crypto.random.bytes(32);
       final existing = [
         _entry(id: idA, name: 'A-old', ts: 100, ohs: [_oh('1.1.1.1:1')]),
         _entry(id: idB, name: 'B-old', ts: 100, ohs: [_oh('2.2.2.2:2')]),
@@ -278,5 +278,84 @@ void main() {
       expect(byId[HEX.encode(idA)]!.ohs.single.serverEndpoint, '3.3.3.3:3');
       expect(byId[HEX.encode(idB)]!.name, 'B-old'); // stale incoming ignored
     });
+  });
+
+  // `verifyRecord` accepts exactly one shape: a 64-byte public export, 1024
+  // bytes of content and a 64-byte signature. Every record below carries a
+  // signature that IS valid for its timestamp and content under the key in
+  // the first 32 bytes of its public key, so only the length check can
+  // reject it.
+  group('verifyRecord rejects every other length', () {
+    const ts = _ts;
+    Uint8List content(int length) => Uint8List(length)..fillRange(0, length, 7);
+
+    /// [content] signed with the record key of [_sk], whatever its length
+    /// (`signContent` refuses anything but 1024 bytes).
+    Future<Uint8List> sign(Uint8List content) async {
+      final signer = crypto.signatures.signer;
+      final hash = crypto.digest.hash([
+        ...(ByteData(8)..setInt64(0, ts)).buffer.asUint8List(),
+        ...content,
+      ]);
+      return signer.sign(
+        signer.privateKeyFromBytes(ChannelRendezvous.recordSeed(_sk())),
+        hash,
+      );
+    }
+
+    late SignedRendezvousRecord valid;
+
+    setUp(() async {
+      valid = await ChannelRendezvous.signContent(_sk(), content(1024), ts);
+    });
+
+    test('the unchanged record and the local signing helper verify', () async {
+      expect(await ChannelRendezvous.verifyRecord(valid), isTrue);
+      expect(valid.publicKey, hasLength(64));
+      expect(valid.signature, hasLength(64));
+      expect(await sign(valid.content), valid.signature);
+    });
+
+    for (final length in [0, 63, 65, 96]) {
+      test('public key of $length bytes', () async {
+        // Shorter: the export cut off; longer: the export plus zero bytes.
+        // From 32 bytes on the Ed25519 key in front is the right one.
+        final publicKey = Uint8List(length)
+          ..setRange(0, length < 64 ? length : 64, valid.publicKey);
+        final record = SignedRendezvousRecord(
+          timestampMs: ts,
+          publicKey: publicKey,
+          content: valid.content,
+          signature: valid.signature,
+        );
+        expect(await ChannelRendezvous.verifyRecord(record), isFalse);
+      });
+    }
+
+    for (final length in [63, 65]) {
+      test('signature of $length bytes', () async {
+        final signature = Uint8List(length)
+          ..setRange(0, length < 64 ? length : 64, valid.signature);
+        final record = SignedRendezvousRecord(
+          timestampMs: ts,
+          publicKey: valid.publicKey,
+          content: valid.content,
+          signature: signature,
+        );
+        expect(await ChannelRendezvous.verifyRecord(record), isFalse);
+      });
+    }
+
+    for (final length in [1023, 1025]) {
+      test('content of $length bytes, validly signed', () async {
+        final record = SignedRendezvousRecord(
+          timestampMs: ts,
+          publicKey: valid.publicKey,
+          content: content(length),
+          signature: await sign(content(length)),
+        );
+        expect(await ChannelRendezvous.verifyRecord(record), isFalse);
+      });
+    }
   });
 }

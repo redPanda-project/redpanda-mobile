@@ -12,7 +12,7 @@ import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/channel_rendezvous.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
@@ -854,7 +854,7 @@ void main() {
       )).firstWhere((s) => s.isLookup && s.lookupKeyHex == keys[0]);
 
       final third = RendezvousEntry(
-        participantId: CryptoUtils.randomBytes(32),
+        participantId: crypto.random.bytes(32),
         name: 'Carol',
         entryTs: DateTime.now().millisecondsSinceEpoch - 1000,
         ohs: [creatorOh(9)],

@@ -15,7 +15,6 @@ import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v4.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
@@ -51,7 +50,7 @@ void main() {
   /// The node behind the scripted socket, i.e. the host of our own OH:
   /// identity from a 64-byte public export, X25519 key for its garlic layer.
   Future<(TestHop, Uint8List)> makeHost({int seed = 7}) async {
-    final keys = await CryptoUtils.generateEncryptionKeypair();
+    final keys = await TestHopKeys.generate();
     final verifyKey = Uint8List.fromList(
       List<int>.generate(32, (i) => i + seed),
     );

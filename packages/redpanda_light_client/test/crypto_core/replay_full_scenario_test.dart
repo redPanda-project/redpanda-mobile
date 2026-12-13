@@ -1,12 +1,21 @@
 // The complete seeded replay of `test/golden/fixtures/replay_vectors.json`
 // (T189 / MS-CA phase 1).
 //
-// Every format draws its randomness from the `RandomSource` port now, so the
-// whole scenario runs as it was recorded: `runReplayScenario` (the function
+// What it covers: the 26 recorded steps of the scenario, and nothing else.
+// Every random draw those steps make goes through the `RandomSource` port,
+// so the scenario runs as it was recorded: `runReplayScenario` (the function
 // the generator ran on the patched `main`) from the first step to the last
 // on ONE stream of `Random(18901)`, no draw consumed by the test itself.
 // Every step must report the recorded inputs and outputs, and between two
 // steps the source must have handed out exactly the recorded draws.
+//
+// What it does not cover: `redpanda_light_client.dart` still draws from
+// `Random.secure()` directly in places no step of the scenario reaches —
+// the nonces of mailbox requests, some message ids (among them pending
+// mailbox updates and acks) and the id of a newly registered mailbox. Those
+// draws are outside the port and outside this scenario; a seeded
+// `CryptoRoot` does not make them reproducible, and this test cannot see
+// them.
 //
 // The step-wise tests (`replay_link_onion_test.dart`, `replay_e2e_test.dart`,
 // `replay_direct_identities_test.dart`) tell which step broke when the
@@ -49,6 +58,19 @@ void main() {
 
   test('the whole scenario on one seeded stream: every step reports the '
       'recorded outputs and draws', () async {
+    // The recorded scenario itself, as literals: a shortened or emptied
+    // JSON must not make this test pass.
+    expect(seed, 18901);
+    expect(steps, hasLength(26));
+    for (final step in steps) {
+      expect(step['outputs'], isNotEmpty, reason: 'outputs of ${step['name']}');
+    }
+    expect(document['randomDrawTrace'], hasLength(77));
+    expect(document['randomDrawTrace'], [
+      for (final step in steps) ...step['randomDraws'] as List,
+    ]);
+    expect(document['totalRandomBytes'], 9385);
+
     final random = RecordingRandomSource(SeededRandomSource(seed));
     overrideCryptoForTesting(CryptoRoot.standard(random: random));
     expect(
@@ -74,6 +96,7 @@ void main() {
     await runReplayScenario(sink);
 
     expect(random.draws, isEmpty, reason: 'no draw after the last step');
+    expect(reported, hasLength(26));
     expect(
       [for (final step in reported) step.name],
       [for (final step in steps) step['name']],
@@ -104,6 +127,6 @@ void main() {
     expect(trace, document['randomDrawTrace']);
     expect(trace, hasLength(77));
     expect(trace.fold<int>(0, (a, b) => a + b), document['totalRandomBytes']);
-    expect(document['totalRandomBytes'], 9385);
+    expect(trace.fold<int>(0, (a, b) => a + b), 9385);
   });
 }

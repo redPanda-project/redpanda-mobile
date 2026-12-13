@@ -28,6 +28,7 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:test/test.dart';
 
 import 'support/hex.dart';
+import 'support/replay_steps.dart';
 import 'support/test_random_sources.dart';
 
 typedef _Inputs = Map<String, dynamic>;
@@ -163,38 +164,6 @@ final Map<String, _Body> _replayed = {
   },
 };
 
-/// The steps `replay_link_onion_test.dart` replays.
-const Set<String> _replayedByLinkOnion = {
-  'KeyPair.generate',
-  'NodeId.random',
-  'ActivePeer.connect (handshake against the scripted reference node)',
-  'GarlicBuilder.build plain, hops 0..3',
-  'GarlicBuilder.build tagged, hops 0..3',
-  'GarlicBuilder.build acked + tagged, hops 0..3, return path hops 3..6',
-  'GarlicBuilder.buildRecordStore, hops 0..3',
-  'GarlicBuilder.buildRecordLookup, hops 0..3, return path hops 3..5',
-  'GarlicBuilder.encryptLayer, hop 2',
-  'GarlicBuilder.buildPacket (packet id and padding)',
-  'RgbBuilder.build (session tag)',
-};
-
-/// The steps `replay_e2e_test.dart` replays.
-const Set<String> _replayedByE2e = {
-  'RatchetSession.create creator, then joiner',
-  'ratchet a0: alice.encrypt, bob.decrypt',
-  'ratchet a1: alice.encrypt, bob.decrypt',
-  'ratchet b0: bob.encrypt, alice.decrypt (DH ratchet step at alice: '
-      'nonce 12, then fresh key 32)',
-  'ratchet a2: alice.encrypt, bob.decrypt (DH ratchet step at bob: '
-      'nonce 12, then fresh key 32)',
-  'ratchet b1: bob.encrypt, alice.decrypt (DH ratchet step at alice: '
-      'nonce 12, then fresh key 32)',
-  'MessageCryptoV3.encrypt',
-  'MessageCryptoV4.seal',
-  'GroupCryptoSession.encrypt x2',
-  'GroupCryptoSession.seal',
-};
-
 void main() {
   final document =
       jsonDecode(
@@ -249,14 +218,21 @@ void main() {
       'step-wise replay tests cover every step', () {
     expect(seed, 18901);
     expect(names.toSet(), hasLength(names.length), reason: 'unique names');
-    expect(names, containsAll(_replayed.keys));
+    expect(
+      _replayed.keys.toSet(),
+      directIdentityReplaySteps,
+      reason: 'a body for exactly the steps this file claims',
+    );
+    expect(names, containsAll(directIdentityReplaySteps));
     expect(names.toSet(), {
-      ..._replayed.keys,
-      ..._replayedByLinkOnion,
-      ..._replayedByE2e,
+      ...directIdentityReplaySteps,
+      ...linkOnionReplaySteps,
+      ...e2eReplaySteps,
     });
     expect(
-      _replayed.length + _replayedByLinkOnion.length + _replayedByE2e.length,
+      directIdentityReplaySteps.length +
+          linkOnionReplaySteps.length +
+          e2eReplaySteps.length,
       names.length,
       reason: 'no step is claimed twice',
     );
@@ -275,7 +251,7 @@ void main() {
 
   group('each step alone, the stream fast-forwarded to its offset', () {
     for (var i = 0; i < steps.length; i++) {
-      if (!_replayed.containsKey(names[i])) continue;
+      if (!directIdentityReplaySteps.contains(names[i])) continue;
       test('${names[i]} (offset ${offsetOf(i)})', () async {
         seedCrypto();
         steps.sublist(0, i).forEach(consume);
@@ -289,14 +265,14 @@ void main() {
     seedCrypto();
     var replayedCount = 0;
     for (final step in steps) {
-      if (_replayed.containsKey(step['name'])) {
+      if (directIdentityReplaySteps.contains(step['name'])) {
         await replay(step);
         replayedCount++;
       } else {
         consume(step);
       }
     }
-    expect(replayedCount, _replayed.length);
+    expect(replayedCount, directIdentityReplaySteps.length);
   });
 
   // What the recorded outputs of the rotation do not show on their own: the

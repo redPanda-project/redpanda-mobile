@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/models/connection_status.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
@@ -10,6 +11,8 @@ import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/security/gcm_framed_codec.dart';
 import 'package:test/test.dart';
 
+import '../golden/support/reference_crypto.dart'
+    show refTransportKeys, refX25519;
 import '../helpers/wait_for.dart';
 
 /// In-memory socket that emulates a v23 full node: magic handshake,
@@ -24,7 +27,7 @@ class ScriptedV23Server implements Socket {
   final List<int> _outBuffer = [];
 
   late final KeyPair serverKeys;
-  late final X25519KeyPairBytes _serverEphemeral;
+  late final CryptoKeyPair _serverEphemeral;
   Uint8List? clientVerifyKey;
   Uint8List? clientEphemeral;
 
@@ -56,7 +59,7 @@ class ScriptedV23Server implements Socket {
   static Future<ScriptedV23Server> create() async {
     final server = ScriptedV23Server._();
     server.serverKeys = await KeyPair.generate();
-    server._serverEphemeral = await CryptoUtils.generateEncryptionKeypair();
+    server._serverEphemeral = await crypto.link.dh.generateKeyPair();
     return server;
   }
 
@@ -147,32 +150,24 @@ class ScriptedV23Server implements Socket {
     await holdActivation?.future;
     if (!_activateSent) {
       _activateSent = true;
-      _reply([3, ..._serverEphemeral.publicKey]);
+      _reply([3, ..._serverEphemeral.publicKey.bytes]);
     }
 
-    // Derive the server-side key schedule.
-    final shared = await CryptoUtils.x25519(
-      _serverEphemeral.privateKey,
+    // Derive the server-side key schedule with the golden tests' reference
+    // crypto (X25519 of `package:cryptography`, hand-written HKDF and key
+    // order), not with the ports the client uses: clientKey = HKDF(shared,
+    // salt = min(verify keys), "tcp-client"), serverKey = HKDF(shared,
+    // salt = max(verify keys), "tcp-server").
+    final shared = await refX25519(
+      _serverEphemeral.privateKey.bytes,
       clientEphemeral!,
     );
-    final serverVerify = serverKeys.verifyKeyBytes;
-    final ourIsMin =
-        CryptoUtils.compareUnsigned(clientVerifyKey!, serverVerify) <= 0;
-    final minKey = ourIsMin ? clientVerifyKey! : serverVerify;
-    final maxKey = ourIsMin ? serverVerify : clientVerifyKey!;
-    final clientKey = await CryptoUtils.hkdfSha256(
-      shared,
-      minKey,
-      'tcp-client',
-      32,
+    final keys = refTransportKeys(
+      sharedSecret: shared,
+      verifyKeyA: clientVerifyKey!,
+      verifyKeyB: serverKeys.verifyKeyBytes,
     );
-    final serverKey = await CryptoUtils.hkdfSha256(
-      shared,
-      maxKey,
-      'tcp-server',
-      32,
-    );
-    codec = GcmFramedCodec(sendKey: serverKey, receiveKey: clientKey);
+    codec = GcmFramedCodec(sendKey: keys.serverKey, receiveKey: keys.clientKey);
 
     // Like the real node: send the first encrypted PING.
     await replyEncrypted([5]);

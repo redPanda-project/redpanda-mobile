@@ -127,6 +127,72 @@ void main() {
       expect(random.draws, hasLength(1));
       return future;
     });
+
+    // RFC 8032 §7.1 TEST 2 (one-byte message 0x72), with the keys wrapped
+    // from raw bytes the way protocol code does it.
+    test('RFC 8032 TEST 2 from raw bytes; another message does not '
+        'verify', () async {
+      final ed = Ed25519Adapter(SecureRandomSource());
+      final seed = unhex(
+        '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb',
+      );
+      final pair = await ed.deriveKeyPair(seed, '');
+      expect(
+        hex(pair.publicKey.bytes),
+        '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c',
+      );
+      final signature = await ed.sign(ed.privateKeyFromBytes(seed), [0x72]);
+      expect(
+        hex(signature),
+        '92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da'
+        '085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00',
+      );
+      final publicKey = ed.publicKeyFromBytes(pair.publicKey.bytes);
+      expect(await ed.verify(publicKey, [0x72], signature), isTrue);
+      expect(await ed.verify(publicKey, [0x73], signature), isFalse);
+    });
+  });
+
+  group('HKDF-SHA-256', () {
+    final ikm = unhex('0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b');
+    final salt = unhex('000102030405060708090a0b0c');
+
+    // RFC 5869 A.1 with the info given as a protocol label string: info is
+    // 0xf0..0xf9, one byte per char (Latin-1).
+    test('derive with a Latin-1 label string: RFC 5869 A.1', () async {
+      final label = String.fromCharCodes(unhex('f0f1f2f3f4f5f6f7f8f9'));
+      final okm = await HkdfSha256Adapter().derive(
+        ikm: ikm,
+        salt: salt,
+        info: latin1Bytes(label),
+        length: 42,
+      );
+      expect(
+        hex(okm),
+        '3cb25f25faacd57a90434f64d0362f2a'
+        '2d2d0a90cf1a5a4c5db02d56ecc4c5bf'
+        '34007208d5b887185865',
+      );
+    });
+
+    test('per-direction label strings derive distinct keys', () async {
+      final kdf = HkdfSha256Adapter();
+      final client = await kdf.derive(
+        ikm: ikm,
+        salt: salt,
+        info: latin1Bytes('tcp-client'),
+        length: 32,
+      );
+      final server = await kdf.derive(
+        ikm: ikm,
+        salt: salt,
+        info: latin1Bytes('tcp-server'),
+        length: 32,
+      );
+      expect(client, hasLength(32));
+      expect(server, hasLength(32));
+      expect(client, isNot(equals(server)));
+    });
   });
 
   group('AES-256-GCM', () {

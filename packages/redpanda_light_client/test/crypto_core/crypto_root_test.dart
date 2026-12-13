@@ -29,7 +29,7 @@ void main() {
     expect(crypto.onion, same(crypto.registry.onion(crypto.onion.id)));
     expect(crypto.e2e, same(crypto.registry.e2e(crypto.e2e.id)));
 
-    // The lengths protocol code reads instead of the CryptoUtils constants.
+    // The lengths protocol code reads from the ports.
     for (final (dh, aead, kdf) in [
       (crypto.link.dh, crypto.link.aead, crypto.link.kdf),
       (crypto.onion.dh, crypto.onion.aead, crypto.onion.kdf),
