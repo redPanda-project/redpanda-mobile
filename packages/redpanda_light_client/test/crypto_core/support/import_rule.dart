@@ -36,7 +36,16 @@ final class Directive {
   /// 1-based line of the keyword.
   final int line;
 
-  const Directive(this.keyword, this.uris, this.line);
+  /// The `show` and `hide` combinators in source order, each with the names
+  /// it lists (`export 'a.dart' show A, B hide C;` → show {A, B}, hide {C}).
+  final List<({String keyword, Set<String> names})> combinators;
+
+  const Directive(
+    this.keyword,
+    this.uris,
+    this.line, {
+    this.combinators = const [],
+  });
 
   @override
   String toString() => '$keyword ${uris.join(' | ')} (line $line)';
@@ -62,6 +71,38 @@ final class ScannedSource {
   /// One URI: a string literal, or several adjacent ones (which Dart joins).
   static final RegExp _adjacentLiterals = RegExp(r'"#\d+"(?:\s*"#\d+")*');
 
+  /// A `show` or `hide` combinator keyword.
+  static final RegExp _combinator = RegExp(
+    r'(?<![A-Za-z0-9_$])(show|hide)(?![A-Za-z0-9_$])',
+  );
+
+  /// The combinators of a directive [tail] (the code after the keyword up
+  /// to the `;`, conditions removed): the names after each `show`/`hide`
+  /// up to the next one. URIs, `deferred` and `as p` precede the first
+  /// combinator in Dart's grammar and are not part of a list.
+  static List<({String keyword, Set<String> names})> _combinators(String tail) {
+    final code = tail.replaceAll(_adjacentLiterals, ' ');
+    final keywords = _combinator.allMatches(code).toList();
+    return [
+      for (var k = 0; k < keywords.length; k++)
+        (
+          keyword: keywords[k].group(1)!,
+          names: {
+            for (final name
+                in code
+                    .substring(
+                      keywords[k].end,
+                      k + 1 < keywords.length
+                          ? keywords[k + 1].start
+                          : code.length,
+                    )
+                    .split(','))
+              if (name.trim().isNotEmpty) name.trim(),
+          },
+        ),
+    ];
+  }
+
   /// A directive keyword followed by a string literal, with any or no
   /// whitespace in between. `part of 'x.dart'` and `part of a.b` do not
   /// match (no literal follows the keyword), nor does a declaration that
@@ -83,8 +124,9 @@ final class ScannedSource {
   ///
   /// A directive is `import`, `export` or `part` followed by a string
   /// literal, outside every bracket, at directive position: at the start of
-  /// the file, or after a `;` (another directive, `library;`, a
-  /// declaration), a `}` or metadata (`@a`, `@a.b(…)`). Whitespace and line
+  /// the file (a first-line script tag `#!…` is a comment), or after a `;`
+  /// (another directive, `library;`, a declaration), a `}` or metadata
+  /// (`@a`, `@a.b(…)`). Whitespace and line
   /// breaks play no role, so `import'x.dart';`, `library;import 'x.dart';`,
   /// `@Foo() import 'x.dart';` and two directives on one line are all found.
   /// Comments and string contents are gone before the scan and cannot fake
@@ -118,13 +160,18 @@ final class ScannedSource {
       }
       final tail = code.substring(match.end, end).replaceAll(_condition, ' ');
       found.add(
-        Directive(match.group(1)!, [
-          for (final uri in _adjacentLiterals.allMatches(tail))
-            [
-              for (final part in _placeholder.allMatches(uri.group(0)!))
-                strings[int.parse(part.group(1)!)],
-            ].join(),
-        ], '\n'.allMatches(code.substring(0, match.start)).length + 1),
+        Directive(
+          match.group(1)!,
+          [
+            for (final uri in _adjacentLiterals.allMatches(tail))
+              [
+                for (final part in _placeholder.allMatches(uri.group(0)!))
+                  strings[int.parse(part.group(1)!)],
+              ].join(),
+          ],
+          '\n'.allMatches(code.substring(0, match.start)).length + 1,
+          combinators: _combinators(tail),
+        ),
       );
     }
     return found;
@@ -138,8 +185,19 @@ final class ScannedSource {
 }
 
 /// Strips comments and string literals from Dart [source].
+///
+/// A script tag (`#!/usr/bin/env dart`) on the first line, after an
+/// optional byte order mark, is a comment: dropped, its line break kept, so
+/// that the directive after it is at the start of the code (review finding
+/// r1-02 F1).
 ScannedSource scanDartSource(String source) {
-  final scanner = _Scanner(source)..code(stopAtClosingBrace: false);
+  final scanner = _Scanner(source);
+  final start = source.startsWith('\uFEFF') ? 1 : 0;
+  if (source.startsWith('#!', start)) {
+    final lineEnd = source.indexOf('\n', start);
+    scanner.i = lineEnd < 0 ? source.length : lineEnd;
+  }
+  scanner.code(stopAtClosingBrace: false);
   return ScannedSource(scanner.out.toString(), scanner.strings);
 }
 
@@ -302,6 +360,11 @@ enum Violation {
   /// analyzer's `invalid_use_of_visible_for_testing_member` does not fire
   /// across packages in every case; this check does not depend on it.
   ///
+  /// Also a `typedef` of `CryptoRoot` or `SuiteRegistry`
+  /// (`typedef R = CryptoRoot;`), anywhere in scope: `R.standard()` would
+  /// otherwise build a root under a name the check does not know (review
+  /// finding r1-02 F3).
+  ///
   /// Limit: matched by name. A root built in a test and handed to shipped
   /// code as a value is by design (that is what the override does).
   testingOnly,
@@ -384,6 +447,14 @@ final class CryptoImportRule {
   /// `SuiteRegistry.withTestSuites`, called or torn off.
   static final RegExp _testRegistryConstruction = RegExp(
     r'(?<![A-Za-z0-9_$])SuiteRegistry\s*\.\s*withTestSuites(?![A-Za-z0-9_$])',
+  );
+
+  /// `typedef R = CryptoRoot;`, `typedef R<T> = p.SuiteRegistry;`: an
+  /// alias of a class whose constructors are testing-only.
+  static final RegExp _testingClassTypedef = RegExp(
+    r'(?<![A-Za-z0-9_$])typedef\s+[A-Za-z_$][A-Za-z0-9_$]*\s*'
+    r'(?:<[^=;]*>\s*)?=\s*(?:[A-Za-z_$][A-Za-z0-9_$]*\s*\.\s*)?'
+    r'(CryptoRoot|SuiteRegistry)\s*;',
   );
 
   /// `Random(…)`, `Random.secure(…)` and the tear-offs `Random.new` /
@@ -759,6 +830,15 @@ final class CryptoImportRule {
           Finding(Violation.testingOnly, 'CryptoRoot.${construction.group(1)}'),
         );
       }
+    }
+    for (final alias in _testingClassTypedef.allMatches(scanned.code)) {
+      findings.add(
+        Finding(
+          Violation.testingOnly,
+          'typedef of ${alias.group(1)} (hides its testing-only '
+          'constructors from this check)',
+        ),
+      );
     }
     if (!inSuite && _testRegistryConstruction.hasMatch(scanned.code)) {
       findings.add(
