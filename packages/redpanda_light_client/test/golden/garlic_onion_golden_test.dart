@@ -12,6 +12,7 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:test/test.dart';
 
 import 'support/golden_file.dart';
+import 'support/randomness.dart';
 import 'support/reference_crypto.dart';
 
 /// A relay with a FIXED X25519 key, as the reference sees it.
@@ -559,5 +560,188 @@ void main() {
         }
       },
     );
+  });
+
+  // The reference above opens whatever ephemeral key and nonce a layer
+  // carries, so a constant or reused one would pass it. These checks pin
+  // that every draw is a fresh one (see support/randomness.dart for the
+  // false-failure bounds).
+  group('randomness of layers, packet id and padding', () {
+    /// `(nonce, ephemeral public key)` of every layer of [packet], outermost
+    /// first.
+    Future<List<(Uint8List, Uint8List)>> layersOf(
+      Uint8List packet,
+      List<RefHop> hops,
+    ) async {
+      final layers = <(Uint8List, Uint8List)>[];
+      var body = packet.sublist(25);
+      for (var i = 0; i < hops.length; i++) {
+        layers.add((body.sublist(0, 12), body.sublist(12, 44)));
+        if (i == hops.length - 1) break;
+        body = (await refPeel(hops[i], body)).plaintext.sublist(21);
+      }
+      return layers;
+    }
+
+    /// The random padding after the outer layer body.
+    Uint8List paddingOf(Uint8List packet) {
+      final outerCtLength = ByteData.sublistView(packet, 69, 73).getUint32(0);
+      return packet.sublist(73 + outerCtLength);
+    }
+
+    test('random: every layer of a packet has its own ephemeral key and '
+        'nonce, and no two packets share one', () async {
+      final four = relays.sublist(0, 4);
+      final three = relays.sublist(0, 3);
+      final packets = <(Uint8List, List<RefHop>)>[
+        // The same call twice.
+        for (var i = 0; i < 2; i++)
+          (
+            await GarlicBuilder.build(
+              hops: hopsOf(four),
+              ohId: ohId,
+              payload: payload,
+            ),
+            four,
+          ),
+        (
+          await GarlicBuilder.build(
+            hops: hopsOf(three),
+            ohId: ohId,
+            payload: payload,
+            sessionTag: sessionTag,
+            returnPath: ReturnPathBlock(
+              ackOhId: ackOhId,
+              ackSessionTag: ackTag,
+              hops: hopsOf(relays.sublist(3, 6)),
+            ),
+          ),
+          three,
+        ),
+        (
+          await GarlicBuilder.buildRecordStore(
+            hops: hopsOf(three),
+            kademliaStore: pattern(1171, 0x33, 7),
+          ),
+          three,
+        ),
+        (
+          await GarlicBuilder.buildRecordLookup(
+            hops: hopsOf(three),
+            recordKey: pattern(20, 0x99, 5),
+            returnPath: ReturnPathBlock(
+              ackOhId: ackOhId,
+              ackSessionTag: ackTag,
+              hops: hopsOf(relays.sublist(3, 5)),
+            ),
+          ),
+          three,
+        ),
+      ];
+      final nonces = <Uint8List>[];
+      final ephemerals = <Uint8List>[];
+      for (final (packet, hops) in packets) {
+        final layers = await layersOf(packet, hops);
+        expect(layers, hasLength(hops.length));
+        for (final (nonce, ephemeral) in layers) {
+          nonces.add(nonce);
+          ephemerals.add(ephemeral);
+        }
+      }
+      expect(nonces, hasLength(4 + 4 + 3 + 3 + 3));
+      expectAllDistinct(nonces, what: 'layer nonces');
+      expectAllDistinct(ephemerals, what: 'layer ephemeral keys');
+      for (final nonce in nonces) {
+        expectNotFiller(nonce, what: 'layer nonce');
+      }
+      // No layer key is one of the fixed keys of this test either.
+      expectAllDistinct([
+        ...ephemerals,
+        for (final relay in relays) relay.publicKey,
+      ], what: 'layer ephemeral keys and relay keys');
+
+      final paddings = [for (final (packet, _) in packets) paddingOf(packet)];
+      for (final padding in paddings) {
+        expect(padding.length, greaterThanOrEqualTo(64));
+        expectNotFiller(padding, what: 'padding');
+      }
+      expectAllDistinct([
+        for (final padding in paddings) padding.sublist(0, 64),
+      ], what: 'padding of different packets');
+    });
+
+    test('random: encryptLayer draws a fresh ephemeral key and nonce per '
+        'call', () async {
+      final hop = relays[2];
+      final plaintext = pattern(77, 0x5a, 3);
+      final bodies = [
+        for (var i = 0; i < 3; i++)
+          await GarlicBuilder.encryptLayer(
+            hop.publicKey,
+            hop.nodeId,
+            plaintext,
+          ),
+      ];
+      expectAllDistinct([
+        for (final body in bodies) body.sublist(0, 12),
+      ], what: 'nonces of encryptLayer');
+      expectAllDistinct([
+        for (final body in bodies) body.sublist(12, 44),
+      ], what: 'ephemeral keys of encryptLayer');
+      for (final body in bodies) {
+        expectNotFiller(body.sublist(0, 12), what: 'nonce of encryptLayer');
+      }
+    });
+
+    test('random: buildPacket draws packet id and padding per packet', () {
+      final body = pattern(500, 0x21, 3);
+      final packets = [
+        for (var i = 0; i < 4; i++)
+          GarlicBuilder.buildPacket(relays[1].nodeId, body),
+      ];
+      // A 4-byte id: four packets share one id with probability 2^-96. (Any
+      // single id, zero included, is a legitimate draw.)
+      expect(
+        {for (final packet in packets) hex(packet.sublist(1, 5))},
+        hasLength(greaterThan(1)),
+        reason: 'the packet id is constant',
+      );
+      final paddings = [for (final packet in packets) packet.sublist(525)];
+      for (final padding in paddings) {
+        expect(padding, hasLength(2048 - 525));
+        // 1523 random bytes hold nearly all 256 byte values.
+        expect(
+          padding.toSet().length,
+          greaterThan(128),
+          reason: 'padding is not random bytes',
+        );
+      }
+      expectAllDistinct([
+        for (final padding in paddings) padding.sublist(0, 64),
+      ], what: 'padding of different packets');
+      expectAllDistinct([
+        for (final padding in paddings) padding.sublist(padding.length - 64),
+      ], what: 'padding tails of different packets');
+    });
+
+    test('random: RgbBuilder draws a session tag per block', () async {
+      final repository = InMemoryPeerRepository();
+      await repository.load();
+      repository.addAll(['10.0.0.1:59558']);
+      repository.updatePeer(
+        '10.0.0.1:59558',
+        nodeId: hex(relays[0].nodeId),
+        encryptionPublicKey: hex(relays[0].publicKey),
+      );
+      final builder = RgbBuilder(HopSelector(repository));
+      final tags = [
+        for (var i = 0; i < 3; i++) builder.build(ohId: ohId)!.sessionTag,
+      ];
+      expectAllDistinct(tags, what: 'session tags');
+      for (final tag in tags) {
+        expect(tag, hasLength(16));
+        expectNotFiller(tag, what: 'session tag');
+      }
+    });
   });
 }

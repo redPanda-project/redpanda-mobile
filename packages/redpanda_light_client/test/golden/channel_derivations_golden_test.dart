@@ -15,6 +15,7 @@ import 'package:redpanda_light_client/src/generated/commands.pb.dart'
 import 'package:test/test.dart';
 
 import 'support/golden_file.dart';
+import 'support/randomness.dart';
 import 'support/reference_crypto.dart';
 
 /// The fixed-size record plaintext as the reference lays it out:
@@ -527,5 +528,54 @@ void main() {
         expect(fresh.knowsCounterpartEntry(channelId), isFalse);
       },
     );
+  });
+
+  // The reference opens a record under whatever nonce it carries. `k_enc` is
+  // the same for every republish of a channel's record, so a repeated nonce
+  // is a repeated (key, nonce) pair. These pin fresh draws (false-failure
+  // bounds in support/randomness.dart).
+  group('randomness of record nonces and channel secrets', () {
+    test('random: every record content has its own nonce', () async {
+      final nonces = [
+        for (var i = 0; i < 3; i++)
+          (await ChannelRendezvous.encryptRecordContent(
+            secret,
+            entries(),
+          )).sublist(0, 12),
+        for (var i = 0; i < 2; i++)
+          (await ChannelRendezvous.buildSignedRecord(
+            secret,
+            entries(),
+            nowMs,
+          )).content.sublist(0, 12),
+      ];
+      expectAllDistinct(nonces, what: 'record nonces');
+      for (final nonce in nonces) {
+        expectNotFiller(nonce, what: 'record nonce');
+      }
+    });
+
+    test('random: Channel.generate draws a 32-byte secret per '
+        'channel', () async {
+      final channels = [
+        for (var i = 0; i < 3; i++) await Channel.generate(label),
+      ];
+      final secrets = [for (final c in channels) c.channelSecret];
+      expectAllDistinct(secrets, what: 'channel secrets');
+      for (final channel in channels) {
+        expect(channel.channelSecret, hasLength(32));
+        expectNotFiller(channel.channelSecret, what: 'channel secret');
+        // Everything else follows from the secret, as for a fixed one.
+        final same = await Channel.fromSecret(
+          label,
+          channel.channelSecret,
+          isCreator: true,
+        );
+        expect(channel.id, same.id);
+        expect(hex(channel.encryptionKey), hex(same.encryptionKey));
+        expect(hex(channel.authPublicKey), hex(same.authPublicKey));
+      }
+      expect({for (final c in channels) c.id}, hasLength(3));
+    });
   });
 }

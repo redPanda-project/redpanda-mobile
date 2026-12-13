@@ -35,8 +35,10 @@ final class AlgorithmRow {
     this.hashLength,
   });
 
-  /// Plain-data view for the comparison with the generated registry file.
-  /// Ids are numbers; sizes that do not apply are left out.
+  /// Plain-data view for the registry mirror test, which today compares
+  /// with literals written out in the test; a later step compares with a
+  /// vendored copy of `crypto-registry.json` (not produced yet). Ids are
+  /// numbers; sizes that do not apply are left out.
   Map<String, Object> toJson() => {
     'id': _u16(id.toBytes()),
     'name': name,
