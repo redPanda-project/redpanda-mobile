@@ -3,7 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:hex/hex.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/security/gcm_framed_codec.dart';
 import 'package:redpanda_light_client/src/models/connection_status.dart';
 import 'package:redpanda_light_client/src/models/discovered_peer.dart';
@@ -187,7 +188,7 @@ class ActivePeer {
   Uint8List? _peerPublicExport;
 
   /// Our ephemeral X25519 keypair for this connection's key exchange.
-  X25519KeyPairBytes? _ephemeralFromUs;
+  CryptoKeyPair? _ephemeralFromUs;
   bool _pongSent = false;
   bool _isProcessingBuffer = false;
 
@@ -356,7 +357,8 @@ class ActivePeer {
           } else if (command == _cmdActivateEncryption) {
             RpLog.debug('ActivePeer($address): Received activateEncryption');
             // v23: payload is the peer's 32-byte ephemeral X25519 key.
-            if (_buffer.length < 1 + 32) {
+            final ephemeralLength = crypto.link.dh.publicKeyLength;
+            if (_buffer.length < 1 + ephemeralLength) {
               break;
             }
 
@@ -365,8 +367,8 @@ class ActivePeer {
             }
 
             _buffer.removeAt(0);
-            final ephemeralFromThem = _buffer.sublist(0, 32);
-            _buffer.removeRange(0, 32);
+            final ephemeralFromThem = _buffer.sublist(0, ephemeralLength);
+            _buffer.removeRange(0, ephemeralLength);
 
             await _handlePeerEphemeralKey(
               Uint8List.fromList(ephemeralFromThem),
@@ -546,11 +548,11 @@ class ActivePeer {
     // (needed for garlic hop selection, MS04).
     final nodeId = NodeId.fromPublicKeyBytes(Uint8List.fromList(keyBytes));
     discoveredNodeId = nodeId.toHex();
-    discoveredEncryptionKey = HEX.encode(keyBytes.sublist(32, 64));
-    onNodeIdDiscovered?.call(
-      nodeId.toHex(),
-      HEX.encode(keyBytes.sublist(32, 64)),
+    final encryptionKey = HEX.encode(
+      keyBytes.sublist(KeyPair.verifyKeyLength, KeyPair.publicKeyLength),
     );
+    discoveredEncryptionKey = encryptionKey;
+    onNodeIdDiscovered?.call(nodeId.toHex(), encryptionKey);
 
     if (_ephemeralFromUs == null) {
       _handshakeInitiationFuture = _initiateEncryptionHandshake();
@@ -569,14 +571,14 @@ class ActivePeer {
   Future<void> _initiateEncryptionHandshake() async {
     if (_ephemeralFromUs != null) return; // Already initiated
     RpLog.debug('ActivePeer($address): Initiating Encryption Handshake...');
-    _ephemeralFromUs = await CryptoUtils.generateEncryptionKeypair();
+    _ephemeralFromUs = await crypto.link.dh.generateKeyPair();
     // Small delay so this command does not coalesce into the same TCP
     // segment as the previous one (the node parses one handshake command
     // per read).
     await Future.delayed(const Duration(milliseconds: 100));
     final buffer = BytesBuilder();
     buffer.addByte(_cmdActivateEncryption);
-    buffer.add(_ephemeralFromUs!.publicKey);
+    buffer.add(_ephemeralFromUs!.publicKey.bytes);
     _sendData(buffer.toBytes(), forceUnencrypted: true);
     RpLog.debug('ActivePeer($address): Sent activateEncryption request.');
   }
@@ -609,14 +611,15 @@ class ActivePeer {
       // shared = X25519(our ephemeral, their ephemeral); per-direction keys
       // via HKDF with the sorted verify keys as salt. We initiated the TCP
       // connection, so we are the "client" of the v23 key schedule.
-      final shared = await CryptoUtils.x25519(
+      final dh = crypto.link.dh;
+      final shared = await dh.agree(
         _ephemeralFromUs!.privateKey,
-        ephemeralFromThem,
+        dh.publicKeyFromBytes(ephemeralFromThem),
       );
       final codec = await GcmFramedCodec.deriveForInitiator(
         sharedSecret: shared,
         ourVerifyKey: selfKeys.verifyKeyBytes,
-        theirVerifyKey: _peerPublicExport!.sublist(0, 32),
+        theirVerifyKey: _peerPublicExport!.sublist(0, KeyPair.verifyKeyLength),
       );
       // Shut down while the key exchange was in flight (node closed, timer,
       // rotation, client disconnect): "disconnected" was already reported —
@@ -799,9 +802,12 @@ class ActivePeer {
           nodeId = NodeId.fromPublicKeyBytes(
             Uint8List.fromList(export),
           ).toHex();
-          encryptionKey = HEX.encode(export.sublist(32, 64));
+          encryptionKey = HEX.encode(
+            export.sublist(KeyPair.verifyKeyLength, KeyPair.publicKeyLength),
+          );
         }
-        if (peerProto.encryptionPublicKey.length == CryptoUtils.keyLength) {
+        if (peerProto.encryptionPublicKey.length ==
+            crypto.onion.dh.publicKeyLength) {
           encryptionKey = HEX.encode(peerProto.encryptionPublicKey);
         }
 

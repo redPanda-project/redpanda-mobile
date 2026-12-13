@@ -1,6 +1,6 @@
 import 'package:hex/hex.dart';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/hop_selector.dart';
@@ -61,7 +61,7 @@ class RgbBuilder {
 
     return ReverseGarlicBlock(
       expiryTs: DateTime.now().add(rgbLifetime).millisecondsSinceEpoch,
-      sessionTag: CryptoUtils.randomBytes(GarlicBuilder.sessionTagLength),
+      sessionTag: crypto.random.bytes(GarlicBuilder.sessionTagLength),
       ohId: ohId,
       hops: [...relays, ?closingHop],
     );

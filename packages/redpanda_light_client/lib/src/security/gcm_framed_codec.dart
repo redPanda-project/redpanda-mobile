@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 
 /// Protocol-v23 TCP stream encryption: framed AES-256-GCM with per-direction
 /// keys and counter nonces (mirrors the backend `GcmFramedStreams`).
@@ -24,10 +25,10 @@ class GcmFramedCodec {
   /// multiple frames.
   static const int maxPlaintextPerFrame = 32 * 1024;
 
-  static const int _maxFramePayloadLength =
-      CryptoUtils.gcmNonceLength +
+  static int get _maxFramePayloadLength =>
+      crypto.link.aead.nonceLength +
       maxPlaintextPerFrame +
-      CryptoUtils.gcmTagLength;
+      crypto.link.aead.tagLength;
 
   final Uint8List _sendKey;
   final Uint8List _receiveKey;
@@ -41,9 +42,9 @@ class GcmFramedCodec {
   GcmFramedCodec({required List<int> sendKey, required List<int> receiveKey})
     : _sendKey = Uint8List.fromList(sendKey),
       _receiveKey = Uint8List.fromList(receiveKey) {
-    if (_sendKey.length != CryptoUtils.aesKeyLength ||
-        _receiveKey.length != CryptoUtils.aesKeyLength) {
-      throw ArgumentError('GCM stream keys must be 32 bytes');
+    final keyLength = crypto.link.aead.keyLength;
+    if (_sendKey.length != keyLength || _receiveKey.length != keyLength) {
+      throw ArgumentError('GCM stream keys must be $keyLength bytes');
     }
   }
 
@@ -59,22 +60,22 @@ class GcmFramedCodec {
     required List<int> ourVerifyKey,
     required List<int> theirVerifyKey,
   }) async {
-    final ourIsMin =
-        CryptoUtils.compareUnsigned(ourVerifyKey, theirVerifyKey) <= 0;
+    final ourIsMin = compareUnsigned(ourVerifyKey, theirVerifyKey) <= 0;
     final minKey = ourIsMin ? ourVerifyKey : theirVerifyKey;
     final maxKey = ourIsMin ? theirVerifyKey : ourVerifyKey;
 
-    final clientKey = await CryptoUtils.hkdfSha256(
-      sharedSecret,
-      minKey,
-      'tcp-client',
-      CryptoUtils.aesKeyLength,
+    final link = crypto.link;
+    final clientKey = await link.kdf.derive(
+      ikm: sharedSecret,
+      salt: minKey,
+      info: latin1Bytes('tcp-client'),
+      length: link.aead.keyLength,
     );
-    final serverKey = await CryptoUtils.hkdfSha256(
-      sharedSecret,
-      maxKey,
-      'tcp-server',
-      CryptoUtils.aesKeyLength,
+    final serverKey = await link.kdf.derive(
+      ikm: sharedSecret,
+      salt: maxKey,
+      info: latin1Bytes('tcp-server'),
+      length: link.aead.keyLength,
     );
 
     return GcmFramedCodec(sendKey: clientKey, receiveKey: serverKey);
@@ -93,7 +94,7 @@ class GcmFramedCodec {
       offset = end;
 
       final nonce = nonceFromCounter(_sendCounter++);
-      final ciphertext = await CryptoUtils.aesGcmEncrypt(
+      final ciphertext = await crypto.link.aead.seal(
         _sendKey,
         nonce,
         chunk,
@@ -113,39 +114,39 @@ class GcmFramedCodec {
   /// concatenated plaintext (possibly empty while a frame is still partial).
   ///
   /// Throws [FormatException] on framing violations and
-  /// [GcmAuthenticationException] on tag/counter failures — the caller must
+  /// [AeadAuthenticationException] on tag/counter failures — the caller must
   /// drop the connection.
   Future<Uint8List> decrypt(List<int> data) async {
     _inbound.addAll(data);
     final out = BytesBuilder();
+    final aead = crypto.link.aead;
 
     while (true) {
       if (_inbound.length < 4) break;
       final payloadLength = ByteData.sublistView(
         Uint8List.fromList(_inbound.sublist(0, 4)),
       ).getUint32(0);
-      if (payloadLength <
-              CryptoUtils.gcmNonceLength + CryptoUtils.gcmTagLength ||
+      if (payloadLength < aead.nonceLength + aead.tagLength ||
           payloadLength > _maxFramePayloadLength) {
         throw FormatException('invalid GCM frame length: $payloadLength');
       }
       if (_inbound.length < 4 + payloadLength) break;
 
-      final nonce = _inbound.sublist(4, 4 + CryptoUtils.gcmNonceLength);
+      final nonce = _inbound.sublist(4, 4 + aead.nonceLength);
       final ciphertext = _inbound.sublist(
-        4 + CryptoUtils.gcmNonceLength,
+        4 + aead.nonceLength,
         4 + payloadLength,
       );
       _inbound.removeRange(0, 4 + payloadLength);
 
       final expectedNonce = nonceFromCounter(_receiveCounter);
-      if (!CryptoUtils.constantTimeEquals(nonce, expectedNonce)) {
-        throw GcmAuthenticationException(
+      if (!constantTimeEquals(nonce, expectedNonce)) {
+        throw AeadAuthenticationException(
           'unexpected GCM frame nonce (expected counter $_receiveCounter)',
         );
       }
 
-      final plaintext = await CryptoUtils.aesGcmDecrypt(
+      final plaintext = await aead.open(
         _receiveKey,
         nonce,
         ciphertext,
@@ -161,7 +162,7 @@ class GcmFramedCodec {
   /// Builds the 12-byte big-endian nonce for the given frame counter
   /// (4 zero bytes + uint64).
   static Uint8List nonceFromCounter(int counter) {
-    final nonce = Uint8List(CryptoUtils.gcmNonceLength);
+    final nonce = Uint8List(crypto.link.aead.nonceLength);
     ByteData.sublistView(nonce, 4).setUint64(0, counter);
     return nonce;
   }

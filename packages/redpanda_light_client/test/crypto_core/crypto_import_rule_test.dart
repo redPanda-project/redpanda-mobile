@@ -121,20 +121,13 @@ const Set<Violation> _symbolAndPackage = {
 /// The files that still break the rule, with exactly the kinds of violation
 /// each has today. Shorten it when you migrate a file; never add to it.
 ///
-/// 16 users of `CryptoUtils` (15 in the package, 1 in the app), the class
-/// itself, and the 4 direct importers of `package:crypto` (3 of which are
-/// also `CryptoUtils` users): 18 files.
+/// 10 users of `CryptoUtils` (9 in the package, 1 in the app), the class
+/// itself, and the 3 direct importers of `package:crypto` (2 of which are
+/// also `CryptoUtils` users): 12 files. The transport and garlic files are
+/// migrated and off the list.
 const Map<String, Set<Violation>> legacyViolations = {
   // The class itself: imports package:cryptography, declares the symbols.
   '$_pkg/crypto/crypto_utils.dart': _symbolAndPackage,
-  // LINK
-  '$_pkg/security/gcm_framed_codec.dart': _symbol,
-  '$_pkg/network/active_peer.dart': _symbol,
-  '$_pkg/models/key_pair.dart': _symbol,
-  '$_pkg/models/node_id.dart': _symbolAndPackage,
-  // ONION
-  '$_pkg/garlic/garlic_builder.dart': _symbol,
-  '$_pkg/garlic/rgb_builder.dart': _symbol,
   // E2E
   '$_pkg/crypto/ratchet.dart': _symbol,
   '$_pkg/crypto/message_crypto_v3.dart': _symbol,
@@ -335,20 +328,20 @@ void main() {
       );
     });
 
-    test('the legacy list names 18 files: 17 with CryptoUtils symbols, 5 '
+    test('the legacy list names 12 files: 11 with CryptoUtils symbols, 4 '
         'with a crypto package import', () {
-      expect(legacyViolations, hasLength(18));
+      expect(legacyViolations, hasLength(12));
       expect(
         legacyViolations.values.where(
           (v) => v.contains(Violation.legacySymbol),
         ),
-        hasLength(17),
+        hasLength(11),
       );
       expect(
         legacyViolations.values.where(
           (v) => v.contains(Violation.cryptoPackage),
         ),
-        hasLength(5),
+        hasLength(4),
       );
       for (final kinds in legacyViolations.values) {
         expect(
