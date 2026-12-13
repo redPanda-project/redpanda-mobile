@@ -3,8 +3,8 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v3.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
@@ -102,7 +102,7 @@ void main() {
       payload[1 + 12 + 1] ^= 0xFF; // flip a ciphertext byte
       expect(
         () => MessageCryptoV3.decrypt(payload, encKey, 'chan'),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 

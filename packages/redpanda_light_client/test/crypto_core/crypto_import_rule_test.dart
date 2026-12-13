@@ -121,19 +121,14 @@ const Set<Violation> _symbolAndPackage = {
 /// The files that still break the rule, with exactly the kinds of violation
 /// each has today. Shorten it when you migrate a file; never add to it.
 ///
-/// 10 users of `CryptoUtils` (9 in the package, 1 in the app), the class
-/// itself, and the 3 direct importers of `package:crypto` (2 of which are
-/// also `CryptoUtils` users): 12 files. The transport and garlic files are
-/// migrated and off the list.
+/// 5 users of `CryptoUtils` (all in the package), the class itself, and the
+/// 3 direct importers of `package:crypto` (2 of which are also `CryptoUtils`
+/// users): 7 files. The transport, garlic and end-to-end files (ratchet,
+/// envelopes, groups, the app's group service) are migrated and off the
+/// list.
 const Map<String, Set<Violation>> legacyViolations = {
   // The class itself: imports package:cryptography, declares the symbols.
   '$_pkg/crypto/crypto_utils.dart': _symbolAndPackage,
-  // E2E
-  '$_pkg/crypto/ratchet.dart': _symbol,
-  '$_pkg/crypto/message_crypto_v3.dart': _symbol,
-  '$_pkg/crypto/message_crypto_v4.dart': _symbol,
-  '$_pkg/crypto/group_crypto.dart': _symbol,
-  'lib/services/group_service.dart': _symbol,
   // Signatures / direct identities
   '$_pkg/crypto/oh_keypair.dart': _symbol,
   '$_pkg/crypto/channel_rendezvous.dart': _symbolAndPackage,
@@ -328,14 +323,14 @@ void main() {
       );
     });
 
-    test('the legacy list names 12 files: 11 with CryptoUtils symbols, 4 '
+    test('the legacy list names 7 files: 6 with CryptoUtils symbols, 4 '
         'with a crypto package import', () {
-      expect(legacyViolations, hasLength(12));
+      expect(legacyViolations, hasLength(7));
       expect(
         legacyViolations.values.where(
           (v) => v.contains(Violation.legacySymbol),
         ),
-        hasLength(11),
+        hasLength(6),
       );
       expect(
         legacyViolations.values.where(

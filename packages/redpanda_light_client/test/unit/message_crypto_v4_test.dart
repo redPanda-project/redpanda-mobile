@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v4.dart';
 
 void main() {
@@ -80,7 +80,7 @@ void main() {
           messageKey: messageKey,
           channelId: 'ffeeddcc' * 8,
         ),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 
@@ -93,7 +93,7 @@ void main() {
           messageKey: messageKey,
           channelId: channelId,
         ),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 
@@ -105,7 +105,7 @@ void main() {
           messageKey: List<int>.generate(32, (i) => 0xFF - i),
           channelId: channelId,
         ),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 

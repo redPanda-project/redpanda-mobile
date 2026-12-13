@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 
 /// Channel message envelope v3 (MS03 — AES-256-GCM).
 ///
@@ -41,8 +42,9 @@ class MessageCryptoV3 {
     List<int> channelKey,
     String channelId,
   ) async {
-    final nonce = CryptoUtils.randomBytes(CryptoUtils.gcmNonceLength);
-    final ciphertext = await CryptoUtils.aesGcmEncrypt(
+    final aead = crypto.e2e.aead;
+    final nonce = crypto.random.bytes(aead.nonceLength);
+    final ciphertext = await aead.seal(
       channelKey,
       nonce,
       message.encode(),
@@ -59,15 +61,15 @@ class MessageCryptoV3 {
   /// Verifies and decrypts a v3 payload into a [ChannelMessage].
   ///
   /// Throws [FormatException] on an unknown version byte or a too-short
-  /// payload, and [GcmAuthenticationException] when the GCM tag does not
+  /// payload, and [AeadAuthenticationException] when the GCM tag does not
   /// verify (tampered payload, wrong key or wrong channel AAD).
   static Future<ChannelMessage> decrypt(
     List<int> payload,
     List<int> channelKey,
     String channelId,
   ) async {
-    if (payload.length <
-        1 + CryptoUtils.gcmNonceLength + CryptoUtils.gcmTagLength) {
+    final aead = crypto.e2e.aead;
+    if (payload.length < 1 + aead.nonceLength + aead.tagLength) {
       throw FormatException('v3 payload too short: ${payload.length} bytes');
     }
     if (payload[0] != version) {
@@ -78,17 +80,10 @@ class MessageCryptoV3 {
     }
 
     final data = Uint8List.fromList(payload);
-    final nonce = Uint8List.sublistView(
-      data,
-      1,
-      1 + CryptoUtils.gcmNonceLength,
-    );
-    final ciphertext = Uint8List.sublistView(
-      data,
-      1 + CryptoUtils.gcmNonceLength,
-    );
+    final nonce = Uint8List.sublistView(data, 1, 1 + aead.nonceLength);
+    final ciphertext = Uint8List.sublistView(data, 1 + aead.nonceLength);
 
-    final plaintext = await CryptoUtils.aesGcmDecrypt(
+    final plaintext = await aead.open(
       channelKey,
       nonce,
       ciphertext,

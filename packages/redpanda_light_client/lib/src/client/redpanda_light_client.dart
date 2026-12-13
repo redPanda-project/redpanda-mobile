@@ -10,6 +10,7 @@ import 'package:fixnum/fixnum.dart' as fixnum;
 import 'dart:convert' show jsonDecode, jsonEncode, utf8;
 
 import 'package:redpanda_light_client/src/client_facade.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
@@ -6367,7 +6368,7 @@ class RedPandaLightClient implements RedPandaClient {
       }
     } on GroupCryptoException catch (e) {
       RpLog.info('RedPandaLightClient: dropping group item: $e');
-    } on GcmAuthenticationException catch (e) {
+    } on AeadAuthenticationException catch (e) {
       RpLog.info('RedPandaLightClient: dropping group item: $e');
     } on FormatException catch (e) {
       RpLog.info('RedPandaLightClient: dropping malformed group item: $e');
@@ -6496,7 +6497,7 @@ class RedPandaLightClient implements RedPandaClient {
       );
       _emitGroupState(group);
       await _drainGroupBuffer(group);
-    } on GcmAuthenticationException catch (e) {
+    } on AeadAuthenticationException catch (e) {
       RpLog.info('RedPandaLightClient: dropping sealed control: $e');
     } on FormatException catch (e) {
       RpLog.info('RedPandaLightClient: dropping sealed control: $e');

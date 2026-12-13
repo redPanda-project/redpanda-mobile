@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
@@ -303,7 +304,7 @@ void main() {
           myX25519Priv: other.privateKey,
           groupId: groupId,
         ),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
       expect(
         () => GroupCryptoSession.unseal(
@@ -311,7 +312,7 @@ void main() {
           myX25519Priv: keys.privateKey,
           groupId: 'b' * 64,
         ),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
   });
