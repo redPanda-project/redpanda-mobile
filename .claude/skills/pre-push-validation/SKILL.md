@@ -87,6 +87,37 @@ tool/generate_protos.sh      # protoc + the pinned protoc_plugin
 
 and commit protos, `UPSTREAM.lock` and the regenerated Dart together.
 
+### 0b2. Vendored crypto registry (T189)
+
+The crypto registry (algorithms, suites, signature sets) is owned by
+`redPanda-project/redpandaj`, which generates
+`src/main/resources/crypto-registry.json`.
+`packages/redpanda_light_client/crypto-registry/crypto-registry.json` is a
+**vendored copy** — never hand-edit it. `tool/pre_push_validation.sh` runs:
+
+```bash
+tool/sync_crypto_registry.sh --check --no-upstream
+```
+
+which fails when the vendored file no longer hashes to
+`crypto-registry/UPSTREAM.lock`. This is the offline integrity check only, and
+CI's `repo-checks` job runs the same command: the pinned registry is not on
+redpandaj `main` yet, so freshness is checked on demand with
+`tool/sync_crypto_registry.sh --check` (local checkout, `--ref <ref>`, or
+`--git-dir <path> --ref <ref>`). That the Dart rows in
+`lib/src/crypto/suite/standard_suites.dart` equal the vendored file is enforced
+by `test/crypto_core/registry_mirror_test.dart` (step 1d).
+
+To adopt an upstream registry change:
+
+```bash
+tool/sync_crypto_registry.sh     # local ../redpandaj, --ref <ref>, or --git-dir <path> --ref <ref>
+(cd packages/redpanda_light_client && flutter test test/crypto_core/registry_mirror_test.dart)
+```
+
+then adapt the Dart rows to what the mirror test reports and commit the JSON,
+`UPSTREAM.lock` and the rows together.
+
 ### 1 · Light Client Package (`packages/redpanda_light_client`)
 
 ```bash
@@ -140,6 +171,14 @@ if [ -d "test" ]; then flutter test; else echo "No test directory, skipping."; f
 
 > This regenerates `database.g.dart` and other generated files. If the generated
 > output differs from what's committed, the next analyze step may fail.
+
+> **build_runner retry:** when step 2c fails, `tool/pre_push_validation.sh`
+> removes `.dart_tool/build/asset_graph.json` (only that file), prints one line
+> saying so and runs the build once more; a second failure fails the step.
+> This recovers from the stale incremental state that a file deleted from the
+> path dependency leaves behind (`InvalidOutputException … Tried to delete
+> from package not in the build`, repeated on every re-run). By hand: delete
+> that file and build again.
 
 ---
 
@@ -200,6 +239,8 @@ together with real changes.
 | `non_abstract_class_inherits_abstract_member` | Add `clone()` and `copyWith()` to protobuf `GeneratedMessage` subclasses |
 | `use_super_parameters` | Use `super.paramName` instead of positional forwarding |
 | `build_runner` output differs | Commit the regenerated `.g.dart` files |
+| `build_runner` crashes with `InvalidOutputException … not in the build` | Stale incremental state: `rm .dart_tool/build/asset_graph.json`, build again (the script does this once by itself) |
+| Step 0b2 fails (crypto registry vs. lock) | The vendored JSON was edited by hand: restore it, or re-sync with `tool/sync_crypto_registry.sh` |
 | Analysis errors / warnings | Fix source code, re-run `flutter analyze` |
 | Tests fail | Fix tests or adjust code, re-run `flutter test` |
 

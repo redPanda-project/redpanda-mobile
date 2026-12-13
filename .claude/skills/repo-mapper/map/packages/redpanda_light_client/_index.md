@@ -17,6 +17,10 @@
   Revoke/Subscribe/Notify, MailItem, RoutingAck, OhNodeRecord, Status.
 * 📄 **protos/UPSTREAM.lock** — gepinnter redpandaj-Commit + sha256 je Proto.
   Sync/Codegen: `tool/sync_protos.sh`, `tool/generate_protos.sh` (Repo-Root).
+* 📄 **crypto-registry/crypto-registry.json** — aus redpandaj vendortes Krypto-Register
+  (Algorithmen, Suites, Signatursätze; erzeugt aus `StandardSuites` in Java). Nie von Hand
+  ändern; `tool/sync_crypto_registry.sh`. Spiegel-Test: `test/crypto_core/registry_mirror_test.dart`.
+* 📄 **crypto-registry/UPSTREAM.lock** — gepinnter redpandaj-Ref/-Commit + sha256 des Registers.
 
 ## Tests
 
