@@ -630,11 +630,16 @@ void main() {
       }
     });
 
-    // The verifier contract on the rotation path: a signature block or an
-    // admin key of the wrong length is "not valid" — the box is dropped like
-    // one with a wrong signature, nothing is thrown out of the batch.
-    test('fixed: a sealed rotation whose signature block is 63 or 65 bytes '
-        'long installs nothing; the rest of the batch is processed', () async {
+    // The framing check of a sealed control: a signature block that is not
+    // 64 bytes long (63, 65 or 0) makes `4 + controlLength + 64` differ from
+    // the opened length, so the box is dropped as bad framing BEFORE the
+    // verifier is called — this test never reaches the verifier, nothing is
+    // thrown out of the batch. The verifier contract on the rotation path
+    // (a wrong-length input is "not valid", no throw) is pinned by the two
+    // pinned-admin-id tests (31 / 33 bytes) below.
+    test('fixed: the framing check drops a sealed rotation whose signature '
+        'block is 63, 65 or 0 bytes long; it installs nothing and the rest '
+        'of the batch is processed', () async {
       /// The rotation to [epoch], sealed for bob by the reference, with the
       /// signature block replaced by [block] of the genuine signature.
       Future<Uint8List> boxWithSignatureBlock(

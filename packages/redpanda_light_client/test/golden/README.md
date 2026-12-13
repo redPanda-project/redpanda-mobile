@@ -88,10 +88,14 @@ on where it is run and misses one of the two.
 | `transport_limits_golden_test.dart` | (a) transport | **fixed**: receive limits of `GcmFramedCodec.decrypt` — a full node frame (12 + 32768 + 16) opens, an empty one (length 28, the smallest) opens to nothing and consumes its counter, length 27 and 32797 are a `FormatException` (`invalid GCM frame length: N`) as soon as the length field is read. **reference**: the `ActivePeer` handshake against a node whose verify key starts with `0000` and one whose key starts with `ffff` — both orderings of the HKDF salts, asserted per case, keys written out per ordering, client stream byte-exact, a frame under the swapped salts drops the connection. |
 | `fixed_contracts_golden_test.dart` | small contracts | **fixed**: the sizes of channel format v4 as literals (below); `RpDiag.hash16` (SHA-256 prefix, known values); `OHKeypair.verify` and `ChannelRendezvous.verifyRecord` answer `false` for signatures, keys and contents of the wrong length and do not throw; `GarlicBuilder.encryptLayer` refuses a hop key that is not 32 bytes with an `ArgumentError` through the future. |
 
-`decrypt_failure_golden_test.dart` also pins the verifier contract on the
-rotation path, through the client: a sealed rotation whose signature block
-is 63 / 65 / 0 bytes long, or one checked against a pinned admin id of 31 or
-33 bytes, installs nothing and the rest of the fetched batch is processed.
+`decrypt_failure_golden_test.dart` also pins, through the client, the
+framing check of a sealed control: a sealed rotation whose signature block
+is 63 / 65 / 0 bytes long is dropped as bad framing before the verifier is
+called, installs nothing, and the rest of the fetched batch is processed.
+That test does not reach the verifier. The verifier contract on the
+rotation path (a wrong-length input is "not valid", nothing is thrown) is
+pinned by the two tests with a pinned admin id of 31 or 33 bytes: the
+rotation installs nothing and the rest of the batch is processed.
 Its client-level tests do **not** register the mailbox with the client
 (`restoreOutboundHandle`): that starts the poll loop, whose own fetch could
 take the scripted node's only batch. They assert that the node saw exactly
@@ -356,7 +360,11 @@ self-consistency only; they run no production code against them. The tests
 that do — production code under a seeded `RandomSource`, compared byte for
 byte with the vectors — live in `test/crypto_core/replay_*_test.dart` and
 exist from the transport / garlic step of the refactoring on (they need the
-port).
+port) for `fixtures/replay_vectors.json`. Scenario 2
+(`fixtures/replay_vectors_2.json`) is replayed by
+`test/crypto_core/replay_out_of_order_test.dart` from the end-to-end step
+(04) of the refactoring on; before that step no test runs production code
+against it.
 
 **A red replay test never leads to regenerating the vectors.** The vectors
 are the bytes `main` produced; a replay that differs has found a change of
