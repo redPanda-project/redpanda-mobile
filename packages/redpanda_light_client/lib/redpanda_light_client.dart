@@ -52,5 +52,6 @@ export 'src/crypto/message_crypto_v4.dart';
 export 'src/crypto/ratchet.dart';
 export 'src/generated/commands.pb.dart';
 export 'src/generated/outbound.pb.dart' hide RoutingAck;
-export 'src/crypto/api/api.dart';
+// `Layer` is hidden: it clashes with `Layer` of package:flutter/rendering.dart.
+export 'src/crypto/api/api.dart' hide Layer;
 export 'src/crypto/crypto_root.dart';

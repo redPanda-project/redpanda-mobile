@@ -1,6 +1,7 @@
 // The public surface, as the app sees it: api types and the root accessor
 // come from the barrel.
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart' show Layer;
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
 import 'package:redpanda_light_client/src/crypto/suite/suite_registry.dart';
 import 'package:test/test.dart';
