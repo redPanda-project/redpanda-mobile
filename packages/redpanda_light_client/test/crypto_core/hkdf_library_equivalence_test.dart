@@ -1,7 +1,9 @@
 /// Differential test of the HKDF adapter against the library's one-shot
 /// HKDF: `expand(extract(salt, ikm), info, n)` must equal
 /// `Hkdf(hmac: Hmac.sha256(), outputLength: n).deriveKey(secretKey: ikm,
-/// nonce: salt, info: info)` — the call `CryptoUtils.hkdfSha256` makes today.
+/// nonce: salt, info: info)` — the one-shot call the protocol code made
+/// before the ports existed (the bytes on the wire and in stored state were
+/// derived with it).
 ///
 /// The adapter implements extract and expand separately over HMAC (RFC
 /// 5869), so that the PRK is available; this test pins that the split is

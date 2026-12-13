@@ -5,26 +5,29 @@ import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 
+import '../golden/support/reference_crypto.dart'
+    show refEd25519Sign, refGcmSeal, refHkdf;
+
 /// One in-memory group member for the tests: identity keys plus a crypto
 /// session, all sharing the same epoch secret.
 class _Member {
-  final Ed25519KeyPairBytes signKeys;
-  final X25519KeyPairBytes x25519Keys;
+  final CryptoKeyPair signKeys;
+  final CryptoKeyPair x25519Keys;
   final GroupCryptoSession session;
 
   _Member(this.signKeys, this.x25519Keys, this.session);
 
-  String get memberIdHex => HEX.encode(signKeys.publicKey);
+  String get memberIdHex => HEX.encode(signKeys.publicKey.bytes);
 
   static Future<_Member> create(String groupId) async {
     return _Member(
-      await CryptoUtils.generateSigningKeypair(),
-      await CryptoUtils.generateEncryptionKeypair(),
+      await crypto.signatures.signer.generateKeyPair(),
+      await crypto.e2e.dh.generateKeyPair(),
       GroupCryptoSession.empty(groupId),
     );
   }
@@ -40,7 +43,7 @@ Future<List<_Member>> _groupOf(
     for (var i = 0; i < size; i++) await _Member.create(groupId),
   ];
   final ids = [for (final m in members) m.memberIdHex];
-  final epochSecret = secret ?? CryptoUtils.randomBytes(32);
+  final epochSecret = secret ?? crypto.random.bytes(32);
   for (final member in members) {
     await member.session.installEpoch(epoch, epochSecret, ids);
   }
@@ -59,7 +62,7 @@ void main() {
       final payload = await alice.session.encrypt(
         utf8.encode('hello group'),
         myMemberIdHex: alice.memberIdHex,
-        mySignSeed: alice.signKeys.privateSeed,
+        mySignSeed: alice.signKeys.privateKey.bytes,
       );
       expect(payload[0], GroupCryptoSession.versionGroupMessage);
       expect(
@@ -81,7 +84,7 @@ void main() {
       final payload = await members[0].session.encrypt(
         utf8.encode('once'),
         myMemberIdHex: members[0].memberIdHex,
-        mySignSeed: members[0].signKeys.privateSeed,
+        mySignSeed: members[0].signKeys.privateKey.bytes,
       );
       await members[1].session.decrypt(payload);
       expect(
@@ -98,12 +101,12 @@ void main() {
       final first = await alice.session.encrypt(
         utf8.encode('first'),
         myMemberIdHex: alice.memberIdHex,
-        mySignSeed: alice.signKeys.privateSeed,
+        mySignSeed: alice.signKeys.privateKey.bytes,
       );
       final second = await alice.session.encrypt(
         utf8.encode('second'),
         myMemberIdHex: alice.memberIdHex,
-        mySignSeed: alice.signKeys.privateSeed,
+        mySignSeed: alice.signKeys.privateKey.bytes,
       );
 
       final outOfOrder = await bob.session.decrypt(second);
@@ -125,7 +128,7 @@ void main() {
         groupId,
         members,
         senderId: aliceId,
-        signSeed: mallory.signKeys.privateSeed,
+        signSeed: mallory.signKeys.privateKey.bytes,
       );
       expect(
         () => members[1].session.decrypt(forged),
@@ -142,7 +145,7 @@ void main() {
         groupId,
         members,
         senderId: outsiderId,
-        signSeed: outsider.signKeys.privateSeed,
+        signSeed: outsider.signKeys.privateKey.bytes,
       );
       expect(
         () => members[1].session.decrypt(forged),
@@ -155,15 +158,11 @@ void main() {
       final ids = [for (final m in members) m.memberIdHex];
 
       // Sender rotates to epoch 2, receiver has not.
-      await members[0].session.installEpoch(
-        2,
-        CryptoUtils.randomBytes(32),
-        ids,
-      );
+      await members[0].session.installEpoch(2, crypto.random.bytes(32), ids);
       final payload = await members[0].session.encrypt(
         utf8.encode('future'),
         myMemberIdHex: members[0].memberIdHex,
-        mySignSeed: members[0].signKeys.privateSeed,
+        mySignSeed: members[0].signKeys.privateKey.bytes,
       );
       expect(
         () => members[1].session.decrypt(payload),
@@ -180,11 +179,11 @@ void main() {
         final lateMessage = await members[0].session.encrypt(
           utf8.encode('late from epoch 1'),
           myMemberIdHex: members[0].memberIdHex,
-          mySignSeed: members[0].signKeys.privateSeed,
+          mySignSeed: members[0].signKeys.privateKey.bytes,
         );
 
         // Both rotate to epoch 2, then the epoch-1 message arrives.
-        final secret2 = CryptoUtils.randomBytes(32);
+        final secret2 = crypto.random.bytes(32);
         await members[0].session.installEpoch(2, secret2, ids);
         await members[1].session.installEpoch(2, secret2, ids);
 
@@ -202,14 +201,14 @@ void main() {
       // Rotate epoch 2 without the removed member; it never receives the
       // secret, so its session stays at epoch 1.
       final remainingIds = ids.sublist(0, 2);
-      final secret2 = CryptoUtils.randomBytes(32);
+      final secret2 = crypto.random.bytes(32);
       await members[0].session.installEpoch(2, secret2, remainingIds);
       await members[1].session.installEpoch(2, secret2, remainingIds);
 
       final payload = await members[0].session.encrypt(
         utf8.encode('secret meeting'),
         myMemberIdHex: members[0].memberIdHex,
-        mySignSeed: members[0].signKeys.privateSeed,
+        mySignSeed: members[0].signKeys.privateKey.bytes,
       );
       expect(
         () => removed.session.decrypt(payload),
@@ -223,7 +222,7 @@ void main() {
       final members = await _groupOf(groupId, 2, epoch: 3);
       final installed = await members[0].session.installEpoch(
         2,
-        CryptoUtils.randomBytes(32),
+        crypto.random.bytes(32),
         [for (final m in members) m.memberIdHex],
       );
       expect(installed, false);
@@ -238,7 +237,7 @@ void main() {
       final first = await alice.session.encrypt(
         utf8.encode('before persist'),
         myMemberIdHex: alice.memberIdHex,
-        mySignSeed: alice.signKeys.privateSeed,
+        mySignSeed: alice.signKeys.privateKey.bytes,
       );
       await bob.session.decrypt(first);
 
@@ -249,7 +248,7 @@ void main() {
       final second = await alice.session.encrypt(
         utf8.encode('after persist'),
         myMemberIdHex: alice.memberIdHex,
-        mySignSeed: alice.signKeys.privateSeed,
+        mySignSeed: alice.signKeys.privateKey.bytes,
       );
       final result = await restored.decrypt(second);
       expect(utf8.decode(result.plaintext), 'after persist');
@@ -275,33 +274,33 @@ void main() {
 
   group('GroupCryptoSession v6 sealed control', () {
     test('round-trips for the right member and group', () async {
-      final keys = await CryptoUtils.generateEncryptionKeypair();
+      final keys = await crypto.e2e.dh.generateKeyPair();
       final sealed = await GroupCryptoSession.seal(
         utf8.encode('rotation payload'),
-        memberX25519Pub: keys.publicKey,
+        memberX25519Pub: keys.publicKey.bytes,
         groupId: groupId,
       );
       expect(sealed[0], GroupCryptoSession.versionSealedControl);
       final opened = await GroupCryptoSession.unseal(
         sealed,
-        myX25519Priv: keys.privateKey,
+        myX25519Priv: keys.privateKey.bytes,
         groupId: groupId,
       );
       expect(utf8.decode(opened), 'rotation payload');
     });
 
     test('rejects the wrong recipient key and the wrong group', () async {
-      final keys = await CryptoUtils.generateEncryptionKeypair();
-      final other = await CryptoUtils.generateEncryptionKeypair();
+      final keys = await crypto.e2e.dh.generateKeyPair();
+      final other = await crypto.e2e.dh.generateKeyPair();
       final sealed = await GroupCryptoSession.seal(
         utf8.encode('secret'),
-        memberX25519Pub: keys.publicKey,
+        memberX25519Pub: keys.publicKey.bytes,
         groupId: groupId,
       );
       expect(
         () => GroupCryptoSession.unseal(
           sealed,
-          myX25519Priv: other.privateKey,
+          myX25519Priv: other.privateKey.bytes,
           groupId: groupId,
         ),
         throwsA(isA<AeadAuthenticationException>()),
@@ -309,7 +308,7 @@ void main() {
       expect(
         () => GroupCryptoSession.unseal(
           sealed,
-          myX25519Priv: keys.privateKey,
+          myX25519Priv: keys.privateKey.bytes,
           groupId: 'b' * 64,
         ),
         throwsA(isA<AeadAuthenticationException>()),
@@ -425,14 +424,17 @@ Future<Uint8List> _forgeAs(
   final chain = chains[HEX.encode(senderId)] as Map<String, dynamic>?;
   final chainKey = chain != null
       ? Uint8List.fromList(HEX.decode(chain['ck'] as String))
-      : CryptoUtils.randomBytes(32);
+      : crypto.random.bytes(32);
   final counter = chain != null ? chain['n'] as int : 0;
 
-  final messageKey = await CryptoUtils.hkdfSha256(
-    chainKey,
-    const [],
-    'ms08-msg-v1',
-    32,
+  // The forger works with the golden tests' reference crypto
+  // (`package:cryptography` directly, hand-written HKDF), not with the ports
+  // the session under test uses.
+  final messageKey = refHkdf(
+    ikm: chainKey,
+    salt: const [],
+    info: 'ms08-msg-v1',
+    length: 32,
   );
   final aad = BytesBuilder()
     ..add(utf8.encode(groupId))
@@ -440,14 +442,14 @@ Future<Uint8List> _forgeAs(
     ..add(senderId)
     ..add((ByteData(4)..setUint32(0, counter)).buffer.asUint8List());
   final aadBytes = aad.toBytes();
-  final innerNonce = CryptoUtils.randomBytes(12);
-  final innerCt = await CryptoUtils.aesGcmEncrypt(
-    messageKey,
-    innerNonce,
-    utf8.encode('forged'),
-    aadBytes,
+  final innerNonce = crypto.random.bytes(12);
+  final innerCt = await refGcmSeal(
+    key: messageKey,
+    nonce: innerNonce,
+    plaintext: utf8.encode('forged'),
+    aad: aadBytes,
   );
-  final signature = await CryptoUtils.sign(signSeed, [
+  final signature = await refEd25519Sign(signSeed, [
     ...aadBytes,
     ...innerNonce,
     ...innerCt,
@@ -458,12 +460,12 @@ Future<Uint8List> _forgeAs(
     ..add(innerNonce)
     ..add(innerCt)
     ..add(signature);
-  final outerNonce = CryptoUtils.randomBytes(12);
-  final outerCt = await CryptoUtils.aesGcmEncrypt(
-    outerKey,
-    outerNonce,
-    inner.toBytes(),
-    utf8.encode(groupId),
+  final outerNonce = crypto.random.bytes(12);
+  final outerCt = await refGcmSeal(
+    key: outerKey,
+    nonce: outerNonce,
+    plaintext: inner.toBytes(),
+    aad: utf8.encode(groupId),
   );
   final out = BytesBuilder()
     ..addByte(GroupCryptoSession.versionGroupMessage)

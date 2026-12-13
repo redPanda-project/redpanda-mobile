@@ -4098,10 +4098,11 @@ class RedPandaLightClient implements RedPandaClient {
   /// network layer dormant so it never competes with the mailbox pairing path.
   bool get _hasRendezvousRelays {
     var n = 0;
+    final keyHexLength = crypto.onion.dh.publicKeyLength * 2;
     for (final address in _peerRepository.knownAddresses) {
       final peer = _peerRepository.getPeer(address);
       if (peer?.nodeId == null) continue;
-      if (peer?.encryptionPublicKey?.length != 64) continue;
+      if (peer?.encryptionPublicKey?.length != keyHexLength) continue;
       if (++n >= 2) return true;
     }
     return false;

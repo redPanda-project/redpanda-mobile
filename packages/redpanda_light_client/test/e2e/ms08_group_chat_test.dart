@@ -10,7 +10,8 @@ import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/routing_ack.dart';
@@ -110,18 +111,18 @@ void main() async {
         expect(await waitForEncryption(client), isTrue, reason: who);
       }
 
-      final groupId = HEX.encode(CryptoUtils.randomBytes(32));
+      final groupId = HEX.encode(crypto.random.bytes(32));
 
       // Member identities — in production generated during the 1:1 join
       // handshake (Decision 8); here wired directly at the LC API.
-      final identities = <String, Ed25519KeyPairBytes>{};
-      final x25519s = <String, X25519KeyPairBytes>{};
+      final identities = <String, CryptoKeyPair>{};
+      final x25519s = <String, CryptoKeyPair>{};
       final memberIds = <String, String>{};
       for (final who in ['Alice', 'Bob', 'Carol']) {
-        final sign = await CryptoUtils.generateSigningKeypair();
+        final sign = await crypto.signatures.signer.generateKeyPair();
         identities[who] = sign;
-        x25519s[who] = await CryptoUtils.generateEncryptionKeypair();
-        memberIds[who] = HEX.encode(sign.publicKey);
+        x25519s[who] = await crypto.e2e.dh.generateKeyPair();
+        memberIds[who] = HEX.encode(sign.publicKey.bytes);
       }
 
       // One group OH per member (Decision 7), all on the entry node.
@@ -136,7 +137,7 @@ void main() async {
         displayName: who,
         ohId: ohs[who]!.ohId,
         ohEndpoint: entryAddress,
-        x25519PubHex: HEX.encode(x25519s[who]!.publicKey),
+        x25519PubHex: HEX.encode(x25519s[who]!.publicKey.bytes),
         role: role,
       );
 
@@ -157,8 +158,8 @@ void main() async {
             label: 'MS08 Runde',
             isAdmin: isAdmin,
             myMemberIdHex: memberIds[who]!,
-            mySignSeed: identities[who]!.privateSeed,
-            myX25519Priv: x25519s[who]!.privateKey,
+            mySignSeed: identities[who]!.privateKey.bytes,
+            myX25519Priv: x25519s[who]!.privateKey.bytes,
             keyEpoch: 0,
             members: fullRoster,
           ),
