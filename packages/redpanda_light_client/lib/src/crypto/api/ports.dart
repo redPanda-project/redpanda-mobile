@@ -92,10 +92,6 @@ abstract interface class Verifier {
 
 /// Thrown by [Aead.open] when the tag does not verify (tampered ciphertext,
 /// wrong key, nonce or AAD) or the input is shorter than the tag.
-///
-/// Not final: until `CryptoUtils` is dissolved, its
-/// `GcmAuthenticationException` extends this class, so that a catcher of
-/// this type also catches what unmigrated code still throws.
 class AeadAuthenticationException implements Exception {
   final String message;
 
