@@ -223,7 +223,16 @@ step "6. dart format --set-exit-if-changed (app)"
 dart format --output=none --set-exit-if-changed .
 
 step "7. build_runner (app)"
-dart run build_runner build --delete-conflicting-outputs
+# A file deleted from the path dependency (redpanda_light_client) stays listed
+# in build_runner's incremental state, and the build then crashes on every
+# re-run ("InvalidOutputException … Tried to delete from package not in the
+# build"). So: on a failure drop that state — the asset graph only — and
+# retry ONCE; a second failure fails the step as any other.
+if ! dart run build_runner build --delete-conflicting-outputs; then
+  echo "build_runner failed — removing .dart_tool/build/asset_graph.json (stale incremental state) and retrying once"
+  rm -f "$REPO_ROOT/.dart_tool/build/asset_graph.json"
+  dart run build_runner build --delete-conflicting-outputs
+fi
 
 step "8. flutter analyze (app)"
 flutter analyze

@@ -29,6 +29,10 @@ differ — see *Flutter / Dart Versions* below.
   analyze/format; do it yourself before an ad-hoc analyze or format.
 - **build_runner**: App uses Drift ORM. Run `dart run build_runner build
   --delete-conflicting-outputs` before analyze to regenerate `database.g.dart`.
+  If it crashes with `InvalidOutputException … not in the build` (stale
+  incremental state after a file of the path dependency was deleted), remove
+  `.dart_tool/build/asset_graph.json` and build again; the pre-push script
+  does exactly that once, on any build_runner failure.
 
 ## Architecture guideline (not enforced)
 
