@@ -15,7 +15,7 @@ Längen-Literale (`hop_selector.dart`, `group_control.dart`, Channel-Secret, Par
 
 * 📁 **provider/** — Adapter über `package:cryptography`/`package:crypto` (X25519, Ed25519, AES-256-GCM, HKDF-SHA-256, SHA-256, `Random.secure()`); einziger Ort mit Krypto-Paketen, nur von `crypto_root.dart` importiert.
 
-* 📁 **suite/** — `LinkSuite`/`OnionSuite`/`E2eSuite`, `SignatureScheme`, `StandardSuites` (Registerspiegel), `SuiteRegistry`; importiert nur `api/`.
+* 📁 **suite/** — `LinkSuite`/`OnionSuite`/`E2eSuite`, `SignatureScheme`, `StandardSuites` (Registerspiegel), `SuiteRegistry`; importiert nur `api/` (und `package:meta` für `@visibleForTesting`).
 
 * 📄 **crypto_root.dart** — Kompositionswurzel: `crypto` (`CryptoRoot`: heutige Suite je Schicht, Signatur, Zufall, Digest, Registry) und Test-Override. Die Import-Regel (Krypto-Pakete und Provider-Namen nur in `provider/`, Schichtung, kein Export des Providers) prüft `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`; mehr prüft sie nicht.
 

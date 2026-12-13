@@ -20,15 +20,22 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 /// - Any authentication failure or framing violation throws — the connection
 ///   must be dropped; a flipped bit never yields silently corrupted
 ///   plaintext.
+///
+/// A codec binds the AEAD of the LINK suite once, at construction, and uses
+/// it for every frame; it does not read the isolate-global `crypto` again
+/// (MS-CA round 1, 3-2). [deriveForInitiator] reads `crypto.link` once per
+/// call and hands its AEAD to the codec; the static [nonceFromCounter] still
+/// reads the global on every call.
 class GcmFramedCodec {
   /// Maximum plaintext bytes per frame; larger writes are split into
   /// multiple frames.
   static const int maxPlaintextPerFrame = 32 * 1024;
 
-  static int get _maxFramePayloadLength =>
-      crypto.link.aead.nonceLength +
-      maxPlaintextPerFrame +
-      crypto.link.aead.tagLength;
+  int get _maxFramePayloadLength =>
+      _aead.nonceLength + maxPlaintextPerFrame + _aead.tagLength;
+
+  /// The AEAD of the LINK suite this codec was built with.
+  final Aead _aead;
 
   final Uint8List _sendKey;
   final Uint8List _receiveKey;
@@ -40,9 +47,12 @@ class GcmFramedCodec {
   final List<int> _inbound = [];
 
   GcmFramedCodec({required List<int> sendKey, required List<int> receiveKey})
+    : this._bound(crypto.link.aead, sendKey, receiveKey);
+
+  GcmFramedCodec._bound(this._aead, List<int> sendKey, List<int> receiveKey)
     : _sendKey = Uint8List.fromList(sendKey),
       _receiveKey = Uint8List.fromList(receiveKey) {
-    final keyLength = crypto.link.aead.keyLength;
+    final keyLength = _aead.keyLength;
     if (_sendKey.length != keyLength || _receiveKey.length != keyLength) {
       throw ArgumentError('GCM stream keys must be $keyLength bytes');
     }
@@ -78,7 +88,7 @@ class GcmFramedCodec {
       length: link.aead.keyLength,
     );
 
-    return GcmFramedCodec(sendKey: clientKey, receiveKey: serverKey);
+    return GcmFramedCodec._bound(link.aead, clientKey, serverKey);
   }
 
   /// Encrypts [plaintext] into one or more wire frames.
@@ -93,13 +103,8 @@ class GcmFramedCodec {
       final chunk = plaintext.sublist(offset, end);
       offset = end;
 
-      final nonce = nonceFromCounter(_sendCounter++);
-      final ciphertext = await crypto.link.aead.seal(
-        _sendKey,
-        nonce,
-        chunk,
-        const [],
-      );
+      final nonce = _nonceFromCounter(_sendCounter++);
+      final ciphertext = await _aead.seal(_sendKey, nonce, chunk, const []);
 
       final lengthField = ByteData(4)
         ..setUint32(0, nonce.length + ciphertext.length);
@@ -119,7 +124,7 @@ class GcmFramedCodec {
   Future<Uint8List> decrypt(List<int> data) async {
     _inbound.addAll(data);
     final out = BytesBuilder();
-    final aead = crypto.link.aead;
+    final aead = _aead;
 
     while (true) {
       if (_inbound.length < 4) break;
@@ -139,7 +144,7 @@ class GcmFramedCodec {
       );
       _inbound.removeRange(0, 4 + payloadLength);
 
-      final expectedNonce = nonceFromCounter(_receiveCounter);
+      final expectedNonce = _nonceFromCounter(_receiveCounter);
       if (!constantTimeEquals(nonce, expectedNonce)) {
         throw AeadAuthenticationException(
           'unexpected GCM frame nonce (expected counter $_receiveCounter)',
@@ -162,8 +167,15 @@ class GcmFramedCodec {
   /// Builds the nonce for the given frame counter: the counter as a
   /// big-endian uint64 in the last 8 bytes, zeros before it (12 bytes today:
   /// 4 zero bytes + uint64).
-  static Uint8List nonceFromCounter(int counter) {
-    final nonce = Uint8List(crypto.link.aead.nonceLength);
+  static Uint8List nonceFromCounter(int counter) =>
+      _nonce(crypto.link.aead.nonceLength, counter);
+
+  /// [nonceFromCounter] with the nonce length of this codec's AEAD.
+  Uint8List _nonceFromCounter(int counter) =>
+      _nonce(_aead.nonceLength, counter);
+
+  static Uint8List _nonce(int length, int counter) {
+    final nonce = Uint8List(length);
     ByteData.sublistView(nonce, nonce.length - 8).setUint64(0, counter);
     return nonce;
   }

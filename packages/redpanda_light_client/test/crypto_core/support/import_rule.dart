@@ -17,8 +17,12 @@
 ///    declarations through their names. Members reached without naming a
 ///    provider declaration (an instance handed out behind a port type by the
 ///    composition root) are the intended access path and are not findings.
-///  * Two directives on one line are not both found; `dart format`, which CI
-///    enforces, puts each on its own line.
+///  * Directives are found by scanning the comment- and string-free code
+///    for the keywords at directive position (see
+///    [ScannedSource.directives]), not by parsing. The scan does not depend
+///    on line breaks or spacing, so `// dart format off` cannot hide one.
+///  * Aliases of provider names in the composition root are caught in their
+///    plain forms only, see [Violation.providerLeak].
 library;
 
 /// One `import`, `export` or `part` directive.
@@ -50,10 +54,6 @@ final class ScannedSource {
 
   const ScannedSource(this.code, this.strings);
 
-  static final RegExp _directive = RegExp(
-    r'^[ \t]*(import|export|part)\s+(?!of\b)([^;]*);',
-    multiLine: true,
-  );
   static final RegExp _placeholder = RegExp(r'"#(\d+)"');
 
   /// The condition of a conditional import: `if (dart.library.io == "x")`.
@@ -62,21 +62,73 @@ final class ScannedSource {
   /// One URI: a string literal, or several adjacent ones (which Dart joins).
   static final RegExp _adjacentLiterals = RegExp(r'"#\d+"(?:\s*"#\d+")*');
 
+  /// A directive keyword followed by a string literal, with any or no
+  /// whitespace in between. `part of 'x.dart'` and `part of a.b` do not
+  /// match (no literal follows the keyword), nor does a declaration that
+  /// merely uses the built-in identifier as its name (`part() {}`).
+  static final RegExp _keywordAndLiteral = RegExp(
+    r'(?<![A-Za-z0-9_$])(import|export|part)\s*(?="#\d+")',
+  );
+
+  /// Metadata right before a keyword: `@a`, `@a.b`, `@a.B<int>` (an
+  /// argument list ends in `)` and is handled by the caller).
+  static final RegExp _annotationBefore = RegExp(
+    r'@\s*[A-Za-z_$][A-Za-z0-9_$]*(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)*'
+    r'(?:\s*<[^;{}()]*>)?$',
+  );
+
   /// The directives of the file. `part of` is not one of them. Adjacent
   /// string literals are joined into one URI; the string a conditional
-  /// import compares with is not a URI.
-  List<Directive> get directives => [
-    for (final match in _directive.allMatches(code))
-      Directive(match.group(1)!, [
-        for (final uri in _adjacentLiterals.allMatches(
-          match.group(2)!.replaceAll(_condition, ' '),
-        ))
-          [
-            for (final part in _placeholder.allMatches(uri.group(0)!))
-              strings[int.parse(part.group(1)!)],
-          ].join(),
-      ], '\n'.allMatches(code.substring(0, match.start)).length + 1),
-  ];
+  /// import compares with is not a URI, every alternative URI is one.
+  ///
+  /// A directive is `import`, `export` or `part` followed by a string
+  /// literal, outside every bracket, at directive position: at the start of
+  /// the file, or after a `;` (another directive, `library;`, a
+  /// declaration), a `}` or metadata (`@a`, `@a.b(…)`). Whitespace and line
+  /// breaks play no role, so `import'x.dart';`, `library;import 'x.dart';`,
+  /// `@Foo() import 'x.dart';` and two directives on one line are all found.
+  /// Comments and string contents are gone before the scan and cannot fake
+  /// or hide one.
+  List<Directive> get directives {
+    final found = <Directive>[];
+    // Bracket depth before each offset; directives exist at depth 0 only.
+    final depthAt = List<int>.filled(code.length + 1, 0);
+    var depth = 0;
+    for (var i = 0; i < code.length; i++) {
+      depthAt[i] = depth;
+      final c = code[i];
+      if (c == '(' || c == '[' || c == '{') depth++;
+      if ((c == ')' || c == ']' || c == '}') && depth > 0) depth--;
+    }
+    depthAt[code.length] = depth;
+
+    for (final match in _keywordAndLiteral.allMatches(code)) {
+      if (depthAt[match.start] != 0) continue;
+      final before = code.substring(0, match.start).trimRight();
+      final atDirectivePosition =
+          before.isEmpty ||
+          before.endsWith(';') ||
+          before.endsWith('}') ||
+          before.endsWith(')') ||
+          _annotationBefore.hasMatch(before);
+      if (!atDirectivePosition) continue;
+      var end = match.end;
+      while (end < code.length && !(code[end] == ';' && depthAt[end] == 0)) {
+        end++;
+      }
+      final tail = code.substring(match.end, end).replaceAll(_condition, ' ');
+      found.add(
+        Directive(match.group(1)!, [
+          for (final uri in _adjacentLiterals.allMatches(tail))
+            [
+              for (final part in _placeholder.allMatches(uri.group(0)!))
+                strings[int.parse(part.group(1)!)],
+            ].join(),
+        ], '\n'.allMatches(code.substring(0, match.start)).length + 1),
+      );
+    }
+    return found;
+  }
 
   /// Whether [identifier] occurs as a whole word in code (not in a comment
   /// or string literal).
@@ -227,8 +279,35 @@ enum Violation {
   /// doc. Reported everywhere, also inside `provider/`.
   opaqueUri,
 
-  /// `api/` imports something other than `dart:`, `package:meta` and
-  /// `api/`; `suite/` something other than `dart:`, `api/` and `suite/`; or
+  /// A provider name in the composition root outside a function,
+  /// constructor or method body: in a `typedef`, a field or top-level
+  /// variable (its type or its initialiser, from which the type is
+  /// inferred), a signature, a getter or an initialiser list. The root is
+  /// exported through the barrel; a provider type in its public surface
+  /// would hand the adapters to the app.
+  ///
+  /// A body is `{…}` or `=> …;` directly after a parameter list
+  /// ([CryptoImportRule.declaredSurface]). Limit: an adapter instance
+  /// handed out behind a port or `Object` type by a method is not a finding
+  /// (that is the intended access path for ports); the positive list of the
+  /// root's public top-level names and review cover what a new member
+  /// returns.
+  providerLeak,
+
+  /// A testing-only entry point is used in shipped code: the
+  /// `@visibleForTesting` members `overrideCryptoForTesting`,
+  /// `resetCryptoForTesting`, `CryptoRoot.standard`/`.of`/`.fromRegistry`
+  /// and `SuiteRegistry.withTestSuites` outside the files that declare or
+  /// re-export them, or a directive that names `crypto_testing.dart`. The
+  /// analyzer's `invalid_use_of_visible_for_testing_member` does not fire
+  /// across packages in every case; this check does not depend on it.
+  ///
+  /// Limit: matched by name. A root built in a test and handed to shipped
+  /// code as a value is by design (that is what the override does).
+  testingOnly,
+
+  /// `api/` imports something other than `dart:` and `api/`; `suite/`
+  /// something other than `dart:`, `package:meta`, `api/` and `suite/`; or
   /// `provider/` something other than `dart:`, packages, `api/` and
   /// `provider/`.
   layering,
@@ -286,6 +365,44 @@ final class CryptoImportRule {
   static const String suiteDir = '${cryptoDir}suite/';
   static const String compositionRoot = '${cryptoDir}crypto_root.dart';
 
+  /// The public library that re-exports the testing-only entry points for
+  /// tests of the package and of the app. Nothing in scope may import it.
+  static const String testingLibrary = '${packageLib}crypto_testing.dart';
+
+  /// The functions that swap the crypto core of the isolate.
+  static const Set<String> testingOnlyFunctions = {
+    'overrideCryptoForTesting',
+    'resetCryptoForTesting',
+  };
+
+  /// `CryptoRoot.standard` / `.of` / `.fromRegistry`, called or torn off.
+  static final RegExp _rootConstruction = RegExp(
+    r'(?<![A-Za-z0-9_$])CryptoRoot\s*\.\s*(standard|of|fromRegistry)'
+    r'(?![A-Za-z0-9_$])',
+  );
+
+  /// `SuiteRegistry.withTestSuites`, called or torn off.
+  static final RegExp _testRegistryConstruction = RegExp(
+    r'(?<![A-Za-z0-9_$])SuiteRegistry\s*\.\s*withTestSuites(?![A-Za-z0-9_$])',
+  );
+
+  /// `Random(…)`, `Random.secure(…)` and the tear-offs `Random.new` /
+  /// `Random.secure`, with or without an import prefix.
+  static final RegExp _randomConstruction = RegExp(
+    r'(?<![A-Za-z0-9_$])Random\s*(?:\(|\.\s*(?:secure|new)(?![A-Za-z0-9_$]))',
+  );
+
+  /// How often [source] makes a `dart:math` random generator itself:
+  /// `Random()`, `Random(seed)`, `Random.secure()` and their tear-offs, in
+  /// code (comments and strings excluded).
+  ///
+  /// What this cannot see: a `Random` (or its bytes) passed in from
+  /// elsewhere, a generator behind another name (`typedef R = Random;`, a
+  /// subclass), randomness from `dart:ffi` or the platform, and whatever a
+  /// package classified as non-crypto draws internally (`uuid`).
+  static int countRandomConstructions(String source) =>
+      _randomConstruction.allMatches(scanDartSource(source).code).length;
+
   /// The class that holds the registry rows and the id constants.
   static const String registryMirror = 'StandardSuites';
 
@@ -334,18 +451,29 @@ final class CryptoImportRule {
 
   /// The top-level declarations and directives of [code], each with the
   /// content of its bracket groups removed (`f(int a) {…}` → `f() {}`).
-  static List<String> _topLevelChunks(String code) {
-    final chunks = <String>[];
+  static List<String> _topLevelChunks(String code) => [
+    for (final chunk in _topLevel(code)) chunk.flat,
+  ];
+
+  /// The top-level declarations and directives of [code]: flattened as for
+  /// [_topLevelChunks], and in full.
+  static List<({String flat, String full})> _topLevel(String code) {
+    final chunks = <({String flat, String full})>[];
     final flat = StringBuffer();
+    final full = StringBuffer();
     var depth = 0;
     void end() {
       final chunk = flat.toString().trim();
-      if (chunk.isNotEmpty) chunks.add(chunk);
+      if (chunk.isNotEmpty) {
+        chunks.add((flat: chunk, full: full.toString().trim()));
+      }
       flat.clear();
+      full.clear();
     }
 
     for (var i = 0; i < code.length; i++) {
       final c = code[i];
+      full.write(c);
       if (c == '(' || c == '[' || c == '{') {
         if (depth == 0) flat.write(c);
         depth++;
@@ -367,6 +495,61 @@ final class CryptoImportRule {
     }
     end();
     return chunks;
+  }
+
+  static bool _names(String code, String identifier) => RegExp(
+    '(?<![A-Za-z0-9_\$])${RegExp.escape(identifier)}(?![A-Za-z0-9_\$])',
+  ).hasMatch(code);
+
+  /// The declared surface of [code]: everything except the bodies of
+  /// functions, methods, factories and constructors. Type declarations are
+  /// entered, so the members of a class are treated like top-level
+  /// declarations.
+  ///
+  /// A body is the `{…}` or `=> …` that directly follows the parameter
+  /// list. What stays, on purpose: typedefs, variables and fields with
+  /// their initialisers (the type is inferred from them), getters with
+  /// their bodies, signatures, and a constructor with an initialiser list
+  /// as a whole.
+  static String declaredSurface(String code) {
+    final out = StringBuffer();
+    for (final chunk in _topLevel(code)) {
+      var text = chunk.flat.replaceAll(_annotation, ' ').trim();
+      if (text.isEmpty || _directiveKeyword.hasMatch(text)) continue;
+      while (_typeArguments.hasMatch(text)) {
+        text = text.replaceAll(_typeArguments, '');
+      }
+      final full = chunk.full;
+      final headEnd = RegExp(r'=|\{\}').firstMatch(text)?.start ?? text.length;
+      final head = text.substring(0, headEnd).trim();
+      final isTypedef = RegExp(r'^typedef\b').hasMatch(text);
+      final open = full.indexOf('{');
+      if (!isTypedef && _typeKeyword.hasMatch(head) && open >= 0) {
+        out
+          ..writeln(full.substring(0, open))
+          ..writeln(
+            declaredSurface(full.substring(open + 1, full.lastIndexOf('}'))),
+          );
+      } else if (!isTypedef &&
+          head.replaceFirst(_bodyModifier, '').trim().endsWith('()')) {
+        // The body starts at the first `{` or `=>` outside every bracket.
+        var depth = 0;
+        var end = full.length;
+        for (var i = 0; i < full.length; i++) {
+          final c = full[i];
+          if (depth == 0 && (c == '{' || full.startsWith('=>', i))) {
+            end = i;
+            break;
+          }
+          if (c == '(' || c == '[' || c == '{') depth++;
+          if (c == ')' || c == ']' || c == '}') depth--;
+        }
+        out.writeln(full.substring(0, end));
+      } else {
+        out.writeln(full);
+      }
+    }
+    return out.toString();
   }
 
   static final RegExp _annotation = RegExp(r'@[A-Za-z0-9_.$]+(?:[ \t]*\(\))?');
@@ -517,12 +700,17 @@ final class CryptoImportRule {
           }
         }
 
+        if (to == testingLibrary && path != testingLibrary) {
+          findings.add(Finding(Violation.testingOnly, where));
+        }
+
         if (path.startsWith(apiDir) &&
-            !(to == 'dart:' || to == 'package:meta' || to.startsWith(apiDir))) {
+            !(to == 'dart:' || to.startsWith(apiDir))) {
           findings.add(Finding(Violation.layering, 'api/: $where'));
         }
         if (path.startsWith(suiteDir) &&
             !(to == 'dart:' ||
+                to == 'package:meta' ||
                 to.startsWith(apiDir) ||
                 to.startsWith(suiteDir))) {
           findings.add(Finding(Violation.layering, 'suite/: $where'));
@@ -544,7 +732,39 @@ final class CryptoImportRule {
         }
       }
     }
+    if (isRoot) {
+      final surface = declaredSurface(scanned.code);
+      for (final symbol in providerSymbols) {
+        if (_names(surface, symbol)) {
+          findings.add(
+            Finding(
+              Violation.providerLeak,
+              '$symbol outside a function body (typedef, field, variable, '
+              'getter, signature or initialiser list)',
+            ),
+          );
+        }
+      }
+    }
     final inSuite = path.startsWith(suiteDir);
+    if (!isRoot && path != testingLibrary) {
+      for (final name in testingOnlyFunctions) {
+        if (scanned.usesIdentifier(name)) {
+          findings.add(Finding(Violation.testingOnly, name));
+        }
+      }
+      final construction = _rootConstruction.firstMatch(scanned.code);
+      if (construction != null) {
+        findings.add(
+          Finding(Violation.testingOnly, 'CryptoRoot.${construction.group(1)}'),
+        );
+      }
+    }
+    if (!inSuite && _testRegistryConstruction.hasMatch(scanned.code)) {
+      findings.add(
+        Finding(Violation.testingOnly, 'SuiteRegistry.withTestSuites'),
+      );
+    }
     if (!inSuite && !isRoot && scanned.usesIdentifier(registryMirror)) {
       findings.add(Finding(Violation.registryAccess, registryMirror));
     }

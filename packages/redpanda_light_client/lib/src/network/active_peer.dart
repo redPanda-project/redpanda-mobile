@@ -189,6 +189,12 @@ class ActivePeer {
 
   /// Our ephemeral X25519 keypair for this connection's key exchange.
   CryptoKeyPair? _ephemeralFromUs;
+
+  /// The DH of the LINK suite, taken from `crypto.link` once when this
+  /// connection's key exchange starts ([_initiateEncryptionHandshake]) and
+  /// used for [_ephemeralFromUs] and in [_finalizeEncryption]; set together
+  /// with [_ephemeralFromUs] (MS-CA round 1, 3-2).
+  DiffieHellman? _linkDh;
   bool _pongSent = false;
   bool _isProcessingBuffer = false;
 
@@ -376,6 +382,11 @@ class ActivePeer {
           } else if (command == _cmdSendPublicKey) {
             RpLog.debug('ActivePeer($address): Received sendPublicKey');
             // v23: 64-byte export [32 verifyKey][32 encryptionPubKey].
+            // The command's length is KeyPair.publicKeyLength — the node's
+            // public export: signature verify key + ONION DH key — not a
+            // LINK length; ACTIVATE_ENCRYPTION above carries the LINK
+            // ephemeral key (crypto.link.dh.publicKeyLength). Both keys are
+            // 32 bytes today (MS-CA round 1, 3-3).
             if (_buffer.length < 1 + KeyPair.publicKeyLength) {
               break;
             }
@@ -571,7 +582,8 @@ class ActivePeer {
   Future<void> _initiateEncryptionHandshake() async {
     if (_ephemeralFromUs != null) return; // Already initiated
     RpLog.debug('ActivePeer($address): Initiating Encryption Handshake...');
-    _ephemeralFromUs = await crypto.link.dh.generateKeyPair();
+    final dh = _linkDh = crypto.link.dh;
+    _ephemeralFromUs = await dh.generateKeyPair();
     // Small delay so this command does not coalesce into the same TCP
     // segment as the previous one (the node parses one handshake command
     // per read).
@@ -611,7 +623,7 @@ class ActivePeer {
       // shared = X25519(our ephemeral, their ephemeral); per-direction keys
       // via HKDF with the sorted verify keys as salt. We initiated the TCP
       // connection, so we are the "client" of the v23 key schedule.
-      final dh = crypto.link.dh;
+      final dh = _linkDh!;
       final shared = await dh.agree(
         _ephemeralFromUs!.privateKey,
         dh.publicKeyFromBytes(ephemeralFromThem),

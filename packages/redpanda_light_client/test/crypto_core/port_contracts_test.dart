@@ -12,6 +12,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/provider/aes256_gcm_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ed25519_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/hkdf_sha256_adapter.dart';
@@ -35,10 +36,15 @@ void main() {
     vectors: rfc7748X25519Vectors,
   );
 
-  signatureContract('Ed25519', () {
-    final adapter = Ed25519Adapter(SecureRandomSource());
-    return (signer: adapter, verifier: adapter);
-  }, vectors: rfc8032Ed25519Vectors);
+  signatureContract(
+    'Ed25519',
+    () {
+      final adapter = Ed25519Adapter(SecureRandomSource());
+      return (signer: adapter, verifier: adapter);
+    },
+    vectors: rfc8032Ed25519Vectors,
+    verifyVectors: wycheproofEd25519Vectors,
+  );
 
   aeadContract(
     'AES-256-GCM',
@@ -156,6 +162,30 @@ void main() {
   });
 
   group('Ed25519', () {
+    // Review finding 2-13: negative published vectors. The cases themselves
+    // run in the signature contract above.
+    test('the Wycheproof selection contains every kind of invalid signature, '
+        'including non-canonical S', () {
+      final invalid = wycheproofEd25519Vectors.where((v) => !v.valid);
+      expect(invalid, hasLength(62));
+      expect(wycheproofEd25519Vectors.where((v) => v.valid), hasLength(18));
+      for (final flag in [
+        'SignatureMalleability',
+        'InvalidEncoding',
+        'InvalidSignature',
+        'TruncatedSignature',
+        'SignatureWithGarbage',
+        'CompressedSignature',
+        'InvalidKtv',
+      ]) {
+        expect(
+          invalid.where((v) => v.name.endsWith('[$flag]')),
+          isNotEmpty,
+          reason: flag,
+        );
+      }
+    });
+
     test('declares 32-byte keys and 64-byte signatures', () {
       final ed = Ed25519Adapter(SecureRandomSource());
       expect(ed.publicKeyLength, 32);
@@ -255,6 +285,51 @@ void main() {
       expect(aead.keyLength, 32);
       expect(aead.nonceLength, 12);
       expect(aead.tagLength, 16);
+    });
+
+    // TODAY'S BEHAVIOUR, pinned on purpose (review finding 6-3): the order
+    // of the two checks in `open`. The input is checked against the tag
+    // length before the key is looked at, so a wrong key length AND an input
+    // shorter than the tag is an authentication failure, not an
+    // ArgumentError. Callers that tell the two apart (drop the message vs.
+    // programming error) depend on it.
+    test("today's behaviour: open with a key of another length than 32 AND "
+        'an input shorter than the tag throws AeadAuthenticationException, '
+        'not ArgumentError', () async {
+      final aead = Aes256GcmAdapter();
+      final nonce = Uint8List(12);
+      final tooShort = throwsA(
+        isA<AeadAuthenticationException>().having(
+          (e) => e.message,
+          'message',
+          startsWith('ciphertext too short for GCM tag: '),
+        ),
+      );
+      for (final keyLength in [0, 16, 24, 31, 33, 64]) {
+        for (final inputLength in [0, 3, 15]) {
+          final opening = aead.open(
+            Uint8List(keyLength),
+            nonce,
+            Uint8List(inputLength),
+            const [1],
+          );
+          await expectLater(
+            opening,
+            tooShort,
+            reason: 'key $keyLength B, input $inputLength B',
+          );
+        }
+      }
+      // The case of the finding, spelled out.
+      await expectLater(
+        aead.open(Uint8List(31), nonce, Uint8List(3), const [1]),
+        tooShort,
+      );
+      // From 16 bytes on (a bare tag) the key length is what fails.
+      await expectLater(
+        aead.open(Uint8List(31), nonce, Uint8List(16), const [1]),
+        throwsArgumentError,
+      );
     });
 
     test('the Wycheproof selection contains valid and invalid cases', () {
@@ -368,5 +443,88 @@ void main() {
       await seeded.signer(Ed25519Adapter.algId).generateKeyPair();
       expect(random.draws.map((d) => d.length), [32, 32]);
     });
+  });
+
+  // TODAY'S BEHAVIOUR once more, but through the composition root instead of
+  // the adapter classes: the tests above construct `X25519RawAdapter` and
+  // `Aes256GcmAdapter` themselves and would stay green if the provider or
+  // the registry handed protocol code another implementation. These run on
+  // what `CryptoRoot.standard()` wires for every layer, so that swapping an
+  // adapter cannot change the edge behaviour unnoticed (review findings 2-4
+  // and 6-3). The literals are the same as above.
+  group("today's edge behaviour of the suites the root hands out", () {
+    final root = CryptoRoot.standard();
+    final suites = {
+      'link': (root.link.dh, root.link.aead),
+      'onion': (root.onion.dh, root.onion.aead),
+      'e2e': (root.e2e.dh, root.e2e.aead),
+    };
+
+    for (final MapEntry(key: layer, value: (dh, aead)) in suites.entries) {
+      test('$layer: agree with an all-zero, low-order or non-canonical peer '
+          'key returns a value and never throws', () async {
+        final privateKey = dh.privateKeyFromBytes(ref.pattern(32, 1));
+        Future<String> agree(List<int> peer) async =>
+            hex(await dh.agree(privateKey, dh.publicKeyFromBytes(peer)));
+        final zeroSecret = '00' * 32;
+        expect(await agree(Uint8List(32)), zeroSecret);
+        expect(await agree(Uint8List(32)..[0] = 1), zeroSecret);
+        expect(
+          await agree(
+            unhex(
+              'e0eb7a7c3b41b8ae1656e3faf19fc46a'
+              'da098deb9c32b1fd866205165f49b800',
+            ),
+          ),
+          zeroSecret,
+        );
+        expect(
+          await agree(List.filled(32, 0xff)),
+          'bc1a5eacfb62da8bffcf2bb301bd98686b9b43b694db9d62ef9440c2332ce759',
+        );
+      });
+
+      test('$layer: seal and open accept nonces of 0, 8, 16 and 33 '
+          'bytes', () async {
+        final key = ref.pattern(32, 0x40);
+        const expected = {
+          0: '26a1773434d7e128ef2663fa4b375658e59a81',
+          8: '5976f22dff15d58212578dccb13f6b824ae6ef',
+          16: 'a1ef65e42a8484b125d873e9c382a05e2c93e5',
+          33: '0a85bcb8450e24ada3eb5f3ab6a07e68a940c5',
+        };
+        for (final MapEntry(key: length, value: sealedHex)
+            in expected.entries) {
+          final nonce = ref.pattern(length, 0x90);
+          final sealed = await aead.seal(
+            key,
+            nonce,
+            const [1, 2, 3],
+            const [9],
+          );
+          expect(hex(sealed), sealedHex, reason: 'nonce $length B');
+          expect(await aead.open(key, nonce, sealed, const [9]), [1, 2, 3]);
+        }
+      });
+
+      test('$layer: a key of another length is an ArgumentError through '
+          'the future; with an input shorter than the tag it is an '
+          'AeadAuthenticationException', () async {
+        final nonce = Uint8List(12);
+        for (final length in [0, 16, 24, 31, 33, 64]) {
+          final key = Uint8List(length);
+          final sealing = aead.seal(key, nonce, const [1], const []);
+          await expectLater(sealing, throwsArgumentError, reason: '$length B');
+          final opening = aead.open(key, nonce, Uint8List(20), const []);
+          await expectLater(opening, throwsArgumentError, reason: '$length B');
+          final openingShort = aead.open(key, nonce, Uint8List(3), const []);
+          await expectLater(
+            openingShort,
+            throwsA(isA<AeadAuthenticationException>()),
+            reason: '$length B',
+          );
+        }
+      });
+    }
   });
 }

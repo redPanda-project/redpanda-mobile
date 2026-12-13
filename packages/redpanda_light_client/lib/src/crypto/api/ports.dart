@@ -14,10 +14,17 @@ abstract interface class DiffieHellman {
 
   /// Wraps wire or persisted bytes as a public key of this algorithm.
   /// Throws [ArgumentError] unless [bytes] is [publicKeyLength] long.
+  ///
+  /// The error is thrown **synchronously**, not through a future. Call
+  /// this only inside an `async` function (where it becomes the function's
+  /// future error) or inside the same `try`/`catch` as the operation that
+  /// uses the key. In a non-`async` function that returns a future, the
+  /// throw would escape the caller's `.catchError`/`await` handling.
   PublicKey publicKeyFromBytes(List<int> bytes);
 
   /// Wraps persisted bytes as a private key of this algorithm.
-  /// Throws [ArgumentError] unless [bytes] is [privateKeyLength] long.
+  /// Throws [ArgumentError] unless [bytes] is [privateKeyLength] long —
+  /// synchronously, see [publicKeyFromBytes].
   PrivateKey privateKeyFromBytes(List<int> bytes);
 
   /// A fresh random key pair.
@@ -44,7 +51,9 @@ abstract interface class Signer {
   int get signatureLength;
 
   /// Wraps persisted bytes as a private key of this algorithm.
-  /// Throws [ArgumentError] unless [bytes] is [privateKeyLength] long.
+  /// Throws [ArgumentError] unless [bytes] is [privateKeyLength] long —
+  /// synchronously: call it only inside an `async` function or inside the
+  /// same `try`/`catch` as [sign], see [DiffieHellman.publicKeyFromBytes].
   PrivateKey privateKeyFromBytes(List<int> bytes);
 
   /// A fresh random key pair.
@@ -83,6 +92,10 @@ abstract interface class Verifier {
 
 /// Thrown by [Aead.open] when the tag does not verify (tampered ciphertext,
 /// wrong key, nonce or AAD) or the input is shorter than the tag.
+///
+/// Not final: until `CryptoUtils` is dissolved, its
+/// `GcmAuthenticationException` extends this class, so that a catcher of
+/// this type also catches what unmigrated code still throws.
 class AeadAuthenticationException implements Exception {
   final String message;
 
