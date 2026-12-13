@@ -52,12 +52,11 @@ const _fakeSuiteRow = SuiteRow(
   kdf: fakeKdfId,
 );
 
-SuiteRegistry _registryWithFakeSuite() => SuiteRegistry(
+SuiteRegistry _registryWithFakeSuite() => SuiteRegistry.withTestSuites(
   provider: FakeAlgorithmsProvider(StandardCryptoProvider()),
   algorithms: [...StandardSuites.algorithms, ..._fakeAlgorithmRows],
   suites: [...StandardSuites.suites, _fakeSuiteRow],
   signatureSets: StandardSuites.signatureSets,
-  allowTestSuites: true,
 );
 
 // --- The conformance run -------------------------------------------------
@@ -211,11 +210,11 @@ void main() {
   final unknownId = throwsA(isA<UnknownCryptoIdError>());
 
   group('StandardSuites (registry mirror)', () {
-    test('suite rows: L-C1, O-C1, E-C1 with today\'s algorithms', () {
+    test('suite rows: L-P23, O-C1, E-C1 with today\'s algorithms', () {
       expect(StandardSuites.suites.map((r) => r.toJson()), [
         {
-          'id': 0x0101,
-          'name': 'L-C1',
+          'id': 0x0100,
+          'name': 'L-P23',
           'layer': 'link',
           'keyAgreement': 0x0181,
           'aead': 0x0301,
@@ -336,13 +335,13 @@ void main() {
     final registry = SuiteRegistry.standard(StandardCryptoProvider());
 
     test('ships exactly one suite per layer', () {
-      expect(registry.shipped(Layer.link), [const SuiteId(0x0101)]);
+      expect(registry.shipped(Layer.link), [const SuiteId(0x0100)]);
       expect(registry.shipped(Layer.onion), [const SuiteId(0x0201)]);
       expect(registry.shipped(Layer.e2e), [const SuiteId(0x0301)]);
     });
 
     test('resolves each suite to ports with the registered ids', () {
-      final link = registry.link(const SuiteId(0x0101));
+      final link = registry.link(const SuiteId(0x0100));
       final onion = registry.onion(const SuiteId(0x0201));
       final e2e = registry.e2e(const SuiteId(0x0301));
       for (final (dh, aead, kdf) in [
@@ -369,7 +368,7 @@ void main() {
     test('an unknown id, and an id of another layer, is a clear error', () {
       expect(() => registry.link(const SuiteId(0x0102)), unknownId);
       expect(() => registry.link(const SuiteId(0x0201)), unknownId);
-      expect(() => registry.onion(const SuiteId(0x0101)), unknownId);
+      expect(() => registry.onion(const SuiteId(0x0100)), unknownId);
       expect(() => registry.e2e(const SuiteId(0x0201)), unknownId);
       expect(() => registry.link(fakeLinkSuiteId), unknownId);
       expect(() => registry.signatureScheme(const AlgId(0x0203)), unknownId);
@@ -409,13 +408,11 @@ void main() {
       List<SuiteRow>? suites,
       List<SignatureSetRow>? signatureSets,
       CryptoProvider? withProvider,
-      bool allowTestSuites = false,
     }) => SuiteRegistry(
       provider: withProvider ?? provider,
       algorithms: algorithms ?? StandardSuites.algorithms,
       suites: suites ?? StandardSuites.suites,
       signatureSets: signatureSets ?? StandardSuites.signatureSets,
-      allowTestSuites: allowTestSuites,
     );
 
     SuiteRow row(
@@ -435,7 +432,8 @@ void main() {
       cellSize: cellSize,
     );
 
-    test('a test-only suite id in a production registry', () {
+    test('a test-only suite id in a production registry: the default '
+        'constructor has no switch for it', () {
       expect(
         () => build(
           withProvider: FakeAlgorithmsProvider(provider),
@@ -453,7 +451,7 @@ void main() {
     test('a duplicate suite id, algorithm id or signature set name', () {
       expect(
         () =>
-            build(suites: [...StandardSuites.suites, row(0x0101, Layer.link)]),
+            build(suites: [...StandardSuites.suites, row(0x0100, Layer.link)]),
         throwsArgumentError,
       );
       expect(
@@ -525,10 +523,11 @@ void main() {
       // The fake rows are consistent, but the standard provider has no
       // adapter for them: fails at construction, not at first use.
       expect(
-        () => build(
+        () => SuiteRegistry.withTestSuites(
+          provider: provider,
           algorithms: [...StandardSuites.algorithms, ..._fakeAlgorithmRows],
           suites: [_fakeSuiteRow],
-          allowTestSuites: true,
+          signatureSets: StandardSuites.signatureSets,
         ),
         unknownId,
       );
@@ -546,7 +545,7 @@ void main() {
     test('with the fake suite 0xFF01 registered from test wiring', () async {
       final registry = _registryWithFakeSuite();
       expect(registry.shipped(Layer.link), [
-        const SuiteId(0x0101),
+        const SuiteId(0x0100),
         fakeLinkSuiteId,
       ]);
       final fake = registry.link(fakeLinkSuiteId);

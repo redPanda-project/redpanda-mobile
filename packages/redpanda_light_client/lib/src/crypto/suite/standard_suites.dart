@@ -15,7 +15,13 @@ abstract final class StandardSuites {
   static const AlgId hkdfSha256 = AlgId(0x0401);
 
   // Suite ids (spec §2.3).
-  static const SuiteId linkC1 = SuiteId(0x0101);
+
+  /// The protocol-23 link: raw X25519, AES-256-GCM, HKDF-SHA-256.
+  ///
+  /// Its own row `0x0100` L-P23 because a suite id is never redefined:
+  /// `0x0101` L-C1 is the suite of the new handshake with the X25519 DHKEM
+  /// and enters the registry with phase 2 (spec §2.3, last paragraph).
+  static const SuiteId linkP23 = SuiteId(0x0100);
   static const SuiteId onionC1 = SuiteId(0x0201);
   static const SuiteId e2eC1 = SuiteId(0x0301);
 
@@ -57,8 +63,8 @@ abstract final class StandardSuites {
 
   static const List<SuiteRow> suites = [
     SuiteRow(
-      id: linkC1,
-      name: 'L-C1',
+      id: linkP23,
+      name: 'L-P23',
       layer: Layer.link,
       keyAgreement: x25519Raw,
       aead: aes256Gcm,

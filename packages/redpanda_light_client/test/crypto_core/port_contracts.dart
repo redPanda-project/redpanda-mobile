@@ -157,10 +157,15 @@ void diffieHellmanContract(
 /// Contract of [Signer] and [Verifier] of one signature algorithm.
 ///
 /// The known-answer [vectors] require a deterministic signature algorithm.
+/// [verifyVectors] are published verification cases: the valid ones must
+/// verify, the invalid ones (modified, truncated or extended signatures,
+/// invalid encodings, non-canonical S) must be answered with `false` —
+/// never with an exception.
 void signatureContract(
   String name,
   ({Signer signer, Verifier verifier}) Function() create, {
   List<Ed25519Vector> vectors = const [],
+  List<SignatureVerifyVector> verifyVectors = const [],
 }) {
   group('Signer/Verifier contract: $name', () {
     late Signer signer;
@@ -365,6 +370,20 @@ void signatureContract(
             0,
           ], unhex(vector.signature)),
           isFalse,
+        );
+      });
+    }
+
+    for (final vector in verifyVectors) {
+      test('published verify vector: ${vector.name} is '
+          '${vector.valid ? 'accepted' : 'rejected'}', () async {
+        expect(
+          await verifier.verify(
+            verifier.publicKeyFromBytes(unhex(vector.publicKey)),
+            unhex(vector.message),
+            unhex(vector.signature),
+          ),
+          vector.valid,
         );
       });
     }

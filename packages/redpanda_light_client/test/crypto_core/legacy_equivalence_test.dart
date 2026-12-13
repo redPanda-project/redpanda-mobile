@@ -245,6 +245,111 @@ void main() {
       }
     });
 
+    // Review finding 2-3: until `CryptoUtils` is dissolved, the old
+    // exception is a subtype of the new one, so that a catcher that already
+    // says `on AeadAuthenticationException` also catches what unmigrated
+    // code still throws. This test goes away with the class.
+    test('GcmAuthenticationException is caught by `on '
+        'AeadAuthenticationException`; its toString is unchanged', () async {
+      Object? caught;
+      try {
+        await CryptoUtils.aesGcmDecrypt(
+          Uint8List(32),
+          Uint8List(12),
+          Uint8List(16),
+          const [],
+        );
+      } on AeadAuthenticationException catch (e) {
+        caught = e;
+      }
+      expect(caught, isA<GcmAuthenticationException>());
+      expect(
+        caught.toString(),
+        'GcmAuthenticationException: GCM authentication failed',
+      );
+      expect(
+        (caught! as GcmAuthenticationException).message,
+        'GCM authentication failed',
+      );
+      expect(caught, isA<Exception>());
+
+      Object? tooShort;
+      try {
+        await CryptoUtils.aesGcmDecrypt(
+          Uint8List(32),
+          Uint8List(12),
+          Uint8List(3),
+          const [],
+        );
+      } on AeadAuthenticationException catch (e) {
+        tooShort = e;
+      }
+      expect(
+        tooShort.toString(),
+        'GcmAuthenticationException: ciphertext too short for GCM tag: '
+        '3 bytes',
+      );
+      // The new type thrown by the adapter is not the old one.
+      await expectLater(
+        aead.open(Uint8List(32), Uint8List(12), Uint8List(16), const []),
+        throwsA(
+          isA<AeadAuthenticationException>().having(
+            (e) => e is GcmAuthenticationException,
+            'is the legacy subtype',
+            isFalse,
+          ),
+        ),
+      );
+    });
+
+    // Review finding 6-3: the order of the checks, on both sides. A wrong
+    // key length AND an input shorter than the tag is an authentication
+    // failure (the input length is checked first), not an ArgumentError.
+    test('a 31-byte key with a 3-byte input: both sides throw the '
+        'authentication exception with the same message', () async {
+      Object? legacyError;
+      try {
+        await CryptoUtils.aesGcmDecrypt(
+          Uint8List(31),
+          Uint8List(12),
+          Uint8List(3),
+          const [1],
+        );
+      } catch (e) {
+        legacyError = e;
+      }
+      Object? error;
+      try {
+        await aead.open(Uint8List(31), Uint8List(12), Uint8List(3), const [1]);
+      } catch (e) {
+        error = e;
+      }
+      expect(legacyError, isA<GcmAuthenticationException>());
+      expect(error, isA<AeadAuthenticationException>());
+      expect(
+        (error! as AeadAuthenticationException).message,
+        'ciphertext too short for GCM tag: 3 bytes',
+      );
+      expect(
+        (legacyError! as GcmAuthenticationException).message,
+        'ciphertext too short for GCM tag: 3 bytes',
+      );
+      // With a full tag the key length is what fails, on both sides.
+      await expectLater(
+        CryptoUtils.aesGcmDecrypt(
+          Uint8List(31),
+          Uint8List(12),
+          Uint8List(16),
+          const [1],
+        ),
+        throwsArgumentError,
+      );
+      await expectLater(
+        aead.open(Uint8List(31), Uint8List(12), Uint8List(16), const [1]),
+        throwsArgumentError,
+      );
+    });
+
     test('open fails where aesGcmDecrypt fails, with the same '
         'message', () async {
       final random = Random(32);

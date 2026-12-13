@@ -11,6 +11,9 @@ Sources (download into an empty directory, keep the file names):
   aes_gcm_test.json  https://raw.githubusercontent.com/C2SP/wycheproof/
                      e0df04e0c033f2d25c5051dd06230336c7822358/testvectors_v1/aes_gcm_test.json
                      (Project Wycheproof, commit e0df04e0, 2025-10-07)
+  ed25519_test.json  https://raw.githubusercontent.com/C2SP/wycheproof/
+                     e0df04e0c033f2d25c5051dd06230336c7822358/testvectors_v1/ed25519_test.json
+                     (same commit)
 
 Usage (from this directory; -I keeps Python from importing anything from the
 download directory):
@@ -22,6 +25,7 @@ import hashlib, json, re, sys
 PINS = {
     'rfc8032.txt': 'ed63657ff389301282b169b0abde9b5dd2c7e4d524fdfa5da6ff3094fc93c4c3',
     'aes_gcm_test.json': '985e5ecc172e181eaf49e89508b9470dcf478002eb7e8559c707eb42dc97dfe7',
+    'ed25519_test.json': '70471c053c711731f2195ef4875b60ea7f5d6793939d99058ac12da810cb8e00',
 }
 dl, out = sys.argv[1], sys.argv[2]
 for name, pin in PINS.items():
@@ -83,5 +87,32 @@ for t in wy:
         o += "    valid: false,\n"
     o += "  ),\n"
 o += "];\n"
+
+# --- Wycheproof Ed25519: every invalid case, and the valid cases flagged
+# "Valid" as positive controls under the same keys.
+e = json.load(open(dl + '/ed25519_test.json'))
+assert e['algorithm'] == 'EDDSA' and e['numberOfTests'] == 150
+sv = []
+for g in e['testGroups']:
+    assert g['publicKey']['curve'] == 'edwards25519'
+    for t in g['tests']:
+        assert t['result'] in ('valid', 'invalid'), t
+        if t['result'] == 'invalid' or t['flags'] == ['Valid']:
+            sv.append((g['publicKey']['pk'], t))
+assert sum(1 for _, t in sv if t['result'] == 'invalid') == 62
+assert sum(1 for _, t in sv if t['result'] == 'valid') == 18
+o += "\n/// One signature verification test vector (all values hex). [valid] false\n/// means the signature must be rejected.\n"
+o += "class SignatureVerifyVector {\n  final String name;\n  final String publicKey;\n  final String message;\n  final String signature;\n  final bool valid;\n\n  const SignatureVerifyVector({\n    required this.name,\n    required this.publicKey,\n    required this.message,\n    required this.signature,\n    this.valid = true,\n  });\n}\n\n"
+o += "/// Selection from Project Wycheproof `testvectors_v1/ed25519_test.json`,\n/// identified by their `tcId`: every invalid case (modified, truncated and\n/// extended signatures, invalid encodings of R, non-canonical S =\n/// signature malleability) and the valid cases flagged `Valid`.\n/// Source: https://github.com/C2SP/wycheproof at commit\n/// e0df04e0c033f2d25c5051dd06230336c7822358.\n"
+o += "const List<SignatureVerifyVector> wycheproofEd25519Vectors = [\n"
+for pk, t in sv:
+    comment = t['comment'].replace("'", '')
+    nm = f"tcId {t['tcId']}" + (f" ({comment})" if comment else '') + f" [{','.join(t['flags'])}]"
+    assert re.fullmatch(r'[ -~]*', nm) and '$' not in nm and chr(92) not in nm, nm
+    o += "  SignatureVerifyVector(\n" + f"    name: '{nm}',\n" + wrap('publicKey', pk) + wrap('message', t['msg']) + wrap('signature', t['sig'])
+    if t['result'] != 'valid':
+        o += "    valid: false,\n"
+    o += "  ),\n"
+o += "];\n"
 open(out, 'w').write(o)
-print(len(ed), len(wy), sum(1 for t in wy if t['result']=='invalid'))
+print(len(ed), len(wy), sum(1 for t in wy if t['result']=='invalid'), len(sv))
