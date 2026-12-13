@@ -80,6 +80,9 @@ final Map<String, _Body> _replayed = {
           onStatusChange: (ConnectionStatus _) {},
           onDisconnect: () {},
         );
+        // Also on a failing step: no peer (timer, socket chain) may outlive
+        // the test and run against the reset root.
+        addTearDown(peer.disconnect);
         await peer.connect();
         await node.keysReady.future.timeout(const Duration(seconds: 10));
         await eventually(
@@ -96,7 +99,6 @@ final Map<String, _Body> _replayed = {
           'firstClientFrame': hex(node.clientFrames.first.raw),
           'firstClientFramePlaintext': hex(node.clientFrames.first.plaintext),
         };
-        peer.disconnect();
         return out;
       },
   'GarlicBuilder.build plain, hops 0..3': (inputs) async {
@@ -198,12 +200,6 @@ final Map<String, _Body> _replayed = {
   },
 };
 
-/// Outputs of the vectors that no replay body returns: derived from the
-/// random stream itself, not from the code under test.
-const Map<String, Set<String>> _notReplayedOutputs = {
-  'KeyPair.generate': {'randomBytesOfFirstDraws'},
-};
-
 /// The steps before the first replayed one that the ports do not cover yet.
 /// Their draws are consumed, their outputs are not checked.
 const Set<String> _skippedBeforeLastReplayed = {
@@ -247,12 +243,7 @@ void main() {
     final actual = await _replayed[name]!(
       step['inputs'] as Map<String, dynamic>,
     );
-    final expected =
-        Map<String, dynamic>.of(step['outputs'] as Map<String, dynamic>)
-          ..removeWhere(
-            (key, _) => _notReplayedOutputs[name]?.contains(key) ?? false,
-          );
-    expect(actual, expected, reason: 'outputs of "$name"');
+    expect(actual, step['outputs'], reason: 'outputs of "$name"');
     expect(
       [for (final draw in random.draws) draw.length],
       drawsOf(step),
