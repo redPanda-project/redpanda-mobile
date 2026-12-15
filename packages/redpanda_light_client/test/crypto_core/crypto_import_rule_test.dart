@@ -4,8 +4,9 @@
 /// `integration_test/` and `tool/` — everything that ships or drives the
 /// shipped code.
 ///
-///  * Crypto packages are imported or exported only under
-///    `lib/src/crypto/provider/`.
+///  * Crypto packages are imported only under `lib/src/crypto/provider/`
+///    and exported nowhere, not even there (so the root, which imports
+///    `provider/`, cannot hand their names on).
 ///  * Files under `crypto/provider/` are imported only from `provider/` and
 ///    from the composition root `crypto_root.dart`, and exported by nobody
 ///    else — not by the root, not by the barrel. The app cannot reach them.
@@ -21,7 +22,10 @@
 ///    comparing `id.toString()` or `id.toBytes()` with a literal, or
 ///    decoding a constant defined elsewhere, is not detected and stays a
 ///    matter of review.
-///  * Every directive URI resolves to a library the rule can classify.
+///  * Every directive URI resolves to a library the rule can classify, and
+///    one that resolves to a file of this repo names a `.dart` file inside
+///    the scope above (the scan reads only those): no `../../test/x.dart`
+///    from `lib/`, no file of another directory under `packages/`.
 ///  * The composition root declares exactly the public names on a positive
 ///    list and names a provider type only inside function bodies; the
 ///    barrel and `crypto_testing.dart` export exactly the listed names.
@@ -247,17 +251,11 @@ Directory _repoRoot() {
 
 /// Repo-relative path (with `/`) → content, of every Dart file in scope.
 Map<String, String> _sourcesInScope(Directory root) {
-  const scope = [
-    'packages/redpanda_light_client/lib',
-    'packages/redpanda_light_client/bin',
-    'packages/redpanda_light_client/tool',
-    'lib',
-    'integration_test',
-    'tool',
-  ];
   final sources = <String, String>{};
-  for (final dir in scope) {
-    final directory = Directory('${root.path}/$dir');
+  for (final dir in CryptoImportRule.scannedRoots) {
+    final directory = Directory(
+      '${root.path}/${dir.substring(0, dir.length - 1)}',
+    );
     if (!directory.existsSync()) continue;
     for (final entity in directory.listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
@@ -1223,6 +1221,166 @@ void probe(List<int> bytes) => checkLength(bytes, 32, 'probe');
         ),
         isEmpty,
       );
+    });
+
+    test('a crypto package is exported by nobody, not even provider/ '
+        '(post-merge review, finding 1)', () {
+      for (final path in [
+        '$crypto/provider/standard_crypto_provider.dart',
+        '$crypto/provider/x.dart',
+        '$crypto/crypto_root.dart',
+        '$lib/src/models/a.dart',
+      ]) {
+        for (final source in [
+          "export 'package:cryptography/cryptography.dart' "
+              'show Cryptography, AesGcm;',
+          "export 'package:crypto/crypto.dart';",
+          "export 'package:%63ryptography/cryptography.dart' hide AesGcm;",
+          "export 'src/a.dart' if (dart.library.io) "
+              "'package:cryptography/cryptography.dart';",
+        ]) {
+          expect(
+            _kinds(path, source),
+            contains(Violation.cryptoPackage),
+            reason: '$path: $source',
+          );
+        }
+      }
+    });
+
+    test('the reviewer\'s experiment: a crypto-package name surfaced by the '
+        'root is red (post-merge review, finding 1)', () {
+      const root = '$crypto/crypto_root.dart';
+      const provider = '$crypto/provider/standard_crypto_provider.dart';
+      const getter =
+          'final class CryptoRoot {\n'
+          '  AesGcm get aes => AesGcm.with256bits();\n'
+          '  Cryptography get lib => Cryptography.instance;\n'
+          '}\n';
+      // Path 1: provider/ re-exports the package, the root imports provider/.
+      expect(
+        _kinds(
+          provider,
+          "import 'package:cryptography/cryptography.dart';\n"
+          "export 'package:cryptography/cryptography.dart' "
+          'show Cryptography, AesGcm;\n',
+        ),
+        {Violation.cryptoPackage},
+      );
+      // The root alone does not name a provider declaration; the export in
+      // provider/ above is what makes the experiment red.
+      expect(
+        _kinds(
+          root,
+          "import 'provider/standard_crypto_provider.dart';\n$getter",
+        ),
+        isEmpty,
+      );
+      // Path 2: the root imports the package itself.
+      expect(
+        _kinds(
+          root,
+          "import 'package:cryptography/cryptography.dart';\n$getter",
+        ),
+        {Violation.cryptoPackage},
+      );
+    });
+
+    test('a directive target in the repo that is not a .dart file '
+        '(post-merge review, finding 2)', () {
+      for (final path in [
+        '$lib/src/evade_inc.dart',
+        '$crypto/provider/x.dart',
+        '$crypto/crypto_root.dart',
+        'lib/services/field_diagnostics.dart',
+        'integration_test/app_test.dart',
+      ]) {
+        for (final source in [
+          // The reviewer's experiment.
+          "import 'hidden_helpers.inc';",
+          "part 'x.inc';",
+          "export 'hidden_helpers.inc';",
+          "import '../src/hidden_helpers';",
+          "import 'Hidden.DART';",
+          "import 'package:redpanda_light_client/src/hidden_helpers.inc';",
+          "import 'package:redpanda/hidden_helpers.inc';",
+          "import 'package:redpanda_light_client';",
+          "import 'a.dart' if (dart.library.io) 'hidden_helpers.inc';",
+          "export 'a.dart' if (dart.library.html) 'b.dart' "
+              "if (dart.library.io) 'hidden_helpers.inc';",
+        ]) {
+          expect(_kinds(path, source), {
+            Violation.opaqueUri,
+          }, reason: '$path: $source');
+        }
+      }
+      // dart: and other packages' URIs are not resolved to files; a part
+      // that is a .dart file is fine.
+      for (final source in [
+        "import 'dart:io';",
+        "import 'package:hex/hex.inc';",
+        "part 'database.g.dart';",
+        "import 'a.dart' if (dart.library.io) 'b.dart';",
+      ]) {
+        expect(
+          _kinds('lib/database/database.dart', source),
+          isEmpty,
+          reason: source,
+        );
+      }
+    });
+
+    test('a directive target in the repo outside the scanned directories '
+        '(post-merge review, follow-up of finding 2)', () {
+      expect(CryptoImportRule.scannedRoots, [
+        '$lib/',
+        'packages/redpanda_light_client/bin/',
+        'packages/redpanda_light_client/tool/',
+        'lib/',
+        'integration_test/',
+        'tool/',
+      ]);
+      for (final (path, source) in [
+        // lib/ of the package reaching its test/.
+        ('$lib/src/models/a.dart', "import '../../../test/x.dart';"),
+        ('$lib/src/models/a.dart', "export '../../../test/x.dart';"),
+        ('$lib/src/models/a.dart', "part '../../../test/x.dart';"),
+        ('$lib/src/models/a.dart', "import '../../../test/golden/a.dart';"),
+        // The app's lib/ reaching the app's test/ or another package.
+        ('lib/services/a.dart', "import '../../test/x.dart';"),
+        ('lib/main.dart', "import '../packages/other/lib/x.dart';"),
+        ('lib/main.dart', "import '../packages/redpanda_light_client/x.dart';"),
+        ('lib/main.dart', "import '../build/x.dart';"),
+        // Above the repo root, then down: still outside.
+        ('lib/main.dart', "import '../../../x.dart';"),
+        ('tool/a.dart', "import '../test/x.dart';"),
+        ('integration_test/app_test.dart', "import '../test/x.dart';"),
+        ('$crypto/provider/x.dart', "import '../../../../test/x.dart';"),
+        ('$crypto/crypto_root.dart', "import '../../../test/x.dart';"),
+        // Every conditional alternative counts.
+        (
+          'lib/main.dart',
+          "import 'a.dart' if (dart.library.io) '../test/x.dart';",
+        ),
+      ]) {
+        expect(_kinds(path, source), {
+          Violation.opaqueUri,
+        }, reason: '$path: $source');
+      }
+      // Inside the scanned directories, across them, and generated files.
+      for (final (path, source) in [
+        ('integration_test/app_test.dart', "import '../lib/main.dart';"),
+        ('tool/a.dart', "import '../lib/main.dart';"),
+        (
+          'lib/main.dart',
+          "import '../packages/redpanda_light_client/lib/src/models/a.dart';",
+        ),
+        ('lib/database/database.dart', "part 'database.g.dart';"),
+        ('$lib/src/models/a.dart', "import '../generated/x.pb.dart';"),
+        ('lib/main.dart', "import 'package:redpanda/database/x.g.dart';"),
+      ]) {
+        expect(_kinds(path, source), isEmpty, reason: '$path: $source');
+      }
     });
 
     test('non-crypto and SDK imports are fine; a commented-out crypto '
