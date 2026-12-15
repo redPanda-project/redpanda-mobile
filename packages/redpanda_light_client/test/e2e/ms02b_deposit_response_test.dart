@@ -21,7 +21,7 @@ void main() async {
     late RedPandaNodeLauncher launcher;
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
-    int nodePort = 50500;
+    int nodePort = 20500;
 
     setUp(() async {
       nodePort++;

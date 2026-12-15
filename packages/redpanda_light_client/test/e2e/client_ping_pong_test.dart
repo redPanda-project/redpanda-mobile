@@ -13,7 +13,7 @@ void main() async {
   group('E2E Real Client PING/PONG', () {
     late RedPandaNodeLauncher launcher;
     late RedPandaLightClient client;
-    final int nodePort = 50003; // Different port to avoid conflicts
+    final int nodePort = 20003; // Different port to avoid conflicts
 
     setUp(() async {
       launcher = RedPandaNodeLauncher(port: nodePort);

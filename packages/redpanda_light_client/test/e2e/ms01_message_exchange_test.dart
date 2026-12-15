@@ -23,7 +23,7 @@ void main() async {
     late RedPandaNodeLauncher launcher;
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
-    int nodePort = 50200;
+    int nodePort = 20200;
 
     setUp(() async {
       nodePort++; // Use unique port per test

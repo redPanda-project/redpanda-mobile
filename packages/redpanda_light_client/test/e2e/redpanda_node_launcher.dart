@@ -202,7 +202,14 @@ class RedPandaNodeLauncher {
     }
 
     if (!connected) {
-      throw Exception('Node failed to start on port $port after 60 seconds.');
+      // Show who holds the port, then stop the JVM so it does not keep
+      // retrying the bind (and holding resources) after this test failed.
+      final holders = await _portHolders();
+      await stop();
+      throw Exception(
+        'Node failed to start on port $port after 60 seconds.'
+        '${holders.isEmpty ? '' : '\nss -tanp for port $port:\n$holders'}',
+      );
     }
 
     // Give the node a moment to settle (initialize IDs, threads, etc.)
@@ -241,9 +248,24 @@ class RedPandaNodeLauncher {
     _stdoutSub = null;
     _stderrSub = null;
     try {
-      Directory(_workingDir).deleteSync(recursive: true);
+      // stop() may run twice (start() timeout, then tearDown).
+      final dir = Directory(_workingDir);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
     } catch (e) {
       print('Failed to cleanup temp dir: $e');
+    }
+  }
+
+  /// Best-effort `ss` output for sockets on [port]; empty if unavailable.
+  Future<String> _portHolders() async {
+    try {
+      final result = await Process.run('ss', [
+        '-tanp',
+        '( sport = :$port )',
+      ]).timeout(const Duration(seconds: 5));
+      return (result.stdout as String).trim();
+    } catch (_) {
+      return '';
     }
   }
 
