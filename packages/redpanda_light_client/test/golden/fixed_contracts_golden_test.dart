@@ -262,10 +262,18 @@ void main() {
             signature: resized(record.signature, length),
           );
         }
+        // The signature is made over the resized content, so only the
+        // length check can refuse it.
+        final recordSeed = ChannelRendezvous.recordSeed(secret);
         for (final length in [0, 1023, 1025]) {
+          final content = resized(record.content, length);
           await expectRefused(
             'content of $length bytes',
-            content: resized(record.content, length),
+            content: content,
+            signature: await refEd25519Sign(
+              recordSeed,
+              refSha256(cat([u64(record.timestampMs), content])),
+            ),
           );
         }
         // Right sizes, wrong values.

@@ -297,7 +297,11 @@ void main() {
       expiresAtMs: 4102444800000,
       channelId: groupId,
     );
-    await client.restoreOutboundHandle(mailbox);
+    // The mailbox is NOT handed to the client (`restoreOutboundHandle`):
+    // that would start its poll loop, whose own fetch could overlap the
+    // explicit fetches below and take over their shared response slot.
+    // `fetchMessages` works on the registration it is given, so the two
+    // explicit fetches are the only ones (checked below).
 
     await client.fetchMessages(mailbox);
     await eventually(
@@ -328,6 +332,11 @@ void main() {
       },
     );
     expect((state['archive'] as Map).keys, ['1']);
+    expect(
+      node.clientCommands.where((c) => c.command == 152),
+      hasLength(2),
+      reason: 'the client fetched on its own',
+    );
     expect(
       updates.any((u) => u.keyEpoch == 3),
       isFalse,
