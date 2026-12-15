@@ -49,10 +49,7 @@ jobs:
       # workflow's own token only lifts the API rate limit; no extra secret.
       # Strict: if the pin or its branch cannot be checked (not on GitHub,
       # network down) the step fails, it never skips.
-      # The lock's branch must be on the script's allowlist (main + the TD338
-      # exception). TD338: do not delete the redpandaj branch
-      # ms-ca-p1-02-suites before the re-sync, or this step is red on every
-      # run; after the redpandaj branch is merged, re-sync with --branch main.
+      # The lock's branch must be on the script's allowlist (only main).
       # The Dart registry is held to the vendored file by
       # test/crypto_core/registry_mirror_test.dart in the build job.
       - name: Vendored crypto registry equals its pinned redpandaj commit

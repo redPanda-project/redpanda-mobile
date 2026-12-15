@@ -19,19 +19,17 @@
 #
 # Allowed branches: the lock is changed by the same PR it guards, so its
 # branch name is not trusted. Sync (--branch) and --check accept only the
-# names in ALLOWED_BRANCHES below: `main`, plus the single TD338 exception.
+# names in ALLOWED_BRANCHES below, today only `main`.
 # Changing that list is a reviewed change of this script. Independently of
 # the list, a name that looks like an object id (7-40 hex digits), `HEAD`, or
 # contains `..`, `~`, `^` or `:` is rejected: GitHub's compare API takes any
 # commit-ish as base, and a pin compared with itself is always "identical".
 #
-# TD338: the current lock names the redpandaj feature branch
-# ms-ca-p1-02-suites, not main; --check prints a WARNING until then. Until
-# TD338 is done that branch is trusted by name (it is the allowlist's one
-# exception). It must not be deleted on GitHub before the re-sync to main,
-# or the compare answers 404 and every CI run is red. After the redpandaj
-# branch is merged, re-sync with `--branch main`, then delete the branch and
-# remove the exception from ALLOWED_BRANCHES.
+# TD338: nothing notices when the pin falls behind redpandaj main. --check
+# proves that the pin is ON main, not that it is the LATEST change of the
+# file there: when redpandaj changes the registry on main (the intended order
+# of work: Java first, then the Dart sync), the vendored copy and the mirror
+# test stay green at the older pin until someone re-syncs by hand.
 #
 # Usage:
 #   tool/sync_crypto_registry.sh                        # sync from a local redpandaj checkout
@@ -94,8 +92,7 @@
 #            is read with jq, else python3. REDPANDAJ_API_BASE may be a
 #            file:// URL, for tests.
 #       If no source can tell: plain --check prints a notice and passes;
-#       --require-pin-source fails. A lock whose branch is not main prints a
-#       WARNING (TD338), not a failure.
+#       --require-pin-source fails.
 #   A sync verifies (C) before it writes: in the git dir it reads from
 #   (--git-dir, or the checkout's .git), or over the GitHub API for --ref;
 #   if that fails, nothing is written.
@@ -159,11 +156,7 @@ fi
 # The redpandaj branches a pin may be on. The lock names one of them, but the
 # lock is part of the PR under review; this list is not. Changing it is a
 # reviewed change of this script.
-# TD338: the redpandaj feature branch that carries the current pin. Trusted
-# by name until TD338 is done; remove it once the lock is re-synced with
-# --branch main (and only then delete the branch on GitHub).
-TD338_BRANCH="ms-ca-p1-02-suites"
-ALLOWED_BRANCHES=(main "$TD338_BRANCH")
+ALLOWED_BRANCHES=(main)
 
 # A plain branch name: it goes into a ref name and a URL path. Never a name
 # that git or GitHub could read as an object id or a revision expression,
@@ -324,12 +317,6 @@ write_lock() {
     echo "# upstream-branch: $BRANCH"
     echo "#   (--check verifies that upstream-commit is a commit on this redpandaj branch;"
     echo "#   the branch must be on the allowlist in tool/sync_crypto_registry.sh)"
-    # Pending follow-up, written until the allowed branch is redpandaj main.
-    if [ "$BRANCH" != main ]; then
-      echo "# TD338: the allowed branch is not redpandaj main. After the redpandaj branch is merged (merge commit, no squash), re-sync with --branch main."
-      echo "#   Until then the branch is trusted by name (the allowlist's TD338 exception; changing the allowlist"
-      echo "#   is a reviewed change of the script) and must not be deleted, or every --check in CI fails."
-    fi
     (cd "$VENDOR_DIR" && sha256_of "$FILE")
   } > "$LOCK"
 }
@@ -518,11 +505,6 @@ provenance_from_github() {
   esac
 }
 
-branch_warning() {
-  [ "$1" = main ] && return 0
-  echo "crypto-registry: WARNING — UPSTREAM.lock allows the redpandaj branch '$1', not main (TD338 is open; the branch is trusted by name until then and must not be deleted): after the redpandaj branch is merged, re-sync with --branch main." >&2
-}
-
 if [ "$CHECK_ONLY" -eq 1 ]; then
   check_integrity
   if [ "$SKIP_UPSTREAM" -eq 1 ]; then
@@ -531,7 +513,6 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
   fi
   PIN="$(lock_pin)"
   LOCK_BRANCH="$(lock_branch)"
-  branch_warning "$LOCK_BRANCH"
   if ! stage_pin "$PIN"; then
     if [ "$REQUIRE_PIN_SOURCE" -eq 1 ]; then
       die "cannot verify the vendored registry against pin $PIN: no source delivered $UPSTREAM_PATH at that commit:$PIN_REASONS
@@ -594,7 +575,6 @@ else
     || die "cannot verify that $UPSTREAM_COMMIT ($SOURCE_DESC) is on the redpandaj branch '$BRANCH':$PROV_REASONS"
 fi
 echo "crypto-registry: provenance OK ($UPSTREAM_COMMIT is on redpandaj branch '$BRANCH'; $PROV_DESC)"
-branch_warning "$BRANCH"
 
 before=""
 [ -f "$VENDORED" ] && before="$(vendored_hash)"

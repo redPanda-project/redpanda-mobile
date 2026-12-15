@@ -121,18 +121,15 @@ registry mirror) and `crypto_root.dart` (composition root).
   default `main`) — `git merge-base --is-ancestor` in a local git dir with that
   branch, else GitHub's compare API (`behind` or `identical`, merge base = the
   pin). The lock's branch name is not trusted: sync and `--check` accept only
-  the names on `ALLOWED_BRANCHES` in the script (`main` plus the TD338
-  exception) and never an object-id-like name, `HEAD` or a revision
+  the names on `ALLOWED_BRANCHES` in the script (only `main`) and never an object-id-like name, `HEAD` or a revision
   expression; changing the allowlist is a reviewed change of the script.
   Pre-push prints a notice when no source can tell; CI
   (`--require-pin-source`, with the workflow's `github.token`) fails instead.
   The pin must be on GitHub and must stay on redpandaj `main` after the merge
-  (merge commit, no squash). TD338: the lock names the redpandaj feature
-  branch `ms-ca-p1-02-suites`, which is trusted by name until TD338 is done,
-  and `--check` warns about it. That branch must not be deleted before the
-  re-sync to `main`, or every CI run is red; after the redpandaj branch is
-  merged, re-sync with `--branch main`, then drop the exception from the
-  allowlist.
+  (merge commit, no squash). TD338: nothing notices when the pin falls
+  behind redpandaj `main` — `--check` proves the pin is *on* `main`, not that
+  it is the *latest* change of the registry there; after redpandaj changes
+  the registry, re-sync by hand.
 - **Deterministic randomness in tests**:
   `overrideCryptoForTesting(CryptoRoot.standard(random: SeededRandomSource(seed)))`
   with `tearDown(resetCryptoForTesting)`, imported from

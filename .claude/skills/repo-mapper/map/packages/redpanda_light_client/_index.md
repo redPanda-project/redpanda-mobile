@@ -23,8 +23,8 @@
 * 📄 **crypto-registry/UPSTREAM.lock** — gepinnter redpandaj-Ref/-Commit + sha256 des Registers.
   `--check` vergleicht Hash und Inhalt am gepinnten Commit (lokales Git-Dir oder
   raw.githubusercontent.com; CI strikt mit `--require-pin-source`); Tests des Skripts:
-  `tool/test_sync_crypto_registry.sh` (offline). Der Pin muss von redpandaj `main` aus
-  erreichbar bleiben (TD338).
+  `tool/test_sync_crypto_registry.sh` (offline). Der Pin muss ein Commit auf redpandaj `main`
+  sein (einziger erlaubter Branch).
 
 ## Tests
 
