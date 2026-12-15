@@ -357,6 +357,45 @@ void main() {
       );
     });
 
+    // The production provider has no enumeration API, so every u16 id is
+    // probed in every lookup role: an id counts as resolvable when the lookup
+    // returns instead of throwing UnknownCryptoIdError. The resolvable
+    // (id, role) pairs must be exactly the registry's algorithm rows, so an
+    // adapter wired into the provider without a registry row (or a row
+    // without an adapter) is red. `digest` has no registry role of its own:
+    // the KDF row's id is also the suite's hash (`lengths.hash`).
+    test('the provider resolves exactly the registry\'s (id, role) pairs, '
+        'probed over all 65536 ids per lookup', () {
+      final lookups = <String, ({String role, Object Function(AlgId) of})>{
+        'diffieHellman': (role: 'DH', of: provider.diffieHellman),
+        'signer': (role: 'SIG', of: provider.signer),
+        'verifier': (role: 'SIG', of: provider.verifier),
+        'aead': (role: 'AEAD', of: provider.aead),
+        'kdf': (role: 'KDF', of: provider.kdf),
+        'digest': (role: 'KDF', of: provider.digest),
+      };
+      for (final MapEntry(key: name, value: lookup) in lookups.entries) {
+        final resolvable = <String>{};
+        for (var id = 0; id <= 0xffff; id++) {
+          try {
+            lookup.of(AlgId(id));
+          } on UnknownCryptoIdError {
+            continue;
+          }
+          resolvable.add(
+            '0x${id.toRadixString(16).toUpperCase().padLeft(4, '0')}',
+          );
+        }
+        expect(
+          resolvable,
+          {for (final row in algorithmsOf(lookup.role)) row['id']},
+          reason:
+              'provider.$name resolves these ids; the registry lists these '
+              'ids with role ${lookup.role}',
+        );
+      }
+    });
+
     test('DH: declared lengths, and real keys and shared secret', () async {
       for (final row in algorithmsOf('DH')) {
         final lengths = row['lengths'] as _Json;
