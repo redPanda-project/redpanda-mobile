@@ -1,9 +1,10 @@
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/security/gcm_framed_codec.dart';
 import 'package:test/test.dart';
+
+import '../golden/support/reference_crypto.dart' show refHkdf;
 
 void main() {
   final clientSend = List<int>.generate(32, (i) => i);
@@ -144,17 +145,19 @@ void main() {
 
       // Simulate the server side: client key = HKDF(salt=min, "tcp-client"),
       // server key = HKDF(salt=max, "tcp-server").
-      final clientKey = await CryptoUtils.hkdfSha256(
-        shared,
-        ourVerify, // min (i < i+1 bytewise)
-        'tcp-client',
-        32,
+      // Derived with the golden tests' reference HKDF (hand-written over
+      // HMAC of `package:crypto`), not with the port the codec uses.
+      final clientKey = refHkdf(
+        ikm: shared,
+        salt: ourVerify, // min (i < i+1 bytewise)
+        info: 'tcp-client',
+        length: 32,
       );
-      final serverKey = await CryptoUtils.hkdfSha256(
-        shared,
-        theirVerify,
-        'tcp-server',
-        32,
+      final serverKey = refHkdf(
+        ikm: shared,
+        salt: theirVerify,
+        info: 'tcp-server',
+        length: 32,
       );
       final responder = GcmFramedCodec(
         sendKey: serverKey,

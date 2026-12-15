@@ -2,9 +2,13 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/return_path.dart';
+
+import '../golden/support/reference_crypto.dart'
+    show refGcmOpen, refHkdf, refX25519;
 
 /// The innermost deposit of a peeled garlic packet: the target OH mailbox id
 /// and the delivered payload.
@@ -108,15 +112,28 @@ Future<({String exitNodeIdHex, Uint8List inner})> peelGarlicToExit(
 String _hex(List<int> b) =>
     b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
 
+/// The raw bytes of a test hop's X25519 key pair.
+class TestHopKeys {
+  final Uint8List privateKey;
+  final Uint8List publicKey;
+  TestHopKeys(CryptoKeyPair pair)
+    : privateKey = pair.privateKey.bytes,
+      publicKey = pair.publicKey.bytes;
+
+  /// A fresh key pair of the onion layer (a hop key).
+  static Future<TestHopKeys> generate() async =>
+      TestHopKeys(await crypto.onion.dh.generateKeyPair());
+}
+
 /// A test hop: X25519 keypair + KademliaId, the relay-side view.
 class TestHop {
   final Uint8List nodeId;
-  final X25519KeyPairBytes keys;
+  final TestHopKeys keys;
   TestHop(this.nodeId, this.keys);
 
   static Future<TestHop> generate(int seedByte) async => TestHop(
     Uint8List.fromList(List<int>.filled(20, seedByte)),
-    await CryptoUtils.generateEncryptionKeypair(),
+    await TestHopKeys.generate(),
   );
 
   GarlicHop get asGarlicHop =>
@@ -172,14 +189,24 @@ class ParsedPacket {
   /// Relay-side layer decryption (mirror of `FlaschenpostV2.decryptLayer`):
   /// key = HKDF-SHA256(X25519(hopPriv, eph_pub), salt=eph_pub,
   /// info="flaschenpost-v2"), AAD = next_hop.
+  ///
+  /// Runs on the golden tests' reference crypto (`package:cryptography`
+  /// directly, hand-written HKDF), not on the ports the builder uses, so the
+  /// relay view stays independent of the code under test. A tag that does
+  /// not verify is the reference's `SecretBoxAuthenticationError`.
   Future<Uint8List> decryptLayer(List<int> hopPrivateKey) async {
-    final shared = await CryptoUtils.x25519(hopPrivateKey, ephemeralPub);
-    final key = await CryptoUtils.hkdfSha256(
-      shared,
-      ephemeralPub,
-      GarlicBuilder.hkdfInfo,
-      CryptoUtils.aesKeyLength,
+    final shared = await refX25519(hopPrivateKey, ephemeralPub);
+    final key = refHkdf(
+      ikm: shared,
+      salt: ephemeralPub,
+      info: GarlicBuilder.hkdfInfo,
+      length: 32,
     );
-    return CryptoUtils.aesGcmDecrypt(key, nonce, ciphertext, nextHop);
+    return refGcmOpen(
+      key: key,
+      nonce: nonce,
+      ciphertextWithTag: ciphertext,
+      aad: nextHop,
+    );
   }
 }

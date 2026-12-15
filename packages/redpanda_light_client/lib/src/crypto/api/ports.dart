@@ -92,10 +92,6 @@ abstract interface class Verifier {
 
 /// Thrown by [Aead.open] when the tag does not verify (tampered ciphertext,
 /// wrong key, nonce or AAD) or the input is shorter than the tag.
-///
-/// Not final: until `CryptoUtils` is dissolved, its
-/// `GcmAuthenticationException` extends this class, so that a catcher of
-/// this type also catches what unmigrated code still throws.
 class AeadAuthenticationException implements Exception {
   final String message;
 
@@ -142,11 +138,10 @@ abstract interface class Kdf {
   /// Extract: a pseudorandom key of [hashLength] bytes from [ikm] and
   /// [salt]. An empty salt means [hashLength] zero bytes (RFC 5869 §2.2).
   ///
-  /// **Argument order:** salt first, as in RFC 5869 — the opposite of the
-  /// legacy `CryptoUtils.hkdfSha256(ikm, salt, info, length)`. Both are
-  /// byte lists, so a swap compiles and derives a different key. Callers
-  /// that do not keep the PRK should use [KdfDerive.derive], whose
-  /// parameters are named.
+  /// **Argument order:** salt first, then the input key material, as in
+  /// RFC 5869 (`HKDF-Extract(salt, IKM)`). Both are byte lists, so a swap
+  /// compiles and derives a different key. Callers that do not keep the PRK
+  /// should use [KdfDerive.derive], whose parameters are named.
   Future<Uint8List> extract(List<int> salt, List<int> ikm);
 
   /// Expand: [length] bytes from [prk] bound to [info]. Throws

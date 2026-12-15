@@ -21,8 +21,8 @@
 ///    for the keywords at directive position (see
 ///    [ScannedSource.directives]), not by parsing. The scan does not depend
 ///    on line breaks or spacing, so `// dart format off` cannot hide one.
-///  * Aliases are caught in their plain forms only, see
-///    [Violation.legacyAlias] and [Violation.providerLeak].
+///  * Aliases of provider names in the composition root are caught in their
+///    plain forms only, see [Violation.providerLeak].
 library;
 
 /// One `import`, `export` or `part` directive.
@@ -177,14 +177,11 @@ final class ScannedSource {
     return found;
   }
 
-  /// How often [identifier] occurs as a whole word in code (not in a
-  /// comment or string literal).
-  int countIdentifier(String identifier) => RegExp(
+  /// Whether [identifier] occurs as a whole word in code (not in a comment
+  /// or string literal).
+  bool usesIdentifier(String identifier) => RegExp(
     '(?<![A-Za-z0-9_\$])${RegExp.escape(identifier)}(?![A-Za-z0-9_\$])',
-  ).allMatches(code).length;
-
-  /// Whether [identifier] occurs as a whole word in code.
-  bool usesIdentifier(String identifier) => countIdentifier(identifier) > 0;
+  ).hasMatch(code);
 }
 
 /// Strips comments and string literals from Dart [source].
@@ -340,24 +337,6 @@ enum Violation {
   /// doc. Reported everywhere, also inside `provider/`.
   opaqueUri,
 
-  /// `CryptoUtils` or one of its companion types is used.
-  legacySymbol,
-
-  /// A top-level alias of a legacy symbol: a `typedef`, a variable, a
-  /// getter or an expression-bodied function whose declaration contains
-  /// `CryptoUtils` or a companion type (`typedef CU = CryptoUtils;`,
-  /// `final hkdf = CryptoUtils.hkdfSha256;`), **or** a use of a name that
-  /// such a declaration introduces anywhere in the scanned files. Never
-  /// grandfathered: an alias would let the pinned counts stay equal while
-  /// unlisted files call the legacy class under another name.
-  ///
-  /// Limits: only top-level declarations are looked at. A static member or
-  /// a wrapper class in a listed file, a block-bodied top-level function, a
-  /// local variable handed on as a value, or an alias declared in a file
-  /// outside the scan (tests) are not seen; inside a listed file they still
-  /// count as uses of the symbol they name.
-  legacyAlias,
-
   /// A provider name in the composition root outside a function,
   /// constructor or method body: in a `typedef`, a field or top-level
   /// variable (its type or its initialiser, from which the type is
@@ -423,29 +402,10 @@ final class Finding {
   final Violation violation;
   final String detail;
 
-  /// What the ratchet pins for a grandfathered kind: `package:<name>` for
-  /// [Violation.cryptoPackage], the symbol for [Violation.legacySymbol].
-  /// Null for the kinds that are never grandfathered.
-  final String? pin;
-
-  /// How many uses this finding stands for (occurrences of a legacy
-  /// symbol; 1 for a directive).
-  final int count;
-
-  const Finding(this.violation, this.detail, {this.pin, this.count = 1});
+  const Finding(this.violation, this.detail);
 
   @override
   String toString() => '${violation.name}: $detail';
-}
-
-/// The pinned uses of [findings]: pin → number of uses.
-Map<String, int> pinnedUses(Iterable<Finding> findings) {
-  final uses = <String, int>{};
-  for (final finding in findings) {
-    final pin = finding.pin;
-    if (pin != null) uses[pin] = (uses[pin] ?? 0) + finding.count;
-  }
-  return uses;
 }
 
 /// The rule. Paths are repo-relative with `/` separators.
@@ -454,7 +414,6 @@ final class CryptoImportRule {
     required this.cryptoPackages,
     required this.nonCryptoPackages,
     required this.providerSymbols,
-    this.legacyAliases = const {},
   });
 
   /// Packages that implement cryptographic primitives.
@@ -466,11 +425,6 @@ final class CryptoImportRule {
   /// The public top-level names declared under `crypto/provider/`, see
   /// [declaredTopLevelNames].
   final Set<String> providerSymbols;
-
-  /// The names that top-level aliases of legacy symbols introduce anywhere
-  /// in the scanned files, see [legacyAliasNames] and
-  /// [Violation.legacyAlias].
-  final Set<String> legacyAliases;
 
   static const String packageName = 'redpanda_light_client';
   static const String appPackageName = 'redpanda';
@@ -530,14 +484,6 @@ final class CryptoImportRule {
   /// package classified as non-crypto draws internally (`uuid`).
   static int countRandomConstructions(String source) =>
       _randomConstruction.allMatches(scanDartSource(source).code).length;
-
-  /// The symbols of the legacy `crypto_utils.dart`.
-  static const Set<String> legacySymbols = {
-    'CryptoUtils',
-    'Ed25519KeyPairBytes',
-    'X25519KeyPairBytes',
-    'GcmAuthenticationException',
-  };
 
   /// The class that holds the registry rows and the id constants.
   static const String registryMirror = 'StandardSuites';
@@ -636,49 +582,6 @@ final class CryptoImportRule {
   static bool _names(String code, String identifier) => RegExp(
     '(?<![A-Za-z0-9_\$])${RegExp.escape(identifier)}(?![A-Za-z0-9_\$])',
   ).hasMatch(code);
-
-  /// The top-level declarations of [source] that alias one of [symbols]: a
-  /// `typedef`, a variable, a getter or an expression-bodied function whose
-  /// text contains the symbol. Name → the declaration (shortened).
-  ///
-  /// Classes, mixins, enums, extensions and block-bodied functions are
-  /// ordinary users of a symbol, not aliases of it.
-  static Map<String, String> topLevelAliases(
-    String source,
-    Iterable<String> symbols,
-  ) {
-    final aliases = <String, String>{};
-    for (final chunk in _topLevel(scanDartSource(source).code)) {
-      if (!symbols.any((symbol) => _names(chunk.full, symbol))) continue;
-      var text = chunk.flat.replaceAll(_annotation, ' ').trim();
-      if (text.isEmpty || _directiveKeyword.hasMatch(text)) continue;
-      while (_typeArguments.hasMatch(text)) {
-        text = text.replaceAll(_typeArguments, '');
-      }
-      final isTypedef = RegExp(r'^typedef\b').hasMatch(text);
-      final headEnd = RegExp(r'=|\{\}').firstMatch(text)?.start ?? text.length;
-      final head = text.substring(0, headEnd).trim();
-      if (!isTypedef) {
-        if (_typeKeyword.hasMatch(head)) continue;
-        final isFunction = head
-            .replaceFirst(_bodyModifier, '')
-            .trim()
-            .endsWith('()');
-        // `f() {…}`: a block body. `f() => …` stays.
-        if (isFunction && !text.substring(headEnd).startsWith('=>')) continue;
-      }
-      final name = _declaredName(chunk.flat) ?? '(unnamed)';
-      final oneLine = chunk.full.replaceAll(RegExp(r'\s+'), ' ');
-      aliases[name] = oneLine.length > 80
-          ? '${oneLine.substring(0, 80)}…'
-          : oneLine;
-    }
-    return aliases;
-  }
-
-  /// The names that [topLevelAliases] of the legacy symbols introduce.
-  static Set<String> legacyAliasNames(String source) =>
-      topLevelAliases(source, legacySymbols).keys.toSet();
 
   /// The declared surface of [code]: everything except the bodies of
   /// functions, methods, factories and constructors. Type declarations are
@@ -864,7 +767,7 @@ final class CryptoImportRule {
           final name = to.substring('package:'.length);
           if (cryptoPackages.contains(name)) {
             if (!inProvider) {
-              findings.add(Finding(Violation.cryptoPackage, where, pin: to));
+              findings.add(Finding(Violation.cryptoPackage, where));
             }
           } else if (!nonCryptoPackages.contains(name)) {
             findings.add(Finding(Violation.unclassifiedPackage, where));
@@ -964,26 +867,6 @@ final class CryptoImportRule {
         Finding(Violation.testingOnly, 'SuiteRegistry.withTestSuites'),
       );
     }
-    for (final alias in topLevelAliases(source, legacySymbols).entries) {
-      findings.add(
-        Finding(
-          Violation.legacyAlias,
-          '${alias.key} is a top-level alias of a legacy symbol: '
-          '${alias.value}',
-        ),
-      );
-    }
-    for (final alias in legacyAliases) {
-      if (scanned.usesIdentifier(alias) &&
-          !topLevelAliases(source, legacySymbols).containsKey(alias)) {
-        findings.add(
-          Finding(
-            Violation.legacyAlias,
-            '$alias is used, an alias of a legacy symbol declared elsewhere',
-          ),
-        );
-      }
-    }
     if (!inSuite && !isRoot && scanned.usesIdentifier(registryMirror)) {
       findings.add(Finding(Violation.registryAccess, registryMirror));
     }
@@ -1006,19 +889,6 @@ final class CryptoImportRule {
           Finding(
             Violation.registryAccess,
             '${decoded.group(1)}.readFrom([…]) literal',
-          ),
-        );
-      }
-    }
-    for (final symbol in legacySymbols) {
-      final count = scanned.countIdentifier(symbol);
-      if (count > 0) {
-        findings.add(
-          Finding(
-            Violation.legacySymbol,
-            '$symbol (${count}x)',
-            pin: symbol,
-            count: count,
           ),
         );
       }

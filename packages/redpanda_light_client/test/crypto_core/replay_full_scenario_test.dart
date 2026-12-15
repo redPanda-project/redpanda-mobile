@@ -58,6 +58,19 @@ void main() {
 
   test('the whole scenario on one seeded stream: every step reports the '
       'recorded outputs and draws', () async {
+    // The recorded scenario itself, as literals: a shortened or emptied
+    // JSON must not make this test pass.
+    expect(seed, 18901);
+    expect(steps, hasLength(26));
+    for (final step in steps) {
+      expect(step['outputs'], isNotEmpty, reason: 'outputs of ${step['name']}');
+    }
+    expect(document['randomDrawTrace'], hasLength(77));
+    expect(document['randomDrawTrace'], [
+      for (final step in steps) ...step['randomDraws'] as List,
+    ]);
+    expect(document['totalRandomBytes'], 9385);
+
     final random = RecordingRandomSource(SeededRandomSource(seed));
     overrideCryptoForTesting(CryptoRoot.standard(random: random));
     expect(
@@ -83,6 +96,7 @@ void main() {
     await runReplayScenario(sink);
 
     expect(random.draws, isEmpty, reason: 'no draw after the last step');
+    expect(reported, hasLength(26));
     expect(
       [for (final step in reported) step.name],
       [for (final step in steps) step['name']],
@@ -113,6 +127,6 @@ void main() {
     expect(trace, document['randomDrawTrace']);
     expect(trace, hasLength(77));
     expect(trace.fold<int>(0, (a, b) => a + b), document['totalRandomBytes']);
-    expect(document['totalRandomBytes'], 9385);
+    expect(trace.fold<int>(0, (a, b) => a + b), 9385);
   });
 }

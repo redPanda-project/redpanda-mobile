@@ -4,7 +4,6 @@ import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_rendezvous.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:test/test.dart';
 
@@ -31,8 +30,8 @@ Uint8List _sk() => Uint8List.fromList(HEX.decode(_skHex));
 
 OHDescriptor _oh(String ep) => OHDescriptor(
   serverEndpoint: ep,
-  handleId: CryptoUtils.randomBytes(20),
-  authPublicKey: CryptoUtils.randomBytes(32),
+  handleId: crypto.random.bytes(20),
+  authPublicKey: crypto.random.bytes(32),
 );
 
 RendezvousEntry _entry({
@@ -76,7 +75,7 @@ void main() {
       final b = await ChannelRendezvous.recordPublicExport(_sk());
       expect(a, b);
       final other = await ChannelRendezvous.recordPublicExport(
-        CryptoUtils.randomBytes(32),
+        crypto.random.bytes(32),
       );
       expect(a, isNot(equals(other)));
     });
@@ -93,13 +92,13 @@ void main() {
     test('round-trips entries and ignores padding', () {
       final entries = [
         _entry(
-          id: CryptoUtils.randomBytes(32),
+          id: crypto.random.bytes(32),
           name: 'Alice',
           ts: 1234,
           ohs: [_oh('1.2.3.4:59558'), _oh('5.6.7.8:59558')],
         ),
         _entry(
-          id: CryptoUtils.randomBytes(32),
+          id: crypto.random.bytes(32),
           name: 'Bob 🐼',
           ts: 5678,
           ohs: [_oh('9.9.9.9:59558')],
@@ -121,7 +120,7 @@ void main() {
       final entries = [
         for (var p = 0; p < 2; p++)
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'Participant $p',
             ts: 1000 + p,
             ohs: [
@@ -141,7 +140,7 @@ void main() {
       final entries = [
         for (var p = 0; p < 2; p++)
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'Participant $p',
             ts: 1000 + p,
             ohs: [
@@ -162,7 +161,7 @@ void main() {
       final entries = [
         for (var p = 0; p < 3; p++)
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'Participant $p',
             ts: 1000 + p,
             ohs: [for (var i = 0; i < 3; i++) _oh('123.123.123.12$i:59558')],
@@ -190,7 +189,7 @@ void main() {
       final entries = [
         for (var p = 0; p < 6; p++)
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'Participant number $p with a long name',
             ts: 1000,
             ohs: [for (var i = 0; i < 3; i++) _oh('some.host.example:59558')],
@@ -205,10 +204,10 @@ void main() {
 
   group('record encrypt/decrypt', () {
     test('round-trips through the fixed 1024-byte bucket', () async {
-      final sk = CryptoUtils.randomBytes(32);
+      final sk = crypto.random.bytes(32);
       final entries = [
         _entry(
-          id: CryptoUtils.randomBytes(32),
+          id: crypto.random.bytes(32),
           name: 'Alice',
           ts: 42,
           ohs: [_oh('1.1.1.1:59558')],
@@ -224,10 +223,10 @@ void main() {
     test(
       'every encryption is a fresh nonce (constant size, no leak)',
       () async {
-        final sk = CryptoUtils.randomBytes(32);
+        final sk = crypto.random.bytes(32);
         final entries = [
           _entry(
-            id: CryptoUtils.randomBytes(32),
+            id: crypto.random.bytes(32),
             name: 'A',
             ts: 1,
             ohs: [_oh('1.1.1.1:59558')],
@@ -241,10 +240,10 @@ void main() {
     );
 
     test('wrong channel secret cannot decrypt', () async {
-      final sk = CryptoUtils.randomBytes(32);
+      final sk = crypto.random.bytes(32);
       final content = await ChannelRendezvous.encryptRecordContent(sk, [
         _entry(
-          id: CryptoUtils.randomBytes(32),
+          id: crypto.random.bytes(32),
           name: 'A',
           ts: 1,
           ohs: [_oh('1.1.1.1:59558')],
@@ -252,7 +251,7 @@ void main() {
       ]);
       expect(
         () => ChannelRendezvous.decryptRecordContent(
-          CryptoUtils.randomBytes(32),
+          crypto.random.bytes(32),
           content,
         ),
         throwsA(isA<AeadAuthenticationException>()),
@@ -262,8 +261,8 @@ void main() {
 
   group('newest-wins per-participant merge', () {
     test('keeps the newest entryTs per participant', () {
-      final idA = CryptoUtils.randomBytes(32);
-      final idB = CryptoUtils.randomBytes(32);
+      final idA = crypto.random.bytes(32);
+      final idB = crypto.random.bytes(32);
       final existing = [
         _entry(id: idA, name: 'A-old', ts: 100, ohs: [_oh('1.1.1.1:1')]),
         _entry(id: idB, name: 'B-old', ts: 100, ohs: [_oh('2.2.2.2:2')]),

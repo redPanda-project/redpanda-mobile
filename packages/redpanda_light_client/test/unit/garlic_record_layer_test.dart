@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/return_path.dart';
 import 'package:test/test.dart';
@@ -63,18 +63,18 @@ void main() {
   test(
     'record_lookup: peels to CMD_RECORD_LOOKUP [1][20 key][ReturnPath]',
     () async {
-      final recordKey = CryptoUtils.randomBytes(20);
+      final recordKey = crypto.random.bytes(20);
       final returnPath = ReturnPathBlock(
-        ackOhId: CryptoUtils.randomBytes(20),
-        ackSessionTag: CryptoUtils.randomBytes(GarlicBuilder.sessionTagLength),
+        ackOhId: crypto.random.bytes(20),
+        ackSessionTag: crypto.random.bytes(GarlicBuilder.sessionTagLength),
         hops: [
           GarlicHop(
-            nodeId: CryptoUtils.randomBytes(20),
-            encryptionPublicKey: CryptoUtils.randomBytes(32),
+            nodeId: crypto.random.bytes(20),
+            encryptionPublicKey: crypto.random.bytes(32),
           ),
           GarlicHop(
-            nodeId: CryptoUtils.randomBytes(20),
-            encryptionPublicKey: CryptoUtils.randomBytes(32),
+            nodeId: crypto.random.bytes(20),
+            encryptionPublicKey: crypto.random.bytes(32),
           ),
         ],
       );

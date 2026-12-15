@@ -1,8 +1,9 @@
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
+
+import '../golden/support/reference_crypto.dart' show refEd25519Verify;
 
 void main() {
   group('OHKeypair (Ed25519)', () {
@@ -39,23 +40,21 @@ void main() {
 
         final signature = await keypair.sign(data);
 
-        // The raw Ed25519 signature verifies over [0x02 | data] ...
+        // The raw Ed25519 signature verifies over [0x02 | data] (checked
+        // with the golden tests' reference, `package:cryptography` directly,
+        // not with the port OHKeypair signs through) ...
         final versioned = Uint8List.fromList([
           OHKeypair.signingVersion,
           ...data,
         ]);
         expect(
-          await CryptoUtils.verify(
-            keypair.publicKeyBytes,
-            versioned,
-            signature,
-          ),
+          await refEd25519Verify(keypair.publicKeyBytes, versioned, signature),
           true,
         );
         // ... and NOT over the unversioned data (a v1-style signature check
         // must fail).
         expect(
-          await CryptoUtils.verify(keypair.publicKeyBytes, data, signature),
+          await refEd25519Verify(keypair.publicKeyBytes, data, signature),
           false,
         );
       },

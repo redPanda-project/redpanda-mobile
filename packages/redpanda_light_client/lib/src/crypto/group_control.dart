@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/crypto/client_proto.dart';
+import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/generated/client/group_control.pb.dart'
     as client_pb;
@@ -102,7 +103,7 @@ class KeyRotation {
   );
 
   factory KeyRotation._fromProto(client_pb.KeyRotation pb) {
-    if (pb.groupSecret.length != 32) {
+    if (pb.groupSecret.length != GroupCryptoSession.secretLength) {
       throw const FormatException('KeyRotation: missing or malformed secret');
     }
     if (pb.keyEpoch < 1) {

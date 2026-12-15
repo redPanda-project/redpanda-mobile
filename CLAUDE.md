@@ -29,6 +29,10 @@ differ — see *Flutter / Dart Versions* below.
   analyze/format; do it yourself before an ad-hoc analyze or format.
 - **build_runner**: App uses Drift ORM. Run `dart run build_runner build
   --delete-conflicting-outputs` before analyze to regenerate `database.g.dart`.
+  If it crashes with `InvalidOutputException … not in the build` (stale
+  incremental state after a file of the path dependency was deleted), remove
+  `.dart_tool/build/asset_graph.json` and build again; the pre-push script
+  does exactly that once, on any build_runner failure.
 
 ## Architecture guideline (not enforced)
 
@@ -43,6 +47,68 @@ break the rule (`grep -rln "package:redpanda/database\|dbProvider\|package:drift
 the `messagesStreamProvider` stream and `channelProvider` future, and the
 Drift row types in its UI). Move that code behind repositories only when you
 touch it anyway (TD077/TD084).
+
+## Crypto architecture (import rule enforced)
+
+The cryptographic primitives of package and app sit behind ports, under
+`packages/redpanda_light_client/lib/src/crypto/`:
+`api/` (ports and value types, SDK imports only), `provider/` (the adapters
+over `package:cryptography` / `package:crypto`), `suite/` (suites per layer,
+registry mirror) and `crypto_root.dart` (composition root).
+
+- **Rule (enforced)**: crypto packages and the names declared in `provider/`
+  appear only under `provider/` — in the package (`lib/`, `bin/`, `tool/`) and
+  in the app (`lib/`, `integration_test/`, `tool/`). Layering: `api/` imports
+  only the SDK, `suite/` only `api/` and `package:meta`, and only
+  `crypto_root.dart` imports `provider/`; nobody exports it. A new dependency
+  must be classified as crypto or non-crypto. The root's public names, the
+  barrel's and `crypto_testing.dart`'s `show` lists, the testing-only entry
+  points and every `Random()`/`Random.secure()` outside `provider/` are
+  checked too. A library of `api/`, `suite/` or `crypto_root.dart` may be
+  exported only by the barrel (with `show` lists), `crypto_testing.dart`, and
+  inside `api/`/`suite/`. Enforced by
+  `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`:
+  no exceptions list for imports and provider names; `Random()`/
+  `Random.secure()` constructions outside `provider/` are capped per file by
+  count (`directRandomUses`). It reads source text: directives and names, not
+  resolved types.
+- **Protocol code** imports `src/crypto/crypto_root.dart` (the app: the barrel,
+  which shows only `crypto`, `CryptoRoot` and `AeadAuthenticationException`)
+  and takes `crypto.link` / `crypto.onion` / `crypto.e2e`
+  (`.dh`, `.aead`, `.kdf`), `crypto.signatures`, `crypto.random`,
+  `crypto.digest`.
+- **Not enforced**:
+  - *Randomness the rule cannot see*: a `Random` passed in from elsewhere,
+    `dart:ffi` or the platform, and crypto inside packages classified
+    non-crypto (`uuid`). The client (nonces of signed mailbox requests, the id
+    of a new mailbox, some message ids) and `lib/services/field_diagnostics.dart`
+    (boot id) still draw from `Random.secure()` directly, as before — pinned
+    by count, not migrated. A generator behind another name
+    (`typedef R = Random;`, a subclass) is not seen, and inside a listed file
+    a `Random()` can be swapped for a `Random.secure()` without changing the
+    count.
+  - *Lengths from the ports.* A convention for the migrated call sites, not
+    checked. Literals remain: the hop-key hex length in `hop_selector.dart`,
+    the X25519 member-key checks in `group_control.dart`, and the
+    channel-secret and participant-id lengths. The sizes of channel format v4
+    are constants of the format (`ChannelRendezvous`), not suite lengths;
+    `test/crypto_core/channel_format_v4_suites_test.dart` fails if a suite no
+    longer fits them.
+- **Frozen bytes**: `test/golden/**` (package and app) and
+  `test/golden/fixtures/replay_vectors.json` pin today's wire and stored bytes
+  and the order and size of every random draw. Do not edit them in passing and
+  never re-record to turn a red test green (`test/golden/README.md`). The
+  replay vectors cannot be regenerated any more (the generator patch targeted
+  `CryptoUtils._random`), by design: a red replay is a regression, never a
+  reason to re-record.
+- **Deterministic randomness in tests**:
+  `overrideCryptoForTesting(CryptoRoot.standard(random: SeededRandomSource(seed)))`
+  with `tearDown(resetCryptoForTesting)`, imported from
+  `package:redpanda_light_client/crypto_testing.dart` (the barrel does not
+  export them); `SeededRandomSource` and
+  `RecordingRandomSource` are in the package's
+  `test/crypto_core/support/test_random_sources.dart`.
+  The override does not cross isolates.
 
 ## Validation Steps Summary
 
