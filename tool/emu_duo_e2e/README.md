@@ -124,8 +124,10 @@ same way.
 - Flutter in `~/tools/flutter`, JDK in `~/tools/jdk` (or on `PATH`).
 - Backend jar at `references/redPandaj/target/redpanda.jar`:
   `gh release download latest --repo redPanda-project/redpandaj --pattern 'redpanda.jar' --dir references/redPandaj/target --clobber`
-- Ports free: `59558` (node — override with `RP_NODE_PORT` if a stray node
-  already holds it), `8123` (coord server, `RP_COORD_PORT`), `5554`/`5556`
+- Ports free: `29558` (node — override with `RP_NODE_PORT` if a stray node
+  already holds it; keep it below 32768, the start of the Linux ephemeral
+  range, where an outbound socket can occupy the port before the node binds
+  it), `8123` (coord server, `RP_COORD_PORT`), `5554`/`5556`
   (adb).
 
 ## Run
@@ -151,7 +153,7 @@ The script:
 3. builds ONE debug apk with `integration_test/emu_duo_e2e_test.dart` as the
    entrypoint (`RP_SEEDS`/`RP_COORD` are dart-defines; the role is derived
    from the AVD name at runtime, so both emulators run the identical apk),
-4. starts the local node with `PORT=59558 REDPANDA_KNOWN_NODES=none` and
+4. starts the local node with `PORT=29558 REDPANDA_KNOWN_NODES=none` and
    the coord server (`tool/emu_duo_e2e/coord_server.dart`). `none` (T29)
    starts the node without any bootstrap peers and keeps it isolated:
    peers gossiped from other nodes have addresses that are wrong or
@@ -197,7 +199,7 @@ triaged as "the gate flaked" or "the gate found something" without opening a
 | Field | Reads as |
 | --- | --- |
 | `node.undialableEvictions.duringS4` | 0 ⇒ S4 never exercised the reconnect-after-eviction path (harness precondition, run fails) |
-| `s4Probe.{method,checks,breaches,firstBreachSec}` | T119 cut verification. `breaches` >0 ⇒ Bob's guest could reach the host (TCP) or had a route to it again during the silence, so the blackout was not one (run fails, `firstBreachSec` says when it came back). `method: null` ⇒ no probe was usable and S4 refused to run; `checks: 0` ⇒ the run never reached the silence. The probe targets the coord port, not 59558, so it cannot inflate `undialableEvictions.duringS4` by making the node accept and evict a peer |
+| `s4Probe.{method,checks,breaches,firstBreachSec}` | T119 cut verification. `breaches` >0 ⇒ Bob's guest could reach the host (TCP) or had a route to it again during the silence, so the blackout was not one (run fails, `firstBreachSec` says when it came back). `method: null` ⇒ no probe was usable and S4 refused to run; `checks: 0` ⇒ the run never reached the silence. The probe targets the coord port, not the node port, so it cannot inflate `undialableEvictions.duringS4` by making the node accept and evict a peer |
 | `s4Probe.{adbOk,adbErrors,maxBlindSec,maxBlindLimitSec}` | T137 adb liveness across the silence. `maxBlindSec` = longest gap (s) between two adb-delivered observations (both signals), from the last settling check to the silence end; above `maxBlindLimitSec` the run is red as inconclusive, since a breach in that gap would have been read as "unreachable" |
 | `s4Probe.settle.{minSec,minChecks,checks,quietChecks,resets,adbErrors,windowSec,startedAt,endedAt}` | T137 settling window that green-lit Alice: the final quiet streak (`quietChecks` checks over `windowSec` s, UTC `startedAt`→`endedAt`) must reach `minChecks` and `minSec`; `checks`/`adbErrors` cover the whole wait-for-cut loop; `resets` = quiet streaks broken by an online or unknown reading (each is logged with its length — the late-promotion evidence). `windowSec: null` ⇒ the loop ended without a current quiet streak (the run died with the "never stayed offline" message while the guest read online/unknown) |
 | `node.duplicateConnections.{total,duringS4}` | the T88 signature (`duplicate parallel connection from the same identity`); >0 during S4 means peer bookkeeping went out of sync again |

@@ -20,7 +20,7 @@ void main() async {
   group('E2E MS01: OH Registration on Full Node', () {
     late RedPandaNodeLauncher launcher;
     late RedPandaLightClient client;
-    int nodePort = 50100;
+    int nodePort = 20100;
 
     setUp(() async {
       nodePort++; // Use unique port per test

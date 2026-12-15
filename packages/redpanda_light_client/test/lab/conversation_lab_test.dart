@@ -430,7 +430,7 @@ void main() {
       ? 'RedPanda JAR not found'
       : null;
 
-  const basePort = 50700;
+  const basePort = 20700;
   final nodeAddresses = [
     for (var i = 0; i < nodeCount; i++) '127.0.0.1:${basePort + i}',
   ];

@@ -36,8 +36,8 @@ import 'test_helpers.dart';
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
-  const entryPort = 50590;
-  const relayPorts = [50591, 50592, 50593];
+  const entryPort = 20590;
+  const relayPorts = [20591, 20592, 20593];
   const entryAddress = '127.0.0.1:$entryPort';
   final relayAddresses = relayPorts.map((p) => '127.0.0.1:$p').toSet();
 

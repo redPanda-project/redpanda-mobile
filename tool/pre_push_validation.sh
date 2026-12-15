@@ -173,6 +173,27 @@ fi
 step "0b. vendored protos in sync with redpandaj (T107)"
 "$REPO_ROOT/tool/sync_protos.sh" --check
 
+# The crypto registry lives in redpandaj; the copy under
+# packages/redpanda_light_client/crypto-registry is a vendored artefact
+# (T189). (a) integrity, always (it still hashes to its UPSTREAM.lock);
+# (b) pin content: it equals the file at the commit pinned in the lock, read
+# from a local git dir that holds the pin ($REDPANDAJ_GIT_DIR,
+# ../redpandaj/.git) or from raw.githubusercontent.com; (c) provenance: the
+# pin is a commit on the redpandaj branch the lock names (local git dir with
+# that branch, or GitHub's compare API); that branch must be on the script's
+# allowlist (only main); (d) freshness: it is the registry at the tip of
+# redpandaj main and the pin is the commit that last changed it there (a
+# registry change on main fails here and in CI until it is re-synced). If
+# (b), (c) or (d) cannot be checked, a NOTICE is printed and passes here;
+# a tip known to differ fails. CI runs the strict mode
+# (--require-pin-source). The script's own tests run offline (they need jq
+# or python3 and fail with a message without both). What the
+# Dart registry must equal is enforced by
+# test/crypto_core/registry_mirror_test.dart.
+step "0b2. vendored crypto registry equals its pinned redpandaj commit and main (T189)"
+"$REPO_ROOT/tool/sync_crypto_registry.sh" --check
+"$REPO_ROOT/tool/test_sync_crypto_registry.sh"
+
 # The repo-mapper skill map must not point agents at files that are gone (TD100).
 step "0c. repo map has no dead paths (T130)"
 "$REPO_ROOT/tool/check_repo_map.sh"

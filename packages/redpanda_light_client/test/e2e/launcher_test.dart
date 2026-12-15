@@ -10,7 +10,7 @@ void main() async {
 
   group('E2E Node Launcher', () {
     late RedPandaNodeLauncher launcher;
-    final port = 50001;
+    final port = 20001;
 
     setUp(() {
       launcher = RedPandaNodeLauncher(port: port);

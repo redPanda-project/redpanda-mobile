@@ -12,9 +12,10 @@ permissions:
   contents: read
 
 jobs:
-  # Cheap guards that need only bash + git (+ gh for the proto fetch), kept out
-  # of the Flutter job so they report within seconds and an upstream proto
-  # drift does not hide the test results (or vice versa).
+  # Cheap guards that need only bash + git (+ gh for the proto fetch, curl for
+  # the crypto registry pin), kept out of the Flutter job so they report
+  # within seconds and an upstream proto drift does not hide the test results
+  # (or vice versa).
   repo-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -39,6 +40,30 @@ jobs:
         run: tool/sync_protos.sh --check --ref main
         env:
           GH_TOKEN: ${{ github.token }}
+
+      # Vendored crypto registry (T189): the file still hashes to
+      # crypto-registry/UPSTREAM.lock AND equals the file at the redpandaj
+      # commit pinned there, fetched without a token from
+      # raw.githubusercontent.com, AND that commit is on the redpandaj branch
+      # the lock names (GitHub compare API: "behind" or "identical"), AND the
+      # file equals the registry at the tip of redpandaj main with the pin
+      # being the commit that last changed it there (commits API). Same
+      # trade-off as the protos above: a registry change merged on redpandaj
+      # main turns this red until `tool/sync_crypto_registry.sh --ref main`
+      # is committed (intended: Java first). The workflow's own token only
+      # lifts the API rate limit; no extra secret.
+      # Strict: if the pin, its branch or main cannot be checked (not on
+      # GitHub, network down) the step fails, it never skips.
+      # The lock's branch must be on the script's allowlist (only main).
+      # The Dart registry is held to the vendored file by
+      # test/crypto_core/registry_mirror_test.dart in the build job.
+      - name: Vendored crypto registry equals its pinned redpandaj commit and main
+        run: tool/sync_crypto_registry.sh --check --require-pin-source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Tests of the crypto registry sync script (offline)
+        run: tool/test_sync_crypto_registry.sh
 
   build:
     runs-on: ubuntu-latest
@@ -108,8 +133,8 @@ jobs:
       # running several files at once starves the CI runner's 2 cores and the
       # DHT/OH-announce/routing timing slips — that concurrency, not the code,
       # is what made these suites flaky (empty inbox → @Retry → long runs).
-      # Serial execution removes the contention and keeps only one node
-      # topology (port 59558) alive at a time.
+      # Serial execution removes the contention and keeps only one suite's
+      # node topology (its private ports in 20001–20704) alive at a time.
       - name: Run E2E Tests (Light Client)
         timeout-minutes: 30
         run: |
