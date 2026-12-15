@@ -14,7 +14,7 @@ void main() async {
   group('E2E Real Client', () {
     late RedPandaNodeLauncher launcher;
     late RedPandaLightClient client;
-    final int nodePort = 50002;
+    final int nodePort = 20002;
 
     setUp(() async {
       // 1. Start a real node

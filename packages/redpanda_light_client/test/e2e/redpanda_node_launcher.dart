@@ -101,10 +101,43 @@ class RedPandaNodeLauncher {
   static final IOSink _consoleOut = stdout.nonBlocking;
   static final IOSink _consoleErr = stderr.nonBlocking;
 
-  RedPandaNodeLauncher({required this.port, this.seeds = const []})
-    : _workingDir = Directory.systemTemp
+  /// Throws [ArgumentError] when [port] is not in [minNodePort]–
+  /// [maxNodePort] — checked before anything is created on disk.
+  RedPandaNodeLauncher({required int port, this.seeds = const []})
+    : port = checkNodePort(port),
+      _workingDir = Directory.systemTemp
           .createTempSync('redpanda_node_$port')
           .path;
+
+  /// Lowest port a test node may bind: below it the ports are privileged.
+  static const int minNodePort = 1025;
+
+  /// Highest port a test node may bind: one below the start of the Linux
+  /// ephemeral range (`net.ipv4.ip_local_port_range`, 32768–60999).
+  static const int maxNodePort = 32767;
+
+  /// Returns [port] if a test node may bind it, otherwise throws.
+  ///
+  /// This is the authoritative guard against fixed node ports inside the
+  /// ephemeral range: the kernel hands those ports to outbound client sockets
+  /// (the test process, other nodes, flutter_tester, the CI runner), and a
+  /// node whose port is taken that way cannot bind it and the suite flakes
+  /// with "Node failed to start". Every test node is started through this
+  /// launcher, so the check sees every port however it was computed; the
+  /// static check in `test/unit/e2e_port_isolation_test.dart` only reads
+  /// literals.
+  static int checkNodePort(int port) {
+    if (port < minNodePort || port > maxNodePort) {
+      throw ArgumentError.value(
+        port,
+        'port',
+        'test node ports must be in $minNodePort–$maxNodePort, below the '
+            'Linux ephemeral port range (32768–60999): an outbound socket can '
+            'occupy a port in that range and the node then cannot bind it',
+      );
+    }
+    return port;
+  }
 
   /// Absolute path of the backend JAR, or `null` when it cannot be located.
   ///
@@ -202,7 +235,14 @@ class RedPandaNodeLauncher {
     }
 
     if (!connected) {
-      throw Exception('Node failed to start on port $port after 60 seconds.');
+      // Show who holds the port, then stop the JVM so it does not keep
+      // retrying the bind (and holding resources) after this test failed.
+      final holders = await _portHolders();
+      await stop();
+      throw Exception(
+        'Node failed to start on port $port after 60 seconds.'
+        '${holders.isEmpty ? '' : '\nss -tanp for port $port:\n$holders'}',
+      );
     }
 
     // Give the node a moment to settle (initialize IDs, threads, etc.)
@@ -210,6 +250,10 @@ class RedPandaNodeLauncher {
     await Future.delayed(const Duration(seconds: 2));
 
     if (await _processIsDead()) {
+      // Release the stdio subscriptions and the temp dir now, as the timeout
+      // path does — a suite whose tearDown never reaches stop() would leak
+      // them and keep the test runner alive.
+      await stop();
       throw Exception('Node process died immediately. Check logs.');
     }
     print('Node $port successfully started and listening.');
@@ -241,9 +285,36 @@ class RedPandaNodeLauncher {
     _stdoutSub = null;
     _stderrSub = null;
     try {
-      Directory(_workingDir).deleteSync(recursive: true);
+      // stop() may run twice (start() timeout, then tearDown).
+      final dir = Directory(_workingDir);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
     } catch (e) {
       print('Failed to cleanup temp dir: $e');
+    }
+  }
+
+  /// Best-effort `ss` output for sockets on [port]; empty if unavailable.
+  Future<String> _portHolders() async {
+    final Process process;
+    try {
+      process = await Process.start('ss', ['-tanp', '( sport = :$port )']);
+    } catch (_) {
+      return ''; // ss not installed
+    }
+    final output = process.stdout.transform(systemEncoding.decoder).join();
+    process.stderr.drain<void>().ignore();
+    try {
+      await process.exitCode.timeout(const Duration(seconds: 5));
+      return (await output).trim();
+    } on TimeoutException {
+      // Kill and reap so no ss child (and its pipes) outlives the test.
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode
+          .timeout(const Duration(seconds: 5))
+          .catchError((_) => -1);
+      return '';
+    } catch (_) {
+      return '';
     }
   }
 

@@ -38,8 +38,8 @@ import 'test_helpers.dart';
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
-  const portA = 50611; // Bob's mailbox host — stopped mid-test
-  const portB = 50612; // stays alive; the channel heals over it
+  const portA = 20611; // Bob's mailbox host — stopped mid-test
+  const portB = 20612; // stays alive; the channel heals over it
   const nodeA = '127.0.0.1:$portA';
   const nodeB = '127.0.0.1:$portB';
 
@@ -77,11 +77,16 @@ void main() async {
     });
 
     tearDown(() async {
-      await alice.disconnect();
-      await bob.disconnect();
-      await Future.delayed(const Duration(seconds: 1));
-      await launcherA.stop();
-      await launcherB.stop();
+      // Stop the nodes in `finally`: if setUp failed before the clients were
+      // assigned, disconnect throws and the started nodes would leak.
+      try {
+        await alice.disconnect();
+        await bob.disconnect();
+        await Future.delayed(const Duration(seconds: 1));
+      } finally {
+        await launcherA.stop();
+        await launcherB.stop();
+      }
     });
 
     test('channel heals itself when the mailbox host node dies', () async {

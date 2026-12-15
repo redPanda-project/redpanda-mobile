@@ -26,7 +26,11 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export PATH="$JAVA_HOME/bin:$TOOLS/flutter/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 
 COORD_PORT="${RP_COORD_PORT:-8123}"
-NODE_PORT="${RP_NODE_PORT:-59558}"
+# Default node port below the Linux ephemeral range (32768-60999): a fixed
+# port inside it can be held by an outbound socket (adb, emulator, gradle) and
+# the node then cannot bind it. The protocol default 59558 is not needed here
+# -- the apps are seeded with 10.0.2.2:$NODE_PORT explicitly.
+NODE_PORT="${RP_NODE_PORT:-29558}"
 SYSIMG="system-images;android-35;google_apis;x86_64"
 # Guest RAM per AVD. T101 finding: this knob was DEAD until 2026-08-24 —
 # tune_avd wrote the wrong config key (`hw.ram.size`; canonical is
@@ -428,7 +432,7 @@ bob_net() { # down|up
 # connection to this host? That is the one question the S4 cut is about, and
 # unlike ICMP it is answered by the same path the app uses.
 #
-# Target is the coord server port, not the node's 59558, deliberately: a bare
+# Target is the coord server port, not the node's $NODE_PORT, deliberately: a bare
 # connect to the node makes it accept a peer, log `incoming connection from
 # ip: 127.0.0.1` and later evict it as undialable — which would inflate
 # `undialableEvictions.duringS4`, the very counter the T89(a) S4 precondition

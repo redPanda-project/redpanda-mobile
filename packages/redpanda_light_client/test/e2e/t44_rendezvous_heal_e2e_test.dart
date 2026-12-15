@@ -40,9 +40,9 @@ import 'test_helpers.dart';
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
-  const portA = 50651; // Alice's mailbox host
-  const portB = 50652; // relay / DHT replica
-  const portC = 50653; // Bob's mailbox host
+  const portA = 20651; // Alice's mailbox host
+  const portB = 20652; // relay / DHT replica
+  const portC = 20653; // Bob's mailbox host
   const nodeA = '127.0.0.1:$portA';
   const nodeB = '127.0.0.1:$portB';
   const nodeC = '127.0.0.1:$portC';
@@ -80,12 +80,17 @@ void main() async {
     });
 
     tearDown(() async {
-      await alice.disconnect();
-      await bob.disconnect();
-      await Future.delayed(const Duration(seconds: 1));
-      await launcherA.stop();
-      await launcherB.stop();
-      await launcherC.stop();
+      // Stop the nodes in `finally`: if setUp failed before the clients were
+      // assigned, disconnect throws and the started nodes would leak.
+      try {
+        await alice.disconnect();
+        await bob.disconnect();
+        await Future.delayed(const Duration(seconds: 1));
+      } finally {
+        await launcherA.stop();
+        await launcherB.stop();
+        await launcherC.stop();
+      }
     });
 
     Future<void> waitConnected(RedPandaLightClient c, String endpoint) async {
