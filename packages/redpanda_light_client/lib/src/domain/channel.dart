@@ -1,11 +1,10 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:equatable/equatable.dart';
 import 'package:hex/hex.dart';
 
 import 'package:redpanda_light_client/src/crypto/channel_rendezvous.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 
 /// Represents a secure communication channel (key model v4, T44).
@@ -72,13 +71,13 @@ class Channel extends Equatable {
     }
     final encKey = await ChannelRendezvous.kEnc(channelSecret);
     final authSeed = await ChannelRendezvous.authSeed(channelSecret);
-    final authKeys = await CryptoUtils.signingKeypairFromSeed(authSeed);
+    final authKeys = await crypto.signatures.signer.deriveKeyPair(authSeed, '');
     return Channel(
       label: label,
       channelSecret: List<int>.from(channelSecret),
       encryptionKey: encKey.toList(),
-      authPrivateKey: isCreator ? authKeys.privateSeed.toList() : null,
-      authPublicKey: authKeys.publicKey.toList(),
+      authPrivateKey: isCreator ? authKeys.privateKey.bytes.toList() : null,
+      authPublicKey: authKeys.publicKey.bytes.toList(),
       counterpartOhDescriptor: counterpartOhDescriptor,
     );
   }
@@ -87,7 +86,7 @@ class Channel extends Equatable {
   /// `k_enc` and the channel identity keypair are derived. The generating
   /// device is the creator (keeps the role marker).
   static Future<Channel> generate(String label) {
-    return fromSecret(label, CryptoUtils.randomBytes(32), isCreator: true);
+    return fromSecret(label, crypto.random.bytes(32), isCreator: true);
   }
 
   /// Creates a copy of this channel with the given fields replaced.
@@ -171,8 +170,7 @@ class Channel extends Equatable {
 
   /// Channel id: `SHA256(channel_pk)` as hex (spec Decision 1).
   String get id {
-    final digest = sha256.convert(channelPublicKey);
-    return HEX.encode(digest.bytes);
+    return HEX.encode(crypto.digest.hash(channelPublicKey));
   }
 
   @override

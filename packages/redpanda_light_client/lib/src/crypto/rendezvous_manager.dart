@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:fixnum/fixnum.dart';
 
 import 'package:redpanda_light_client/src/crypto/channel_rendezvous.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/generated/commands.pb.dart';
 
@@ -251,7 +251,7 @@ class RendezvousManager {
     final expectedPub = await ChannelRendezvous.recordPublicExport(
       state.channelSecret,
     );
-    if (!CryptoUtils.constantTimeEquals(record.publicKey, expectedPub)) {
+    if (!constantTimeEquals(record.publicKey, expectedPub)) {
       return null;
     }
     final List<RendezvousEntry> entries;

@@ -1,5 +1,5 @@
-import 'package:crypto/crypto.dart' show sha256;
 import 'package:meta/meta.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_network.dart';
 
 /// One field-diagnostics event (T180): a catalogue name, the device time it
@@ -167,8 +167,11 @@ class RpDiag {
   /// First 16 hex characters of SHA-256 over [bytes] — the catalogue's hash
   /// format (`pkt_hash`, `item_hash`), computable by a node from the same
   /// bytes.
-  static String hash16(List<int> bytes) =>
-      sha256.convert(bytes).toString().substring(0, 16);
+  static String hash16(List<int> bytes) => crypto.digest
+      .hash(bytes)
+      .take(8)
+      .map((b) => b.toRadixString(16).padLeft(2, '0'))
+      .join();
 
   static const int _maxStringLength = 1024;
 

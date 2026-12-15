@@ -131,8 +131,13 @@ class GroupCryptoSession {
   /// A member id is the member's signature public key (Decision 4).
   static int get _memberIdLength => crypto.signatures.publicKeyLength;
 
-  /// Length of a group secret and of a chain key: both only ever feed the
-  /// KDF as input key material, so they are as long as its hash.
+  /// Length of a group secret (32): the one source of truth for whoever
+  /// draws one (`rotateGroupKey`) and for the check in [installEpoch]. The
+  /// secret only ever feeds the KDF as input key material, so it is as long
+  /// as the KDF's hash.
+  static int get secretLength => crypto.e2e.kdf.hashLength;
+
+  /// Length of a chain key: like the group secret it only feeds the KDF.
   static int get _chainKeyLength => crypto.e2e.kdf.hashLength;
 
   final String groupId;
@@ -188,11 +193,11 @@ class GroupCryptoSession {
     List<String> memberIdsHex,
   ) {
     return _synchronized(() async {
-      if (secret.length != _chainKeyLength) {
+      if (secret.length != secretLength) {
         throw ArgumentError.value(
           secret.length,
           'secret',
-          'group secret must be $_chainKeyLength bytes',
+          'group secret must be $secretLength bytes',
         );
       }
       if (newEpoch <= _epoch) return false;

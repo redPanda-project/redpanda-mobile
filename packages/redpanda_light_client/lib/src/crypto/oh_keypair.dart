@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 
 /// Ed25519 keypair for Outbound Handle (OH) authentication (MS03).
 ///
@@ -13,27 +14,27 @@ class OHKeypair {
   /// Prefixes every signed command body.
   static const int signingVersion = 0x02;
 
-  final Ed25519KeyPairBytes _keys;
+  final CryptoKeyPair _keys;
 
   OHKeypair._(this._keys);
 
   /// Generates a new random Ed25519 keypair.
   static Future<OHKeypair> generate() async {
-    return OHKeypair._(await CryptoUtils.generateSigningKeypair());
+    return OHKeypair._(await crypto.signatures.signer.generateKeyPair());
   }
 
   /// Restores a keypair from its 32-byte private seed (see
   /// [privateKeyBytes]).
   static Future<OHKeypair> fromPrivateKeyBytes(Uint8List bytes) async {
-    return OHKeypair._(await CryptoUtils.signingKeypairFromSeed(bytes));
+    return OHKeypair._(await crypto.signatures.signer.deriveKeyPair(bytes, ''));
   }
 
   /// The 32-byte Ed25519 verify key — sent as `oh_auth_public_key`.
-  Uint8List get publicKeyBytes => _keys.publicKey;
+  Uint8List get publicKeyBytes => _keys.publicKey.bytes;
 
   /// The 32-byte Ed25519 private seed, for persistence and isolate
   /// transfer. Restore with [OHKeypair.fromPrivateKeyBytes].
-  Uint8List get privateKeyBytes => _keys.privateSeed;
+  Uint8List get privateKeyBytes => _keys.privateKey.bytes;
 
   /// Signs the versioned bytes `[0x02 | signingBytes]` with Ed25519 and
   /// returns the 64-byte signature. [signingBytes] is the unversioned
@@ -42,7 +43,7 @@ class OHKeypair {
     final versioned = Uint8List(1 + signingBytes.length);
     versioned[0] = signingVersion;
     versioned.setRange(1, versioned.length, signingBytes);
-    return CryptoUtils.sign(_keys.privateSeed, versioned);
+    return crypto.signatures.signer.sign(_keys.privateKey, versioned);
   }
 
   /// Verifies a 64-byte signature over the versioned bytes
@@ -51,6 +52,10 @@ class OHKeypair {
     final versioned = Uint8List(1 + signingBytes.length);
     versioned[0] = signingVersion;
     versioned.setRange(1, versioned.length, signingBytes);
-    return CryptoUtils.verify(_keys.publicKey, versioned, signature);
+    return crypto.signatures.verifier.verify(
+      _keys.publicKey,
+      versioned,
+      signature,
+    );
   }
 }
