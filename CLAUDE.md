@@ -95,8 +95,8 @@ registry mirror) and `crypto_root.dart` (composition root).
   - *Lengths from the ports.* A convention for the migrated call sites, not
     checked. Literals remain: the hop-key hex length in `hop_selector.dart`,
     the Ed25519 key length in `oh_descriptor.dart`, in `group_control.dart`
-    the X25519 member-key, Ed25519 member/admin-id and group-id checks, and
-    the channel-secret and participant-id lengths. The sizes of channel format v4
+    the X25519 member-key and Ed25519 member/admin-id checks and the
+    group-id checks, and the channel-secret and participant-id lengths. The sizes of channel format v4
     are constants of the format (`ChannelRendezvous`), not suite lengths;
     `test/crypto_core/channel_format_v4_suites_test.dart` fails if a suite no
     longer fits them.
