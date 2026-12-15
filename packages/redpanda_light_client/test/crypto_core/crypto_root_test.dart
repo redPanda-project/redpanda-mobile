@@ -1,7 +1,11 @@
-// The public surface, as the app sees it: api types and the root accessor
-// come from the barrel.
-import 'package:redpanda_light_client/redpanda_light_client.dart';
-import 'package:redpanda_light_client/src/crypto/api/api.dart' show Layer;
+// The barrel exports only `crypto`, `CryptoRoot` and
+// `AeadAuthenticationException` (pinned in crypto_import_rule_test.dart);
+// this test needs the ports, ids and the override, so it imports `src/`.
+import 'dart:typed_data';
+
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
+import 'package:redpanda_light_client/src/crypto/provider/secure_random_source.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
 import 'package:redpanda_light_client/src/crypto/suite/suite_registry.dart';
 import 'package:test/test.dart';
@@ -173,5 +177,73 @@ void main() {
       final viaOf = CryptoRoot.of(provider);
       expect(viaOf.random, same(viaOf.registry.provider.random));
     },
+  );
+
+  // Review findings 2-2 / 6-4: the production path takes nothing from the
+  // caller.
+  test('the lazy production root draws from the secure system source', () {
+    expect(crypto.random, isA<SecureRandomSource>());
+    expect(crypto.registry.provider.random, same(crypto.random));
+    resetCryptoForTesting();
+    expect(crypto.random, isA<SecureRandomSource>());
+    expect(crypto.random.bytes(32), isNot(crypto.random.bytes(32)));
+  });
+
+  // Review finding 2-8: key handles own their bytes. The adapters copy on
+  // the way in, and `bytes` is unmodifiable on the way out.
+  test('key handles from the ports do not alias the caller\'s or the random '
+      'source\'s lists', () async {
+    final random = RecordingRandomSource(_AliasingRandomSource());
+    final root = CryptoRoot.standard(random: random);
+    final dh = root.e2e.dh;
+    final signer = root.signatures.signer;
+    final verifier = root.signatures.verifier;
+
+    final source = Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
+    final expected = Uint8List.fromList(source);
+    final handles = <Uint8List Function()>[
+      () => dh.publicKeyFromBytes(source).bytes,
+      () => dh.privateKeyFromBytes(source).bytes,
+      () => signer.privateKeyFromBytes(source).bytes,
+      () => verifier.publicKeyFromBytes(source).bytes,
+    ];
+    for (final make in handles) {
+      final bytes = make();
+      source[0] ^= 0xff;
+      expect(bytes, expected);
+      source[0] ^= 0xff;
+      expect(() => bytes[0] = 0, throwsUnsupportedError);
+    }
+
+    final derivedDh = await dh.deriveKeyPair(source, '');
+    final derivedSig = await signer.deriveKeyPair(source, '');
+    source[0] ^= 0xff;
+    expect(derivedDh.privateKey.bytes, expected);
+    expect(derivedSig.privateKey.bytes, expected);
+
+    final generated = [
+      await dh.generateKeyPair(),
+      await signer.generateKeyPair(),
+    ];
+    final drawn = [for (final draw in random.draws) Uint8List.fromList(draw)];
+    _AliasingRandomSource.last!.fillRange(0, 32, 0);
+    expect(generated[0].privateKey.bytes, drawn[0]);
+    expect(generated[1].privateKey.bytes, drawn[1]);
+    for (final pair in generated) {
+      expect(() => pair.privateKey.bytes[0] = 0, throwsUnsupportedError);
+      expect(() => pair.publicKey.bytes[0] = 0, throwsUnsupportedError);
+    }
+  });
+}
+
+/// Hands out one list and keeps a reference to it, as a hostile or sloppy
+/// source would.
+final class _AliasingRandomSource implements RandomSource {
+  static Uint8List? last;
+  int _next = 1;
+
+  @override
+  Uint8List bytes(int count) => last = Uint8List.fromList(
+    List<int>.generate(count, (i) => (_next++ * 31 + i) & 0xff),
   );
 }

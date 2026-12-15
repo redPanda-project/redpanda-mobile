@@ -350,20 +350,12 @@ void main() {
       ohs: [oh(isCreator ? 1 : 3)],
     );
 
-    // What deriving `k_enc` records: the AEAD key length it asks for, then
-    // the KDF.
-    const kEncUses = [
-      'e2e.aead.keyLength',
-      'e2e.kdf.extract',
-      'e2e.kdf.expand',
-    ];
-    // What deriving the channel auth seed records: the seed length of the
-    // signature scheme, then the E2E KDF.
-    const authSeedUses = [
-      'signatures.signer.privateKeyLength',
-      'e2e.kdf.extract',
-      'e2e.kdf.expand',
-    ];
+    // What deriving `k_enc` records: the KDF only (its length is the format
+    // constant `ChannelRendezvous.kEncLength`).
+    const kEncUses = ['e2e.kdf.extract', 'e2e.kdf.expand'];
+    // What deriving the channel auth seed records: the E2E KDF only (its
+    // length is the format constant `ChannelRendezvous.authSeedLength`).
+    const authSeedUses = ['e2e.kdf.extract', 'e2e.kdf.expand'];
     // The record's public export: the signing key from the signature
     // scheme, the node-style X25519 half from the ONION suite.
     const publicExportUses = [
@@ -450,7 +442,7 @@ void main() {
 
       recorder.clear();
       expect(ChannelRendezvous.plaintextLength, 996);
-      expect(recorder.uses, ['e2e.aead.nonceLength', 'e2e.aead.tagLength']);
+      expect(recorder.uses, isEmpty, reason: 'a constant of the format');
     });
 
     test('a rendezvous record is encrypted and decrypted with the E2E suite '
@@ -461,9 +453,6 @@ void main() {
       );
       expect(recorder.touchedLayers, {e2eLayer});
       expect(recorder.usesOf(e2eLayer), {
-        'aead.nonceLength',
-        'aead.tagLength',
-        'aead.keyLength',
         'kdf.extract',
         'kdf.expand',
         'aead.seal',
@@ -477,9 +466,6 @@ void main() {
       expect(entries.single.name, 'Alice');
       expect(recorder.touchedLayers, {e2eLayer});
       expect(recorder.usesOf(e2eLayer), {
-        'aead.nonceLength',
-        'aead.tagLength',
-        'aead.keyLength',
         'kdf.extract',
         'kdf.expand',
         'aead.open',
@@ -507,10 +493,6 @@ void main() {
         recorder.clear();
         expect(await ChannelRendezvous.verifyRecord(record), isTrue);
         expect(recorder.uses, [
-          'signatures.signer.publicKeyLength',
-          'onion.dh.publicKeyLength',
-          'signatures.signer.signatureLength',
-          'signatures.signer.publicKeyLength',
           'signatures.verifier.publicKeyFromBytes',
           'signatures.verifier.verify',
         ]);
@@ -548,13 +530,8 @@ void main() {
       ).applyResolvedRecordDetailed('c', record, now);
       expect(resolved?.counterpartOhs, hasLength(1));
       expect(recorder.touchedLayers, {e2eLayer, signaturesLayer, onionLayer});
-      expect(recorder.usesOf(onionLayer), {
-        'dh.publicKeyLength',
-        'dh.deriveKeyPair',
-      });
+      expect(recorder.usesOf(onionLayer), {'dh.deriveKeyPair'});
       expect(recorder.usesOf(signaturesLayer), {
-        'signer.publicKeyLength',
-        'signer.signatureLength',
         'verifier.publicKeyFromBytes',
         'verifier.verify',
         'signer.deriveKeyPair',

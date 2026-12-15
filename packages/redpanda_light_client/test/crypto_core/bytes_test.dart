@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
@@ -97,7 +98,13 @@ void main() {
     });
 
     test('the high byte is the layer', () {
+      // 0x0100 is L-P23, the LINK row of phase 1: the layer comes from the
+      // high byte alone, whatever the low byte (spec §2.3).
+      expect(const SuiteId(0x0100).layer, Layer.link);
+      expect(const SuiteId(0x0100).isTestOnly, isFalse);
+      expect(const SuiteId(0x0100).toString(), '0x0100');
       expect(const SuiteId(0x0101).layer, Layer.link);
+      expect(const SuiteId(0x01FF).layer, Layer.link);
       expect(const SuiteId(0x0121).layer, Layer.link);
       expect(const SuiteId(0x0201).layer, Layer.onion);
       expect(const SuiteId(0x0301).layer, Layer.e2e);
@@ -130,6 +137,59 @@ void main() {
       expect(text, contains('4 bytes'));
       expect(text.toLowerCase(), isNot(contains('de')));
       expect(text, isNot(contains('222')));
+    });
+
+    // Review finding 2-8.
+    test('bytes is an unmodifiable view of the same content', () {
+      final source = Uint8List.fromList([1, 2, 3, 4]);
+      for (final Uint8List view in [
+        PublicKey(const AlgId(0x0181), source).bytes,
+        PrivateKey(const AlgId(0x0181), source).bytes,
+      ]) {
+        expect(view, [1, 2, 3, 4]);
+        expect(view, isA<Uint8List>());
+        expect(() => view[0] = 9, throwsUnsupportedError);
+        expect(() => view.setRange(0, 1, [9]), throwsUnsupportedError);
+        expect(() => view.fillRange(0, 4, 0), throwsUnsupportedError);
+        expect(
+          () => view.buffer.asUint8List()[0] = 9,
+          throwsUnsupportedError,
+          reason: 'not through the buffer either',
+        );
+        // What holders do with it keeps working.
+        expect(Uint8List.fromList(view), [1, 2, 3, 4]);
+        expect(view.sublist(1, 3), [2, 3]);
+        expect((BytesBuilder()..add(view)).toBytes(), [1, 2, 3, 4]);
+        expect(Uint8List(4)..setRange(0, 4, view), [1, 2, 3, 4]);
+      }
+      expect(source, [1, 2, 3, 4]);
+    });
+
+    test('a key pair and its byte views cross an isolate boundary', () async {
+      final pair = await Isolate.run(
+        () => CryptoKeyPair(
+          privateKey: PrivateKey(
+            const AlgId(0x0181),
+            Uint8List.fromList([1, 2, 3]),
+          ),
+          publicKey: PublicKey(
+            const AlgId(0x0181),
+            Uint8List.fromList([4, 5, 6]),
+          ),
+        ),
+      );
+      expect(pair.privateKey.bytes, [1, 2, 3]);
+      expect(pair.publicKey.bytes, [4, 5, 6]);
+      expect(pair.publicKey.alg, const AlgId(0x0181));
+      expect(() => pair.privateKey.bytes[0] = 9, throwsUnsupportedError);
+
+      // The view itself is sendable too (protocol code hands `key.bytes` on).
+      final view = pair.publicKey.bytes;
+      final echoed = await Isolate.run(() => view);
+      expect(echoed, [4, 5, 6]);
+      final port = ReceivePort();
+      await Isolate.spawn((SendPort to) => to.send(view), port.sendPort);
+      expect(await port.first, [4, 5, 6]);
     });
 
     test('latin1Bytes encodes one byte per char', () {

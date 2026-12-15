@@ -1,7 +1,7 @@
 /// A [CryptoRoot] whose LINK, ONION and E2E suites and whose signature
 /// scheme are distinguishable (T189 / MS-CA phase 1).
 ///
-/// `CryptoRoot.standard` resolves L-C1, O-C1 and E-C1 against the same three
+/// `CryptoRoot.standard` resolves L-P23, O-C1 and E-C1 against the same three
 /// adapter instances, so code that reaches for the wrong layer's suite
 /// passes every byte-level test. Here each layer gets adapters of its own:
 /// the registry rows of the three standard suite ids name test-only

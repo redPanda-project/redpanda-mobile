@@ -15,8 +15,16 @@ import 'suite/suite.dart';
 /// `crypto.signatures.signer`, `crypto.random`) and never names an
 /// algorithm. Selecting a suite by id and policy later replaces exactly this
 /// class.
+///
+/// Production code gets its root from [crypto] and nowhere else: the
+/// factories below take a provider or a random source from the caller and
+/// are `@visibleForTesting`, and the import rule
+/// (`test/crypto_core/crypto_import_rule_test.dart`) rejects their names in
+/// shipped code, so that no root with injected randomness is built
+/// unnoticed.
 final class CryptoRoot {
   /// Wires [provider] with the standard rows.
+  @visibleForTesting
   factory CryptoRoot.of(CryptoProvider provider) =>
       CryptoRoot.fromRegistry(SuiteRegistry.standard(provider));
 
@@ -26,9 +34,10 @@ final class CryptoRoot {
   /// [random] and [digest] come from [SuiteRegistry.provider], the provider
   /// the registry resolved its suites against, so that key generation in
   /// the suites and [random] always draw from the same source.
+  @visibleForTesting
   factory CryptoRoot.fromRegistry(SuiteRegistry registry) => CryptoRoot._(
     registry: registry,
-    link: registry.link(StandardSuites.linkC1),
+    link: registry.link(StandardSuites.linkP23),
     onion: registry.onion(StandardSuites.onionC1),
     e2e: registry.e2e(StandardSuites.e2eC1),
     signatures: registry.signatureScheme(StandardSuites.ed25519),
@@ -38,8 +47,14 @@ final class CryptoRoot {
 
   /// The real algorithms. [random] replaces the secure system source, for
   /// tests that need reproducible keys and nonces.
+  @visibleForTesting
   factory CryptoRoot.standard({RandomSource? random}) =>
       CryptoRoot.of(StandardCryptoProvider(random: random));
+
+  /// The production root: the real algorithms with the secure system
+  /// random source. Takes nothing from the caller.
+  factory CryptoRoot._production() =>
+      CryptoRoot.fromRegistry(SuiteRegistry.standard(StandardCryptoProvider()));
 
   const CryptoRoot._({
     required this.registry,
@@ -53,7 +68,7 @@ final class CryptoRoot {
 
   final SuiteRegistry registry;
 
-  /// Today's transport suite (L-C1).
+  /// Today's transport suite (L-P23, the protocol-23 link).
   final LinkSuite link;
 
   /// Today's onion suite (O-C1).
@@ -76,7 +91,7 @@ final class CryptoRoot {
 CryptoRoot? _crypto;
 
 /// The crypto core of the current isolate, built on first use.
-CryptoRoot get crypto => _crypto ??= CryptoRoot.standard();
+CryptoRoot get crypto => _crypto ??= CryptoRoot._production();
 
 /// Replaces [crypto] for the current isolate until [resetCryptoForTesting].
 ///

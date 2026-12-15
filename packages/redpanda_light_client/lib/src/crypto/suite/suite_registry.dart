@@ -1,3 +1,5 @@
+import 'package:meta/meta.dart';
+
 import '../api/api.dart';
 import 'registry_rows.dart';
 import 'standard_suites.dart';
@@ -15,13 +17,45 @@ final class SuiteRegistry {
   /// algorithm row of the right role or that [provider] does not implement,
   /// and [ArgumentError] for a duplicate id, a suite id whose high byte
   /// contradicts its row's layer, an onion row without cell size, or a
-  /// test-only suite (`0xFF00`–`0xFFFF`) without [allowTestSuites].
+  /// test-only suite (`0xFF00`–`0xFFFF`): this constructor always rejects
+  /// those (spec §2.3).
   SuiteRegistry({
+    required CryptoProvider provider,
+    required List<AlgorithmRow> algorithms,
+    required List<SuiteRow> suites,
+    required List<SignatureSetRow> signatureSets,
+  }) : this._(
+         provider: provider,
+         algorithms: algorithms,
+         suites: suites,
+         signatureSets: signatureSets,
+         allowTestSuites: false,
+       );
+
+  /// Like the default constructor, but accepts test-only suites
+  /// (`0xFF00`–`0xFFFF`), which carry no layer in their id. For the
+  /// conformance test that registers a fake suite; the import rule keeps it
+  /// out of shipped code.
+  @visibleForTesting
+  SuiteRegistry.withTestSuites({
+    required CryptoProvider provider,
+    required List<AlgorithmRow> algorithms,
+    required List<SuiteRow> suites,
+    required List<SignatureSetRow> signatureSets,
+  }) : this._(
+         provider: provider,
+         algorithms: algorithms,
+         suites: suites,
+         signatureSets: signatureSets,
+         allowTestSuites: true,
+       );
+
+  SuiteRegistry._({
     required this.provider,
     required List<AlgorithmRow> algorithms,
     required List<SuiteRow> suites,
     required List<SignatureSetRow> signatureSets,
-    bool allowTestSuites = false,
+    required bool allowTestSuites,
   }) : algorithmRows = List.unmodifiable(algorithms),
        suiteRows = List.unmodifiable(suites),
        signatureSetRows = List.unmodifiable(signatureSets) {
