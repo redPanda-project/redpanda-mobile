@@ -35,7 +35,7 @@ abstract final class StandardSuites {
   static const List<AlgorithmRow> algorithms = [
     AlgorithmRow(
       id: x25519Raw,
-      name: 'X25519 Diffie-Hellman (raw)',
+      name: 'X25519 Diffie-Hellman (raw, RFC 7748)',
       role: AlgorithmRole.dh,
       publicKeyLength: 32,
       privateKeyLength: 32,
@@ -44,7 +44,7 @@ abstract final class StandardSuites {
     ),
     AlgorithmRow(
       id: ed25519,
-      name: 'Ed25519',
+      name: 'Ed25519 (RFC 8032)',
       role: AlgorithmRole.sig,
       publicKeyLength: 32,
       privateKeyLength: 32,
@@ -61,7 +61,7 @@ abstract final class StandardSuites {
     ),
     AlgorithmRow(
       id: hkdfSha256,
-      name: 'HKDF-SHA-256',
+      name: "HKDF-SHA-256 (RFC 5869; SHA-256 is the suite's hash)",
       role: AlgorithmRole.kdf,
       hashLength: 32,
       maxExpandLength: 8160,

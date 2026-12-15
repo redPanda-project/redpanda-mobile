@@ -11,9 +11,10 @@
 /// only one side has, and any key or format version this test does not know
 /// (so that an upstream schema extension cannot pass unnoticed).
 ///
-/// Not compared — descriptive text, listed in the `_ignored…` constants
-/// below. Every other key must be known here, so a new field is never
-/// ignored by accident. `phase` must be 1: this is the phase 1 mirror.
+/// Not compared — the registry's own prose, listed in the `_ignored…`
+/// constants below. Every other key must be known here, so a new field is
+/// never ignored by accident. `phase` must be 1: this is the phase 1 mirror,
+/// and `generatedFrom` must name the Java class the mirror follows.
 library;
 
 import 'dart:convert';
@@ -34,6 +35,10 @@ const _understoodFormatVersion = 1;
 
 /// The MS-CA phase whose registry the Dart rows mirror.
 const _mirroredPhase = 1;
+
+/// The redpandaj class that generates the registry and that the Dart rows
+/// mirror (`generatedFrom`).
+const _generatedFrom = 'im.redpanda.crypto.suite.StandardSuites';
 
 const _topLevelKeys = {
   'formatVersion',
@@ -75,20 +80,18 @@ const _lengthKeysByRole = {
   'KDF': {'hash', 'maxExpand'},
 };
 
-// Descriptive text that is NOT compared — exactly these fields:
-// top-level `notes` and `generatedFrom`, `algorithms[].name`,
-// `suites[].purpose` and `signatureSchemes[].usedFor`.
+// Descriptive text that is NOT compared — exactly the fields the registry's
+// own note names as prose: top-level `notes`, `suites[].purpose` and
+// `signatureSchemes[].usedFor`.
 //
-// The registry's own note names only `notes`, `purpose` and `usedFor` as
-// prose a mirror must not compare. `algorithms[].name` and `generatedFrom`
-// are ignored anyway: an algorithm is identified by its (id, role) pair and
-// its behaviour by its lengths, both compared, while its name is a label
-// (the Dart names are shorter, e.g. 'Ed25519' vs. "Ed25519 (RFC 8032)");
-// `generatedFrom` names the Java class that writes the file. Neither changes
-// what a port does. Names of suites and signature schemes are identifiers and
-// are compared, and `phase` is checked against [_mirroredPhase].
-const _ignoredTopLevelKeys = {'generatedFrom', 'notes'};
-const _ignoredAlgorithmKeys = {'name'};
+// Everything else is compared. `algorithms[].name` in particular says which
+// algorithm an id is: AES-256-GCM and ChaCha20-Poly1305, or HKDF-SHA-256 and
+// HKDF-BLAKE2s-256, have the same lengths, so (id, role) and the lengths
+// alone would let a redefined id pass. The Dart rows carry the upstream names
+// verbatim. `generatedFrom` must be [_generatedFrom], `phase` must be
+// [_mirroredPhase].
+const _ignoredTopLevelKeys = {'notes'};
+const _ignoredAlgorithmKeys = <String>{};
 const _ignoredSuiteKeys = {'purpose'};
 const _ignoredSignatureSchemeKeys = {'usedFor'};
 
@@ -213,6 +216,13 @@ void _checkMirror(
         '(lib/src/crypto/suite/standard_suites.dart and '
         'registry_mirror_test.dart) to the new phase before syncing it',
   );
+  expect(
+    registry['generatedFrom'],
+    _generatedFrom,
+    reason:
+        'crypto-registry.json is generated from another redpandaj class than '
+        'the one the Dart rows mirror',
+  );
   _expectKeys(registry, _topLevelKeys, 'crypto-registry.json');
   expect(
     _topLevelKeys.containsAll(_ignoredTopLevelKeys),
@@ -322,6 +332,84 @@ void _checkMirror(
   }
 }
 
+/// Every id lookup of [CryptoProvider], with the registry role whose ids it
+/// must resolve. `digest` has no registry role of its own: the KDF row's id
+/// is also the suite's hash (`lengths.hash`). Pinned against the interface
+/// by the test 'the probe table lists every lookup of CryptoProvider'.
+Map<String, ({String role, Object Function(AlgId) of})> _providerLookups(
+  CryptoProvider provider,
+) => {
+  'diffieHellman': (role: 'DH', of: provider.diffieHellman),
+  'signer': (role: 'SIG', of: provider.signer),
+  'verifier': (role: 'SIG', of: provider.verifier),
+  'aead': (role: 'AEAD', of: provider.aead),
+  'kdf': (role: 'KDF', of: provider.kdf),
+  'digest': (role: 'KDF', of: provider.digest),
+};
+
+/// Members of [CryptoProvider] that are no id lookup.
+const _providerNonLookups = {'random'};
+
+const _portsPath = 'lib/src/crypto/api/ports.dart';
+
+/// The member names declared in the body of
+/// `abstract interface class CryptoProvider` in [source] — a text scan, like
+/// the import rule. Each member must be one line of the form
+/// `Type name(AlgId id);` (an id lookup) or `Type get name;`; any other
+/// line in the body fails, so a member cannot slip past the scan.
+({Set<String> lookups, Set<String> others}) _scanCryptoProvider(String source) {
+  final lines = const LineSplitter().convert(source);
+  final start = lines.indexWhere(
+    (l) => l.trim() == 'abstract interface class CryptoProvider {',
+  );
+  if (start < 0) {
+    fail('$_portsPath declares no `abstract interface class CryptoProvider {`');
+  }
+  final lookup = RegExp(r'^\s+[\w<>?]+\s+(\w+)\(AlgId \w+\);$');
+  final getter = RegExp(r'^\s+[\w<>?]+\s+get\s+(\w+);$');
+  final lookups = <String>{};
+  final others = <String>{};
+  for (var i = start + 1; i < lines.length; i++) {
+    final line = lines[i];
+    if (line == '}') return (lookups: lookups, others: others);
+    final trimmed = line.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('//')) continue;
+    final asLookup = lookup.firstMatch(line);
+    final asGetter = getter.firstMatch(line);
+    if (asLookup != null) {
+      lookups.add(asLookup.group(1)!);
+    } else if (asGetter != null) {
+      others.add(asGetter.group(1)!);
+    } else {
+      fail(
+        '$_portsPath, CryptoProvider, line ${i + 1}: "$trimmed" is neither '
+        '`Type name(AlgId id);` nor `Type get name;` — extend the scan in '
+        'registry_mirror_test.dart',
+      );
+    }
+  }
+  fail('$_portsPath: the body of CryptoProvider has no closing `}` line');
+}
+
+void _expectProbeTableCoversProvider(String portsSource) {
+  final declared = _scanCryptoProvider(portsSource);
+  final probed = _providerLookups(StandardCryptoProvider()).keys.toSet();
+  expect(
+    declared.lookups,
+    probed,
+    reason:
+        'CryptoProvider declares these id lookups, the probe table '
+        '_providerLookups lists these: a new lookup needs a row there (with '
+        'the registry role it resolves), so the provider-coverage probe sees '
+        'its adapters',
+  );
+  expect(
+    declared.others,
+    _providerNonLookups,
+    reason: 'CryptoProvider declares these members that are no id lookup',
+  );
+}
+
 Uint8List _pattern(int length, int start) =>
     Uint8List.fromList(List<int>.generate(length, (i) => (start + i) & 0xff));
 
@@ -386,23 +474,37 @@ void main() {
       );
     });
 
+    test('the probe table lists every lookup of CryptoProvider', () {
+      _expectProbeTableCoversProvider(File(_portsPath).readAsStringSync());
+    });
+
+    test('a new lookup in CryptoProvider fails the probe-table pin', () {
+      final source = File(_portsPath).readAsStringSync();
+      const anchor = '  Digest digest(AlgId id);\n';
+      expect(source, contains(anchor));
+      expect(
+        () => _expectProbeTableCoversProvider(
+          source.replaceFirst(anchor, '$anchor  Kem kem(AlgId id);\n'),
+        ),
+        throwsA(isA<TestFailure>()),
+      );
+      expect(
+        () => _expectProbeTableCoversProvider(
+          source.replaceFirst(anchor, '$anchor  Kem kem(AlgId id, int n);\n'),
+        ),
+        throwsA(isA<TestFailure>()),
+      );
+    });
+
     // The production provider has no enumeration API, so every u16 id is
     // probed in every lookup role: an id counts as resolvable when the lookup
     // returns instead of throwing UnknownCryptoIdError. The resolvable
     // (id, role) pairs must be exactly the registry's algorithm rows, so an
     // adapter wired into the provider without a registry row (or a row
-    // without an adapter) is red. `digest` has no registry role of its own:
-    // the KDF row's id is also the suite's hash (`lengths.hash`).
+    // without an adapter) is red.
     test('the provider resolves exactly the registry\'s (id, role) pairs, '
         'probed over all 65536 ids per lookup', () {
-      final lookups = <String, ({String role, Object Function(AlgId) of})>{
-        'diffieHellman': (role: 'DH', of: provider.diffieHellman),
-        'signer': (role: 'SIG', of: provider.signer),
-        'verifier': (role: 'SIG', of: provider.verifier),
-        'aead': (role: 'AEAD', of: provider.aead),
-        'kdf': (role: 'KDF', of: provider.kdf),
-        'digest': (role: 'KDF', of: provider.digest),
-      };
+      final lookups = _providerLookups(provider);
       for (final MapEntry(key: name, value: lookup) in lookups.entries) {
         final resolvable = <String>{};
         for (var id = 0; id <= 0xffff; id++) {
@@ -758,11 +860,20 @@ void main() {
       (c) => (c['testOnlySuiteIds'] as _Json)['first'] = '0xFE00',
     );
 
+    // Same lengths, other algorithm: only the name tells them apart.
+    expectRed(
+      'AES-256-GCM id renamed to ChaCha20-Poly1305',
+      (c) => row(c, 'algorithms', 2)['name'] = 'ChaCha20-Poly1305',
+    );
+    expectRed(
+      'HKDF-SHA-256 id renamed to HKDF-BLAKE2s-256',
+      (c) => row(c, 'algorithms', 3)['name'] = 'HKDF-BLAKE2s-256',
+    );
+    expectRed('changed generatedFrom', (c) => c['generatedFrom'] = 'x');
+
     test('changed descriptive text is NOT a divergence', () {
       final copy = _deepCopy(registry);
       copy['notes'] = <dynamic>[];
-      copy['generatedFrom'] = 'x';
-      row(copy, 'algorithms', 0)['name'] = 'x';
       row(copy, 'suites', 0)['purpose'] = 'x';
       row(copy, 'signatureSchemes', 0)['usedFor'] = 'x';
       _checkMirror(copy);

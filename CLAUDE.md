@@ -110,11 +110,15 @@ registry mirror) and `crypto_root.dart` (composition root).
   `tool/sync_crypto_registry.sh --check` verifies the lock hash and that the
   file equals the one at the redpandaj commit pinned in the lock (read from a
   local git dir holding the pin, or tokenless from raw.githubusercontent.com).
-  Pre-push prints a notice and checks the hash only when no source delivers
-  the pin; CI (`--require-pin-source`) fails instead. The pin must be on GitHub
-  and must stay reachable from redpandaj `main` after the merge (merge commit,
-  no squash). TD338: after the redpandaj branch is merged, re-sync with a pin
-  reachable from redpandaj main.
+  It also verifies provenance: the pin is a commit on the redpandaj branch
+  named in the lock (`upstream-branch`, written by the sync's `--branch NAME`,
+  default `main`) — `git merge-base --is-ancestor` in a local git dir with that
+  branch, else GitHub's compare API (`behind` or `identical`). Pre-push prints
+  a notice when no source can tell; CI (`--require-pin-source`, with the
+  workflow's `github.token`) fails instead. The pin must be on GitHub and must
+  stay on redpandaj `main` after the merge (merge commit, no squash). TD338:
+  the lock names a redpandaj feature branch, and `--check` warns about it;
+  after the redpandaj branch is merged, re-sync with `--branch main`.
 - **Deterministic randomness in tests**:
   `overrideCryptoForTesting(CryptoRoot.standard(random: SeededRandomSource(seed)))`
   with `tearDown(resetCryptoForTesting)`, imported from

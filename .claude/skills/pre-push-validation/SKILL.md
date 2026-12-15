@@ -100,7 +100,7 @@ tool/sync_crypto_registry.sh --check
 ```
 
 followed by the script's offline tests (`tool/test_sync_crypto_registry.sh`).
-`--check` verifies two things: **integrity** always (the vendored file still
+`--check` verifies three things: **integrity** always (the vendored file still
 hashes to `crypto-registry/UPSTREAM.lock`), and **pin content**: the vendored
 file equals, byte for byte, `src/main/resources/crypto-registry.json` at the
 redpandaj commit pinned in the lock (`upstream-commit`) — never a branch tip,
@@ -110,12 +110,18 @@ be checked out there) or, without a token, from
 `raw.githubusercontent.com/redPanda-project/redpandaj/<pin>/…`. If no source
 delivers the pin, the pre-push prints a NOTICE and passes on integrity alone;
 CI's `repo-checks` job runs the strict mode
-(`--check --require-pin-source`), which fails instead. So the pinned commit
-must be on GitHub before CI can be green, and it must stay reachable from
-redpandaj `main` after the redpandaj change is merged (merge commit, no
-squash).
+(`--check --require-pin-source`), which fails instead. And **provenance**: the
+pin is a commit (not a tag or tree id) on the redpandaj branch the lock names
+(`upstream-branch`, set by the sync's `--branch NAME`, default `main`):
+`git merge-base --is-ancestor` in a local git dir that has
+`refs/heads/<branch>` or `refs/remotes/origin/<branch>`, else GitHub's compare
+API (`compare/<branch>...<pin>` must say `behind` or `identical`; `ahead` or
+`diverged` always fails). CI passes the workflow's own `github.token` as
+`GITHUB_TOKEN` against the API rate limit (no extra secret). So the pinned
+commit must be on GitHub before CI can be green, and it must stay on redpandaj
+`main` after the redpandaj change is merged (merge commit, no squash).
 
-TD338: after the redpandaj branch is merged, re-sync with a pin reachable from redpandaj main (e.g. `--ref main`).
+TD338: the lock names the redpandaj branch `ms-ca-p1-02-suites` and `--check` prints a WARNING; after the redpandaj branch is merged, re-sync with `--branch main`.
 
 That the Dart rows in
 `lib/src/crypto/suite/standard_suites.dart` equal the vendored file is enforced
@@ -124,7 +130,7 @@ by `test/crypto_core/registry_mirror_test.dart` (step 1d).
 To adopt an upstream registry change:
 
 ```bash
-tool/sync_crypto_registry.sh     # local ../redpandaj, --ref <ref> (GitHub, gh), or --git-dir <path> --ref <ref>
+tool/sync_crypto_registry.sh     # local ../redpandaj, --ref <ref> (GitHub, gh), or --git-dir <path> --ref <ref>; --branch <name> if not main
 (cd packages/redpanda_light_client && flutter test test/crypto_core/registry_mirror_test.dart)
 ```
 
@@ -253,7 +259,7 @@ together with real changes.
 | `use_super_parameters` | Use `super.paramName` instead of positional forwarding |
 | `build_runner` output differs | Commit the regenerated `.g.dart` files |
 | `build_runner` crashes with `InvalidOutputException … not in the build` | Stale incremental state: `rm .dart_tool/build/asset_graph.json`, build again (the script does this once by itself) |
-| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the file at the pinned commit (both changed together, or a wrong pin): re-sync with `tool/sync_crypto_registry.sh --git-dir <path> --ref <commit>` (or `--ref <commit>`), run the mirror test. A NOTICE "pin content NOT verified" is not a failure locally; CI fails on it |
+| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the file at the pinned commit (both changed together, or a wrong pin), or the pin is not on the lock's `upstream-branch`: re-sync with `tool/sync_crypto_registry.sh --git-dir <path> --ref <commit> --branch <branch>` (or `--ref <commit> --branch <branch>`), run the mirror test. A NOTICE "… NOT verified" is not a failure locally; CI fails on it. The TD338 WARNING is no failure |
 | Analysis errors / warnings | Fix source code, re-run `flutter analyze` |
 | Tests fail | Fix tests or adjust code, re-run `flutter test` |
 

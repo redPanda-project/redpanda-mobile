@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Offline tests for tool/sync_crypto_registry.sh --check (pin content, TD338).
+# Offline tests for tool/sync_crypto_registry.sh (integrity, pin content,
+# provenance, TD338).
 #
 # Builds throw-away repositories in a temp dir: an "upstream" redpandaj git
 # repo with the registry at a commit, and a fake mobile repo carrying a copy of
-# the script under test plus the vendored directory. The GitHub path is
-# exercised through REDPANDAJ_RAW_BASE=file://…, so nothing here touches the
-# network. Not covered: real reachability of raw.githubusercontent.com and the
-# CI runner environment.
+# the script under test plus the vendored directory. The GitHub paths are
+# exercised through REDPANDAJ_RAW_BASE=file://… and REDPANDAJ_API_BASE=file://…
+# (canned compare answers), so nothing here touches the network. Not covered:
+# the real raw.githubusercontent.com and api.github.com, the GitHub token, and
+# the CI runner environment.
 #
 # Usage: tool/test_sync_crypto_registry.sh   (exit 0 and last line
 #        "sync_crypto_registry tests: N passed" on success)
@@ -24,6 +26,10 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 REG_PATH="src/main/resources/crypto-registry.json"
 NO_NET="file://$TMP/no-such-raw-base"   # every fetch from here fails
+NO_API="file://$TMP/no-such-api-base"   # every compare from here fails
+# Never the real GitHub API, never a real token.
+export REDPANDAJ_API_BASE="$NO_API"
+unset GITHUB_TOKEN
 PASSED=0
 FAILED=0
 
@@ -51,6 +57,17 @@ C1="$(g -C "$UP" rev-parse HEAD)"
 printf '{"formatVersion": 1, "x": "two"}\n' > "$UP/$REG_PATH"
 g -C "$UP" commit -q -am c2
 C2="$(g -C "$UP" rev-parse HEAD)"
+# main = C0-C1-C2; feature = C1-C3 (C3 is on feature only).
+g -C "$UP" checkout -q -b feature "$C1"
+printf '{"formatVersion": 1, "x": "three"}\n' > "$UP/$REG_PATH"
+g -C "$UP" commit -q -am c3
+C3="$(g -C "$UP" rev-parse HEAD)"
+# D: a commit with C1's tree that no branch reaches (dangling).
+D="$(g -C "$UP" commit-tree -p "$C1" -m dangling "$C1^{tree}")"
+# An annotated tag object and a tree: objects that are no commit.
+g -C "$UP" tag -a -m t1 t1 "$C1"
+TAG1="$(git -C "$UP" rev-parse t1)"
+TREE1="$(git -C "$UP" rev-parse "$C1^{tree}")"
 # A different branch is checked out: --check must read the object at the pin.
 g -C "$UP" checkout -q -b elsewhere "$C0"
 UPGIT="$UP/.git"
@@ -68,14 +85,31 @@ fresh_mobile() {
     --git-dir "$UPGIT" --ref "$C1" > /dev/null
 }
 
-# Rewrites the lock: pin $1, hash of the current vendored file.
+# Rewrites the lock: pin $1, branch $2 (default: unchanged), hash of the
+# current vendored file.
 set_lock() {
-  local pin="$1" f="$VDIR/UPSTREAM.lock"
-  awk -v pin="$pin" -v h="$(sha "$VDIR/crypto-registry.json")" '
+  local pin="$1" branch="${2:-}" f="$VDIR/UPSTREAM.lock"
+  awk -v pin="$pin" -v branch="$branch" -v h="$(sha "$VDIR/crypto-registry.json")" '
     /^# upstream-commit:/ { print "# upstream-commit: " pin; next }
+    /^# upstream-branch:/ && branch != "" { print "# upstream-branch: " branch; next }
     /^#/ { print; next }
     { print h "  crypto-registry.json" }' "$f" > "$f.new"
   mv "$f.new" "$f"
+}
+
+# Vendors the registry file of upstream commit $1, pins $1 on branch $2.
+pin_to() {
+  g -C "$UP" show "$1:$REG_PATH" > "$VDIR/crypto-registry.json"
+  set_lock "$1" "$2"
+}
+
+# A canned compare answer of the GitHub API for <branch>...<pin>.
+API_DIR="$TMP/api"
+canned_compare() {
+  mkdir -p "$API_DIR/compare"
+  # A nested "status" (files[]) must not be taken for the top-level one.
+  printf '{"url": "x", "status": "%s", "ahead_by": 0, "files": [{"status": "modified"}]}\n' "$3" \
+    > "$API_DIR/compare/$1...$2"
 }
 
 # expect <0|fail> <name> <stderr/stdout pattern or ""> -- command...
@@ -96,7 +130,10 @@ expect() {
   fi
 }
 
-check() { REDPANDAJ_RAW_BASE="${RAW:-$NO_NET}" "$M/tool/sync_crypto_registry.sh" --check "$@"; }
+check() {
+  REDPANDAJ_RAW_BASE="${RAW:-$NO_NET}" REDPANDAJ_API_BASE="${API:-$NO_API}" \
+    "$M/tool/sync_crypto_registry.sh" --check "$@"
+}
 
 # (a) in sync with the pin, read from the git dir (on another branch).
 fresh_mobile
@@ -135,12 +172,12 @@ expect fail "d: explicit git dir lacks the pin, plain" "does not contain the pin
 # An implicit source without the pin is skipped: plain = notice + integrity.
 expect 0 "d: REDPANDAJ_GIT_DIR lacks the pin, plain: notice + integrity" "integrity OK" -- \
   env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check
-expect 0 "d: plain output carries the NOTICE" "NOTICE — pin content NOT verified" -- \
+expect 0 "d: plain output carries the NOTICE" "NOTICE — pin content and provenance NOT verified" -- \
   env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check
 expect fail "d: REDPANDAJ_GIT_DIR lacks the pin, strict" "cannot verify the vendored registry against pin 0123456789abcdef" -- \
   env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
 expect fail "d: no source at all, strict" "cannot verify" -- check --require-pin-source
-expect 0 "d: no source at all, plain: NOTICE" "NOTICE — pin content NOT verified" -- check
+expect 0 "d: no source at all, plain: NOTICE" "NOTICE — pin content and provenance NOT verified" -- check
 
 # (d2) an explicit --git-dir that does not exist or is no git dir fails.
 fresh_mobile
@@ -176,14 +213,15 @@ fresh_mobile
 RAWDIR="$TMP/raw"
 mkdir -p "$RAWDIR/$C1/$(dirname "$REG_PATH")"
 cp "$TMP/c1.json" "$RAWDIR/$C1/$REG_PATH"
-RAW="file://$RAWDIR" expect 0 "http: pin content fetched and equal (strict)" "pin content OK.*file://" -- \
+canned_compare main "$C1" behind
+API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "http: pin content fetched and equal (strict)" "pin content OK.*file://" -- \
   check --require-pin-source
 g init -q "$TMP/other"
 RAW="file://$RAWDIR" expect fail "http: explicit git dir without the pin does not fall through" \
   "does not contain the pinned commit" -- check --require-pin-source --git-dir "$TMP/other/.git"
 RAW="file://$RAWDIR" expect 0 "http: REDPANDAJ_GIT_DIR without the pin falls through to http" "pin content OK.*file://" -- \
-  env REDPANDAJ_GIT_DIR="$TMP/other/.git" REDPANDAJ_RAW_BASE="file://$RAWDIR" "$M/tool/sync_crypto_registry.sh" \
-  --check --require-pin-source
+  env REDPANDAJ_GIT_DIR="$TMP/other/.git" REDPANDAJ_RAW_BASE="file://$RAWDIR" REDPANDAJ_API_BASE="file://$API_DIR" \
+  "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
 printf '{"formatVersion": 1, "x": "other"}\n' > "$RAWDIR/$C1/$REG_PATH"
 RAW="file://$RAWDIR" expect fail "http: fetched content differs" "differs from the file at the pinned commit" -- \
   check --require-pin-source
@@ -207,10 +245,109 @@ expect fail "opts: --require-pin-source without --check" "only valid with --chec
 expect fail "opts: --no-upstream without --check" "only valid with --check" -- \
   "$M/tool/sync_crypto_registry.sh" --no-upstream
 
-# Sync writes the pin and the TD338 note (pin not read from main).
+# Sync writes the pin, the branch, and the TD338 note only off main.
 fresh_mobile
 expect 0 "sync: lock records the pin commit" "^# upstream-commit: $C1\$" -- cat "$VDIR/UPSTREAM.lock"
-expect 0 "sync: lock carries the TD338 note" "^# TD338: " -- cat "$VDIR/UPSTREAM.lock"
+expect 0 "sync: lock records the branch (default main)" "^# upstream-branch: main\$" -- cat "$VDIR/UPSTREAM.lock"
+expect fail "sync: no TD338 note on main" "" -- grep -q '^# TD338: ' "$VDIR/UPSTREAM.lock"
+expect 0 "sync: pin on --branch feature" "provenance OK.*'feature'" -- \
+  env REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C3" --branch feature
+expect 0 "sync: lock records --branch" "^# upstream-branch: feature\$" -- cat "$VDIR/UPSTREAM.lock"
+expect 0 "sync: lock carries the TD338 note off main" "^# TD338: .*--branch main" -- cat "$VDIR/UPSTREAM.lock"
+expect 0 "sync: the lock it wrote checks (TD338 WARNING)" "WARNING.*TD338" -- check --require-pin-source --git-dir "$UPGIT"
+
+# Sync refuses a pin that is not on the branch, and writes nothing.
+fresh_mobile
+cp "$VDIR/UPSTREAM.lock" "$TMP/lock.before"
+expect fail "sync: pin on another branch only" "not on the redpandaj branch 'main'" -- \
+  "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C3"
+expect 0 "sync: refused sync wrote nothing" "" -- cmp "$TMP/lock.before" "$VDIR/UPSTREAM.lock"
+expect fail "sync: dangling commit" "not on the redpandaj branch 'main'" -- \
+  "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$D"
+expect fail "sync: --branch that the git dir lacks" "neither refs/heads/nope" -- \
+  "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch nope
+expect fail "sync: --branch not a plain name" "not a plain branch name" -- \
+  "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch 'a..b'
+# A tag id as --ref pins the commit it points to, not the tag object.
+expect 0 "sync: annotated tag as --ref" "provenance OK" -- \
+  "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$TAG1"
+expect 0 "sync: the lock pins the tag's commit" "^# upstream-commit: $C1\$" -- cat "$VDIR/UPSTREAM.lock"
+
+# (p) provenance in --check: the pin must be on the lock's branch.
+fresh_mobile
+expect 0 "p: pin on the allowed branch (strict)" "provenance OK.*refs/heads/main" -- check --require-pin-source --git-dir "$UPGIT"
+expect fail "p: --check --branch" "only valid for a sync" -- check --branch main
+pin_to "$C3" main
+expect 0 "p: content of C3 alone is fine (--no-upstream)" "integrity OK" -- check --no-upstream
+expect fail "p: pin on another branch only, explicit git dir (plain)" "is not on refs/heads/main" -- \
+  check --git-dir "$UPGIT"
+expect fail "p: pin on another branch only, explicit git dir (strict)" "cannot prove" -- \
+  check --require-pin-source --git-dir "$UPGIT"
+# An implicit git dir that cannot prove it falls through to GitHub.
+expect fail "p: pin on another branch only, REDPANDAJ_GIT_DIR, no API (strict)" "cannot verify that the pin" -- \
+  env REDPANDAJ_GIT_DIR="$UPGIT" "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+expect 0 "p: pin on another branch only, REDPANDAJ_GIT_DIR, no API (plain): NOTICE" "NOTICE — provenance NOT verified" -- \
+  env REDPANDAJ_GIT_DIR="$UPGIT" "$M/tool/sync_crypto_registry.sh" --check
+canned_compare main "$C3" diverged
+expect fail "p: ... and GitHub says diverged (plain)" "compares it as 'diverged'" -- \
+  env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_API_BASE="file://$API_DIR" "$M/tool/sync_crypto_registry.sh" --check
+pin_to "$C3" feature
+expect 0 "p: same pin, lock allows its branch: OK + TD338 WARNING" "WARNING.*TD338.*--branch main" -- \
+  check --require-pin-source --git-dir "$UPGIT"
+expect 0 "p: ... proven by the git dir" "provenance OK.*refs/heads/feature" -- check --require-pin-source --git-dir "$UPGIT"
+pin_to "$C1" nope
+expect fail "p: git dir has the pin but not the branch, explicit" "neither refs/heads/nope nor refs/remotes/origin/nope" -- \
+  check --git-dir "$UPGIT"
+pin_to "$D" main
+expect fail "p: dangling pin, explicit git dir (plain)" "not on refs/heads/main" -- check --git-dir "$UPGIT"
+pin_to "$D" feature
+expect fail "p: dangling pin, explicit git dir, other branch" "not on refs/heads/feature" -- check --git-dir "$UPGIT"
+# A normal clone: the branch exists only as refs/remotes/origin/<branch>.
+CLONE="$TMP/clone"
+git clone -q "$UP" "$CLONE"
+git -C "$CLONE" rev-parse --verify --quiet refs/heads/feature >/dev/null && { echo "setup: clone has a local feature branch" >&2; exit 1; }
+pin_to "$C3" feature
+expect 0 "p: branch only as refs/remotes/origin/<branch>" "provenance OK.*refs/remotes/origin/feature" -- \
+  check --require-pin-source --git-dir "$CLONE/.git"
+
+# (t) the pin must be a commit object (a tag or tree id is not).
+fresh_mobile
+set_lock "$TAG1"
+expect fail "t: annotated tag id as pin (plain)" "is a tag object.*not a commit" -- check --git-dir "$UPGIT"
+expect fail "t: annotated tag id as pin, REDPANDAJ_GIT_DIR" "is a tag object.*not a commit" -- \
+  env REDPANDAJ_GIT_DIR="$UPGIT" "$M/tool/sync_crypto_registry.sh" --check
+set_lock "$TREE1"
+expect fail "t: tree id as pin" "is a tree object.*not a commit" -- check --git-dir "$UPGIT"
+
+# Lock without the branch line.
+fresh_mobile
+sed -i.bak '/^# upstream-branch:/d' "$VDIR/UPSTREAM.lock"
+expect fail "lock: no upstream-branch line" "no valid '# upstream-branch" -- check --git-dir "$UPGIT"
+
+# (g) provenance over the GitHub compare API (content over raw).
+fresh_mobile
+mkdir -p "$RAWDIR/$C1/$(dirname "$REG_PATH")"
+cp "$TMP/c1.json" "$RAWDIR/$C1/$REG_PATH"
+for st in behind identical; do
+  canned_compare main "$C1" "$st"
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "g: compare status $st (strict)" "provenance OK.*: $st" -- \
+    check --require-pin-source
+done
+for st in ahead diverged; do
+  canned_compare main "$C1" "$st"
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: compare status $st (strict)" "compares it as '$st'" -- \
+    check --require-pin-source
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: compare status $st (plain)" "compares it as '$st'" -- \
+    check
+done
+printf '<html>rate limited</html>\n' > "$API_DIR/compare/main...$C1"
+API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: answer is not JSON (strict)" "not JSON" -- check --require-pin-source
+printf '{"message": "Not Found"}\n' > "$API_DIR/compare/main...$C1"
+API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: answer without status (strict)" "no compare status" -- check --require-pin-source
+API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "g: answer without status (plain): NOTICE" "NOTICE — provenance NOT verified" -- check
+rm -f "$API_DIR/compare/main...$C1"
+RAW="file://$RAWDIR" expect fail "g: API unreachable (strict)" "cannot verify that the pin" -- check --require-pin-source
+RAW="file://$RAWDIR" expect 0 "g: API unreachable (plain): NOTICE" "NOTICE — provenance NOT verified" -- check
 
 echo
 if [ "$FAILED" -ne 0 ]; then

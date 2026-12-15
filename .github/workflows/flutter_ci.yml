@@ -44,13 +44,18 @@ jobs:
       # Vendored crypto registry (T189): the file still hashes to
       # crypto-registry/UPSTREAM.lock AND equals the file at the redpandaj
       # commit pinned there, fetched without a token from
-      # raw.githubusercontent.com. Strict: if the pin cannot be fetched
-      # (not on GitHub, network down) the step fails, it never skips.
-      # TD338: after the redpandaj branch is merged, re-sync with a pin reachable from redpandaj main.
+      # raw.githubusercontent.com, AND that commit is on the redpandaj branch
+      # the lock names (GitHub compare API: "behind" or "identical"). The
+      # workflow's own token only lifts the API rate limit; no extra secret.
+      # Strict: if the pin or its branch cannot be checked (not on GitHub,
+      # network down) the step fails, it never skips.
+      # TD338: after the redpandaj branch is merged, re-sync with --branch main.
       # The Dart registry is held to the vendored file by
       # test/crypto_core/registry_mirror_test.dart in the build job.
       - name: Vendored crypto registry equals its pinned redpandaj commit
         run: tool/sync_crypto_registry.sh --check --require-pin-source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Tests of the crypto registry sync script (offline)
         run: tool/test_sync_crypto_registry.sh

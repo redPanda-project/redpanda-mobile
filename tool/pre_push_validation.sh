@@ -178,12 +178,14 @@ step "0b. vendored protos in sync with redpandaj (T107)"
 # (T189). (a) integrity, always (it still hashes to its UPSTREAM.lock);
 # (b) pin content: it equals the file at the commit pinned in the lock, read
 # from a local git dir that holds the pin ($REDPANDAJ_GIT_DIR,
-# ../redpandaj/.git) or from raw.githubusercontent.com. If neither can deliver
-# the pin, a NOTICE is printed and only (a) counts here; CI runs the strict
-# mode (--require-pin-source). The script's own tests run offline. What the
+# ../redpandaj/.git) or from raw.githubusercontent.com; (c) provenance: the
+# pin is a commit on the redpandaj branch the lock names (local git dir with
+# that branch, or GitHub's compare API). If (b) or (c) cannot be checked, a
+# NOTICE is printed and passes here; CI runs the strict mode
+# (--require-pin-source). The script's own tests run offline. What the
 # Dart registry must equal is enforced by
 # test/crypto_core/registry_mirror_test.dart.
-# TD338: after the redpandaj branch is merged, re-sync with a pin reachable from redpandaj main.
+# TD338: after the redpandaj branch is merged, re-sync with --branch main.
 step "0b2. vendored crypto registry equals its pinned redpandaj commit (T189)"
 "$REPO_ROOT/tool/sync_crypto_registry.sh" --check
 "$REPO_ROOT/tool/test_sync_crypto_registry.sh"
