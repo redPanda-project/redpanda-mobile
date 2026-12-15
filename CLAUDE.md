@@ -117,19 +117,24 @@ registry mirror) and `crypto_root.dart` (composition root).
   file equals the one at the redpandaj commit pinned in the lock (read from a
   local git dir holding the pin, or tokenless from raw.githubusercontent.com).
   It also verifies provenance: the pin is a commit on the redpandaj branch
-  named in the lock (`upstream-branch`, written by the sync's `--branch NAME`,
-  default `main`) — `git merge-base --is-ancestor` in a local git dir with that
-  branch, else GitHub's compare API (`behind` or `identical`, merge base = the
-  pin). The lock's branch name is not trusted: sync and `--check` accept only
-  the names on `ALLOWED_BRANCHES` in the script (only `main`) and never an object-id-like name, `HEAD` or a revision
-  expression; changing the allowlist is a reviewed change of the script.
-  Pre-push prints a notice when no source can tell; CI
-  (`--require-pin-source`, with the workflow's `github.token`) fails instead.
+  named in the lock (`upstream-branch`, always `main`; the sync's former
+  `--branch` option is gone) — `git merge-base --is-ancestor` in a local git
+  dir with that branch, else GitHub's compare API (`behind` or `identical`,
+  merge base = the pin). The lock's branch name is not trusted: `--check`
+  accepts only the names on `ALLOWED_BRANCHES` in the script (only `main`)
+  and never an object-id-like name, `HEAD` or a revision expression; changing
+  the allowlist is a reviewed change of the script. And freshness: the
+  vendored file equals the registry at the tip of redpandaj `main`, and the
+  pin is the commit that last changed it there (same policy as the vendored
+  protos, `tool/sync_protos.sh --check --ref main`). So a registry change
+  merged on redpandaj `main` turns mobile CI red until it is re-synced here —
+  intended: change the registry in Java first, then re-sync with
+  `tool/sync_crypto_registry.sh --ref main` (it pins the commit that last
+  changed the file) and adapt the Dart rows. Pre-push prints a notice when no
+  source can tell; CI (`--require-pin-source`, with the workflow's
+  `github.token`) fails instead. A tip that is known to differ fails in both.
   The pin must be on GitHub and must stay on redpandaj `main` after the merge
-  (merge commit, no squash). TD338: nothing notices when the pin falls
-  behind redpandaj `main` — `--check` proves the pin is *on* `main`, not that
-  it is the *latest* change of the registry there; after redpandaj changes
-  the registry, re-sync by hand.
+  (merge commit, no squash).
 - **Deterministic randomness in tests**:
   `overrideCryptoForTesting(CryptoRoot.standard(random: SeededRandomSource(seed)))`
   with `tearDown(resetCryptoForTesting)`, imported from

@@ -99,8 +99,10 @@ The crypto registry (algorithms, suites, signature sets) is owned by
 tool/sync_crypto_registry.sh --check
 ```
 
-followed by the script's offline tests (`tool/test_sync_crypto_registry.sh`).
-`--check` verifies three things: **integrity** always (the vendored file still
+followed by the script's offline tests (`tool/test_sync_crypto_registry.sh`;
+they need `git`, `curl` and `jq` or `python3`, and fail at once with a
+message if neither `jq` nor `python3` is installed).
+`--check` verifies four things: **integrity** always (the vendored file still
 hashes to `crypto-registry/UPSTREAM.lock`), and **pin content**: the vendored
 file equals, byte for byte, `src/main/resources/crypto-registry.json` at the
 redpandaj commit pinned in the lock (`upstream-commit`) — never a branch tip,
@@ -112,7 +114,8 @@ delivers the pin, the pre-push prints a NOTICE and passes on integrity alone;
 CI's `repo-checks` job runs the strict mode
 (`--check --require-pin-source`), which fails instead. And **provenance**: the
 pin is a commit (not a tag or tree id) on the redpandaj branch the lock names
-(`upstream-branch`, set by the sync's `--branch NAME`, default `main`):
+(`upstream-branch`, always `main`; the sync's former `--branch` option is
+gone):
 `git merge-base --is-ancestor` in a local git dir that has
 `refs/heads/<branch>` or `refs/remotes/origin/<branch>`, else GitHub's compare
 API (`compare/<branch>...<pin>` must say `behind` or `identical` with
@@ -124,7 +127,17 @@ or contains `..`, `~`, `^`, `:`; changing the allowlist is a reviewed change of
 the script. CI passes the workflow's own `github.token` as
 `GITHUB_TOKEN` against the API rate limit (no extra secret). So the pinned
 commit must be on GitHub before CI can be green, and it must stay on redpandaj
-`main` after the redpandaj change is merged (merge commit, no squash).
+`main` after the redpandaj change is merged (merge commit, no squash). And
+**freshness**: the vendored file equals the registry at the tip of redpandaj
+`main`, and the pin is the commit that last changed it there (local git dir
+with `main` containing the pin, else `raw.githubusercontent.com/…/main/…` and
+the commits API). Same policy as the vendored protos (`sync_protos.sh --check
+--ref main` in CI): a registry change merged on redpandaj `main` turns this
+step and CI red until it is re-synced here — intended: Java first, then
+`tool/sync_crypto_registry.sh --ref main` (it pins the commit that last
+changed the file). A tip known to differ fails locally too; a tip that cannot
+be read is a NOTICE locally and a failure in CI. GitHub API answers are read
+with `jq`, else `python3`.
 
 That the Dart rows in
 `lib/src/crypto/suite/standard_suites.dart` equal the vendored file is enforced
@@ -133,7 +146,7 @@ by `test/crypto_core/registry_mirror_test.dart` (step 1d).
 To adopt an upstream registry change:
 
 ```bash
-tool/sync_crypto_registry.sh     # local ../redpandaj, --ref <ref> (GitHub, gh), or --git-dir <path> --ref <ref>; --branch <name> if not main
+tool/sync_crypto_registry.sh --ref main   # or a local ../redpandaj, or --git-dir <path> --ref main; only main is allowed
 (cd packages/redpanda_light_client && flutter test test/crypto_core/registry_mirror_test.dart)
 ```
 
@@ -262,7 +275,7 @@ together with real changes.
 | `use_super_parameters` | Use `super.paramName` instead of positional forwarding |
 | `build_runner` output differs | Commit the regenerated `.g.dart` files |
 | `build_runner` crashes with `InvalidOutputException … not in the build` | Stale incremental state: `rm .dart_tool/build/asset_graph.json`, build again (the script does this once by itself) |
-| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the file at the pinned commit (both changed together, or a wrong pin), or the pin is not on the lock's `upstream-branch`, or that branch is not on the script's allowlist: re-sync with `tool/sync_crypto_registry.sh --git-dir <path> --ref <commit> --branch <branch>` (or `--ref <commit> --branch <branch>`), run the mirror test. A NOTICE "… NOT verified" is not a failure locally; CI fails on it. |
+| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the file at the pinned commit (both changed together, or a wrong pin), or the pin is not on the lock's `upstream-branch`, or that branch is not `main` (the only name on the script's allowlist), or redpandaj `main` changed the registry after the pin ("not the latest registry on redpandaj main" / "not the commit that last changed"): re-sync with `tool/sync_crypto_registry.sh --ref main` (or `--git-dir <path> --ref main`; the message names the commit), run the mirror test, adapt the Dart rows. "neither jq nor python3": install one. A NOTICE "… NOT verified" is not a failure locally; CI fails on it. |
 | Analysis errors / warnings | Fix source code, re-run `flutter analyze` |
 | Tests fail | Fix tests or adjust code, re-run `flutter test` |
 

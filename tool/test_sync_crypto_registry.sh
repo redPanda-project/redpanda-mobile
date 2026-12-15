@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline tests for tool/sync_crypto_registry.sh (integrity, pin content,
-# provenance, branch allowlist).
+# provenance, freshness against main, branch allowlist, JSON parsers).
 #
 # Builds throw-away repositories in a temp dir: an "upstream" redpandaj git
 # repo with the registry at a commit, and a fake mobile repo carrying a copy of
@@ -10,9 +10,23 @@
 # the real raw.githubusercontent.com and api.github.com, the GitHub token, and
 # the CI runner environment.
 #
+# Requires git, curl, and jq or python3 (the script under test reads GitHub
+# API answers with one of them; the GitHub-path cases need it). Without both
+# the tests fail at once with a message, they do not skip. Each parser that is
+# installed is also exercised on its own (REDPANDAJ_JSON_PARSER).
+#
 # Usage: tool/test_sync_crypto_registry.sh   (exit 0 and last line
 #        "sync_crypto_registry tests: N passed" on success)
 set -euo pipefail
+
+PARSERS=()
+for p in jq python3; do
+  command -v "$p" >/dev/null 2>&1 && PARSERS+=("$p")
+done
+if [ "${#PARSERS[@]}" -eq 0 ]; then
+  echo "test_sync_crypto_registry: neither jq nor python3 found — install one of them (the registry check reads GitHub API answers with it)" >&2
+  exit 1
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SUT="$SCRIPT_DIR/sync_crypto_registry.sh"
@@ -20,15 +34,16 @@ SUT="$SCRIPT_DIR/sync_crypto_registry.sh"
 
 # A pre-push hook exports GIT_DIR & co.; they would redirect every git call.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
-unset REDPANDAJ_GIT_DIR REDPANDAJ_DIR
+unset REDPANDAJ_GIT_DIR REDPANDAJ_DIR REDPANDAJ_JSON_PARSER
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 REG_PATH="src/main/resources/crypto-registry.json"
 NO_NET="file://$TMP/no-such-raw-base"   # every fetch from here fails
 NO_API="file://$TMP/no-such-api-base"   # every compare from here fails
-# Never the real GitHub API, never a real token.
+# Never the real GitHub (raw or API), never a real token.
 export REDPANDAJ_API_BASE="$NO_API"
+export REDPANDAJ_RAW_BASE="$NO_NET"
 unset GITHUB_TOKEN
 PASSED=0
 FAILED=0
@@ -41,7 +56,7 @@ else
   sha() { shasum -a 256 "$1" | awk '{print $1}'; }
 fi
 
-# --- upstream: C0 without the file, C1 with it, C2 changes it ---------------
+# --- upstream: C0 without the file, C1 adds it, C1b leaves it alone ---------
 UP="$TMP/upstream"
 mkdir -p "$UP"
 g init -q -b main "$UP"
@@ -54,11 +69,18 @@ printf '{"formatVersion": 1, "x": "one"}\n' > "$UP/$REG_PATH"
 g -C "$UP" add "$REG_PATH"
 g -C "$UP" commit -q -m c1
 C1="$(g -C "$UP" rev-parse HEAD)"
+echo "redpandaj, later" > "$UP/README"
+g -C "$UP" commit -q -am c1b
+C1B="$(g -C "$UP" rev-parse HEAD)"
+# main = C0-C1-C1b: the tip of main carries C1's registry, and C1 is the
+# commit that last changed it (the pin the fixture syncs to is fresh).
+# OB = C1-C2 changes the file (another branch); FB = C1-C3 (C3 is on FB
+# only). FB is a feature branch that exists upstream but is not on the
+# script's allowlist (only main is).
+g -C "$UP" checkout -q -b other "$C1"
 printf '{"formatVersion": 1, "x": "two"}\n' > "$UP/$REG_PATH"
 g -C "$UP" commit -q -am c2
 C2="$(g -C "$UP" rev-parse HEAD)"
-# main = C0-C1-C2; FB = C1-C3 (C3 is on FB only). FB is a feature branch
-# that exists upstream but is not on the script's allowlist (only main is).
 FB="feature"
 g -C "$UP" checkout -q -b "$FB" "$C1"
 printf '{"formatVersion": 1, "x": "three"}\n' > "$UP/$REG_PATH"
@@ -123,7 +145,7 @@ expect() {
   out="$("$@" 2>&1)" || rc=$?
   local ok=1
   if [ "$want" = 0 ]; then [ "$rc" -eq 0 ] || ok=0; else [ "$rc" -ne 0 ] || ok=0; fi
-  if [ -n "$pattern" ] && ! printf '%s' "$out" | grep -Eq "$pattern"; then ok=0; fi
+  if [ -n "$pattern" ] && ! printf '%s' "$out" | grep -Eq -e "$pattern"; then ok=0; fi
   if [ "$ok" -eq 1 ]; then
     PASSED=$((PASSED + 1))
     echo "ok   $name (exit $rc)"
@@ -176,12 +198,12 @@ expect fail "d: explicit git dir lacks the pin, plain" "does not contain the pin
 # An implicit source without the pin is skipped: plain = notice + integrity.
 expect 0 "d: REDPANDAJ_GIT_DIR lacks the pin, plain: notice + integrity" "integrity OK" -- \
   env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check
-expect 0 "d: plain output carries the NOTICE" "NOTICE — pin content and provenance NOT verified" -- \
+expect 0 "d: plain output carries the NOTICE" "NOTICE — pin content, provenance and freshness NOT verified" -- \
   env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check
 expect fail "d: REDPANDAJ_GIT_DIR lacks the pin, strict" "cannot verify the vendored registry against pin 0123456789abcdef" -- \
   env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
 expect fail "d: no source at all, strict" "cannot verify" -- check --require-pin-source
-expect 0 "d: no source at all, plain: NOTICE" "NOTICE — pin content and provenance NOT verified" -- check
+expect 0 "d: no source at all, plain: NOTICE" "NOTICE — pin content, provenance and freshness NOT verified" -- check
 
 # (d2) an explicit --git-dir that does not exist or is no git dir fails.
 fresh_mobile
@@ -215,6 +237,16 @@ expect fail "e: hash mismatch (--no-upstream)" "disagree" -- check --no-upstream
 # HTTP path (REDPANDAJ_RAW_BASE as file://): success, content mismatch, 404.
 fresh_mobile
 RAWDIR="$TMP/raw"
+# The GitHub view of the tip of main: the raw file at main is the registry of
+# commit $1, the commits API names $2 as the last change (default $1). curl
+# drops the query string of a file:// URL, so commits?sha=main&… reads
+# $API_DIR/commits.
+canned_tip() {
+  mkdir -p "$RAWDIR/main/$(dirname "$REG_PATH")" "$API_DIR"
+  g -C "$UP" show "$1:$REG_PATH" > "$RAWDIR/main/$REG_PATH"
+  printf '[{"sha": "%s", "commit": {"message": "x"}}]\n' "${2:-$1}" > "$API_DIR/commits"
+}
+canned_tip "$C1"
 mkdir -p "$RAWDIR/$C1/$(dirname "$REG_PATH")"
 cp "$TMP/c1.json" "$RAWDIR/$C1/$REG_PATH"
 canned_compare main "$C1" behind
@@ -249,16 +281,24 @@ expect fail "opts: --require-pin-source without --check" "only valid with --chec
 expect fail "opts: --no-upstream without --check" "only valid with --check" -- \
   "$M/tool/sync_crypto_registry.sh" --no-upstream
 
-# Sync writes the pin and the branch; a branch off the allowlist is refused.
+# Sync writes the pin and the branch (always main); --branch is gone.
 fresh_mobile
 expect 0 "sync: lock records the pin commit" "^# upstream-commit: $C1\$" -- cat "$VDIR/UPSTREAM.lock"
-expect 0 "sync: lock records the branch (default main)" "^# upstream-branch: main\$" -- cat "$VDIR/UPSTREAM.lock"
-expect 0 "sync: explicit --branch main" "provenance OK.*'main'" -- \
-  env REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch main
+expect 0 "sync: lock records the branch (main)" "^# upstream-branch: main\$" -- cat "$VDIR/UPSTREAM.lock"
 cp "$VDIR/UPSTREAM.lock" "$TMP/lock.before"
-expect fail "sync: pin on --branch $FB (not on the allowlist)" "branch '$FB' is not an allowed redpandaj branch" -- \
-  env REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C3" --branch "$FB"
-expect 0 "sync: refused --branch $FB wrote nothing" "" -- cmp "$TMP/lock.before" "$VDIR/UPSTREAM.lock"
+for b in main "$FB"; do
+  expect fail "sync: --branch $b is refused (option removed)" "--branch was removed: the only allowed redpandaj branch is main" -- \
+    env REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C3" --branch "$b"
+done
+expect 0 "sync: refused --branch wrote nothing" "" -- cmp "$TMP/lock.before" "$VDIR/UPSTREAM.lock"
+# A sync at a later commit that did not touch the file pins the commit that
+# last changed it (what --check's freshness demands).
+for ref in main "$C1B"; do
+  expect 0 "sync: --ref $ref pins the last change C1" "pinning $C1" -- \
+    "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$ref"
+  expect 0 "sync: --ref $ref, lock pins C1" "^# upstream-commit: $C1\$" -- cat "$VDIR/UPSTREAM.lock"
+  expect 0 "sync: --ref $ref, then --check is fresh" "freshness OK" -- check --require-pin-source --git-dir "$UPGIT"
+done
 
 # Sync refuses a pin that is not on the branch, and writes nothing.
 fresh_mobile
@@ -272,10 +312,8 @@ expect fail "sync: dangling commit" "not on the redpandaj branch 'main'" -- \
 NOBR="$TMP/nobranch"
 git clone -q --mirror "$UPGIT" "$NOBR"
 git --git-dir="$NOBR" update-ref -d refs/heads/main
-expect fail "sync: --branch that the git dir lacks" "neither refs/heads/main" -- \
-  "$M/tool/sync_crypto_registry.sh" --git-dir "$NOBR" --ref "$C1" --branch main
-expect fail "sync: --branch not a plain name" "not a plain branch name" -- \
-  "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch 'a..b'
+expect fail "sync: git dir lacks main" "neither refs/heads/main" -- \
+  "$M/tool/sync_crypto_registry.sh" --git-dir "$NOBR" --ref "$C1"
 # A tag id as --ref pins the commit it points to, not the tag object.
 expect 0 "sync: annotated tag as --ref" "provenance OK" -- \
   "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$TAG1"
@@ -284,7 +322,7 @@ expect 0 "sync: the lock pins the tag's commit" "^# upstream-commit: $C1\$" -- c
 # (p) provenance in --check: the pin must be on the lock's branch.
 fresh_mobile
 expect 0 "p: pin on the allowed branch (strict)" "provenance OK.*refs/heads/main" -- check --require-pin-source --git-dir "$UPGIT"
-expect fail "p: --check --branch" "only valid for a sync" -- check --branch main
+expect fail "p: --check --branch" "--branch was removed" -- check --branch main
 pin_to "$C3" main
 expect 0 "p: content of C3 alone is fine (--no-upstream)" "integrity OK" -- check --no-upstream
 expect fail "p: pin on another branch only, explicit git dir (plain)" "is not on refs/heads/main" -- \
@@ -390,16 +428,12 @@ for bad in evil "$SHA40" "${SHA40:0:7}" HEAD; do
     check --require-pin-source
   expect fail "w: lock branch '$bad', explicit git dir" "upstream-branch '$bad' is not" -- check --git-dir "$UPGIT"
 done
-# The same names as --branch of a sync; nothing is written.
+# Revision expressions in the lock are rejected by shape.
 fresh_mobile
-cp "$VDIR/UPSTREAM.lock" "$TMP/lock.before"
-g --git-dir="$UPGIT" branch -f evil "$C1"
-for bad in evil "$SHA40" HEAD 'main~0' 'main^' 'x:y'; do
-  expect fail "w: sync --branch '$bad'" "branch '.+' is not (a plain branch name|an allowed redpandaj branch)" -- \
-    "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch "$bad"
+for bad in 'main~0' 'main^' 'x:y' 'a..b'; do
+  pin_to "$C1" "$bad"
+  expect fail "w: lock branch '$bad'" "is not a plain branch name" -- check --git-dir "$UPGIT"
 done
-g --git-dir="$UPGIT" branch -D evil > /dev/null
-expect 0 "w: refused syncs wrote nothing" "" -- cmp "$TMP/lock.before" "$VDIR/UPSTREAM.lock"
 # The shape check holds even for names someone adds to the allowlist.
 sed -i.bak 's/^ALLOWED_BRANCHES=(main)$/ALLOWED_BRANCHES=(main HEAD '"$SHA40"' 0123abc)/' "$M/tool/sync_crypto_registry.sh"
 grep -q "^ALLOWED_BRANCHES=(main HEAD $SHA40 0123abc)\$" "$M/tool/sync_crypto_registry.sh" \
@@ -407,8 +441,6 @@ grep -q "^ALLOWED_BRANCHES=(main HEAD $SHA40 0123abc)\$" "$M/tool/sync_crypto_re
 for bad in HEAD "$SHA40" 0123abc; do
   pin_to "$C1" "$bad"
   expect fail "w: '$bad' on the allowlist is still rejected (check)" "is not a plain branch name" -- check --git-dir "$UPGIT"
-  expect fail "w: '$bad' on the allowlist is still rejected (sync)" "is not a plain branch name" -- \
-    "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch "$bad"
 done
 # main works (git dir and GitHub paths); a feature branch does not, even
 # when the git dir or GitHub would prove the pin is on it.
@@ -422,6 +454,135 @@ expect fail "w: $FB, git dir (strict)" "upstream-branch '$FB' is not an allowed"
 canned_compare "$FB" "$C1" behind
 API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "w: $FB, GitHub (strict)" "upstream-branch '$FB' is not an allowed" -- \
   check --require-pin-source
+
+# (f) freshness: the vendored file must be the registry at the tip of main,
+# and the pin the commit that last changed it there.
+fresh_mobile
+mkdir -p "$RAWDIR/$C1/$(dirname "$REG_PATH")"
+cp "$TMP/c1.json" "$RAWDIR/$C1/$REG_PATH"
+canned_compare main "$C1" behind
+canned_tip "$C1"
+expect 0 "f: tip equal, explicit git dir (strict)" "freshness OK.*refs/heads/main" -- check --require-pin-source --git-dir "$UPGIT"
+expect 0 "f: tip equal, REDPANDAJ_GIT_DIR (strict)" "freshness OK.*refs/heads/main" -- \
+  env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "f: tip equal, GitHub (strict)" "freshness OK.*file://.*/main/" -- \
+  check --require-pin-source
+# Clones whose main moved on after the pin C1.
+# NEW: main C1b-C4, C4 changes the file.
+# REV: main C1b-C5-C6, C5 changes the file, C6 changes it back to C1's.
+# DEL: main C1b-C7, C7 deletes the file.
+# STALE: a mirror whose main still is C0 (fetched before the pin).
+mk_moved() {
+  local dir="$TMP/$1"
+  git clone -q "$UP" "$dir"
+  g -C "$dir" checkout -q -B main origin/main
+}
+mk_moved upnew
+printf '{"formatVersion": 1, "x": "four"}\n' > "$TMP/upnew/$REG_PATH"
+g -C "$TMP/upnew" commit -q -am c4
+C4="$(g -C "$TMP/upnew" rev-parse HEAD)"
+mk_moved uprev
+printf '{"formatVersion": 1, "x": "five"}\n' > "$TMP/uprev/$REG_PATH"
+g -C "$TMP/uprev" commit -q -am c5
+cp "$TMP/c1.json" "$TMP/uprev/$REG_PATH"
+g -C "$TMP/uprev" commit -q -am c6
+C6="$(g -C "$TMP/uprev" rev-parse HEAD)"
+mk_moved updel
+g -C "$TMP/updel" rm -q "$REG_PATH"
+g -C "$TMP/updel" commit -q -m c7
+STALE="$TMP/upstale"
+git clone -q --mirror "$UPGIT" "$STALE"
+git --git-dir="$STALE" update-ref refs/heads/main "$C0"
+for mode in strict plain; do
+  opt=(); [ "$mode" = strict ] && opt=(--require-pin-source)
+  expect fail "f: tip changed after the pin, explicit git dir ($mode)" \
+    "not the latest registry on redpandaj main.*" -- check "${opt[@]}" --git-dir "$TMP/upnew/.git"
+  expect fail "f: tip changed after the pin, REDPANDAJ_GIT_DIR ($mode)" "not the latest registry on redpandaj main" -- \
+    env REDPANDAJ_GIT_DIR="$TMP/upnew/.git" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check "${opt[@]}"
+  expect fail "f: tip changed after the pin, message names the re-sync" "re-sync with tool/sync_crypto_registry.sh --ref $C4" -- \
+    check "${opt[@]}" --git-dir "$TMP/upnew/.git"
+  expect fail "f: content equal, pin is not the last change, explicit git dir ($mode)" \
+    "is not the commit that last changed .* \\($C6" -- check "${opt[@]}" --git-dir "$TMP/uprev/.git"
+  expect fail "f: main has no registry any more ($mode)" "has no $REG_PATH any more" -- \
+    check "${opt[@]}" --git-dir "$TMP/updel/.git"
+done
+# GitHub: tip changed (content known) fails in both modes; same content but
+# another last change, too.
+g -C "$TMP/upnew" show "$C4:$REG_PATH" > "$TMP/c4.json"
+cp "$TMP/c4.json" "$RAWDIR/main/$REG_PATH"
+printf '[{"sha": "%s"}]\n' "$C4" > "$API_DIR/commits"
+for mode in strict plain; do
+  opt=(); [ "$mode" = strict ] && opt=(--require-pin-source)
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "f: tip changed after the pin, GitHub ($mode)" \
+    "not the latest registry on redpandaj main" -- check "${opt[@]}"
+done
+canned_tip "$C1" "$C6"
+for mode in strict plain; do
+  opt=(); [ "$mode" = strict ] && opt=(--require-pin-source)
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "f: content equal, another last change, GitHub ($mode)" \
+    "is not the commit that last changed" -- check "${opt[@]}"
+done
+canned_tip "$C1"
+# An implicit git dir whose main does not contain the pin falls through to
+# GitHub (pin content and provenance too: the mirror has C1 but main = C0).
+API="file://$API_DIR" expect 0 "f: stale REDPANDAJ_GIT_DIR falls through to GitHub (strict)" "freshness OK.*file://" -- \
+  env REDPANDAJ_GIT_DIR="$STALE" REDPANDAJ_RAW_BASE="file://$RAWDIR" REDPANDAJ_API_BASE="file://$API_DIR" \
+  "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+# Tip unreachable (raw serves the pin, not main): strict red, plain notice.
+mv "$RAWDIR/main" "$TMP/raw-main.off"
+API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "f: tip unreachable (strict)" \
+  "cannot verify that the vendored registry is the latest" -- check --require-pin-source
+API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "f: tip unreachable (plain): NOTICE" "NOTICE — freshness NOT verified" -- check
+mv "$TMP/raw-main.off" "$RAWDIR/main"
+# Content equal, but the last change is unknown: strict red, plain notice.
+for answer in '[]' '{"message": "Not Found"}' '[{"sha": 42}]'; do
+  printf '%s\n' "$answer" > "$API_DIR/commits"
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "f: commits answer '$answer' (strict)" \
+    "last changed it there is unknown" -- check --require-pin-source
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "f: commits answer '$answer' (plain): NOTICE" \
+    "NOTICE — freshness only half verified" -- check
+done
+rm -f "$API_DIR/commits"
+API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "f: commits API unreachable (strict)" \
+  "last changed it there is unknown" -- check --require-pin-source
+canned_tip "$C1"
+
+# (j) JSON parsers: availability is decided up front; a malformed answer is
+# reported as such by every parser, never as a missing parser.
+for p in "${PARSERS[@]}"; do
+  canned_compare main "$C1" behind
+  canned_tip "$C1"
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "j: $p reads good answers (strict)" "freshness OK" -- \
+    env REDPANDAJ_JSON_PARSER="$p" REDPANDAJ_API_BASE="file://$API_DIR" REDPANDAJ_RAW_BASE="file://$RAWDIR" \
+    "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+  for bad in '<html>rate limited</html>' '{"status": "behind",' ''; do
+    printf '%s\n' "$bad" > "$API_DIR/compare/main...$C1"
+    API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "j: $p, malformed compare answer '$bad' (strict)" \
+      "the answer is not JSON|no compare status" -- \
+      env REDPANDAJ_JSON_PARSER="$p" REDPANDAJ_API_BASE="file://$API_DIR" REDPANDAJ_RAW_BASE="file://$RAWDIR" \
+      "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+    printf '%s\n' "$bad" > "$API_DIR/commits"
+    canned_compare main "$C1" behind
+    expect fail "j: $p, malformed commits answer '$bad' (strict)" \
+      "commits\\?sha=main.*(the answer is not JSON|no commit sha)" -- \
+      env REDPANDAJ_JSON_PARSER="$p" REDPANDAJ_API_BASE="file://$API_DIR" REDPANDAJ_RAW_BASE="file://$RAWDIR" \
+      "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+    canned_tip "$C1"
+  done
+  printf '<html>rate limited</html>\n' > "$API_DIR/compare/main...$C1"
+  expect fail "j: $p, HTML compare answer says 'not JSON' (strict)" "compare/main\\.\\.\\.$C1: the answer is not JSON" -- \
+    env REDPANDAJ_JSON_PARSER="$p" REDPANDAJ_API_BASE="file://$API_DIR" REDPANDAJ_RAW_BASE="file://$RAWDIR" \
+    "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+done
+canned_compare main "$C1" behind
+expect fail "j: no parser (strict)" "neither jq nor python3" -- \
+  env REDPANDAJ_JSON_PARSER=none REDPANDAJ_API_BASE="file://$API_DIR" REDPANDAJ_RAW_BASE="file://$RAWDIR" \
+  "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+expect 0 "j: no parser (plain): NOTICE" "neither jq nor python3 to read the answer" -- \
+  env REDPANDAJ_JSON_PARSER=none REDPANDAJ_API_BASE="file://$API_DIR" REDPANDAJ_RAW_BASE="file://$RAWDIR" \
+  "$M/tool/sync_crypto_registry.sh" --check
+expect fail "j: unknown REDPANDAJ_JSON_PARSER" "must be jq, python3 or none" -- \
+  env REDPANDAJ_JSON_PARSER=perl "$M/tool/sync_crypto_registry.sh" --check --no-upstream
 
 echo
 if [ "$FAILED" -ne 0 ]; then

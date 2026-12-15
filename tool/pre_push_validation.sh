@@ -181,12 +181,16 @@ step "0b. vendored protos in sync with redpandaj (T107)"
 # ../redpandaj/.git) or from raw.githubusercontent.com; (c) provenance: the
 # pin is a commit on the redpandaj branch the lock names (local git dir with
 # that branch, or GitHub's compare API); that branch must be on the script's
-# allowlist (only main). If (b) or (c) cannot be checked, a
-# NOTICE is printed and passes here; CI runs the strict mode
-# (--require-pin-source). The script's own tests run offline. What the
+# allowlist (only main); (d) freshness: it is the registry at the tip of
+# redpandaj main and the pin is the commit that last changed it there (a
+# registry change on main fails here and in CI until it is re-synced). If
+# (b), (c) or (d) cannot be checked, a NOTICE is printed and passes here;
+# a tip known to differ fails. CI runs the strict mode
+# (--require-pin-source). The script's own tests run offline (they need jq
+# or python3 and fail with a message without both). What the
 # Dart registry must equal is enforced by
 # test/crypto_core/registry_mirror_test.dart.
-step "0b2. vendored crypto registry equals its pinned redpandaj commit (T189)"
+step "0b2. vendored crypto registry equals its pinned redpandaj commit and main (T189)"
 "$REPO_ROOT/tool/sync_crypto_registry.sh" --check
 "$REPO_ROOT/tool/test_sync_crypto_registry.sh"
 
