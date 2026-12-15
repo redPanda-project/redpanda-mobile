@@ -6,6 +6,9 @@
 # upstream-ref: be4b2e7de881211c6722090b2991ce9288531d5a
 # upstream-commit: be4b2e7de881211c6722090b2991ce9288531d5a
 # upstream-branch: ms-ca-p1-02-suites
-#   (--check verifies that upstream-commit is a commit on this redpandaj branch)
+#   (--check verifies that upstream-commit is a commit on this redpandaj branch;
+#   the branch must be on the allowlist in tool/sync_crypto_registry.sh)
 # TD338: the allowed branch is not redpandaj main. After the redpandaj branch is merged (merge commit, no squash), re-sync with --branch main.
+#   Until then the branch is trusted by name (the allowlist's TD338 exception; changing the allowlist
+#   is a reviewed change of the script) and must not be deleted, or every --check in CI fails.
 8c3f1ebc43b20fb708fe422a97875777688e4cb3d5d575feacf3c345e5c99eeb  crypto-registry.json

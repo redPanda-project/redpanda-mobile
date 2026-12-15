@@ -15,9 +15,23 @@
 # tip or an ancestor of it (provenance), so a commit of an unmerged branch or
 # of a fork cannot be pinned against main. redpandaj merges with merge
 # commits, so a branch commit stays on main after its branch is merged (a
-# squash merge would orphan it). TD338: the current lock names the redpandaj
-# feature branch ms-ca-p1-02-suites, not main; --check prints a WARNING until
-# then. After the redpandaj branch is merged, re-sync with `--branch main`.
+# squash merge would orphan it).
+#
+# Allowed branches: the lock is changed by the same PR it guards, so its
+# branch name is not trusted. Sync (--branch) and --check accept only the
+# names in ALLOWED_BRANCHES below: `main`, plus the single TD338 exception.
+# Changing that list is a reviewed change of this script. Independently of
+# the list, a name that looks like an object id (7-40 hex digits), `HEAD`, or
+# contains `..`, `~`, `^` or `:` is rejected: GitHub's compare API takes any
+# commit-ish as base, and a pin compared with itself is always "identical".
+#
+# TD338: the current lock names the redpandaj feature branch
+# ms-ca-p1-02-suites, not main; --check prints a WARNING until then. Until
+# TD338 is done that branch is trusted by name (it is the allowlist's one
+# exception). It must not be deleted on GitHub before the re-sync to main,
+# or the compare answers 404 and every CI run is red. After the redpandaj
+# branch is merged, re-sync with `--branch main`, then delete the branch and
+# remove the exception from ALLOWED_BRANCHES.
 #
 # Usage:
 #   tool/sync_crypto_registry.sh                        # sync from a local redpandaj checkout
@@ -68,10 +82,15 @@
 #            implicit one is skipped;
 #         2. the GitHub REST API:
 #            ${REDPANDAJ_API_BASE:-https://api.github.com/repos/redPanda-project/redpandaj}/compare/<branch>...<pin>
-#            must report "status": "behind" or "identical"; "ahead" or
-#            "diverged" fails in every mode. Sends `Authorization: Bearer
+#            must report "status": "behind" or "identical" AND
+#            "merge_base_commit": {"sha": <pin>} (for base...head =
+#            branch...pin, the merge base of an ancestor-or-equal pin is the
+#            pin itself; a tag id or any other commit-ish GitHub peels would
+#            give another sha, so this also proves the pin is a commit).
+#            "ahead", "diverged" or another merge base fails in every mode;
+#            an answer without the merge base proves nothing. Sends `Authorization: Bearer
 #            $GITHUB_TOKEN` only if that variable is set (CI passes the
-#            workflow's own github.token against the rate limit). The status
+#            workflow's own github.token against the rate limit). The answer
 #            is read with jq, else python3. REDPANDAJ_API_BASE may be a
 #            file:// URL, for tests.
 #       If no source can tell: plain --check prints a notice and passes;
@@ -83,8 +102,8 @@
 #
 # Every git command against redpandaj runs with --no-replace-objects: a local
 # refs/replace object must not substitute other content for the pinned commit.
-# The pin must be a commit object (`git cat-file -t` = commit), never a tag
-# or tree id.
+# The pin must be a commit object, never a tag or tree id: in a git dir
+# `git cat-file -t` = commit, on GitHub the compare's merge base = the pin.
 #
 # Tests: tool/test_sync_crypto_registry.sh (offline, throw-away repos).
 #
@@ -137,11 +156,37 @@ else
   BRANCH="${BRANCH:-main}"
 fi
 
-# A plain branch name: it goes into a ref name and a URL path.
+# The redpandaj branches a pin may be on. The lock names one of them, but the
+# lock is part of the PR under review; this list is not. Changing it is a
+# reviewed change of this script.
+# TD338: the redpandaj feature branch that carries the current pin. Trusted
+# by name until TD338 is done; remove it once the lock is re-synced with
+# --branch main (and only then delete the branch on GitHub).
+TD338_BRANCH="ms-ca-p1-02-suites"
+ALLOWED_BRANCHES=(main "$TD338_BRANCH")
+
+# A plain branch name: it goes into a ref name and a URL path. Never a name
+# that git or GitHub could read as an object id or a revision expression,
+# even if it were added to ALLOWED_BRANCHES.
 valid_branch() {
-  printf '%s' "$1" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]*$' && ! printf '%s' "$1" | grep -q '\.\.'
+  printf '%s' "$1" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]*$' || return 1
+  printf '%s' "$1" | grep -Eq '^[0-9A-Fa-f]{7,40}$' && return 1
+  [ "$1" != HEAD ] || return 1
+  case "$1" in *..*|*'~'*|*'^'*|*:*) return 1 ;; esac
+  return 0
 }
-[ -z "$BRANCH" ] || valid_branch "$BRANCH" || die "--branch '$BRANCH' is not a plain branch name"
+
+# Dies unless $1 (named by $2) is a plain branch name on ALLOWED_BRANCHES.
+require_allowed_branch() {
+  local b
+  valid_branch "$1" || die "$2 '$1' is not a plain branch name (no object id, no HEAD, no '..', '~', '^' or ':')"
+  for b in "${ALLOWED_BRANCHES[@]}"; do
+    [ "$1" = "$b" ] && return 0
+  done
+  die "$2 '$1' is not an allowed redpandaj branch (allowed: ${ALLOWED_BRANCHES[*]}).
+     The allowlist is ALLOWED_BRANCHES in tool/sync_crypto_registry.sh; changing it is a reviewed change of that script."
+}
+[ -z "$BRANCH" ] || require_allowed_branch "$BRANCH" --branch
 
 resolve_path() {
   local p="$1" t
@@ -277,9 +322,14 @@ write_lock() {
     echo "# upstream-ref: $UPSTREAM_REF"
     echo "# upstream-commit: $UPSTREAM_COMMIT"
     echo "# upstream-branch: $BRANCH"
-    echo "#   (--check verifies that upstream-commit is a commit on this redpandaj branch)"
+    echo "#   (--check verifies that upstream-commit is a commit on this redpandaj branch;"
+    echo "#   the branch must be on the allowlist in tool/sync_crypto_registry.sh)"
     # Pending follow-up, written until the allowed branch is redpandaj main.
-    [ "$BRANCH" = main ] || echo "# TD338: the allowed branch is not redpandaj main. After the redpandaj branch is merged (merge commit, no squash), re-sync with --branch main."
+    if [ "$BRANCH" != main ]; then
+      echo "# TD338: the allowed branch is not redpandaj main. After the redpandaj branch is merged (merge commit, no squash), re-sync with --branch main."
+      echo "#   Until then the branch is trusted by name (the allowlist's TD338 exception; changing the allowlist"
+      echo "#   is a reviewed change of the script) and must not be deleted, or every --check in CI fails."
+    fi
     (cd "$VENDOR_DIR" && sha256_of "$FILE")
   } > "$LOCK"
 }
@@ -296,9 +346,8 @@ lock_pin() {
 lock_branch() {
   local branch
   branch="$(awk '/^# upstream-branch:/ { print $3; exit }' "$LOCK")"
-  if [ -z "$branch" ] || ! valid_branch "$branch"; then
-    die "UPSTREAM.lock has no valid '# upstream-branch: <redpandaj branch>' line (found: '${branch:-nothing}') — re-run the sync with --branch NAME"
-  fi
+  [ -n "$branch" ] || die "UPSTREAM.lock has no valid '# upstream-branch: <redpandaj branch>' line (found: nothing) — re-run the sync with --branch NAME"
+  require_allowed_branch "$branch" "UPSTREAM.lock upstream-branch"
   printf '%s\n' "$branch"
 }
 
@@ -391,24 +440,32 @@ provenance_in_git_dir() {
   return 1
 }
 
-# Prints the top-level "status" of the JSON file $1; fails without a parser.
-json_status() {
+# Prints "<status> <merge base sha>" of the compare answer in the JSON file
+# $1 (top level only; either may be empty); fails without a parser.
+json_compare() {
   if command -v jq >/dev/null 2>&1; then
-    jq -r 'if type == "object" then (.status // "") else "" end' "$1"
+    jq -r 'def s: if type == "string" then . else "" end;
+      if type == "object" then
+        "\(.status | s) \(.merge_base_commit | if type == "object" then (.sha | s) else "" end)"
+      else " " end' "$1"
   elif command -v python3 >/dev/null 2>&1; then
     python3 -I -c 'import json, sys
 d = json.load(open(sys.argv[1]))
-print(d.get("status", "") if isinstance(d, dict) else "")' "$1"
+s = lambda v: v if isinstance(v, str) else ""
+if not isinstance(d, dict):
+    d = {}
+mb = d.get("merge_base_commit")
+print(s(d.get("status")), s(mb.get("sha")) if isinstance(mb, dict) else "")' "$1"
   else
     return 2
   fi
 }
 
 # 0 = GitHub's compare API says commit $1 is on branch $2 ("behind" or
-# "identical"); 1 = no answer (reason in PROV_REASONS). Dies when GitHub says
-# it is not ("ahead", "diverged").
+# "identical", merge base = $1); 1 = no answer (reason in PROV_REASONS). Dies
+# when GitHub says it is not ("ahead", "diverged", or another merge base).
 provenance_from_github() {
-  local pin="$1" branch="$2" url out status err rc
+  local pin="$1" branch="$2" url out answer status base err rc
   if ! command -v curl >/dev/null 2>&1; then
     prov_reason "curl not found"
     return 1
@@ -430,8 +487,10 @@ provenance_from_github() {
     return 1
   fi
   rc=0
-  status="$(json_status "$out" 2>/dev/null)" || rc=$?
+  answer="$(json_compare "$out" 2>/dev/null)" || rc=$?
   rm -f "$out"
+  status="${answer%% *}"
+  base="${answer#* }"
   if [ "$rc" -ne 0 ]; then
     if [ "$rc" -eq 2 ]; then prov_reason "$url: neither jq nor python3 to read the answer"
     else prov_reason "$url: the answer is not JSON"; fi
@@ -439,7 +498,16 @@ provenance_from_github() {
   fi
   case "$status" in
     behind|identical)
-      PROV_DESC="GitHub compare $branch...${pin:0:12}: $status"
+      # base...head = branch...pin: the merge base of a pin that is on the
+      # branch is the pin itself. Another sha means GitHub resolved the pin
+      # to something else (a tag peeled to its commit, say).
+      if [ -z "$base" ]; then
+        prov_reason "$url: '$status' but no merge_base_commit.sha in the answer"
+        return 1
+      fi
+      [ "$base" = "$pin" ] || die "the pin $pin is not proven a commit on the redpandaj branch '$branch': GitHub compares it as '$status', but with the merge base $base instead of the pin itself.
+     UPSTREAM.lock must pin a commit of '$branch'. Re-sync from one."
+      PROV_DESC="GitHub compare $branch...${pin:0:12}: $status, merge base = pin"
       return 0 ;;
     ahead|diverged)
       die "the pin $pin is not on the redpandaj branch '$branch': GitHub compares it as '$status' (it would have to be 'behind' or 'identical').
@@ -452,7 +520,7 @@ provenance_from_github() {
 
 branch_warning() {
   [ "$1" = main ] && return 0
-  echo "crypto-registry: WARNING — UPSTREAM.lock allows the redpandaj branch '$1', not main (TD338 is open): after the redpandaj branch is merged, re-sync with --branch main." >&2
+  echo "crypto-registry: WARNING — UPSTREAM.lock allows the redpandaj branch '$1', not main (TD338 is open; the branch is trusted by name until then and must not be deleted): after the redpandaj branch is merged, re-sync with --branch main." >&2
 }
 
 if [ "$CHECK_ONLY" -eq 1 ]; then

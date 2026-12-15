@@ -115,13 +115,18 @@ pin is a commit (not a tag or tree id) on the redpandaj branch the lock names
 (`upstream-branch`, set by the sync's `--branch NAME`, default `main`):
 `git merge-base --is-ancestor` in a local git dir that has
 `refs/heads/<branch>` or `refs/remotes/origin/<branch>`, else GitHub's compare
-API (`compare/<branch>...<pin>` must say `behind` or `identical`; `ahead` or
-`diverged` always fails). CI passes the workflow's own `github.token` as
+API (`compare/<branch>...<pin>` must say `behind` or `identical` with
+`merge_base_commit.sha` equal to the pin; `ahead`, `diverged` or another merge
+base always fails). The branch name in the lock is not trusted: only the
+names on `ALLOWED_BRANCHES` in `tool/sync_crypto_registry.sh` pass (`main` and
+the TD338 exception), and never a name that looks like an object id, `HEAD`,
+or contains `..`, `~`, `^`, `:`; changing the allowlist is a reviewed change of
+the script. CI passes the workflow's own `github.token` as
 `GITHUB_TOKEN` against the API rate limit (no extra secret). So the pinned
 commit must be on GitHub before CI can be green, and it must stay on redpandaj
 `main` after the redpandaj change is merged (merge commit, no squash).
 
-TD338: the lock names the redpandaj branch `ms-ca-p1-02-suites` and `--check` prints a WARNING; after the redpandaj branch is merged, re-sync with `--branch main`.
+TD338: the lock names the redpandaj branch `ms-ca-p1-02-suites` and `--check` prints a WARNING; that branch is the allowlist's one exception and is trusted by name until TD338 is done. Do not delete it on GitHub before the re-sync to `main` (the compare would answer 404 and every CI run would be red). After the redpandaj branch is merged, re-sync with `--branch main`, then remove the exception from `ALLOWED_BRANCHES`.
 
 That the Dart rows in
 `lib/src/crypto/suite/standard_suites.dart` equal the vendored file is enforced
@@ -259,7 +264,7 @@ together with real changes.
 | `use_super_parameters` | Use `super.paramName` instead of positional forwarding |
 | `build_runner` output differs | Commit the regenerated `.g.dart` files |
 | `build_runner` crashes with `InvalidOutputException … not in the build` | Stale incremental state: `rm .dart_tool/build/asset_graph.json`, build again (the script does this once by itself) |
-| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the file at the pinned commit (both changed together, or a wrong pin), or the pin is not on the lock's `upstream-branch`: re-sync with `tool/sync_crypto_registry.sh --git-dir <path> --ref <commit> --branch <branch>` (or `--ref <commit> --branch <branch>`), run the mirror test. A NOTICE "… NOT verified" is not a failure locally; CI fails on it. The TD338 WARNING is no failure |
+| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the file at the pinned commit (both changed together, or a wrong pin), or the pin is not on the lock's `upstream-branch`, or that branch is not on the script's allowlist: re-sync with `tool/sync_crypto_registry.sh --git-dir <path> --ref <commit> --branch <branch>` (or `--ref <commit> --branch <branch>`), run the mirror test. A NOTICE "… NOT verified" is not a failure locally; CI fails on it. The TD338 WARNING is no failure |
 | Analysis errors / warnings | Fix source code, re-run `flutter analyze` |
 | Tests fail | Fix tests or adjust code, re-run `flutter test` |
 

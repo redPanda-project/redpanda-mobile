@@ -235,6 +235,10 @@ void _checkMirror(
 
   // Algorithms are addressed by the pair (id, role), suites by id (the
   // registry's note): one id may name algorithms of different roles.
+  // Only this comparison accepts that today: SuiteRegistry resolves
+  // algorithms by id alone and rejects a second row with the same id, so a
+  // registry with such a row fails the suites test of this file. Intentional
+  // until SuiteRegistry keys algorithms by (id, role) as well.
   final idRoles = <String>{};
   for (final row in jsonAlgorithms) {
     final where = 'algorithm ${row['id']}';

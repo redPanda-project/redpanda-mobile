@@ -57,8 +57,10 @@ C1="$(g -C "$UP" rev-parse HEAD)"
 printf '{"formatVersion": 1, "x": "two"}\n' > "$UP/$REG_PATH"
 g -C "$UP" commit -q -am c2
 C2="$(g -C "$UP" rev-parse HEAD)"
-# main = C0-C1-C2; feature = C1-C3 (C3 is on feature only).
-g -C "$UP" checkout -q -b feature "$C1"
+# main = C0-C1-C2; FB = C1-C3 (C3 is on FB only). FB is the one non-main
+# branch the script's allowlist accepts (the TD338 exception).
+FB="ms-ca-p1-02-suites"
+g -C "$UP" checkout -q -b "$FB" "$C1"
 printf '{"formatVersion": 1, "x": "three"}\n' > "$UP/$REG_PATH"
 g -C "$UP" commit -q -am c3
 C3="$(g -C "$UP" rev-parse HEAD)"
@@ -103,13 +105,15 @@ pin_to() {
   set_lock "$1" "$2"
 }
 
-# A canned compare answer of the GitHub API for <branch>...<pin>.
+# A canned compare answer of the GitHub API for <branch>...<pin>: status $3,
+# merge base $4 (default: the pin, as GitHub answers for a pin on the branch).
 API_DIR="$TMP/api"
 canned_compare() {
   mkdir -p "$API_DIR/compare"
-  # A nested "status" (files[]) must not be taken for the top-level one.
-  printf '{"url": "x", "status": "%s", "ahead_by": 0, "files": [{"status": "modified"}]}\n' "$3" \
-    > "$API_DIR/compare/$1...$2"
+  # A nested "status" (files[]) and "sha" (commits[]) must not be taken for
+  # the top-level ones.
+  printf '{"url": "x", "status": "%s", "ahead_by": 0, "merge_base_commit": {"sha": "%s"}, "commits": [{"sha": "%s"}], "files": [{"status": "modified"}]}\n' \
+    "$3" "${4:-$2}" "$2" > "$API_DIR/compare/$1...$2"
 }
 
 # expect <0|fail> <name> <stderr/stdout pattern or ""> -- command...
@@ -250,10 +254,12 @@ fresh_mobile
 expect 0 "sync: lock records the pin commit" "^# upstream-commit: $C1\$" -- cat "$VDIR/UPSTREAM.lock"
 expect 0 "sync: lock records the branch (default main)" "^# upstream-branch: main\$" -- cat "$VDIR/UPSTREAM.lock"
 expect fail "sync: no TD338 note on main" "" -- grep -q '^# TD338: ' "$VDIR/UPSTREAM.lock"
-expect 0 "sync: pin on --branch feature" "provenance OK.*'feature'" -- \
-  env REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C3" --branch feature
-expect 0 "sync: lock records --branch" "^# upstream-branch: feature\$" -- cat "$VDIR/UPSTREAM.lock"
+expect 0 "sync: pin on --branch $FB" "provenance OK.*'$FB'" -- \
+  env REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C3" --branch "$FB"
+expect 0 "sync: lock records --branch" "^# upstream-branch: $FB\$" -- cat "$VDIR/UPSTREAM.lock"
 expect 0 "sync: lock carries the TD338 note off main" "^# TD338: .*--branch main" -- cat "$VDIR/UPSTREAM.lock"
+expect 0 "sync: TD338 note: trusted by name, must not be deleted" "trusted by name.*must not be deleted" -- \
+  tr '\n' ' ' < "$VDIR/UPSTREAM.lock"
 expect 0 "sync: the lock it wrote checks (TD338 WARNING)" "WARNING.*TD338" -- check --require-pin-source --git-dir "$UPGIT"
 
 # Sync refuses a pin that is not on the branch, and writes nothing.
@@ -264,8 +270,12 @@ expect fail "sync: pin on another branch only" "not on the redpandaj branch 'mai
 expect 0 "sync: refused sync wrote nothing" "" -- cmp "$TMP/lock.before" "$VDIR/UPSTREAM.lock"
 expect fail "sync: dangling commit" "not on the redpandaj branch 'main'" -- \
   "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$D"
-expect fail "sync: --branch that the git dir lacks" "neither refs/heads/nope" -- \
-  "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch nope
+# A git dir without the allowed branch (it was deleted there).
+NOBR="$TMP/nobranch"
+git clone -q --mirror "$UPGIT" "$NOBR"
+git --git-dir="$NOBR" update-ref -d "refs/heads/$FB"
+expect fail "sync: --branch that the git dir lacks" "neither refs/heads/$FB" -- \
+  "$M/tool/sync_crypto_registry.sh" --git-dir "$NOBR" --ref "$C1" --branch "$FB"
 expect fail "sync: --branch not a plain name" "not a plain branch name" -- \
   "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch 'a..b'
 # A tag id as --ref pins the commit it points to, not the tag object.
@@ -291,23 +301,23 @@ expect 0 "p: pin on another branch only, REDPANDAJ_GIT_DIR, no API (plain): NOTI
 canned_compare main "$C3" diverged
 expect fail "p: ... and GitHub says diverged (plain)" "compares it as 'diverged'" -- \
   env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_API_BASE="file://$API_DIR" "$M/tool/sync_crypto_registry.sh" --check
-pin_to "$C3" feature
+pin_to "$C3" "$FB"
 expect 0 "p: same pin, lock allows its branch: OK + TD338 WARNING" "WARNING.*TD338.*--branch main" -- \
   check --require-pin-source --git-dir "$UPGIT"
-expect 0 "p: ... proven by the git dir" "provenance OK.*refs/heads/feature" -- check --require-pin-source --git-dir "$UPGIT"
-pin_to "$C1" nope
-expect fail "p: git dir has the pin but not the branch, explicit" "neither refs/heads/nope nor refs/remotes/origin/nope" -- \
-  check --git-dir "$UPGIT"
+expect 0 "p: ... proven by the git dir" "provenance OK.*refs/heads/$FB" -- check --require-pin-source --git-dir "$UPGIT"
+pin_to "$C1" "$FB"
+expect fail "p: git dir has the pin but not the branch, explicit" "neither refs/heads/$FB nor refs/remotes/origin/$FB" -- \
+  check --git-dir "$NOBR"
 pin_to "$D" main
 expect fail "p: dangling pin, explicit git dir (plain)" "not on refs/heads/main" -- check --git-dir "$UPGIT"
-pin_to "$D" feature
-expect fail "p: dangling pin, explicit git dir, other branch" "not on refs/heads/feature" -- check --git-dir "$UPGIT"
+pin_to "$D" "$FB"
+expect fail "p: dangling pin, explicit git dir, other branch" "not on refs/heads/$FB" -- check --git-dir "$UPGIT"
 # A normal clone: the branch exists only as refs/remotes/origin/<branch>.
 CLONE="$TMP/clone"
 git clone -q "$UP" "$CLONE"
-git -C "$CLONE" rev-parse --verify --quiet refs/heads/feature >/dev/null && { echo "setup: clone has a local feature branch" >&2; exit 1; }
-pin_to "$C3" feature
-expect 0 "p: branch only as refs/remotes/origin/<branch>" "provenance OK.*refs/remotes/origin/feature" -- \
+git -C "$CLONE" rev-parse --verify --quiet "refs/heads/$FB" >/dev/null && { echo "setup: clone has a local $FB branch" >&2; exit 1; }
+pin_to "$C3" "$FB"
+expect 0 "p: branch only as refs/remotes/origin/<branch>" "provenance OK.*refs/remotes/origin/$FB" -- \
   check --require-pin-source --git-dir "$CLONE/.git"
 
 # (t) the pin must be a commit object (a tag or tree id is not).
@@ -340,6 +350,23 @@ for st in ahead diverged; do
   API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: compare status $st (plain)" "compares it as '$st'" -- \
     check
 done
+# GitHub resolved the pin to another commit (e.g. a tag peeled): the merge
+# base is not the pin.
+for st in behind identical; do
+  canned_compare main "$C1" "$st" "$C0"
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: $st, merge base is not the pin (strict)" "merge base $C0 instead of the pin" -- \
+    check --require-pin-source
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: $st, merge base is not the pin (plain)" "merge base $C0 instead of the pin" -- \
+    check
+done
+printf '{"status": "behind", "commits": [{"sha": "%s"}]}\n' "$C1" > "$API_DIR/compare/main...$C1"
+API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: behind without merge_base_commit (strict)" "no merge_base_commit.sha" -- \
+  check --require-pin-source
+API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "g: behind without merge_base_commit (plain): NOTICE" "NOTICE — provenance NOT verified" -- \
+  check
+printf '{"status": "identical", "merge_base_commit": "%s"}\n' "$C1" > "$API_DIR/compare/main...$C1"
+API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: merge_base_commit not an object (strict)" "no merge_base_commit.sha" -- \
+  check --require-pin-source
 printf '<html>rate limited</html>\n' > "$API_DIR/compare/main...$C1"
 API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "g: answer is not JSON (strict)" "not JSON" -- check --require-pin-source
 printf '{"message": "Not Found"}\n' > "$API_DIR/compare/main...$C1"
@@ -348,6 +375,54 @@ API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "g: answer without status (p
 rm -f "$API_DIR/compare/main...$C1"
 RAW="file://$RAWDIR" expect fail "g: API unreachable (strict)" "cannot verify that the pin" -- check --require-pin-source
 RAW="file://$RAWDIR" expect 0 "g: API unreachable (plain): NOTICE" "NOTICE — provenance NOT verified" -- check
+
+# (w) the branch allowlist: only main and the TD338 exception; never a name
+# that git or GitHub could read as an object id or revision expression.
+fresh_mobile
+mkdir -p "$RAWDIR/$C1/$(dirname "$REG_PATH")"
+cp "$TMP/c1.json" "$RAWDIR/$C1/$REG_PATH"
+SHA40="$C1"
+for bad in evil "$SHA40" "${SHA40:0:7}" HEAD; do
+  # The lock alone names the branch (and GitHub would call the pin identical
+  # to itself): rejected before any source is asked, plain and strict.
+  canned_compare "$bad" "$C1" identical
+  pin_to "$C1" "$bad"
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "w: lock branch '$bad' (plain)" "upstream-branch '$bad' is not" -- check
+  API="file://$API_DIR" RAW="file://$RAWDIR" expect fail "w: lock branch '$bad' (strict)" "upstream-branch '$bad' is not" -- \
+    check --require-pin-source
+  expect fail "w: lock branch '$bad', explicit git dir" "upstream-branch '$bad' is not" -- check --git-dir "$UPGIT"
+done
+# The same names as --branch of a sync; nothing is written.
+fresh_mobile
+cp "$VDIR/UPSTREAM.lock" "$TMP/lock.before"
+g --git-dir="$UPGIT" branch -f evil "$C1"
+for bad in evil "$SHA40" HEAD 'main~0' 'main^' 'x:y'; do
+  expect fail "w: sync --branch '$bad'" "branch '.+' is not (a plain branch name|an allowed redpandaj branch)" -- \
+    "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch "$bad"
+done
+g --git-dir="$UPGIT" branch -D evil > /dev/null
+expect 0 "w: refused syncs wrote nothing" "" -- cmp "$TMP/lock.before" "$VDIR/UPSTREAM.lock"
+# The shape check holds even for names someone adds to the allowlist.
+sed -i.bak 's/^ALLOWED_BRANCHES=(main /ALLOWED_BRANCHES=(main HEAD '"$SHA40"' 0123abc /' "$M/tool/sync_crypto_registry.sh"
+grep -q "^ALLOWED_BRANCHES=(main HEAD $SHA40 0123abc " "$M/tool/sync_crypto_registry.sh" \
+  || { echo "setup: could not extend ALLOWED_BRANCHES in the copy" >&2; exit 1; }
+for bad in HEAD "$SHA40" 0123abc; do
+  pin_to "$C1" "$bad"
+  expect fail "w: '$bad' on the allowlist is still rejected (check)" "is not a plain branch name" -- check --git-dir "$UPGIT"
+  expect fail "w: '$bad' on the allowlist is still rejected (sync)" "is not a plain branch name" -- \
+    "$M/tool/sync_crypto_registry.sh" --git-dir "$UPGIT" --ref "$C1" --branch "$bad"
+done
+# main and the TD338 exception still work (git dir and GitHub paths).
+fresh_mobile
+expect 0 "w: main, git dir (strict)" "provenance OK.*'main'" -- check --require-pin-source --git-dir "$UPGIT"
+canned_compare main "$C1" behind
+API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "w: main, GitHub (strict)" "provenance OK.*'main'.*merge base = pin" -- \
+  check --require-pin-source
+pin_to "$C1" "$FB"
+expect 0 "w: $FB, git dir (strict)" "provenance OK.*'$FB'" -- check --require-pin-source --git-dir "$UPGIT"
+canned_compare "$FB" "$C1" behind
+API="file://$API_DIR" RAW="file://$RAWDIR" expect 0 "w: $FB, GitHub (strict)" "provenance OK.*'$FB'.*merge base = pin" -- \
+  check --require-pin-source
 
 echo
 if [ "$FAILED" -ne 0 ]; then
