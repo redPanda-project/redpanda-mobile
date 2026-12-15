@@ -42,8 +42,10 @@
 #       not carry the file. Sources, in this order:
 #         1. a local git dir that contains the pin commit: --git-dir PATH,
 #            $REDPANDAJ_GIT_DIR, <repo>/../redpandaj/.git (the object at the
-#            pin is read, so the checkout may be on any branch); a git dir
-#            without the pin commit is skipped, not a pass;
+#            pin is read, so the checkout may be on any branch). An explicit
+#            --git-dir that does not exist, is no git dir or lacks the pin
+#            commit fails the check (as it fails a sync); the implicit ones
+#            ($REDPANDAJ_GIT_DIR, ../redpandaj) are skipped then, not a pass;
 #         2. GitHub without a token:
 #            ${REDPANDAJ_RAW_BASE:-https://raw.githubusercontent.com/redPanda-project/redpandaj}/<pin>/<path>
 #            via curl (REDPANDAJ_RAW_BASE may be a file:// URL, for tests).
@@ -51,6 +53,9 @@
 #       passes on integrity alone (offline developers);
 #       --require-pin-source fails (CI). --no-upstream skips (B) explicitly.
 #       --ref and --source select a sync source and are rejected with --check.
+#
+# Every git command against redpandaj runs with --no-replace-objects: a local
+# refs/replace object must not substitute other content for the pinned commit.
 #
 # Tests: tool/test_sync_crypto_registry.sh (offline, throw-away repos).
 #
@@ -155,12 +160,12 @@ stage_from_dir() {
   [ -f "$dir/$UPSTREAM_PATH" ] || return 1
   STAGE="$(mktemp -d)"
   cp "$dir/$UPSTREAM_PATH" "$STAGE/$FILE"
-  if sha="$(git -C "$dir" rev-parse HEAD 2>/dev/null)"; then
+  if sha="$(git --no-replace-objects -C "$dir" rev-parse HEAD 2>/dev/null)"; then
     # A detached HEAD has no branch name; "HEAD" would say nothing.
-    UPSTREAM_REF="$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '(detached)')"
+    UPSTREAM_REF="$(git --no-replace-objects -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null || echo '(detached)')"
     # Differs from HEAD (edited or untracked): HEAD would be a wrong pin.
-    git -C "$dir" diff --quiet HEAD -- "$UPSTREAM_PATH" 2>/dev/null \
-      && git -C "$dir" cat-file -e "HEAD:$UPSTREAM_PATH" 2>/dev/null || SOURCE_DIRTY=1
+    git --no-replace-objects -C "$dir" diff --quiet HEAD -- "$UPSTREAM_PATH" 2>/dev/null \
+      && git --no-replace-objects -C "$dir" cat-file -e "HEAD:$UPSTREAM_PATH" 2>/dev/null || SOURCE_DIRTY=1
     UPSTREAM_COMMIT="$sha"
     SOURCE_DESC="$dir @ ${sha:0:12} ($UPSTREAM_REF)"
     [ "$SOURCE_DIRTY" -eq 0 ] || SOURCE_DESC="$SOURCE_DESC DIRTY"
@@ -174,9 +179,9 @@ stage_from_dir() {
 
 stage_from_git_dir() {
   local git_dir="$1" ref="${2:-main}" sha
-  sha="$(git --git-dir="$git_dir" rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null)" || return 1
+  sha="$(git --no-replace-objects --git-dir="$git_dir" rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null)" || return 1
   STAGE="$(mktemp -d)"
-  git --git-dir="$git_dir" show "$sha:$UPSTREAM_PATH" > "$STAGE/$FILE" 2>/dev/null || return 1
+  git --no-replace-objects --git-dir="$git_dir" show "$sha:$UPSTREAM_PATH" > "$STAGE/$FILE" 2>/dev/null || return 1
   UPSTREAM_COMMIT="$sha"
   UPSTREAM_REF="$ref"
   SOURCE_DESC="git-dir $git_dir @ ${sha:0:12} (ref $ref)"
@@ -251,20 +256,29 @@ pin_reason() { PIN_REASONS="$PIN_REASONS
 # Stages the file at commit $1 into $STAGE/$FILE. 0 = staged; 1 = no source
 # could deliver it (reasons in PIN_REASONS). Dies when a git dir holds the pin
 # commit but the commit has no registry file: the lock pins a wrong commit.
+# Dies, too, when the explicit --git-dir does not exist, is no git dir or
+# lacks the pin commit: a named source that cannot be read is never a pass.
 stage_pin() {
   local pin="$1" gd candidates=() url err
   STAGE="$(mktemp -d)"
-  [ -n "$GIT_DIR_SOURCE" ] && candidates+=("$GIT_DIR_SOURCE")
+  if [ -n "$GIT_DIR_SOURCE" ]; then
+    [ -e "$GIT_DIR_SOURCE" ] || die "--git-dir $GIT_DIR_SOURCE does not exist"
+    git --no-replace-objects --git-dir="$GIT_DIR_SOURCE" rev-parse --git-dir >/dev/null 2>&1 \
+      || die "--git-dir $GIT_DIR_SOURCE is not a git dir"
+    git --no-replace-objects --git-dir="$GIT_DIR_SOURCE" cat-file -e "$pin^{commit}" 2>/dev/null \
+      || die "--git-dir $GIT_DIR_SOURCE does not contain the pinned commit $pin (fetch it there, or drop --git-dir)"
+    candidates+=("$GIT_DIR_SOURCE")
+  fi
   [ -n "${REDPANDAJ_GIT_DIR:-}" ] && candidates+=("$REDPANDAJ_GIT_DIR")
   [ -e "$REPO_ROOT/../redpandaj/.git" ] && candidates+=("$REPO_ROOT/../redpandaj/.git")
   for gd in "${candidates[@]+"${candidates[@]}"}"; do
-    if ! git --git-dir="$gd" cat-file -e "$pin^{commit}" 2>/dev/null; then
+    if ! git --no-replace-objects --git-dir="$gd" cat-file -e "$pin^{commit}" 2>/dev/null; then
       pin_reason "git dir $gd does not contain commit $pin"
       continue
     fi
-    git --git-dir="$gd" cat-file -e "$pin:$UPSTREAM_PATH" 2>/dev/null \
+    git --no-replace-objects --git-dir="$gd" cat-file -e "$pin:$UPSTREAM_PATH" 2>/dev/null \
       || die "the pinned commit $pin has no $UPSTREAM_PATH (read from git dir $gd) — UPSTREAM.lock pins a wrong commit; re-run the sync"
-    git --git-dir="$gd" show "$pin:$UPSTREAM_PATH" > "$STAGE/$FILE"
+    git --no-replace-objects --git-dir="$gd" show "$pin:$UPSTREAM_PATH" > "$STAGE/$FILE"
     SOURCE_DESC="git dir $gd at the pin ${pin:0:12}"
     return 0
   done
@@ -301,7 +315,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     diff -u "$VENDORED" "$STAGE/$FILE" >&2 || true
     die "the vendored $FILE differs from the file at the pinned commit $PIN ($SOURCE_DESC):
      the vendored file and UPSTREAM.lock were changed together, or the pin is wrong.
-     Fix: re-sync (tool/sync_crypto_registry.sh --git-dir PATH --ref <commit> or --ref <commit>), run the mirror test, commit."
+     Fix: re-sync (tool/sync_crypto_registry.sh --git-dir PATH --ref <commit> from a local redpandaj, or --ref <commit> alone from GitHub), run the mirror test, commit."
   fi
   echo "crypto-registry: pin content OK ($FILE equals $UPSTREAM_PATH at $PIN, read from $SOURCE_DESC)"
   exit 0

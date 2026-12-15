@@ -127,11 +127,43 @@ expect fail "c: pin commit lacks the file (strict)" "has no $REG_PATH" -- check 
 # (d) the pin commit is not in the local repo and there is no network.
 fresh_mobile
 set_lock "0123456789abcdef0123456789abcdef01234567"
-expect fail "d: pin unreachable, strict" "cannot verify the vendored registry against pin 0123456789abcdef" -- \
+# An explicit --git-dir without the pin fails, plain and strict alike.
+expect fail "d: explicit git dir lacks the pin, strict" "does not contain the pinned commit 0123456789abcdef" -- \
   check --require-pin-source --git-dir "$UPGIT"
-expect 0 "d: pin unreachable, plain: notice + integrity" "integrity OK" -- check --git-dir "$UPGIT"
-expect 0 "d: plain output carries the NOTICE" "NOTICE — pin content NOT verified" -- check --git-dir "$UPGIT"
+expect fail "d: explicit git dir lacks the pin, plain" "does not contain the pinned commit 0123456789abcdef" -- \
+  check --git-dir "$UPGIT"
+# An implicit source without the pin is skipped: plain = notice + integrity.
+expect 0 "d: REDPANDAJ_GIT_DIR lacks the pin, plain: notice + integrity" "integrity OK" -- \
+  env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check
+expect 0 "d: plain output carries the NOTICE" "NOTICE — pin content NOT verified" -- \
+  env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check
+expect fail "d: REDPANDAJ_GIT_DIR lacks the pin, strict" "cannot verify the vendored registry against pin 0123456789abcdef" -- \
+  env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
 expect fail "d: no source at all, strict" "cannot verify" -- check --require-pin-source
+expect 0 "d: no source at all, plain: NOTICE" "NOTICE — pin content NOT verified" -- check
+
+# (d2) an explicit --git-dir that does not exist or is no git dir fails.
+fresh_mobile
+expect fail "d2: explicit git dir does not exist, plain" "does not exist" -- check --git-dir "$TMP/nonexistent"
+expect fail "d2: explicit git dir does not exist, strict" "does not exist" -- \
+  check --require-pin-source --git-dir "$TMP/nonexistent"
+mkdir -p "$TMP/not-a-git-dir"
+expect fail "d2: explicit path is no git dir, plain" "is not a git dir" -- check --git-dir "$TMP/not-a-git-dir"
+
+# (r) a refs/replace object for the pin must not substitute other content.
+fresh_mobile
+REPL="$TMP/replaced"
+git clone -q --mirror "$UPGIT" "$REPL"
+g --git-dir="$REPL" replace "$C1" "$C2"
+# Sanity: without --no-replace-objects git really reads C2's content at C1.
+expect 0 "r: replace object is active (sanity)" '"two"' -- git --git-dir="$REPL" show "$C1:$REG_PATH"
+expect 0 "r: check reads the real pinned content (explicit git dir)" "pin content OK" -- \
+  check --require-pin-source --git-dir "$REPL"
+expect 0 "r: check reads the real pinned content (REDPANDAJ_GIT_DIR)" "pin content OK" -- \
+  env REDPANDAJ_GIT_DIR="$REPL" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+# ... and a sync at the pin writes the real content.
+expect 0 "r: sync at the pin ignores the replace object" "no content change" -- \
+  env REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --git-dir "$REPL" --ref "$C1"
 
 # (e) hash mismatch (file edited, lock not).
 fresh_mobile
@@ -147,8 +179,11 @@ cp "$TMP/c1.json" "$RAWDIR/$C1/$REG_PATH"
 RAW="file://$RAWDIR" expect 0 "http: pin content fetched and equal (strict)" "pin content OK.*file://" -- \
   check --require-pin-source
 g init -q "$TMP/other"
-RAW="file://$RAWDIR" expect 0 "http: git dir without the pin falls through to http" "pin content OK.*file://" -- \
-  check --require-pin-source --git-dir "$TMP/other/.git"
+RAW="file://$RAWDIR" expect fail "http: explicit git dir without the pin does not fall through" \
+  "does not contain the pinned commit" -- check --require-pin-source --git-dir "$TMP/other/.git"
+RAW="file://$RAWDIR" expect 0 "http: REDPANDAJ_GIT_DIR without the pin falls through to http" "pin content OK.*file://" -- \
+  env REDPANDAJ_GIT_DIR="$TMP/other/.git" REDPANDAJ_RAW_BASE="file://$RAWDIR" "$M/tool/sync_crypto_registry.sh" \
+  --check --require-pin-source
 printf '{"formatVersion": 1, "x": "other"}\n' > "$RAWDIR/$C1/$REG_PATH"
 RAW="file://$RAWDIR" expect fail "http: fetched content differs" "differs from the file at the pinned commit" -- \
   check --require-pin-source

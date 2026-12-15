@@ -13,7 +13,7 @@
 ///
 /// Not compared — descriptive text, listed in the `_ignored…` constants
 /// below. Every other key must be known here, so a new field is never
-/// ignored by accident.
+/// ignored by accident. `phase` must be 1: this is the phase 1 mirror.
 library;
 
 import 'dart:convert';
@@ -31,6 +31,9 @@ import 'vectors/generated_vectors.dart';
 
 /// The `formatVersion` whose schema the key sets below describe.
 const _understoodFormatVersion = 1;
+
+/// The MS-CA phase whose registry the Dart rows mirror.
+const _mirroredPhase = 1;
 
 const _topLevelKeys = {
   'formatVersion',
@@ -72,10 +75,19 @@ const _lengthKeysByRole = {
   'KDF': {'hash', 'maxExpand'},
 };
 
-// Descriptive text that is NOT compared. Names of suites and signature
-// schemes are identifiers and are compared; the name of an algorithm is a
-// description (its identifier is the id).
-const _ignoredTopLevelKeys = {'generatedFrom', 'phase', 'notes'};
+// Descriptive text that is NOT compared — exactly these fields:
+// top-level `notes` and `generatedFrom`, `algorithms[].name`,
+// `suites[].purpose` and `signatureSchemes[].usedFor`.
+//
+// The registry's own note names only `notes`, `purpose` and `usedFor` as
+// prose a mirror must not compare. `algorithms[].name` and `generatedFrom`
+// are ignored anyway: an algorithm is identified by its (id, role) pair and
+// its behaviour by its lengths, both compared, while its name is a label
+// (the Dart names are shorter, e.g. 'Ed25519' vs. "Ed25519 (RFC 8032)");
+// `generatedFrom` names the Java class that writes the file. Neither changes
+// what a port does. Names of suites and signature schemes are identifiers and
+// are compared, and `phase` is checked against [_mirroredPhase].
+const _ignoredTopLevelKeys = {'generatedFrom', 'notes'};
 const _ignoredAlgorithmKeys = {'name'};
 const _ignoredSuiteKeys = {'purpose'};
 const _ignoredSignatureSchemeKeys = {'usedFor'};
@@ -145,18 +157,21 @@ Map<String, Object?> _without(Map<String, Object?> row, Set<String> ignored) =>
         if (!ignored.contains(entry.key)) entry.key: entry.value,
     };
 
+/// The address of an algorithm row: its (id, role) pair.
+String _algorithmKey(Map<String, Object?> row) => '${row['id']} ${row['role']}';
+
 /// Row by row: the same identifiers in the same order, then every compared
-/// field. [identifier] is the key that names a row.
+/// field. [identifier] names a row.
 void _expectSameRows(
   String what,
-  String identifier,
+  Object? Function(Map<String, Object?> row) identifier,
   List<Map<String, Object?>> dart,
   List<_Json> json,
   Set<String> ignored,
 ) {
   expect(
-    [for (final row in json) row[identifier]],
-    [for (final row in dart) row[identifier]],
+    [for (final row in json) identifier(row)],
+    [for (final row in dart) identifier(row)],
     reason:
         '$what: crypto-registry.json (actual) and the Dart StandardSuites '
         '(expected) do not list the same rows in the same order',
@@ -166,7 +181,7 @@ void _expectSameRows(
       _without(json[i], ignored),
       _without(dart[i], ignored),
       reason:
-          '$what ${dart[i][identifier]}: crypto-registry.json (actual) '
+          '$what ${identifier(dart[i])}: crypto-registry.json (actual) '
           'differs from the Dart row (expected)',
     );
   }
@@ -189,6 +204,15 @@ void _checkMirror(
         'not understand. Read the new schema in redpandaj, then update '
         'registry_mirror_test.dart (and the Dart rows) to it',
   );
+  expect(
+    registry['phase'],
+    _mirroredPhase,
+    reason:
+        'crypto-registry.json is the registry of another MS-CA phase. The '
+        'Dart rows mirror phase $_mirroredPhase: update the mirror '
+        '(lib/src/crypto/suite/standard_suites.dart and '
+        'registry_mirror_test.dart) to the new phase before syncing it',
+  );
   _expectKeys(registry, _topLevelKeys, 'crypto-registry.json');
   expect(
     _topLevelKeys.containsAll(_ignoredTopLevelKeys),
@@ -199,7 +223,9 @@ void _checkMirror(
   final jsonSuites = _rows(registry, 'suites');
   final jsonSchemes = _rows(registry, 'signatureSchemes');
 
-  final roles = <String, String>{};
+  // Algorithms are addressed by the pair (id, role), suites by id (the
+  // registry's note): one id may name algorithms of different roles.
+  final idRoles = <String>{};
   for (final row in jsonAlgorithms) {
     final where = 'algorithm ${row['id']}';
     _expectKeys(row, _algorithmKeys, where);
@@ -209,13 +235,16 @@ void _checkMirror(
       fail('$where has the role "${row['role']}", which Dart does not know');
     }
     _expectKeys(row['lengths'] as _Json, lengthKeys, '$where lengths');
-    roles[row['id'] as String] = row['role'] as String;
+    expect(
+      idRoles.add(_algorithmKey(row)),
+      isTrue,
+      reason: 'duplicate algorithm ${_algorithmKey(row)}',
+    );
   }
-  expect(roles.length, jsonAlgorithms.length, reason: 'duplicate algorithm');
 
   void expectRole(Object? id, String role, String where) => expect(
-    roles[id],
-    role,
+    idRoles.contains('$id $role'),
+    isTrue,
     reason: '$where names $id, which is no $role algorithm of the registry',
   );
 
@@ -257,21 +286,21 @@ void _checkMirror(
   // --- rows: Dart toJson() == JSON without the descriptive text ---------
   _expectSameRows(
     'algorithm',
-    'id',
+    _algorithmKey,
     [for (final row in algorithms) row.toJson()],
     jsonAlgorithms,
     _ignoredAlgorithmKeys,
   );
   _expectSameRows(
     'suite',
-    'id',
+    (row) => row['id'],
     [for (final row in suites) row.toJson()],
     jsonSuites,
     _ignoredSuiteKeys,
   );
   _expectSameRows(
     'signature scheme',
-    'name',
+    (row) => row['name'],
     [for (final row in signatureSets) row.toJson()],
     jsonSchemes,
     _ignoredSignatureSchemeKeys,
@@ -630,6 +659,19 @@ void main() {
         (copy[list] as List<dynamic>)[index] as _Json;
 
     expectRed('formatVersion 2', (c) => c['formatVersion'] = 2);
+    test('phase 2 fails and asks for a mirror update', () {
+      final copy = _deepCopy(registry)..['phase'] = 2;
+      expect(
+        () => _checkMirror(copy),
+        throwsA(
+          isA<TestFailure>().having(
+            (f) => f.message,
+            'message',
+            contains('update the mirror'),
+          ),
+        ),
+      );
+    });
     expectRed('unknown top-level key', (c) => c['policies'] = <dynamic>[]);
     expectRed('missing top-level key', (c) => c.remove('notes'));
     expectRed(
@@ -719,12 +761,53 @@ void main() {
     test('changed descriptive text is NOT a divergence', () {
       final copy = _deepCopy(registry);
       copy['notes'] = <dynamic>[];
-      copy['phase'] = 2;
       copy['generatedFrom'] = 'x';
       row(copy, 'algorithms', 0)['name'] = 'x';
       row(copy, 'suites', 0)['purpose'] = 'x';
       row(copy, 'signatureSchemes', 0)['usedFor'] = 'x';
       _checkMirror(copy);
+    });
+
+    // An AEAD row under the id of the DH algorithm 0x0181, in both the JSON
+    // copy and the Dart rows.
+    const sameIdOtherRole = AlgorithmRow(
+      id: StandardSuites.x25519Raw,
+      name: 'AES-256-GCM',
+      role: AlgorithmRole.aead,
+      keyLength: 32,
+      nonceLength: 12,
+      tagLength: 16,
+    );
+    _Json withAlgorithm(AlgorithmRow added) {
+      final copy = _deepCopy(registry);
+      (copy['algorithms'] as List<dynamic>).add(_deepCopy(added.toJson()));
+      return copy;
+    }
+
+    test('same id, other role is a new algorithm, not a duplicate', () {
+      _checkMirror(
+        withAlgorithm(sameIdOtherRole),
+        algorithms: [...StandardSuites.algorithms, sameIdOtherRole],
+      );
+    });
+
+    test('same id and same role is a duplicate', () {
+      final aead = StandardSuites.algorithms.firstWhere(
+        (row) => row.id == StandardSuites.aes256Gcm,
+      );
+      expect(
+        () => _checkMirror(
+          withAlgorithm(aead),
+          algorithms: [...StandardSuites.algorithms, aead],
+        ),
+        throwsA(
+          isA<TestFailure>().having(
+            (f) => f.message,
+            'message',
+            contains('duplicate algorithm 0x0301 AEAD'),
+          ),
+        ),
+      );
     });
 
     test('a changed, added or removed Dart row', () {
