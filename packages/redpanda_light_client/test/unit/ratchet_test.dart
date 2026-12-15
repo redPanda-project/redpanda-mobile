@@ -2,8 +2,8 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v4.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 
@@ -73,7 +73,7 @@ void main() {
       final payload = await a.encrypt(msg('x'), channelId);
       expect(
         () => b.decrypt(payload, channelId),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
   });
@@ -158,7 +158,7 @@ void main() {
       tampered[tampered.length - 1] ^= 0x01; // break the GCM tag
       expect(
         () => joiner.decrypt(tampered, channelId),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
 
       // Commit-on-success: the original message still decrypts.
@@ -178,7 +178,7 @@ void main() {
         tampered[1 + 32 + 4 + 3] += 2;
         expect(
           () => joiner.decrypt(tampered, channelId),
-          throwsA(isA<GcmAuthenticationException>()),
+          throwsA(isA<AeadAuthenticationException>()),
         );
 
         expect((await joiner.decrypt(p0, channelId)).content, 'm0');
@@ -275,7 +275,7 @@ void main() {
         await stolen.decrypt(a1, channelId);
         await expectLater(
           stolen.decrypt(a2, channelId),
-          throwsA(isA<GcmAuthenticationException>()),
+          throwsA(isA<AeadAuthenticationException>()),
         );
 
         // The real joiner reads it fine.

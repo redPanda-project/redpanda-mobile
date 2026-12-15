@@ -87,10 +87,10 @@ class GroupService {
       );
     }
 
-    final groupId = HEX.encode(CryptoUtils.randomBytes(32));
-    final signKeys = await CryptoUtils.generateSigningKeypair();
-    final x25519Keys = await CryptoUtils.generateEncryptionKeypair();
-    final myMemberId = HEX.encode(signKeys.publicKey);
+    final groupId = HEX.encode(crypto.random.bytes(32));
+    final signKeys = await crypto.signatures.signer.generateKeyPair();
+    final x25519Keys = await crypto.e2e.dh.generateKeyPair();
+    final myMemberId = HEX.encode(signKeys.publicKey.bytes);
 
     // Own group OH — the mailbox other members deposit into (Decision 7).
     final ownDescriptor = await _outboundHandles.ensureOwnDescriptor(
@@ -108,7 +108,7 @@ class GroupService {
       displayName: 'Me',
       ohId: ownDescriptor.handleId,
       ohEndpoint: ownDescriptor.serverEndpoint,
-      x25519PubHex: HEX.encode(x25519Keys.publicKey),
+      x25519PubHex: HEX.encode(x25519Keys.publicKey.bytes),
       role: GroupMemberInfo.roleAdmin,
     );
 
@@ -117,8 +117,8 @@ class GroupService {
       label: name,
       isAdmin: true,
       myMemberId: myMemberId,
-      mySignSeed: HEX.encode(signKeys.privateSeed),
-      myX25519Priv: HEX.encode(x25519Keys.privateKey),
+      mySignSeed: HEX.encode(signKeys.privateKey.bytes),
+      myX25519Priv: HEX.encode(x25519Keys.privateKey.bytes),
       keyEpoch: 0,
       members: [me],
     );
@@ -128,8 +128,8 @@ class GroupService {
         label: name,
         isAdmin: true,
         myMemberIdHex: myMemberId,
-        mySignSeed: signKeys.privateSeed,
-        myX25519Priv: x25519Keys.privateKey,
+        mySignSeed: signKeys.privateKey.bytes,
+        myX25519Priv: x25519Keys.privateKey.bytes,
         keyEpoch: 0,
         members: [me],
       ),
@@ -169,9 +169,9 @@ class GroupService {
       throw StateError('no pending invite for group $groupId');
     }
 
-    final signKeys = await CryptoUtils.generateSigningKeypair();
-    final x25519Keys = await CryptoUtils.generateEncryptionKeypair();
-    final myMemberId = HEX.encode(signKeys.publicKey);
+    final signKeys = await crypto.signatures.signer.generateKeyPair();
+    final x25519Keys = await crypto.e2e.dh.generateKeyPair();
+    final myMemberId = HEX.encode(signKeys.publicKey.bytes);
 
     final ownDescriptor = await _outboundHandles.ensureOwnDescriptor(
       _client,
@@ -196,7 +196,7 @@ class GroupService {
       displayName: 'Me',
       ohId: ownDescriptor.handleId,
       ohEndpoint: ownDescriptor.serverEndpoint,
-      x25519PubHex: HEX.encode(x25519Keys.publicKey),
+      x25519PubHex: HEX.encode(x25519Keys.publicKey.bytes),
       role: GroupMemberInfo.roleMember,
     );
 
@@ -205,8 +205,8 @@ class GroupService {
       label: invite.groupName,
       isAdmin: false,
       myMemberId: myMemberId,
-      mySignSeed: HEX.encode(signKeys.privateSeed),
-      myX25519Priv: HEX.encode(x25519Keys.privateKey),
+      mySignSeed: HEX.encode(signKeys.privateKey.bytes),
+      myX25519Priv: HEX.encode(x25519Keys.privateKey.bytes),
       keyEpoch: 0,
       members: [pinnedAdmin, me],
     );
@@ -216,8 +216,8 @@ class GroupService {
         label: invite.groupName,
         isAdmin: false,
         myMemberIdHex: myMemberId,
-        mySignSeed: signKeys.privateSeed,
-        myX25519Priv: x25519Keys.privateKey,
+        mySignSeed: signKeys.privateKey.bytes,
+        myX25519Priv: x25519Keys.privateKey.bytes,
         keyEpoch: 0,
         members: [pinnedAdmin, me],
       ),
@@ -226,7 +226,7 @@ class GroupService {
     final accept = GroupHandshake.accept(
       groupIdHex: groupId,
       memberIdHex: myMemberId,
-      x25519PubHex: HEX.encode(x25519Keys.publicKey),
+      x25519PubHex: HEX.encode(x25519Keys.publicKey.bytes),
       ohId: ownDescriptor.handleId,
       ohEndpoint: ownDescriptor.serverEndpoint,
     );

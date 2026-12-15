@@ -3,8 +3,9 @@ import 'dart:typed_data';
 
 import 'package:hex/hex.dart';
 
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v4.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 
@@ -127,38 +128,39 @@ class RatchetSession {
     required List<int> channelKey,
     required bool isChannelCreator,
   }) async {
-    if (channelKey.length != CryptoUtils.aesKeyLength) {
+    final suite = crypto.e2e;
+    if (channelKey.length != suite.aead.keyLength) {
       throw ArgumentError.value(
         channelKey.length,
         'channelKey',
-        'K_enc must be ${CryptoUtils.aesKeyLength} bytes',
+        'K_enc must be ${suite.aead.keyLength} bytes',
       );
     }
-    final rootInit = await CryptoUtils.hkdfSha256(
-      channelKey,
-      const [],
-      _infoRootInit,
-      CryptoUtils.keyLength,
+    final rootInit = await suite.kdf.derive(
+      ikm: channelKey,
+      salt: const [],
+      info: latin1Bytes(_infoRootInit),
+      length: _chainKeyLength,
     );
-    final bootSeed = await CryptoUtils.hkdfSha256(
-      channelKey,
-      const [],
-      _infoBootRatchet,
-      CryptoUtils.keyLength,
+    final bootSeed = await suite.kdf.derive(
+      ikm: channelKey,
+      salt: const [],
+      info: latin1Bytes(_infoBootRatchet),
+      length: suite.dh.privateKeyLength,
     );
-    final boot = await CryptoUtils.encryptionKeypairFromSeed(bootSeed);
-    final bootChain = await CryptoUtils.hkdfSha256(
-      channelKey,
-      const [],
-      _infoChainInit,
-      CryptoUtils.keyLength,
+    final boot = await suite.dh.deriveKeyPair(bootSeed, '');
+    final bootChain = await suite.kdf.derive(
+      ikm: channelKey,
+      salt: const [],
+      info: latin1Bytes(_infoChainInit),
+      length: _chainKeyLength,
     );
 
     if (isChannelCreator) {
       return RatchetSession._(
         rootKey: rootInit,
-        ownPrivateKey: boot.privateKey,
-        ownPublicKey: boot.publicKey,
+        ownPrivateKey: boot.privateKey.bytes,
+        ownPublicKey: boot.publicKey.bytes,
         remotePublicKey: null,
         sendChainKey: bootChain,
         sendCount: 0,
@@ -169,14 +171,14 @@ class RatchetSession {
       );
     }
 
-    final own = await CryptoUtils.generateEncryptionKeypair();
-    final dh = await CryptoUtils.x25519(own.privateKey, boot.publicKey);
+    final own = await suite.dh.generateKeyPair();
+    final dh = await suite.dh.agree(own.privateKey, boot.publicKey);
     final (rootKey, sendChain) = await _kdfRoot(rootInit, dh);
     return RatchetSession._(
       rootKey: rootKey,
-      ownPrivateKey: own.privateKey,
-      ownPublicKey: own.publicKey,
-      remotePublicKey: boot.publicKey,
+      ownPrivateKey: own.privateKey.bytes,
+      ownPublicKey: own.publicKey.bytes,
+      remotePublicKey: boot.publicKey.bytes,
       sendChainKey: sendChain,
       sendCount: 0,
       recvChainKey: bootChain,
@@ -218,7 +220,7 @@ class RatchetSession {
   /// State is only committed when authentication succeeds — a tampered or
   /// undecryptable payload leaves the session unchanged. Throws
   /// [FormatException] (bad version/length), [RatchetException] (gap too
-  /// large, replayed/expired counter) or [GcmAuthenticationException]
+  /// large, replayed/expired counter) or [AeadAuthenticationException]
   /// (tampered payload or mismatching chains).
   Future<ChannelMessage> decrypt(List<int> payload, String channelId) {
     return _synchronized(() async {
@@ -229,10 +231,7 @@ class RatchetSession {
       final skippedIndex = _skipped.indexWhere(
         (s) =>
             s.counter == header.chainCounter &&
-            CryptoUtils.constantTimeEquals(
-              s.ratchetPublicKey,
-              header.ratchetPublicKey,
-            ),
+            constantTimeEquals(s.ratchetPublicKey, header.ratchetPublicKey),
       );
       if (skippedIndex >= 0) {
         final plaintext = await MessageCryptoV4.open(
@@ -252,7 +251,7 @@ class RatchetSession {
       final remote = _remotePublicKey;
       final isNewRatchetKey =
           remote == null ||
-          !CryptoUtils.constantTimeEquals(remote, header.ratchetPublicKey);
+          !constantTimeEquals(remote, header.ratchetPublicKey);
       if (isNewRatchetKey) {
         await next.skipReceivingChain(until: header.previousChainLength);
         await next.dhRatchetStep(header.ratchetPublicKey);
@@ -372,21 +371,26 @@ class RatchetSession {
     return result;
   }
 
+  /// Length of a root key and of a chain key: both only ever feed the KDF
+  /// again (as salt and as input key material), so they are as long as its
+  /// hash.
+  static int get _chainKeyLength => crypto.e2e.kdf.hashLength;
+
   static Future<Uint8List> _messageKey(Uint8List chainKey) {
-    return CryptoUtils.hkdfSha256(
-      chainKey,
-      const [],
-      _infoMessageKey,
-      CryptoUtils.keyLength,
+    return crypto.e2e.kdf.derive(
+      ikm: chainKey,
+      salt: const [],
+      info: latin1Bytes(_infoMessageKey),
+      length: crypto.e2e.aead.keyLength,
     );
   }
 
   static Future<Uint8List> _stepChain(Uint8List chainKey) {
-    return CryptoUtils.hkdfSha256(
-      chainKey,
-      const [],
-      _infoChainStep,
-      CryptoUtils.keyLength,
+    return crypto.e2e.kdf.derive(
+      ikm: chainKey,
+      salt: const [],
+      info: latin1Bytes(_infoChainStep),
+      length: _chainKeyLength,
     );
   }
 
@@ -396,15 +400,15 @@ class RatchetSession {
     Uint8List rootKey,
     Uint8List dhOutput,
   ) async {
-    final out = await CryptoUtils.hkdfSha256(
-      dhOutput,
-      rootKey,
-      _infoRoot,
-      2 * CryptoUtils.keyLength,
+    final out = await crypto.e2e.kdf.derive(
+      ikm: dhOutput,
+      salt: rootKey,
+      info: latin1Bytes(_infoRoot),
+      length: 2 * _chainKeyLength,
     );
     return (
-      Uint8List.sublistView(out, 0, CryptoUtils.keyLength),
-      Uint8List.sublistView(out, CryptoUtils.keyLength),
+      Uint8List.sublistView(out, 0, _chainKeyLength),
+      Uint8List.sublistView(out, _chainKeyLength),
     );
   }
 
@@ -484,17 +488,22 @@ class _Mutation {
     recvCount = 0;
     remotePublicKey = Uint8List.fromList(newRemotePublicKey);
 
-    final dhRecv = await CryptoUtils.x25519(ownPrivateKey, newRemotePublicKey);
+    final dh = crypto.e2e.dh;
+    final remoteKey = dh.publicKeyFromBytes(newRemotePublicKey);
+    final dhRecv = await dh.agree(
+      dh.privateKeyFromBytes(ownPrivateKey),
+      remoteKey,
+    );
     final (rootAfterRecv, recvChain) = await RatchetSession._kdfRoot(
       rootKey,
       dhRecv,
     );
     recvChainKey = recvChain;
 
-    final fresh = await CryptoUtils.generateEncryptionKeypair();
-    ownPrivateKey = fresh.privateKey;
-    ownPublicKey = fresh.publicKey;
-    final dhSend = await CryptoUtils.x25519(ownPrivateKey, newRemotePublicKey);
+    final fresh = await dh.generateKeyPair();
+    ownPrivateKey = fresh.privateKey.bytes;
+    ownPublicKey = fresh.publicKey.bytes;
+    final dhSend = await dh.agree(fresh.privateKey, remoteKey);
     final (rootAfterSend, sendChain) = await RatchetSession._kdfRoot(
       rootAfterRecv,
       dhSend,

@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 
 /// Channel message envelope v4 (MS03b — Forward Secrecy / Double Ratchet).
 ///
@@ -35,11 +36,14 @@ class MessageCryptoV4 {
   static const int version = 0x04;
 
   /// `[version][ratchet_pub 32][prev_chain_len 4][chain_counter 4]`.
-  static const int headerLength = 1 + CryptoUtils.keyLength + 4 + 4;
+  static int get headerLength => 1 + _ratchetKeyLength + 4 + 4;
 
   /// Header + nonce + GCM tag (minimum size of a v4 payload).
-  static const int minPayloadLength =
-      headerLength + CryptoUtils.gcmNonceLength + CryptoUtils.gcmTagLength;
+  static int get minPayloadLength =>
+      headerLength + crypto.e2e.aead.nonceLength + crypto.e2e.aead.tagLength;
+
+  /// Length of the ratchet public key in the header.
+  static int get _ratchetKeyLength => crypto.e2e.dh.publicKeyLength;
 
   /// Encrypts [plaintext] under the per-message key [messageKey] into a v4
   /// payload carrying the given ratchet header fields.
@@ -56,8 +60,9 @@ class MessageCryptoV4 {
       previousChainLength,
       chainCounter,
     );
-    final nonce = CryptoUtils.randomBytes(CryptoUtils.gcmNonceLength);
-    final ciphertext = await CryptoUtils.aesGcmEncrypt(
+    final aead = crypto.e2e.aead;
+    final nonce = crypto.random.bytes(aead.nonceLength);
+    final ciphertext = await aead.seal(
       messageKey,
       nonce,
       plaintext,
@@ -89,13 +94,9 @@ class MessageCryptoV4 {
     final data = Uint8List.fromList(payload);
     final view = ByteData.sublistView(data);
     return RatchetHeader(
-      ratchetPublicKey: Uint8List.sublistView(
-        data,
-        1,
-        1 + CryptoUtils.keyLength,
-      ),
-      previousChainLength: view.getUint32(1 + CryptoUtils.keyLength),
-      chainCounter: view.getUint32(1 + CryptoUtils.keyLength + 4),
+      ratchetPublicKey: Uint8List.sublistView(data, 1, 1 + _ratchetKeyLength),
+      previousChainLength: view.getUint32(1 + _ratchetKeyLength),
+      chainCounter: view.getUint32(1 + _ratchetKeyLength + 4),
     );
   }
 
@@ -103,7 +104,7 @@ class MessageCryptoV4 {
   /// [messageKey]; returns the inner plaintext.
   ///
   /// Throws [FormatException] on an unknown version byte or a too-short
-  /// payload, and [GcmAuthenticationException] when the tag does not verify
+  /// payload, and [AeadAuthenticationException] when the tag does not verify
   /// (tampered payload/header, wrong message key or wrong channel AAD).
   static Future<Uint8List> open({
     required List<int> payload,
@@ -113,22 +114,18 @@ class MessageCryptoV4 {
     parseHeader(payload); // validates version byte and minimum length
     final data = Uint8List.fromList(payload);
     final header = Uint8List.sublistView(data, 0, headerLength);
+    final aead = crypto.e2e.aead;
     final nonce = Uint8List.sublistView(
       data,
       headerLength,
-      headerLength + CryptoUtils.gcmNonceLength,
+      headerLength + aead.nonceLength,
     );
     final ciphertext = Uint8List.sublistView(
       data,
-      headerLength + CryptoUtils.gcmNonceLength,
+      headerLength + aead.nonceLength,
     );
 
-    return CryptoUtils.aesGcmDecrypt(
-      messageKey,
-      nonce,
-      ciphertext,
-      _aad(channelId, header),
-    );
+    return aead.open(messageKey, nonce, ciphertext, _aad(channelId, header));
   }
 
   static Uint8List _encodeHeader(
@@ -136,11 +133,11 @@ class MessageCryptoV4 {
     int previousChainLength,
     int chainCounter,
   ) {
-    if (ratchetPublicKey.length != CryptoUtils.keyLength) {
+    if (ratchetPublicKey.length != _ratchetKeyLength) {
       throw ArgumentError.value(
         ratchetPublicKey.length,
         'ratchetPublicKey',
-        'X25519 ratchet public key must be ${CryptoUtils.keyLength} bytes',
+        'X25519 ratchet public key must be $_ratchetKeyLength bytes',
       );
     }
     _checkUint32(previousChainLength, 'previousChainLength');
@@ -148,10 +145,10 @@ class MessageCryptoV4 {
 
     final header = Uint8List(headerLength);
     header[0] = version;
-    header.setRange(1, 1 + CryptoUtils.keyLength, ratchetPublicKey);
+    header.setRange(1, 1 + _ratchetKeyLength, ratchetPublicKey);
     ByteData.sublistView(header)
-      ..setUint32(1 + CryptoUtils.keyLength, previousChainLength)
-      ..setUint32(1 + CryptoUtils.keyLength + 4, chainCounter);
+      ..setUint32(1 + _ratchetKeyLength, previousChainLength)
+      ..setUint32(1 + _ratchetKeyLength + 4, chainCounter);
     return header;
   }
 

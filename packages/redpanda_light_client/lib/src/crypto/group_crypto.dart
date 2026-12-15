@@ -3,7 +3,8 @@ import 'dart:typed_data';
 
 import 'package:hex/hex.dart';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 
 /// Thrown when a v5 group envelope carries an epoch this session has no keys
 /// for (newer than the current epoch, or older than the archive). The caller
@@ -54,10 +55,18 @@ class GroupDecryptResult {
 /// `group_secret_e`:
 ///
 /// ```
-/// ck_0(M)  = HKDF(secret_e, info = "ms08-chain-v1" ‖ member_id_M)
-/// K_out(e) = HKDF(secret_e, info = "ms08-outer-v1")
-/// MK_N     = HKDF(ck_N, "ms08-msg-v1");  ck_{N+1} = HKDF(ck_N, "ms08-adv-v1")
+/// ck_0(M)   = HKDF(ikm = secret_e, salt = member_id_M (hex-decoded),
+///                  info = "ms08-chain-v1", L = KDF hash length (32))
+/// K_out(e)  = HKDF(ikm = secret_e, salt = empty, info = "ms08-outer-v1",
+///                  L = E2E AEAD key length (32))
+/// MK_N      = HKDF(ikm = ck_N, salt = empty, info = "ms08-msg-v1",
+///                  L = E2E AEAD key length (32))
+/// ck_{N+1}  = HKDF(ikm = ck_N, salt = empty, info = "ms08-adv-v1",
+///                  L = KDF hash length (32))
 /// ```
+///
+/// HKDF is the KDF of the E2E suite (HKDF-SHA-256); the info strings are
+/// Latin-1 bytes.
 ///
 /// The secret itself is **not stored** — [installEpoch] derives every
 /// member's chain seed plus the outer key and lets the secret go out of
@@ -107,7 +116,24 @@ class GroupCryptoSession {
 
   /// Fixed envelope overhead: outer (1 + 4 + 12 + 16) + inner
   /// (32 + 4 + 12 + 16 + 64) = 161 bytes (master spec MS08, Decision 5).
-  static const int envelopeOverhead = 161;
+  static int get envelopeOverhead {
+    final aead = crypto.e2e.aead;
+    final outer = 1 + 4 + aead.nonceLength + aead.tagLength;
+    final inner =
+        _memberIdLength +
+        4 +
+        aead.nonceLength +
+        aead.tagLength +
+        crypto.signatures.signatureLength;
+    return outer + inner;
+  }
+
+  /// A member id is the member's signature public key (Decision 4).
+  static int get _memberIdLength => crypto.signatures.publicKeyLength;
+
+  /// Length of a group secret and of a chain key: both only ever feed the
+  /// KDF as input key material, so they are as long as its hash.
+  static int get _chainKeyLength => crypto.e2e.kdf.hashLength;
 
   final String groupId;
   int _epoch;
@@ -162,29 +188,30 @@ class GroupCryptoSession {
     List<String> memberIdsHex,
   ) {
     return _synchronized(() async {
-      if (secret.length != CryptoUtils.aesKeyLength) {
+      if (secret.length != _chainKeyLength) {
         throw ArgumentError.value(
           secret.length,
           'secret',
-          'group secret must be ${CryptoUtils.aesKeyLength} bytes',
+          'group secret must be $_chainKeyLength bytes',
         );
       }
       if (newEpoch <= _epoch) return false;
 
-      final outerKey = await CryptoUtils.hkdfSha256(
-        secret,
-        const [],
-        _infoOuter,
-        CryptoUtils.aesKeyLength,
+      final suite = crypto.e2e;
+      final outerKey = await suite.kdf.derive(
+        ikm: secret,
+        salt: const [],
+        info: latin1Bytes(_infoOuter),
+        length: suite.aead.keyLength,
       );
       final chains = <String, _SenderChain>{};
       for (final memberIdHex in memberIdsHex) {
         final memberId = HEX.decode(memberIdHex);
-        final seed = await CryptoUtils.hkdfSha256(
-          secret,
-          memberId,
-          _infoChain,
-          CryptoUtils.keyLength,
+        final seed = await suite.kdf.derive(
+          ikm: secret,
+          salt: memberId,
+          info: latin1Bytes(_infoChain),
+          length: _chainKeyLength,
         );
         chains[memberIdHex] = _SenderChain(chainKey: seed, next: 0);
       }
@@ -227,18 +254,14 @@ class GroupCryptoSession {
       final counter = chain.next;
       final messageKey = await _messageKey(chain.chainKey);
       final aad = _innerAad(_epoch, memberId, counter);
-      final innerNonce = CryptoUtils.randomBytes(CryptoUtils.gcmNonceLength);
-      final innerCt = await CryptoUtils.aesGcmEncrypt(
-        messageKey,
-        innerNonce,
-        plaintext,
-        aad,
+      final aead = crypto.e2e.aead;
+      final signer = crypto.signatures.signer;
+      final innerNonce = crypto.random.bytes(aead.nonceLength);
+      final innerCt = await aead.seal(messageKey, innerNonce, plaintext, aad);
+      final signature = await signer.sign(
+        signer.privateKeyFromBytes(mySignSeed),
+        [...aad, ...innerNonce, ...innerCt],
       );
-      final signature = await CryptoUtils.sign(mySignSeed, [
-        ...aad,
-        ...innerNonce,
-        ...innerCt,
-      ]);
 
       final inner = BytesBuilder()
         ..add(memberId)
@@ -247,8 +270,8 @@ class GroupCryptoSession {
         ..add(innerCt)
         ..add(signature);
 
-      final outerNonce = CryptoUtils.randomBytes(CryptoUtils.gcmNonceLength);
-      final outerCt = await CryptoUtils.aesGcmEncrypt(
+      final outerNonce = crypto.random.bytes(aead.nonceLength);
+      final outerCt = await aead.seal(
         outerKey,
         outerNonce,
         inner.toBytes(),
@@ -274,27 +297,23 @@ class GroupCryptoSession {
   ///
   /// Throws [GroupUnknownEpochException] when the epoch has no keys here
   /// (buffer the item), [GroupCryptoException] for unknown senders, bad
-  /// signatures, replays or oversized gaps, [GcmAuthenticationException]
+  /// signatures, replays or oversized gaps, [AeadAuthenticationException]
   /// for tampered ciphertexts and [FormatException] for malformed input.
   Future<GroupDecryptResult> decrypt(List<int> payload) {
     return _synchronized(() async {
+      final aead = crypto.e2e.aead;
+      final verifier = crypto.signatures.verifier;
+      final signatureLength = crypto.signatures.signatureLength;
       final data = Uint8List.fromList(payload);
-      if (data.length < 1 + 4 + CryptoUtils.gcmNonceLength) {
+      if (data.length < 1 + 4 + aead.nonceLength) {
         throw const FormatException('group envelope: truncated header');
       }
       if (data[0] != versionGroupMessage) {
         throw FormatException('group envelope: bad version ${data[0]}');
       }
       final epoch = ByteData.sublistView(data, 1, 5).getUint32(0);
-      final outerNonce = Uint8List.sublistView(
-        data,
-        5,
-        5 + CryptoUtils.gcmNonceLength,
-      );
-      final outerCt = Uint8List.sublistView(
-        data,
-        5 + CryptoUtils.gcmNonceLength,
-      );
+      final outerNonce = Uint8List.sublistView(data, 5, 5 + aead.nonceLength);
+      final outerCt = Uint8List.sublistView(data, 5 + aead.nonceLength);
 
       final Uint8List outerKey;
       final Map<String, _SenderChain> chains;
@@ -308,7 +327,7 @@ class GroupCryptoSession {
         chains = archived.chains;
       }
 
-      final inner = await CryptoUtils.aesGcmDecrypt(
+      final inner = await aead.open(
         outerKey,
         outerNonce,
         outerCt,
@@ -316,24 +335,30 @@ class GroupCryptoSession {
       );
 
       // inner: [member_id 32][N 4][nonce 12][ct+tag >= 16][sig 64]
-      const headerLength = 32 + 4 + CryptoUtils.gcmNonceLength;
-      if (inner.length <
-          headerLength +
-              CryptoUtils.gcmTagLength +
-              CryptoUtils.signatureLength) {
+      final idLength = _memberIdLength;
+      final headerLength = idLength + 4 + aead.nonceLength;
+      if (inner.length < headerLength + aead.tagLength + signatureLength) {
         throw const FormatException('group envelope: truncated inner');
       }
-      final memberId = Uint8List.sublistView(inner, 0, 32);
-      final counter = ByteData.sublistView(inner, 32, 36).getUint32(0);
-      final innerNonce = Uint8List.sublistView(inner, 36, headerLength);
+      final memberId = Uint8List.sublistView(inner, 0, idLength);
+      final counter = ByteData.sublistView(
+        inner,
+        idLength,
+        idLength + 4,
+      ).getUint32(0);
+      final innerNonce = Uint8List.sublistView(
+        inner,
+        idLength + 4,
+        headerLength,
+      );
       final innerCt = Uint8List.sublistView(
         inner,
         headerLength,
-        inner.length - CryptoUtils.signatureLength,
+        inner.length - signatureLength,
       );
       final signature = Uint8List.sublistView(
         inner,
-        inner.length - CryptoUtils.signatureLength,
+        inner.length - signatureLength,
       );
       final memberIdHex = HEX.encode(memberId);
 
@@ -347,11 +372,11 @@ class GroupCryptoSession {
 
       // The member id is the verify key (Decision 4).
       final aad = _innerAad(epoch, memberId, counter);
-      final signatureValid = await CryptoUtils.verify(memberId, [
-        ...aad,
-        ...innerNonce,
-        ...innerCt,
-      ], signature);
+      final signatureValid = await verifier.verify(
+        verifier.publicKeyFromBytes(memberId),
+        [...aad, ...innerNonce, ...innerCt],
+        signature,
+      );
       if (!signatureValid) {
         throw GroupCryptoException('invalid sender signature');
       }
@@ -361,7 +386,7 @@ class GroupCryptoSession {
         (s) => s.counter == counter,
       );
       if (skippedIndex >= 0) {
-        final plaintext = await CryptoUtils.aesGcmDecrypt(
+        final plaintext = await aead.open(
           chain.skipped[skippedIndex].messageKey,
           innerNonce,
           innerCt,
@@ -402,12 +427,7 @@ class GroupCryptoSession {
         ck = await _stepChain(ck);
       }
       final messageKey = await _messageKey(ck);
-      final plaintext = await CryptoUtils.aesGcmDecrypt(
-        messageKey,
-        innerNonce,
-        innerCt,
-        aad,
-      );
+      final plaintext = await aead.open(messageKey, innerNonce, innerCt, aad);
 
       chain.chainKey = await _stepChain(ck);
       chain.next = counter + 1;
@@ -435,19 +455,22 @@ class GroupCryptoSession {
     required List<int> memberX25519Pub,
     required String groupId,
   }) async {
-    final ephemeral = await CryptoUtils.generateEncryptionKeypair();
-    final shared = await CryptoUtils.x25519(
+    final suite = crypto.e2e;
+    // The ephemeral key is drawn before the member key is looked at, so a
+    // malformed member key fails after the draw, as it always did.
+    final ephemeral = await suite.dh.generateKeyPair();
+    final shared = await suite.dh.agree(
       ephemeral.privateKey,
-      memberX25519Pub,
+      suite.dh.publicKeyFromBytes(memberX25519Pub),
     );
-    final key = await CryptoUtils.hkdfSha256(
-      shared,
-      ephemeral.publicKey,
-      _infoSealed,
-      CryptoUtils.aesKeyLength,
+    final key = await suite.kdf.derive(
+      ikm: shared,
+      salt: ephemeral.publicKey.bytes,
+      info: latin1Bytes(_infoSealed),
+      length: suite.aead.keyLength,
     );
-    final nonce = CryptoUtils.randomBytes(CryptoUtils.gcmNonceLength);
-    final ciphertext = await CryptoUtils.aesGcmEncrypt(
+    final nonce = crypto.random.bytes(suite.aead.nonceLength);
+    final ciphertext = await suite.aead.seal(
       key,
       nonce,
       plaintext,
@@ -455,7 +478,7 @@ class GroupCryptoSession {
     );
     final out = BytesBuilder()
       ..addByte(versionSealedControl)
-      ..add(ephemeral.publicKey)
+      ..add(ephemeral.publicKey.bytes)
       ..add(nonce)
       ..add(ciphertext);
     return out.toBytes();
@@ -463,41 +486,41 @@ class GroupCryptoSession {
 
   /// Opens a sealed v6 control with the member's own X25519 private key.
   /// Throws [FormatException] on malformed input and
-  /// [GcmAuthenticationException] when the box was not sealed for this key
+  /// [AeadAuthenticationException] when the box was not sealed for this key
   /// or group.
   static Future<Uint8List> unseal(
     List<int> payload, {
     required List<int> myX25519Priv,
     required String groupId,
   }) async {
+    final suite = crypto.e2e;
+    final ephemeralLength = suite.dh.publicKeyLength;
     final data = Uint8List.fromList(payload);
-    const headerLength = 1 + CryptoUtils.keyLength + CryptoUtils.gcmNonceLength;
-    if (data.length < headerLength + CryptoUtils.gcmTagLength) {
+    final headerLength = 1 + ephemeralLength + suite.aead.nonceLength;
+    if (data.length < headerLength + suite.aead.tagLength) {
       throw const FormatException('sealed control: truncated');
     }
     if (data[0] != versionSealedControl) {
       throw FormatException('sealed control: bad version ${data[0]}');
     }
-    final ephPub = Uint8List.sublistView(data, 1, 1 + CryptoUtils.keyLength);
+    final ephPub = Uint8List.sublistView(data, 1, 1 + ephemeralLength);
     final nonce = Uint8List.sublistView(
       data,
-      1 + CryptoUtils.keyLength,
+      1 + ephemeralLength,
       headerLength,
     );
     final ciphertext = Uint8List.sublistView(data, headerLength);
-    final shared = await CryptoUtils.x25519(myX25519Priv, ephPub);
-    final key = await CryptoUtils.hkdfSha256(
-      shared,
-      ephPub,
-      _infoSealed,
-      CryptoUtils.aesKeyLength,
+    final shared = await suite.dh.agree(
+      suite.dh.privateKeyFromBytes(myX25519Priv),
+      suite.dh.publicKeyFromBytes(ephPub),
     );
-    return CryptoUtils.aesGcmDecrypt(
-      key,
-      nonce,
-      ciphertext,
-      utf8.encode(groupId),
+    final key = await suite.kdf.derive(
+      ikm: shared,
+      salt: ephPub,
+      info: latin1Bytes(_infoSealed),
+      length: suite.aead.keyLength,
     );
+    return suite.aead.open(key, nonce, ciphertext, utf8.encode(groupId));
   }
 
   // -----------------------------------------------------------------------
@@ -613,20 +636,20 @@ class GroupCryptoSession {
   }
 
   static Future<Uint8List> _messageKey(Uint8List chainKey) {
-    return CryptoUtils.hkdfSha256(
-      chainKey,
-      const [],
-      _infoMessageKey,
-      CryptoUtils.keyLength,
+    return crypto.e2e.kdf.derive(
+      ikm: chainKey,
+      salt: const [],
+      info: latin1Bytes(_infoMessageKey),
+      length: crypto.e2e.aead.keyLength,
     );
   }
 
   static Future<Uint8List> _stepChain(Uint8List chainKey) {
-    return CryptoUtils.hkdfSha256(
-      chainKey,
-      const [],
-      _infoChainStep,
-      CryptoUtils.keyLength,
+    return crypto.e2e.kdf.derive(
+      ikm: chainKey,
+      salt: const [],
+      info: latin1Bytes(_infoChainStep),
+      length: _chainKeyLength,
     );
   }
 

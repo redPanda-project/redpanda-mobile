@@ -2,8 +2,8 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v3.dart';
 
 void main() {
@@ -145,7 +145,7 @@ void main() {
 
       expect(
         () => MessageCryptoV3.decrypt(payload, key, channelId),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 
@@ -159,7 +159,7 @@ void main() {
 
       expect(
         () => MessageCryptoV3.decrypt(payload, key, channelId),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 
@@ -173,7 +173,7 @@ void main() {
 
       expect(
         () => MessageCryptoV3.decrypt(payload, wrongKey, channelId),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 
@@ -186,7 +186,7 @@ void main() {
 
       expect(
         () => MessageCryptoV3.decrypt(payload, key, 'other-channel-id'),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 

@@ -170,12 +170,6 @@ const Map<String, Map<String, int>> legacyUses = {
     'X25519KeyPairBytes': 5,
     'GcmAuthenticationException': 4,
   },
-  // E2E
-  '$_pkg/crypto/ratchet.dart': {'CryptoUtils': 24},
-  '$_pkg/crypto/message_crypto_v3.dart': {'CryptoUtils': 8},
-  '$_pkg/crypto/message_crypto_v4.dart': {'CryptoUtils': 17},
-  '$_pkg/crypto/group_crypto.dart': {'CryptoUtils': 45},
-  'lib/services/group_service.dart': {'CryptoUtils': 5},
   // Signatures / direct identities
   '$_pkg/crypto/oh_keypair.dart': {'CryptoUtils': 4, 'Ed25519KeyPairBytes': 1},
   '$_pkg/crypto/channel_rendezvous.dart': {
@@ -184,10 +178,7 @@ const Map<String, Map<String, int>> legacyUses = {
   },
   '$_pkg/crypto/rendezvous_manager.dart': {'CryptoUtils': 1},
   '$_pkg/domain/channel.dart': {'package:crypto': 1, 'CryptoUtils': 2},
-  '$_pkg/client/redpanda_light_client.dart': {
-    'CryptoUtils': 12,
-    'GcmAuthenticationException': 2,
-  },
+  '$_pkg/client/redpanda_light_client.dart': {'CryptoUtils': 12},
   // sha256 from package:crypto only.
   '$_pkg/diagnostics/rp_diag.dart': {'package:crypto': 1},
 };
@@ -195,7 +186,7 @@ const Map<String, Map<String, int>> legacyUses = {
 /// The number of entries in [legacyUses]. The only number that depends on
 /// the length of the list; it exists so that adding an entry takes a second,
 /// deliberate edit. Lower it with every entry you delete.
-const int legacyFileCount = 12;
+const int legacyFileCount = 7;
 
 /// The public top-level declarations of the composition root, which the
 /// barrel and `crypto_testing.dart` re-export by name. A new public name
