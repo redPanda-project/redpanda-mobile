@@ -7,10 +7,11 @@
 Die kryptografischen Primitive laufen über die Ports: Protokoll-Code holt sie aus `crypto_root.dart`
 (`crypto.link`, `crypto.onion`, `crypto.e2e`, `crypto.signatures`, `crypto.random`, `crypto.digest`).
 Eine Sammelklasse für Primitive (`CryptoUtils`) gibt es nicht mehr.
-Nicht über die Ports: direkte `Random.secure()`-Züge des Clients (Nonces signierter
-Mailbox-Anfragen, Id einer neuen Mailbox, einige Message-Ids), von der Import-Regel je Datei
-gezählt, und einzelne Längen-Literale (`hop_selector.dart`, `group_control.dart`, Channel-Secret,
-Participant-Id). Die Größen des Channel-Formats v4 sind Konstanten von `ChannelRendezvous`.
+Nicht über die Ports: direkte `dart:math`-Züge des Clients (Nonces signierter
+Mailbox-Anfragen, Id einer neuen Mailbox, einige Message-Ids), von `rendezvous_timing.dart`
+(Default `Random.secure()`), `hop_selector.dart` (nicht-sicheres `Random()` für die Hop-Wahl) und
+`field_diagnostics.dart` (App), von der Import-Regel je Datei gezählt, und einzelne Längen-Literale
+(`hop_selector.dart`, `oh_descriptor.dart`, `group_control.dart`, Channel-Secret, Participant-Id). Die Größen des Channel-Formats v4 sind Konstanten von `ChannelRendezvous`.
 
 * 📁 **api/** — Ports (`DiffieHellman`, `Signer`, `Verifier`, `Aead`, `Kdf`, `Kem`, `RandomSource`, `Digest`, `CryptoProvider`) und Werttypen (`AlgId`, `SuiteId`, `Layer`, `PublicKey`, `PrivateKey`, `CryptoKeyPair`); importiert nur das Dart-SDK.
 
@@ -18,7 +19,7 @@ Participant-Id). Die Größen des Channel-Formats v4 sind Konstanten von `Channe
 
 * 📁 **suite/** — `LinkSuite`/`OnionSuite`/`E2eSuite`, `SignatureScheme`, `StandardSuites` (Registerspiegel), `SuiteRegistry`; importiert nur `api/` (und `package:meta` für `@visibleForTesting`).
 
-* 📄 **crypto_root.dart** — Kompositionswurzel: `crypto` (`CryptoRoot`: heutige Suite je Schicht, Signatur, Zufall, Digest, Registry) und Test-Override. Die Import-Regel (Krypto-Pakete und Provider-Namen nur in `provider/`, Schichtung, kein Export des Providers, öffentliche Namen der Wurzel, `show`-Listen von Barrel und `crypto_testing.dart`, Export von `api/`, `suite/` und Wurzel nur durch diese beiden und innerhalb `api/`/`suite/`, Test-Einstiege, `Random`-Konstruktionen je Datei) prüft `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`.
+* 📄 **crypto_root.dart** — Kompositionswurzel: `crypto` (`CryptoRoot`: heutige Suite je Schicht, Signatur, Zufall, Digest, Registry) und Test-Override. Die Import-Regel (Krypto-Pakete und Provider-Namen nur in `provider/`, kein Export eines Krypto-Pakets, auch nicht dort, Direktiven-Ziele im Repo nur `*.dart` in den gescannten Verzeichnissen, Schichtung, kein Export des Providers, öffentliche Namen der Wurzel, `show`-Listen von Barrel und `crypto_testing.dart`, Export von `api/`, `suite/` und Wurzel nur durch diese beiden und innerhalb `api/`/`suite/`, Test-Einstiege, `Random`-Konstruktionen je Datei) prüft `packages/redpanda_light_client/test/crypto_core/crypto_import_rule_test.dart`.
 
 ## Dateien
 
