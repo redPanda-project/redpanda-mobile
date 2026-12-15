@@ -195,19 +195,28 @@ bool _same(List<int> a, List<int> b) {
 /// fire-and-forget after the fetch returns).
 Future<void> settle() => Future.delayed(const Duration(milliseconds: 300));
 
-/// Fetches one batch holding [payload] as v3 and asserts the item changed
+/// Fetches one batch holding [message] as v3 and asserts the item changed
 /// nothing but the mailbox cursor, which still advances past it.
-Future<void> expectV3Rejected(Rig rig, ChannelMessage message) async {
-  rig.batches.add([rig.item(await rig.v3(message))]);
+Future<void> expectV3Rejected(Rig rig, ChannelMessage message) async =>
+    expectItemIgnored(
+      rig,
+      await rig.v3(message),
+      reason: 'a v3 envelope that is not a pending loopback must be ignored',
+    );
+
+/// Fetches one batch holding the raw [payload] and asserts the item changed
+/// nothing but the mailbox cursor, which still advances past it.
+Future<void> expectItemIgnored(
+  Rig rig,
+  List<int> payload, {
+  required String reason,
+}) async {
+  rig.batches.add([rig.item(payload)]);
 
   final returned = await rig.client.fetchMessages(rig.ownOh);
   await settle();
 
-  expect(
-    rig.effects(returned),
-    isEmpty,
-    reason: 'a v3 envelope that is not a pending loopback must be ignored',
-  );
+  expect(rig.effects(returned), isEmpty, reason: reason);
   expectCursorAdvanced(rig, 1);
 }
 
@@ -405,6 +414,169 @@ void main() {
       expect(second.map((m) => m.content), ['v4 reply']);
       expect(second.single.viaSessionTag, isTrue);
     });
+  });
+
+  group('1:1 mailbox ignores items that are neither v3 nor v4', () {
+    for (final (label, payload) in [
+      ('an empty payload', <int>[]),
+      ('a payload starting with 0x00', [0x00, 1, 2, 3, 4, 5, 6, 7]),
+      ('a payload starting with 0x05', [0x05, 1, 2, 3, 4, 5, 6, 7]),
+    ]) {
+      test('$label changes nothing but the cursor', () async {
+        final rig = await Rig.create();
+
+        await expectItemIgnored(
+          rig,
+          payload,
+          reason: 'an item of an unknown format must be ignored',
+        );
+      });
+    }
+  });
+
+  group('a v3 item with a pending loopback id only completes the '
+      'self-test', () {
+    final cases = <(String, ChannelMessage Function(Uint8List, List<TestHop>))>[
+      (
+        'oh_update content',
+        (messageId, relays) => ChannelMessage(
+          messageId: messageId,
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+          content: '',
+          ohUpdate: Uint8List.fromList(
+            utf8.encode(
+              jsonEncode([
+                OHDescriptor(
+                  serverEndpoint: 'newhost:7',
+                  handleId: List<int>.generate(20, (i) => 200 - i),
+                  authPublicKey: List<int>.generate(32, (i) => 50 + i),
+                ).toJsonMap(),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      (
+        'channel ACK content',
+        (messageId, relays) => ChannelMessage(
+          messageId: messageId,
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+          content: '',
+          ackMessageId: id(0x55),
+        ),
+      ),
+      (
+        'chat text with a reply path',
+        (messageId, relays) => ChannelMessage(
+          messageId: messageId,
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+          content: 'hello',
+          replyPath: ReverseGarlicBlock(
+            expiryTs: DateTime.now()
+                .add(const Duration(hours: 1))
+                .millisecondsSinceEpoch,
+            sessionTag: List<int>.filled(16, 0x42),
+            ohId: counterpartOhId,
+            hops: [relays.first.asGarlicHop],
+          ).serialize(),
+        ),
+      ),
+    ];
+
+    for (final (label, build) in cases) {
+      test('$label: the self-test succeeds, nothing else happens', () async {
+        final (client, socket, relays) = await connectedClient();
+        addTearDown(client.disconnect);
+        final mailbox = <Uint8List>[];
+        final depositsToPartner = <Uint8List>[];
+        var cursor = 0;
+        var replaced = 0;
+        socket.onCommandFrame = (command, payload) {
+          if (command == 150) {
+            socket.replyCommand(
+              151,
+              (RegisterOhResponse()..status = Status.OK).writeToBuffer(),
+            );
+          } else if (command == 142) {
+            unawaited(() async {
+              final deposit = await peelGarlicDeposit(payload, relays);
+              if (deposit == null) return;
+              if (_same(deposit.ohId, counterpartOhId)) {
+                depositsToPartner.add(deposit.payload);
+                return;
+              }
+              // The self-test deposit: keep its (pending) message id, replace
+              // the content.
+              final original = await MessageCryptoV3.decrypt(
+                deposit.payload,
+                channelKey,
+                channelId,
+              );
+              mailbox.add(
+                await MessageCryptoV3.encrypt(
+                  build(original.messageId, relays),
+                  channelKey,
+                  channelId,
+                ),
+              );
+              replaced++;
+            }());
+          } else if (command == 152) {
+            final response = FetchResponse()..status = Status.OK;
+            for (final payload in mailbox) {
+              cursor++;
+              response.items.add(
+                MailItem(
+                  payload: payload,
+                  receivedAtMs: fixnum.Int64(
+                    DateTime.now().millisecondsSinceEpoch,
+                  ),
+                ),
+              );
+            }
+            mailbox.clear();
+            response.nextCursor = fixnum.Int64(cursor);
+            socket.replyCommand(153, response.writeToBuffer());
+          } else if (command == 156) {
+            socket.replyCommand(
+              157,
+              (AckFetchResponse()..status = Status.OK).writeToBuffer(),
+            );
+          }
+        };
+        client.addChannelKeys(
+          channelId,
+          channelKey,
+          counterpartOhId: counterpartOhId,
+          isChannelCreator: false,
+        );
+        await client.registerOutboundHandle(channelId: channelId);
+        final incoming = <DecryptedMessage>[];
+        final sub = client.incomingMessages.listen(incoming.add);
+        addTearDown(sub.cancel);
+        final states = <StateUpdate>[];
+        final stateSub = client.stateUpdates.listen(states.add);
+        addTearDown(stateSub.cancel);
+
+        final result = await client.runLoopbackTest(
+          channelId,
+          timeout: const Duration(seconds: 4),
+        );
+        await settle();
+
+        expect(result.success, isTrue, reason: result.error);
+        expect(replaced, 1);
+        expect(incoming, isEmpty);
+        expect(states.whereType<CounterpartOhUpdate>(), isEmpty);
+        expect(states.whereType<ChannelAckUpdate>(), isEmpty);
+        expect(states.whereType<GarlicSessionUpdate>(), isEmpty);
+        expect(
+          depositsToPartner,
+          isEmpty,
+          reason: 'no channel-ACK is sent for the self-test item',
+        );
+      });
+    }
   });
 
   group('v4 messages are processed around a v3 item', () {

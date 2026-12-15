@@ -5436,16 +5436,18 @@ class RedPandaLightClient implements RedPandaClient {
               oh.channelId!,
             );
             final messageIdHex = _hexEncode(loopbackMessage.messageId);
-            diag
-              ..kind = 'loopback'
-              ..msg = messageIdHex;
             final loopback = tagHex == null
                 ? _pendingLoopbacks.remove(messageIdHex)
                 : null;
             if (loopback == null) {
+              // Kind and msg stay at their defaults: the item is not a
+              // self-test message and its message id is sender-chosen.
               diag.drop('v3_not_pending_loopback');
               continue;
             }
+            diag
+              ..kind = 'loopback'
+              ..msg = messageIdHex;
             if (!loopback.isCompleted) loopback.complete();
             diag.accept();
             continue;
