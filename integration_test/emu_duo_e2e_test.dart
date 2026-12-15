@@ -54,11 +54,13 @@ const coordBase = String.fromEnvironment(
   defaultValue: 'http://10.0.2.2:8123',
 );
 
-/// Backend seeds — default is the local node the harness starts on the host.
-/// Override with the testnet seeds for a (non-deterministic) real-net run.
+/// Backend seeds — default is the local node the harness starts on the host
+/// (`tool/emu_duo_e2e/run.sh`, port 29558 unless `RP_NODE_PORT` is set; the
+/// harness always passes `RP_SEEDS`). Override with the testnet seeds for a
+/// (non-deterministic) real-net run.
 const seedsRaw = String.fromEnvironment(
   'RP_SEEDS',
-  defaultValue: '10.0.2.2:59558',
+  defaultValue: '10.0.2.2:29558',
 );
 
 const channelLabel = 'Emu Duo E2E';
