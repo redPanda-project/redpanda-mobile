@@ -10,6 +10,9 @@
 /// is a violation by itself ([Violation.opaqueUri]), and so is a URI that
 /// resolves to a file of this repo whose name does not end in `.dart`: the
 /// scan reads `*.dart` files only, so such a library would go unchecked.
+/// Likewise a URI that resolves to a file of this repo outside
+/// [CryptoImportRule.scannedRoots] (`../../test/x.dart` from `lib/`, a file
+/// of another directory under `packages/`): the scan never reads it.
 ///
 /// Limits (accepted, documented):
 ///  * Symbols are matched by name, not by resolution: anything that merely
@@ -345,8 +348,9 @@ enum Violation {
 
   /// A directive URI the rule cannot resolve to a library, or one that
   /// resolves to a file of this repo (a relative URI, `package:` of the
-  /// light client or of the app) whose name does not end in `.dart`, so
-  /// that the scan never reads it: see the library doc. Reported for
+  /// light client or of the app) that the scan never reads: its name does
+  /// not end in `.dart`, or it lies outside [CryptoImportRule.scannedRoots].
+  /// See the library doc. Reported for
   /// `import`, `export` and `part` and every conditional alternative,
   /// everywhere, also inside `provider/`. `dart:` and other packages'
   /// URIs are not affected.
@@ -440,6 +444,19 @@ final class CryptoImportRule {
   /// The public top-level names declared under `crypto/provider/`, see
   /// [declaredTopLevelNames].
   final Set<String> providerSymbols;
+
+  /// The directories the rule scans (repo-relative, with a trailing `/`):
+  /// everything that ships or drives the shipped code. A directive in a
+  /// scanned file may reach a repo file only inside them. Generated files
+  /// there (`*.g.dart`, `*.pb.dart`) are scanned like any other.
+  static const List<String> scannedRoots = [
+    'packages/redpanda_light_client/lib/',
+    'packages/redpanda_light_client/bin/',
+    'packages/redpanda_light_client/tool/',
+    'lib/',
+    'integration_test/',
+    'tool/',
+  ];
 
   static const String packageName = 'redpanda_light_client';
   static const String appPackageName = 'redpanda';
@@ -784,6 +801,18 @@ final class CryptoImportRule {
             Finding(
               Violation.opaqueUri,
               '$where: $to is not a .dart file, the rule does not scan it',
+            ),
+          );
+          continue;
+        }
+        if (to != 'dart:' &&
+            !to.startsWith('package:') &&
+            !scannedRoots.any(to.startsWith)) {
+          findings.add(
+            Finding(
+              Violation.opaqueUri,
+              '$where: $to is outside the scanned directories, the rule '
+              'does not scan it',
             ),
           );
           continue;

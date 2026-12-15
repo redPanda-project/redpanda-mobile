@@ -23,8 +23,9 @@
 ///    decoding a constant defined elsewhere, is not detected and stays a
 ///    matter of review.
 ///  * Every directive URI resolves to a library the rule can classify, and
-///    one that resolves to a file of this repo names a `.dart` file (the
-///    scan reads only those).
+///    one that resolves to a file of this repo names a `.dart` file inside
+///    the scope above (the scan reads only those): no `../../test/x.dart`
+///    from `lib/`, no file of another directory under `packages/`.
 ///  * The composition root declares exactly the public names on a positive
 ///    list and names a provider type only inside function bodies; the
 ///    barrel and `crypto_testing.dart` export exactly the listed names.
@@ -250,17 +251,11 @@ Directory _repoRoot() {
 
 /// Repo-relative path (with `/`) → content, of every Dart file in scope.
 Map<String, String> _sourcesInScope(Directory root) {
-  const scope = [
-    'packages/redpanda_light_client/lib',
-    'packages/redpanda_light_client/bin',
-    'packages/redpanda_light_client/tool',
-    'lib',
-    'integration_test',
-    'tool',
-  ];
   final sources = <String, String>{};
-  for (final dir in scope) {
-    final directory = Directory('${root.path}/$dir');
+  for (final dir in CryptoImportRule.scannedRoots) {
+    final directory = Directory(
+      '${root.path}/${dir.substring(0, dir.length - 1)}',
+    );
     if (!directory.existsSync()) continue;
     for (final entity in directory.listSync(recursive: true)) {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
@@ -1332,6 +1327,59 @@ void probe(List<int> bytes) => checkLength(bytes, 32, 'probe');
           isEmpty,
           reason: source,
         );
+      }
+    });
+
+    test('a directive target in the repo outside the scanned directories '
+        '(post-merge review, follow-up of finding 2)', () {
+      expect(CryptoImportRule.scannedRoots, [
+        '$lib/',
+        'packages/redpanda_light_client/bin/',
+        'packages/redpanda_light_client/tool/',
+        'lib/',
+        'integration_test/',
+        'tool/',
+      ]);
+      for (final (path, source) in [
+        // lib/ of the package reaching its test/.
+        ('$lib/src/models/a.dart', "import '../../../test/x.dart';"),
+        ('$lib/src/models/a.dart', "export '../../../test/x.dart';"),
+        ('$lib/src/models/a.dart', "part '../../../test/x.dart';"),
+        ('$lib/src/models/a.dart', "import '../../../test/golden/a.dart';"),
+        // The app's lib/ reaching the app's test/ or another package.
+        ('lib/services/a.dart', "import '../../test/x.dart';"),
+        ('lib/main.dart', "import '../packages/other/lib/x.dart';"),
+        ('lib/main.dart', "import '../packages/redpanda_light_client/x.dart';"),
+        ('lib/main.dart', "import '../build/x.dart';"),
+        // Above the repo root, then down: still outside.
+        ('lib/main.dart', "import '../../../x.dart';"),
+        ('tool/a.dart', "import '../test/x.dart';"),
+        ('integration_test/app_test.dart', "import '../test/x.dart';"),
+        ('$crypto/provider/x.dart', "import '../../../../test/x.dart';"),
+        ('$crypto/crypto_root.dart', "import '../../../test/x.dart';"),
+        // Every conditional alternative counts.
+        (
+          'lib/main.dart',
+          "import 'a.dart' if (dart.library.io) '../test/x.dart';",
+        ),
+      ]) {
+        expect(_kinds(path, source), {
+          Violation.opaqueUri,
+        }, reason: '$path: $source');
+      }
+      // Inside the scanned directories, across them, and generated files.
+      for (final (path, source) in [
+        ('integration_test/app_test.dart', "import '../lib/main.dart';"),
+        ('tool/a.dart', "import '../lib/main.dart';"),
+        (
+          'lib/main.dart',
+          "import '../packages/redpanda_light_client/lib/src/models/a.dart';",
+        ),
+        ('lib/database/database.dart', "part 'database.g.dart';"),
+        ('$lib/src/models/a.dart', "import '../generated/x.pb.dart';"),
+        ('lib/main.dart', "import 'package:redpanda/database/x.g.dart';"),
+      ]) {
+        expect(_kinds(path, source), isEmpty, reason: '$path: $source');
       }
     });
 
