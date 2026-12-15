@@ -53,3 +53,13 @@ export 'src/crypto/message_crypto_v4.dart';
 export 'src/crypto/ratchet.dart';
 export 'src/generated/commands.pb.dart';
 export 'src/generated/outbound.pb.dart' hide RoutingAck;
+// The crypto core, as far as the app's production code needs it: the ports
+// of the current isolate (`crypto.e2e.dh`, `crypto.signatures.signer`,
+// `crypto.random`, …) and the exception that the exported protocol classes
+// throw. Everything else — ids, port interfaces, key handles, byte helpers,
+// `Layer` (which would clash with `Layer` of package:flutter/rendering.dart)
+// — stays internal; the app reads results through type inference. The
+// testing-only entry points are in `crypto_testing.dart`, which shipped code
+// must not import (test/crypto_core/crypto_import_rule_test.dart).
+export 'src/crypto/api/api.dart' show AeadAuthenticationException;
+export 'src/crypto/crypto_root.dart' show CryptoRoot, crypto;
