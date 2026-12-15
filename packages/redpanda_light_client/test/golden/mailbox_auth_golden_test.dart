@@ -256,7 +256,10 @@ void main() {
         expiresAtMs: expiresAt,
         lastCursor: 41,
       );
-      await client.restoreOutboundHandle(restored);
+      // Not handed to the client (`restoreOutboundHandle`): that would start
+      // its poll loop, whose own fetch could overlap the explicit one and
+      // take over its response slot, so a timed-out fetch would pass the
+      // `isEmpty` check. The calls below work on the registration given.
       expect(await client.fetchMessages(restored), isEmpty);
       expect(await client.ackFetch(restored, 41), isTrue);
       expect(await client.renewOutboundHandle(restored), isTrue);
