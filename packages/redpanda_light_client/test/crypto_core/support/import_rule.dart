@@ -7,7 +7,9 @@
 /// segments are resolved, in relative and in `package:` URIs alike. A URI
 /// the rule cannot resolve that way (a backslash escape, a malformed
 /// percent-escape, a scheme other than `dart:`/`package:`, an absolute path)
-/// is a violation by itself ([Violation.opaqueUri]).
+/// is a violation by itself ([Violation.opaqueUri]), and so is a URI that
+/// resolves to a file of this repo whose name does not end in `.dart`: the
+/// scan reads `*.dart` files only, so such a library would go unchecked.
 ///
 /// Limits (accepted, documented):
 ///  * Symbols are matched by name, not by resolution: anything that merely
@@ -314,7 +316,15 @@ final class _Scanner {
 
 /// The kinds of violation the rule knows.
 enum Violation {
-  /// A crypto package is imported or exported outside `crypto/provider/`.
+  /// A crypto package is imported (or included as a part) outside
+  /// `crypto/provider/`, or exported anywhere, also inside `provider/`.
+  ///
+  /// Exports are banned in `provider/` too: the composition root imports
+  /// `provider/` and may not import a crypto package itself, so the names
+  /// of a crypto package can reach the root (and through its public
+  /// surface the app) only by a re-export from `provider/`, which
+  /// [providerLeak] would not see (it knows only the names declared in
+  /// `provider/`).
   cryptoPackage,
 
   /// A package is imported that the test has not classified as crypto or
@@ -333,8 +343,13 @@ enum Violation {
   /// is used outside `provider/` and the composition root.
   providerSymbol,
 
-  /// A directive URI the rule cannot resolve to a library: see the library
-  /// doc. Reported everywhere, also inside `provider/`.
+  /// A directive URI the rule cannot resolve to a library, or one that
+  /// resolves to a file of this repo (a relative URI, `package:` of the
+  /// light client or of the app) whose name does not end in `.dart`, so
+  /// that the scan never reads it: see the library doc. Reported for
+  /// `import`, `export` and `part` and every conditional alternative,
+  /// everywhere, also inside `provider/`. `dart:` and other packages'
+  /// URIs are not affected.
   opaqueUri,
 
   /// A provider name in the composition root outside a function,
@@ -762,11 +777,22 @@ final class CryptoImportRule {
           findings.add(Finding(Violation.opaqueUri, where));
           continue;
         }
+        if (to != 'dart:' &&
+            !to.startsWith('package:') &&
+            !to.endsWith('.dart')) {
+          findings.add(
+            Finding(
+              Violation.opaqueUri,
+              '$where: $to is not a .dart file, the rule does not scan it',
+            ),
+          );
+          continue;
+        }
 
         if (to.startsWith('package:')) {
           final name = to.substring('package:'.length);
           if (cryptoPackages.contains(name)) {
-            if (!inProvider) {
+            if (!inProvider || directive.keyword == 'export') {
               findings.add(Finding(Violation.cryptoPackage, where));
             }
           } else if (!nonCryptoPackages.contains(name)) {
