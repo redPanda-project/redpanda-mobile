@@ -99,15 +99,23 @@ The crypto registry (algorithms, suites, signature sets) is owned by
 tool/sync_crypto_registry.sh --check
 ```
 
-which, like step 0b, checks two things: **integrity** always (the vendored
-file still hashes to `crypto-registry/UPSTREAM.lock`), and **freshness** when a
-redpandaj checkout that carries the file (`$REDPANDAJ_DIR` or `../redpandaj`)
-or the GitHub API is reachable — skipped with a notice otherwise. An explicit
-source is `--ref <ref>` or `--git-dir <path> --ref <ref>`. CI's `repo-checks`
-job runs integrity only (`--check --no-upstream`), because the pinned registry
-is not on redpandaj `main` yet.
+followed by the script's offline tests (`tool/test_sync_crypto_registry.sh`).
+`--check` verifies two things: **integrity** always (the vendored file still
+hashes to `crypto-registry/UPSTREAM.lock`), and **pin content**: the vendored
+file equals, byte for byte, `src/main/resources/crypto-registry.json` at the
+redpandaj commit pinned in the lock (`upstream-commit`) — never a branch tip,
+never a work tree. The pin is read from a local git dir that contains it
+(`--git-dir <path>`, `$REDPANDAJ_GIT_DIR`, `../redpandaj/.git`; any branch may
+be checked out there) or, without a token, from
+`raw.githubusercontent.com/redPanda-project/redpandaj/<pin>/…`. If no source
+delivers the pin, the pre-push prints a NOTICE and passes on integrity alone;
+CI's `repo-checks` job runs the strict mode
+(`--check --require-pin-source`), which fails instead. So the pinned commit
+must be on GitHub before CI can be green, and it must stay reachable from
+redpandaj `main` after the redpandaj change is merged (merge commit, no
+squash).
 
-TD???(registry-freshness): after redpandaj main carries crypto-registry.json: re-sync with `--ref main`, then switch CI to `--check --ref main` with GH_TOKEN, as the proto step does.
+TD338: after the redpandaj branch is merged, re-sync with a pin reachable from redpandaj main (e.g. `--ref main`).
 
 That the Dart rows in
 `lib/src/crypto/suite/standard_suites.dart` equal the vendored file is enforced
@@ -116,7 +124,7 @@ by `test/crypto_core/registry_mirror_test.dart` (step 1d).
 To adopt an upstream registry change:
 
 ```bash
-tool/sync_crypto_registry.sh     # local ../redpandaj, --ref <ref>, or --git-dir <path> --ref <ref>
+tool/sync_crypto_registry.sh     # local ../redpandaj, --ref <ref> (GitHub, gh), or --git-dir <path> --ref <ref>
 (cd packages/redpanda_light_client && flutter test test/crypto_core/registry_mirror_test.dart)
 ```
 
@@ -245,7 +253,7 @@ together with real changes.
 | `use_super_parameters` | Use `super.paramName` instead of positional forwarding |
 | `build_runner` output differs | Commit the regenerated `.g.dart` files |
 | `build_runner` crashes with `InvalidOutputException … not in the build` | Stale incremental state: `rm .dart_tool/build/asset_graph.json`, build again (the script does this once by itself) |
-| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the reachable redpandaj checkout: re-sync with `tool/sync_crypto_registry.sh`, run the mirror test |
+| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the file at the pinned commit (both changed together, or a wrong pin): re-sync with `tool/sync_crypto_registry.sh --git-dir <path> --ref <commit>` (or `--ref <commit>`), run the mirror test. A NOTICE "pin content NOT verified" is not a failure locally; CI fails on it |
 | Analysis errors / warnings | Fix source code, re-run `flutter analyze` |
 | Tests fail | Fix tests or adjust code, re-run `flutter test` |
 

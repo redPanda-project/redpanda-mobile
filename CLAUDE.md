@@ -107,11 +107,14 @@ registry mirror) and `crypto_root.dart` (composition root).
   rows in `lib/src/crypto/suite/standard_suites.dart` must equal it;
   `test/crypto_core/registry_mirror_test.dart` fails on any divergence. Change
   the registry in redpandaj first, re-sync, then adapt the Dart rows.
-  Pre-push checks the lock hash always and freshness when a redpandaj checkout
-  with the file is reachable; CI checks the lock hash only until
-  TD???(registry-freshness) is done (after redpandaj main carries
-  crypto-registry.json: re-sync with `--ref main`, then switch CI to
-  `--check --ref main` with GH_TOKEN, as the proto step does).
+  `tool/sync_crypto_registry.sh --check` verifies the lock hash and that the
+  file equals the one at the redpandaj commit pinned in the lock (read from a
+  local git dir holding the pin, or tokenless from raw.githubusercontent.com).
+  Pre-push prints a notice and checks the hash only when no source delivers
+  the pin; CI (`--require-pin-source`) fails instead. The pin must be on GitHub
+  and must stay reachable from redpandaj `main` after the merge (merge commit,
+  no squash). TD338: after the redpandaj branch is merged, re-sync with a pin
+  reachable from redpandaj main.
 - **Deterministic randomness in tests**:
   `overrideCryptoForTesting(CryptoRoot.standard(random: SeededRandomSource(seed)))`
   with `tearDown(resetCryptoForTesting)`, imported from

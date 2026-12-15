@@ -21,6 +21,10 @@
   (Algorithmen, Suites, Signatursätze; erzeugt aus `StandardSuites` in Java). Nie von Hand
   ändern; `tool/sync_crypto_registry.sh`. Spiegel-Test: `test/crypto_core/registry_mirror_test.dart`.
 * 📄 **crypto-registry/UPSTREAM.lock** — gepinnter redpandaj-Ref/-Commit + sha256 des Registers.
+  `--check` vergleicht Hash und Inhalt am gepinnten Commit (lokales Git-Dir oder
+  raw.githubusercontent.com; CI strikt mit `--require-pin-source`); Tests des Skripts:
+  `tool/test_sync_crypto_registry.sh` (offline). Der Pin muss von redpandaj `main` aus
+  erreichbar bleiben (TD338).
 
 ## Tests
 
