@@ -293,6 +293,93 @@ void main() {
       );
     });
 
+    test('a v3 self-test message without a pending entry is not '
+        'surfaced', () async {
+      final rig = await Rig.create();
+
+      await expectV3Rejected(rig, chat(7, 'loopback self-test'));
+    });
+
+    test('a tagged v3 item with a pending loopback id does not complete the '
+        'self-test', () async {
+      final (client, socket, relays) = await connectedClient();
+      addTearDown(client.disconnect);
+      final mailbox = <Uint8List>[];
+      var cursor = 0;
+      var delivered = 0;
+      socket.onCommandFrame = (command, payload) {
+        if (command == 150) {
+          socket.replyCommand(
+            151,
+            (RegisterOhResponse()..status = Status.OK).writeToBuffer(),
+          );
+        } else if (command == 142) {
+          unawaited(() async {
+            final deposit = await peelGarlicDeposit(payload, relays);
+            if (deposit != null) mailbox.add(deposit.payload);
+          }());
+        } else if (command == 152) {
+          // Every self-test deposit comes back carrying an outstanding
+          // session tag of the channel.
+          final response = FetchResponse()..status = Status.OK;
+          for (final payload in mailbox) {
+            cursor++;
+            delivered++;
+            response.items.add(
+              MailItem(
+                payload: payload,
+                receivedAtMs: fixnum.Int64(
+                  DateTime.now().millisecondsSinceEpoch,
+                ),
+                sessionTag: HEX.decode(tagHex),
+              ),
+            );
+          }
+          mailbox.clear();
+          response.nextCursor = fixnum.Int64(cursor);
+          socket.replyCommand(153, response.writeToBuffer());
+        } else if (command == 156) {
+          socket.replyCommand(
+            157,
+            (AckFetchResponse()..status = Status.OK).writeToBuffer(),
+          );
+        }
+      };
+      client.addChannelKeys(
+        channelId,
+        channelKey,
+        counterpartOhId: counterpartOhId,
+        isChannelCreator: false,
+        sessionTags: {tagHex: DateTime.now().millisecondsSinceEpoch},
+      );
+      await client.registerOutboundHandle(channelId: channelId);
+      final incoming = <DecryptedMessage>[];
+      final sub = client.incomingMessages.listen(incoming.add);
+      addTearDown(sub.cancel);
+      final states = <StateUpdate>[];
+      final stateSub = client.stateUpdates.listen(states.add);
+      addTearDown(stateSub.cancel);
+
+      final result = await client.runLoopbackTest(
+        channelId,
+        timeout: const Duration(seconds: 4),
+      );
+
+      expect(result.success, isFalse);
+      expect(result.error, contains('not received within'));
+      expect(incoming, isEmpty);
+      expect(
+        states.whereType<GarlicSessionUpdate>(),
+        isEmpty,
+        reason: 'the session tag must stay outstanding',
+      );
+      expect(
+        delivered,
+        greaterThan(0),
+        reason: 'the tagged self-test item must have been fetched',
+      );
+    });
+
     test('a tagged v3 reply leaves the session tag outstanding for the v4 '
         'reply', () async {
       final rig = await Rig.create(
@@ -330,13 +417,13 @@ void main() {
 
       final returned = await rig.client.fetchMessages(rig.ownOh);
 
-      expect(returned.map((m) => m.id), contains(HEX.encode(id(2))));
+      expect(returned.map((m) => m.id), [HEX.encode(id(2))]);
       await waitFor(
         () => rig.depositsToPartner.isNotEmpty,
         description: 'channel-ACK deposit',
       );
       await settle();
-      expect(await rig.ackedIds(), contains(HEX.encode(id(2))));
+      expect(await rig.ackedIds(), [HEX.encode(id(2))]);
       expectCursorAdvanced(rig, 2);
     });
 
@@ -346,9 +433,10 @@ void main() {
         ..add([rig.item(await rig.v3(chat(1, 'v3 text')))])
         ..add([rig.item(await rig.v4(chat(2, 'v4 text')))]);
 
-      await rig.client.fetchMessages(rig.ownOh);
+      final first = await rig.client.fetchMessages(rig.ownOh);
       final returned = await rig.client.fetchMessages(rig.ownOh);
 
+      expect(first, isEmpty);
       expect(returned.map((m) => m.content), ['v4 text']);
       expect(rig.fetchRequests.last.cursor.toInt(), 1);
       await waitFor(
@@ -356,7 +444,7 @@ void main() {
         description: 'channel-ACK deposit',
       );
       await settle();
-      expect(await rig.ackedIds(), contains(HEX.encode(id(2))));
+      expect(await rig.ackedIds(), [HEX.encode(id(2))]);
       expectCursorAdvanced(rig, 2);
     });
   });
