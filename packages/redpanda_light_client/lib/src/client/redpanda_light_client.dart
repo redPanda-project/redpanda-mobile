@@ -2028,10 +2028,10 @@ class RedPandaLightClient implements RedPandaClient {
   /// Upper bound for [_pendingLoopbacks] (insertion-ordered eviction).
   static const int _maxPendingLoopbacks = 16;
 
-  /// Payload of every T20 loopback self-test message. Also used to swallow
-  /// re-delivered test messages whose pending entry no longer exists (app
-  /// restart, eviction, or a T40 cursor heal replaying old deposits) — they
-  /// are diagnostics and must never surface as chat messages.
+  /// Payload of every T20 loopback self-test message. On receive, a v4
+  /// message with this content is swallowed and never surfaces as a chat
+  /// message; a v3 item without a pending entry is dropped regardless of its
+  /// content.
   static const String _loopbackContent = 'loopback self-test';
 
   /// Channel encryption keys indexed by channel ID.
@@ -2627,8 +2627,9 @@ class RedPandaLightClient implements RedPandaClient {
     // the ratchet: ratchet chains are asymmetric between the two devices, so
     // a self-addressed v4 payload could never be decrypted on fetch — and
     // the ratchet must not advance for a diagnostic message anyway. The
-    // fetch pipeline dispatches on the version byte and decrypts v3 with
-    // the same static key.
+    // fetch pipeline decrypts a v3 item with the same static key and accepts
+    // it only as this self-test: untagged, with a message id that is still
+    // pending in [_pendingLoopbacks].
     final random = Random.secure();
     final messageIdBytes = Uint8List.fromList(
       List<int>.generate(16, (_) => random.nextInt(256)),
@@ -5330,7 +5331,8 @@ class RedPandaLightClient implements RedPandaClient {
     // the whole batch.
     //
     // Dispatch on the envelope version byte: v4 (MS03b) goes through the
-    // channel ratchet, v3 (pre-MS03b transition) through the static K_enc.
+    // channel ratchet; v3 is decrypted with the static K_enc and accepted
+    // only for the T20 loopback self-test.
     final messages = <DecryptedMessage>[];
     final ackedMessageIds = <Uint8List>[];
     final ackedGroupMessageIds = <Uint8List>[];
@@ -5421,13 +5423,34 @@ class RedPandaLightClient implements RedPandaClient {
             channelMessage = await session.decrypt(item.payload, oh.channelId!);
             ratchetAdvanced = true;
           } else {
-            channelMessage = await MessageCryptoV3.decrypt(
+            // T20: v3 envelopes are accepted only for the loopback self-test
+            // — an untagged item whose message id has a pending loopback
+            // entry. It completes the pending test and is swallowed: never a
+            // chat message, never channel-ACKed. Every other v3 item is
+            // dropped.
+            final loopbackMessage = await MessageCryptoV3.decrypt(
               item.payload,
               // Non-null here: group == null implies encKey != null (checked
               // right after the fetch above).
               encKey!,
               oh.channelId!,
             );
+            final messageIdHex = _hexEncode(loopbackMessage.messageId);
+            final loopback = tagHex == null
+                ? _pendingLoopbacks.remove(messageIdHex)
+                : null;
+            if (loopback == null) {
+              // Kind and msg stay at their defaults: the item is not a
+              // self-test message and its message id is sender-chosen.
+              diag.drop('v3_not_pending_loopback');
+              continue;
+            }
+            diag
+              ..kind = 'loopback'
+              ..msg = messageIdHex;
+            if (!loopback.isCompleted) loopback.complete();
+            diag.accept();
+            continue;
           }
           // Consume the tag only for an accepted reply: a transiently
           // undecryptable item is re-delivered on the next fetch and must
@@ -5437,11 +5460,10 @@ class RedPandaLightClient implements RedPandaClient {
             _sessionTagStore.consume(tagHex);
             garlicStateChanged = true;
           }
-          // T20: a loopback self-test message coming back — complete the
-          // pending test and swallow the item: it never surfaces as a chat
-          // message and is never channel-ACKed. Test messages without a
-          // pending entry (app restart, eviction, or old deposits replayed
-          // by a T40 cursor heal) are swallowed as well.
+          // T20: a v4 message with a pending loopback message id or the
+          // loopback content is swallowed like a self-test message: it
+          // completes a pending test if there is one, never surfaces as a
+          // chat message and is never channel-ACKed.
           final loopback = _pendingLoopbacks.remove(
             _hexEncode(channelMessage.messageId),
           );
