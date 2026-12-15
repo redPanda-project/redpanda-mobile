@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Offline tests for tool/sync_crypto_registry.sh --check (pin content, TD338).
+#
+# Builds throw-away repositories in a temp dir: an "upstream" redpandaj git
+# repo with the registry at a commit, and a fake mobile repo carrying a copy of
+# the script under test plus the vendored directory. The GitHub path is
+# exercised through REDPANDAJ_RAW_BASE=file://…, so nothing here touches the
+# network. Not covered: real reachability of raw.githubusercontent.com and the
+# CI runner environment.
+#
+# Usage: tool/test_sync_crypto_registry.sh   (exit 0 and last line
+#        "sync_crypto_registry tests: N passed" on success)
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SUT="$SCRIPT_DIR/sync_crypto_registry.sh"
+[ -f "$SUT" ] || { echo "missing $SUT" >&2; exit 1; }
+
+# A pre-push hook exports GIT_DIR & co.; they would redirect every git call.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+unset REDPANDAJ_GIT_DIR REDPANDAJ_DIR
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+REG_PATH="src/main/resources/crypto-registry.json"
+NO_NET="file://$TMP/no-such-raw-base"   # every fetch from here fails
+PASSED=0
+FAILED=0
+
+g() { git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false "$@"; }
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sha() { sha256sum "$1" | awk '{print $1}'; }
+else
+  sha() { shasum -a 256 "$1" | awk '{print $1}'; }
+fi
+
+# --- upstream: C0 without the file, C1 with it, C2 changes it ---------------
+UP="$TMP/upstream"
+mkdir -p "$UP"
+g init -q -b main "$UP"
+echo "redpandaj" > "$UP/README"
+g -C "$UP" add README
+g -C "$UP" commit -q -m c0
+C0="$(g -C "$UP" rev-parse HEAD)"
+mkdir -p "$UP/$(dirname "$REG_PATH")"
+printf '{"formatVersion": 1, "x": "one"}\n' > "$UP/$REG_PATH"
+g -C "$UP" add "$REG_PATH"
+g -C "$UP" commit -q -m c1
+C1="$(g -C "$UP" rev-parse HEAD)"
+printf '{"formatVersion": 1, "x": "two"}\n' > "$UP/$REG_PATH"
+g -C "$UP" commit -q -am c2
+C2="$(g -C "$UP" rev-parse HEAD)"
+# A different branch is checked out: --check must read the object at the pin.
+g -C "$UP" checkout -q -b elsewhere "$C0"
+UPGIT="$UP/.git"
+
+# --- fake mobile repo with the script under test -----------------------------
+fresh_mobile() {
+  rm -rf "$TMP/m"
+  M="$TMP/m/mobile"
+  mkdir -p "$M/tool" "$M/packages/redpanda_light_client/crypto-registry"
+  cp "$SUT" "$M/tool/sync_crypto_registry.sh"
+  g init -q "$M"
+  VDIR="$M/packages/redpanda_light_client/crypto-registry"
+  # The real sync writes the vendored file and the lock (pin C1).
+  REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" \
+    --git-dir "$UPGIT" --ref "$C1" > /dev/null
+}
+
+# Rewrites the lock: pin $1, hash of the current vendored file.
+set_lock() {
+  local pin="$1" f="$VDIR/UPSTREAM.lock"
+  awk -v pin="$pin" -v h="$(sha "$VDIR/crypto-registry.json")" '
+    /^# upstream-commit:/ { print "# upstream-commit: " pin; next }
+    /^#/ { print; next }
+    { print h "  crypto-registry.json" }' "$f" > "$f.new"
+  mv "$f.new" "$f"
+}
+
+# expect <0|fail> <name> <stderr/stdout pattern or ""> -- command...
+expect() {
+  local want="$1" name="$2" pattern="$3" rc=0 out
+  shift 4
+  out="$("$@" 2>&1)" || rc=$?
+  local ok=1
+  if [ "$want" = 0 ]; then [ "$rc" -eq 0 ] || ok=0; else [ "$rc" -ne 0 ] || ok=0; fi
+  if [ -n "$pattern" ] && ! printf '%s' "$out" | grep -Eq "$pattern"; then ok=0; fi
+  if [ "$ok" -eq 1 ]; then
+    PASSED=$((PASSED + 1))
+    echo "ok   $name (exit $rc)"
+  else
+    FAILED=$((FAILED + 1))
+    echo "FAIL $name (exit $rc, wanted $want${pattern:+, output matching /$pattern/})"
+    printf '%s\n' "$out" | sed 's/^/     | /'
+  fi
+}
+
+check() { REDPANDAJ_RAW_BASE="${RAW:-$NO_NET}" "$M/tool/sync_crypto_registry.sh" --check "$@"; }
+
+# (a) in sync with the pin, read from the git dir (on another branch).
+fresh_mobile
+expect 0 "a: in sync (plain)" "pin content OK" -- check --git-dir "$UPGIT"
+expect 0 "a: in sync (strict)" "pin content OK" -- check --require-pin-source --git-dir "$UPGIT"
+# ... via $REDPANDAJ_GIT_DIR and via <repo>/../redpandaj/.git.
+expect 0 "a: in sync via REDPANDAJ_GIT_DIR" "pin content OK" -- \
+  env REDPANDAJ_GIT_DIR="$UPGIT" REDPANDAJ_RAW_BASE="$NO_NET" "$M/tool/sync_crypto_registry.sh" --check --require-pin-source
+cp -R "$UP" "$TMP/m/redpandaj"
+expect 0 "a: in sync via ../redpandaj/.git" "pin content OK" -- check --require-pin-source
+rm -rf "$TMP/m/redpandaj"
+
+# (b) vendored file and lock changed together (C2 content, consistent hash, pin C1).
+fresh_mobile
+cp "$VDIR/crypto-registry.json" "$TMP/c1.json"
+g -C "$UP" show "$C2:$REG_PATH" > "$VDIR/crypto-registry.json"
+set_lock "$C1"
+expect 0 "b: integrity alone passes (--no-upstream)" "integrity OK" -- check --no-upstream
+expect fail "b: file+lock changed together (plain)" "differs from the file at the pinned commit" -- check --git-dir "$UPGIT"
+expect fail "b: file+lock changed together (strict)" "differs from the file at the pinned commit" -- check --require-pin-source --git-dir "$UPGIT"
+
+# (c) the pin is a commit without the registry file.
+fresh_mobile
+set_lock "$C0"
+expect fail "c: pin commit lacks the file (plain)" "has no $REG_PATH" -- check --git-dir "$UPGIT"
+expect fail "c: pin commit lacks the file (strict)" "has no $REG_PATH" -- check --require-pin-source --git-dir "$UPGIT"
+
+# (d) the pin commit is not in the local repo and there is no network.
+fresh_mobile
+set_lock "0123456789abcdef0123456789abcdef01234567"
+expect fail "d: pin unreachable, strict" "cannot verify the vendored registry against pin 0123456789abcdef" -- \
+  check --require-pin-source --git-dir "$UPGIT"
+expect 0 "d: pin unreachable, plain: notice + integrity" "integrity OK" -- check --git-dir "$UPGIT"
+expect 0 "d: plain output carries the NOTICE" "NOTICE — pin content NOT verified" -- check --git-dir "$UPGIT"
+expect fail "d: no source at all, strict" "cannot verify" -- check --require-pin-source
+
+# (e) hash mismatch (file edited, lock not).
+fresh_mobile
+printf '{"formatVersion": 1, "x": "hand-edited"}\n' > "$VDIR/crypto-registry.json"
+expect fail "e: hash mismatch (plain)" "disagree" -- check --git-dir "$UPGIT"
+expect fail "e: hash mismatch (--no-upstream)" "disagree" -- check --no-upstream
+
+# HTTP path (REDPANDAJ_RAW_BASE as file://): success, content mismatch, 404.
+fresh_mobile
+RAWDIR="$TMP/raw"
+mkdir -p "$RAWDIR/$C1/$(dirname "$REG_PATH")"
+cp "$TMP/c1.json" "$RAWDIR/$C1/$REG_PATH"
+RAW="file://$RAWDIR" expect 0 "http: pin content fetched and equal (strict)" "pin content OK.*file://" -- \
+  check --require-pin-source
+g init -q "$TMP/other"
+RAW="file://$RAWDIR" expect 0 "http: git dir without the pin falls through to http" "pin content OK.*file://" -- \
+  check --require-pin-source --git-dir "$TMP/other/.git"
+printf '{"formatVersion": 1, "x": "other"}\n' > "$RAWDIR/$C1/$REG_PATH"
+RAW="file://$RAWDIR" expect fail "http: fetched content differs" "differs from the file at the pinned commit" -- \
+  check --require-pin-source
+rm -f "$RAWDIR/$C1/$REG_PATH"
+RAW="file://$RAWDIR" expect fail "http: fetch fails (strict)" "cannot verify" -- check --require-pin-source
+RAW="file://$RAWDIR" expect 0 "http: fetch fails (plain)" "NOTICE" -- check
+
+# Lock without a valid pin line.
+fresh_mobile
+set_lock "not-a-sha"
+expect fail "lock: invalid upstream-commit" "no valid '# upstream-commit" -- check --git-dir "$UPGIT"
+
+# Option set.
+fresh_mobile
+expect fail "opts: --check --ref" "not valid with --check" -- check --ref main
+expect fail "opts: --check --source" "not valid with --check" -- check --source "$UP"
+expect fail "opts: --no-upstream --git-dir" "excludes --git-dir" -- check --no-upstream --git-dir "$UPGIT"
+expect fail "opts: --no-upstream --require-pin-source" "contradict" -- check --no-upstream --require-pin-source
+expect fail "opts: --require-pin-source without --check" "only valid with --check" -- \
+  "$M/tool/sync_crypto_registry.sh" --require-pin-source --git-dir "$UPGIT" --ref "$C1"
+expect fail "opts: --no-upstream without --check" "only valid with --check" -- \
+  "$M/tool/sync_crypto_registry.sh" --no-upstream
+
+# Sync writes the pin and the TD338 note (pin not read from main).
+fresh_mobile
+expect 0 "sync: lock records the pin commit" "^# upstream-commit: $C1\$" -- cat "$VDIR/UPSTREAM.lock"
+expect 0 "sync: lock carries the TD338 note" "^# TD338: " -- cat "$VDIR/UPSTREAM.lock"
+
+echo
+if [ "$FAILED" -ne 0 ]; then
+  echo "sync_crypto_registry tests: $FAILED FAILED, $PASSED passed"
+  exit 1
+fi
+echo "sync_crypto_registry tests: $PASSED passed"

@@ -8,33 +8,51 @@
 # the Dart registry (`lib/src/crypto/suite/`) with it. Same pattern as
 # tool/sync_protos.sh, for one file.
 #
+# The pin: crypto-registry/UPSTREAM.lock records the redpandaj commit the
+# file was read from (`upstream-commit`). That commit must stay reachable from
+# redpandaj `main` once the redpandaj change is merged (redpandaj merges with
+# merge commits, so a branch commit qualifies once its branch is merged; a
+# squash merge would orphan it). TD338: the current pin is a commit of a
+# redpandaj feature branch; after that branch is merged, re-sync with a pin
+# reachable from redpandaj main (e.g. `--ref main`).
+#
 # Usage:
 #   tool/sync_crypto_registry.sh                        # sync from a local redpandaj checkout
 #   tool/sync_crypto_registry.sh --source DIR           # ... from an explicit checkout
-#   tool/sync_crypto_registry.sh --ref REF              # ... from GitHub at tag/branch/commit REF
+#   tool/sync_crypto_registry.sh --ref REF              # ... from GitHub at tag/branch/commit REF (gh)
 #   tool/sync_crypto_registry.sh --git-dir PATH --ref REF
 #                                                       # ... from a local git dir (bare repo or
 #                                                       #     .git) at REF, no working tree needed
-#   tool/sync_crypto_registry.sh --check                # verify only, write nothing
+#   tool/sync_crypto_registry.sh --check                # verify, write nothing (pre-push)
+#   tool/sync_crypto_registry.sh --check --require-pin-source
+#                                                       # verify; fail if the pin cannot be read (CI)
+#   tool/sync_crypto_registry.sh --check --git-dir PATH # ... read the pin from this git dir first
 #   tool/sync_crypto_registry.sh --check --no-upstream  # only the offline integrity check
-#   tool/sync_crypto_registry.sh --check --ref main     # freshness vs. GitHub; fails (no skip) if unreachable
-#   tool/sync_crypto_registry.sh --check --git-dir PATH --ref REF
 #
-# Source resolution order:
+# Sync source resolution order:
 #   --git-dir PATH (at --ref, default main)  >  --ref REF (GitHub)  >
 #   --source DIR  >  $REDPANDAJ_DIR  >  <repo>/../redpandaj  >  GitHub (main)
 #
-# Two independent checks, both run by --check:
-#   (A) integrity — the vendored file still hashes to
-#       crypto-registry/UPSTREAM.lock. Offline, always runs. Catches a
-#       hand-edit of either file and an interrupted sync.
-#   (B) freshness — the vendored file still equals the upstream source.
-#       Needs a source; skipped with a notice if none is reachable (a local
-#       checkout that does not carry the file yet counts as not reachable).
-#       `--no-upstream` skips it explicitly; it is valid only together with
-#       --check and without a source option (--ref, --git-dir, --source).
-#       With --ref or --git-dir an unreachable source fails instead of
-#       skipping.
+# --check runs two checks:
+#   (A) integrity — the vendored file still hashes to UPSTREAM.lock. Offline,
+#       always runs. Catches a hand-edit of either file and an interrupted sync.
+#   (B) pin content — the vendored file is byte for byte the file AT THE
+#       PINNED COMMIT of the lock (never a branch tip, never a work tree).
+#       Catches a vendored file and lock changed together, and a pin that does
+#       not carry the file. Sources, in this order:
+#         1. a local git dir that contains the pin commit: --git-dir PATH,
+#            $REDPANDAJ_GIT_DIR, <repo>/../redpandaj/.git (the object at the
+#            pin is read, so the checkout may be on any branch); a git dir
+#            without the pin commit is skipped, not a pass;
+#         2. GitHub without a token:
+#            ${REDPANDAJ_RAW_BASE:-https://raw.githubusercontent.com/redPanda-project/redpandaj}/<pin>/<path>
+#            via curl (REDPANDAJ_RAW_BASE may be a file:// URL, for tests).
+#       If no source delivers the file: plain --check prints a notice and
+#       passes on integrity alone (offline developers);
+#       --require-pin-source fails (CI). --no-upstream skips (B) explicitly.
+#       --ref and --source select a sync source and are rejected with --check.
+#
+# Tests: tool/test_sync_crypto_registry.sh (offline, throw-away repos).
 #
 # After a sync that changed the file, run the mirror test and adapt
 # `lib/src/crypto/suite/standard_suites.dart` to what it reports:
@@ -47,6 +65,7 @@ FILE="crypto-registry.json"
 
 CHECK_ONLY=0
 SKIP_UPSTREAM=0
+REQUIRE_PIN_SOURCE=0
 SOURCE_DIR=""
 GIT_DIR_SOURCE=""
 REF=""
@@ -57,6 +76,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --check)       CHECK_ONLY=1 ;;
     --no-upstream) SKIP_UPSTREAM=1 ;;
+    --require-pin-source) REQUIRE_PIN_SOURCE=1 ;;
     --source)      shift; [ $# -gt 0 ] || die "--source needs a directory"; SOURCE_DIR="$1" ;;
     --git-dir)     shift; [ $# -gt 0 ] || die "--git-dir needs a path"; GIT_DIR_SOURCE="$1" ;;
     --ref)         shift; [ $# -gt 0 ] || die "--ref needs a git ref"; REF="$1" ;;
@@ -66,9 +86,17 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -z "$GIT_DIR_SOURCE" ] || [ -z "$SOURCE_DIR" ] || die "--git-dir and --source exclude each other"
-if [ "$SKIP_UPSTREAM" -eq 1 ]; then
-  [ "$CHECK_ONLY" -eq 1 ] || die "--no-upstream is only valid with --check (without --check this would be a sync, which needs an upstream)"
-  [ -z "$REF$GIT_DIR_SOURCE$SOURCE_DIR" ] || die "--no-upstream excludes --ref, --git-dir and --source (it would ignore the named source)"
+if [ "$CHECK_ONLY" -eq 1 ]; then
+  # --check compares with the pinned commit of the lock, never with a ref or
+  # a work tree; options that name one would be silently ignored.
+  [ -z "$REF$SOURCE_DIR" ] || die "--check compares with the commit pinned in UPSTREAM.lock; --ref and --source select a sync source and are not valid with --check (use --git-dir PATH to name where the pin is read from)"
+  if [ "$SKIP_UPSTREAM" -eq 1 ]; then
+    [ -z "$GIT_DIR_SOURCE" ] || die "--no-upstream excludes --git-dir (it would ignore the named source)"
+    [ "$REQUIRE_PIN_SOURCE" -eq 0 ] || die "--no-upstream and --require-pin-source contradict each other"
+  fi
+else
+  [ "$SKIP_UPSTREAM" -eq 0 ] || die "--no-upstream is only valid with --check (without --check this would be a sync, which needs an upstream)"
+  [ "$REQUIRE_PIN_SOURCE" -eq 0 ] || die "--require-pin-source is only valid with --check"
 fi
 
 resolve_path() {
@@ -201,28 +229,81 @@ write_lock() {
     echo "# Mirror test: test/crypto_core/registry_mirror_test.dart"
     echo "# upstream-ref: $UPSTREAM_REF"
     echo "# upstream-commit: $UPSTREAM_COMMIT"
-    # Pending follow-up, written until the pin is a commit of redpandaj main.
-    [ "$UPSTREAM_REF" = main ] || echo "# TD???(registry-freshness): after redpandaj main carries crypto-registry.json: re-sync with \`--ref main\`, then switch CI to \`--check --ref main\` with GH_TOKEN, as the proto step does"
+    # Pending follow-up, written until the pin is read from redpandaj main.
+    [ "$UPSTREAM_REF" = main ] || echo "# TD338: this pin is not read from redpandaj main; it must stay reachable from main after the merge (merge commit, no squash). After the redpandaj branch is merged, re-sync with a pin reachable from main (e.g. --ref main)."
     (cd "$VENDOR_DIR" && sha256_of "$FILE")
   } > "$LOCK"
+}
+
+# --- (B) pin content: vendored file vs. the file at the pinned commit -------
+lock_pin() {
+  local pin
+  pin="$(awk '/^# upstream-commit:/ { print $3; exit }' "$LOCK")"
+  printf '%s' "$pin" | grep -Eq '^[0-9a-f]{40}$' \
+    || die "UPSTREAM.lock has no valid '# upstream-commit: <40 hex digits>' line (found: '${pin:-nothing}') — re-run the sync"
+  printf '%s\n' "$pin"
+}
+
+PIN_REASONS=""
+pin_reason() { PIN_REASONS="$PIN_REASONS
+       - $*"; }
+
+# Stages the file at commit $1 into $STAGE/$FILE. 0 = staged; 1 = no source
+# could deliver it (reasons in PIN_REASONS). Dies when a git dir holds the pin
+# commit but the commit has no registry file: the lock pins a wrong commit.
+stage_pin() {
+  local pin="$1" gd candidates=() url err
+  STAGE="$(mktemp -d)"
+  [ -n "$GIT_DIR_SOURCE" ] && candidates+=("$GIT_DIR_SOURCE")
+  [ -n "${REDPANDAJ_GIT_DIR:-}" ] && candidates+=("$REDPANDAJ_GIT_DIR")
+  [ -e "$REPO_ROOT/../redpandaj/.git" ] && candidates+=("$REPO_ROOT/../redpandaj/.git")
+  for gd in "${candidates[@]+"${candidates[@]}"}"; do
+    if ! git --git-dir="$gd" cat-file -e "$pin^{commit}" 2>/dev/null; then
+      pin_reason "git dir $gd does not contain commit $pin"
+      continue
+    fi
+    git --git-dir="$gd" cat-file -e "$pin:$UPSTREAM_PATH" 2>/dev/null \
+      || die "the pinned commit $pin has no $UPSTREAM_PATH (read from git dir $gd) — UPSTREAM.lock pins a wrong commit; re-run the sync"
+    git --git-dir="$gd" show "$pin:$UPSTREAM_PATH" > "$STAGE/$FILE"
+    SOURCE_DESC="git dir $gd at the pin ${pin:0:12}"
+    return 0
+  done
+  if ! command -v curl >/dev/null 2>&1; then
+    pin_reason "curl not found"
+    return 1
+  fi
+  url="${REDPANDAJ_RAW_BASE:-https://raw.githubusercontent.com/$REPO}/$pin/$UPSTREAM_PATH"
+  if err="$(curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 -o "$STAGE/$FILE" "$url" 2>&1)"; then
+    SOURCE_DESC="$url"
+    return 0
+  fi
+  pin_reason "$url: ${err:-curl failed}"
+  return 1
 }
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
   check_integrity
   if [ "$SKIP_UPSTREAM" -eq 1 ]; then
-    echo "crypto-registry: upstream comparison skipped (--no-upstream)"
+    echo "crypto-registry: pin-content comparison skipped (--no-upstream)"
     exit 0
   fi
-  if ! resolve_source; then
-    echo "crypto-registry: upstream comparison SKIPPED — no redpandaj checkout with $UPSTREAM_PATH and no network/gh." >&2
-    echo "        Integrity against UPSTREAM.lock passed; freshness unverified." >&2
+  PIN="$(lock_pin)"
+  if ! stage_pin "$PIN"; then
+    if [ "$REQUIRE_PIN_SOURCE" -eq 1 ]; then
+      die "cannot verify the vendored registry against pin $PIN: no source delivered $UPSTREAM_PATH at that commit:$PIN_REASONS
+     (the pin must be on GitHub, reachable from redpandaj main, or pass --git-dir PATH)"
+    fi
+    echo "crypto-registry: NOTICE — pin content NOT verified: no source delivered $UPSTREAM_PATH at pin $PIN:$PIN_REASONS" >&2
+    echo "        Integrity against UPSTREAM.lock passed; CI verifies the pin content (--require-pin-source)." >&2
     exit 0
   fi
-  if ! diff -u "$VENDORED" "$STAGE/$FILE" >&2; then
-    die "the vendored $FILE differs from $SOURCE_DESC.
-     Fix: tool/sync_crypto_registry.sh (same source options), run the mirror test, commit."
+  if ! cmp -s "$VENDORED" "$STAGE/$FILE"; then
+    diff -u "$VENDORED" "$STAGE/$FILE" >&2 || true
+    die "the vendored $FILE differs from the file at the pinned commit $PIN ($SOURCE_DESC):
+     the vendored file and UPSTREAM.lock were changed together, or the pin is wrong.
+     Fix: re-sync (tool/sync_crypto_registry.sh --git-dir PATH --ref <commit> or --ref <commit>), run the mirror test, commit."
   fi
-  echo "crypto-registry: in sync with $SOURCE_DESC"
+  echo "crypto-registry: pin content OK ($FILE equals $UPSTREAM_PATH at $PIN, read from $SOURCE_DESC)"
   exit 0
 fi
 

@@ -12,9 +12,10 @@ permissions:
   contents: read
 
 jobs:
-  # Cheap guards that need only bash + git (+ gh for the proto fetch), kept out
-  # of the Flutter job so they report within seconds and an upstream proto
-  # drift does not hide the test results (or vice versa).
+  # Cheap guards that need only bash + git (+ gh for the proto fetch, curl for
+  # the crypto registry pin), kept out of the Flutter job so they report
+  # within seconds and an upstream proto drift does not hide the test results
+  # (or vice versa).
   repo-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -40,15 +41,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-      # Vendored crypto registry (T189): integrity only — the file still
-      # hashes to crypto-registry/UPSTREAM.lock. Deliberately NOT the freshness
-      # check (`--check --ref main`): the pinned registry is not on redpandaj
-      # main yet, so that mode would be red for a reason outside this repo.
-      # TD???(registry-freshness): after redpandaj main carries crypto-registry.json: re-sync with `--ref main`, then switch CI to `--check --ref main` with GH_TOKEN, as the proto step does
+      # Vendored crypto registry (T189): the file still hashes to
+      # crypto-registry/UPSTREAM.lock AND equals the file at the redpandaj
+      # commit pinned there, fetched without a token from
+      # raw.githubusercontent.com. Strict: if the pin cannot be fetched
+      # (not on GitHub, network down) the step fails, it never skips.
+      # TD338: after the redpandaj branch is merged, re-sync with a pin reachable from redpandaj main.
       # The Dart registry is held to the vendored file by
       # test/crypto_core/registry_mirror_test.dart in the build job.
-      - name: Vendored crypto registry matches its lock
-        run: tool/sync_crypto_registry.sh --check --no-upstream
+      - name: Vendored crypto registry equals its pinned redpandaj commit
+        run: tool/sync_crypto_registry.sh --check --require-pin-source
+
+      - name: Tests of the crypto registry sync script (offline)
+        run: tool/test_sync_crypto_registry.sh
 
   build:
     runs-on: ubuntu-latest

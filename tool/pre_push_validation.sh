@@ -175,14 +175,18 @@ step "0b. vendored protos in sync with redpandaj (T107)"
 
 # The crypto registry lives in redpandaj; the copy under
 # packages/redpanda_light_client/crypto-registry is a vendored artefact
-# (T189). Like step 0b: (a) integrity, always (it still hashes to its
-# UPSTREAM.lock); (b) freshness when a redpandaj checkout that carries the
-# file ($REDPANDAJ_DIR or ../redpandaj) or the GitHub API is reachable,
-# skipped with a notice otherwise. What the Dart registry must equal is
-# enforced by test/crypto_core/registry_mirror_test.dart.
-# TD???(registry-freshness): after redpandaj main carries crypto-registry.json: re-sync with `--ref main`, then switch CI to `--check --ref main` with GH_TOKEN, as the proto step does
-step "0b2. vendored crypto registry in sync with redpandaj (T189)"
+# (T189). (a) integrity, always (it still hashes to its UPSTREAM.lock);
+# (b) pin content: it equals the file at the commit pinned in the lock, read
+# from a local git dir that holds the pin ($REDPANDAJ_GIT_DIR,
+# ../redpandaj/.git) or from raw.githubusercontent.com. If neither can deliver
+# the pin, a NOTICE is printed and only (a) counts here; CI runs the strict
+# mode (--require-pin-source). The script's own tests run offline. What the
+# Dart registry must equal is enforced by
+# test/crypto_core/registry_mirror_test.dart.
+# TD338: after the redpandaj branch is merged, re-sync with a pin reachable from redpandaj main.
+step "0b2. vendored crypto registry equals its pinned redpandaj commit (T189)"
 "$REPO_ROOT/tool/sync_crypto_registry.sh" --check
+"$REPO_ROOT/tool/test_sync_crypto_registry.sh"
 
 # The repo-mapper skill map must not point agents at files that are gone (TD100).
 step "0c. repo map has no dead paths (T130)"
