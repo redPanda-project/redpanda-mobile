@@ -80,17 +80,23 @@ registry mirror) and `crypto_root.dart` (composition root).
 - **Not enforced**:
   - *Randomness the rule cannot see*: a `Random` passed in from elsewhere,
     `dart:ffi` or the platform, and crypto inside packages classified
-    non-crypto (`uuid`). The client (nonces of signed mailbox requests, the id
-    of a new mailbox, some message ids) and `lib/services/field_diagnostics.dart`
-    (boot id) still draw from `Random.secure()` directly, as before — pinned
-    by count, not migrated. A generator behind another name
+    non-crypto (`uuid`). A local path package classified non-crypto is not
+    scanned either (today the only path dependency is the light client,
+    which is). The client (nonces of signed mailbox requests, the id
+    of a new mailbox, some message ids), `client/rendezvous_timing.dart`
+    (timer jitter, `Random.secure()` as the default of an injectable
+    `Random`), `garlic/hop_selector.dart` (hop choice, a non-secure
+    `Random()`) and `lib/services/field_diagnostics.dart` (boot id) still
+    draw from `dart:math` directly, as before — pinned by count, not
+    migrated. A generator behind another name
     (`typedef R = Random;`, a subclass) is not seen, and inside a listed file
     a `Random()` can be swapped for a `Random.secure()` without changing the
     count.
   - *Lengths from the ports.* A convention for the migrated call sites, not
     checked. Literals remain: the hop-key hex length in `hop_selector.dart`,
-    the X25519 member-key checks in `group_control.dart`, and the
-    channel-secret and participant-id lengths. The sizes of channel format v4
+    the Ed25519 key length in `oh_descriptor.dart`, in `group_control.dart`
+    the X25519 member-key, Ed25519 member/admin-id and group-id checks, and
+    the channel-secret and participant-id lengths. The sizes of channel format v4
     are constants of the format (`ChannelRendezvous`), not suite lengths;
     `test/crypto_core/channel_format_v4_suites_test.dart` fails if a suite no
     longer fits them.
