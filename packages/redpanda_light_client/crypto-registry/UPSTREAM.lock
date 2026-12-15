@@ -3,7 +3,7 @@
 #   (generated there from im.redpanda.crypto.suite.StandardSuites)
 # Sync: tool/sync_crypto_registry.sh   Verify: tool/sync_crypto_registry.sh --check
 # Mirror test: test/crypto_core/registry_mirror_test.dart
-# upstream-ref: ms-ca-p1-02-suites
-# upstream-commit: 0d03d6d5921df4b7b4d97a89282c3e61eee9afc9
+# upstream-ref: be4b2e7de881211c6722090b2991ce9288531d5a
+# upstream-commit: be4b2e7de881211c6722090b2991ce9288531d5a
 # TD???(registry-freshness): after redpandaj main carries crypto-registry.json: re-sync with `--ref main`, then switch CI to `--check --ref main` with GH_TOKEN, as the proto step does
-2d1ca7e9cd82648309b3c5f2e2663b9f4e375fb6658dc28ac0dbf46804940f53  crypto-registry.json
+8c3f1ebc43b20fb708fe422a97875777688e4cb3d5d575feacf3c345e5c99eeb  crypto-registry.json
