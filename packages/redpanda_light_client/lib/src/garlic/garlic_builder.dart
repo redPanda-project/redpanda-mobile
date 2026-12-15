@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/garlic/return_path.dart';
 
 /// A relay hop for a Flaschenpost v2 garlic path: the node's 20-byte
@@ -19,11 +20,12 @@ class GarlicHop {
         'hop KademliaId must be $nodeIdLength bytes',
       );
     }
-    if (this.encryptionPublicKey.length != CryptoUtils.keyLength) {
+    final keyLength = crypto.onion.dh.publicKeyLength;
+    if (this.encryptionPublicKey.length != keyLength) {
       throw ArgumentError.value(
         this.encryptionPublicKey.length,
         'encryptionPublicKey',
-        'hop X25519 key must be ${CryptoUtils.keyLength} bytes',
+        'hop X25519 key must be $keyLength bytes',
       );
     }
   }
@@ -79,7 +81,7 @@ class GarlicBuilder {
   static const int version = 0x02;
 
   /// Every Flaschenpost v2 packet is exactly this many bytes.
-  static const int packetSize = 2048;
+  static int get packetSize => crypto.onion.cellSize;
 
   /// HKDF info, domain-separated from the single-layer garlic ("garlic-v2").
   static const String hkdfInfo = 'flaschenpost-v2';
@@ -113,24 +115,27 @@ class GarlicBuilder {
   static const int sessionTagLength = 16;
 
   /// Layer body prefix: [12 nonce][32 ephemeral_pub][4 ciphertext_len] (48).
-  static const int bodyHeaderLength =
-      CryptoUtils.gcmNonceLength + CryptoUtils.keyLength + 4;
+  static int get bodyHeaderLength =>
+      crypto.onion.aead.nonceLength + crypto.onion.dh.publicKeyLength + 4;
 
   /// Packet header before the ciphertext:
   /// version + packet_id + next_hop + body header (73).
-  static const int headerLength =
+  static int get headerLength =>
       1 + 4 + GarlicHop.nodeIdLength + bodyHeaderLength;
 
   /// Maximum ciphertext length (including tag) fitting a packet (1975).
-  static const int maxCiphertextLength = packetSize - headerLength;
+  static int get maxCiphertextLength => packetSize - headerLength;
 
   /// Minimum ciphertext: GCM tag + at least the 1-byte layer command (17).
-  static const int minCiphertextLength = CryptoUtils.gcmTagLength + 1;
+  static int get minCiphertextLength => crypto.onion.aead.tagLength + 1;
 
   /// Bytes each FORWARD layer adds to the outermost plaintext:
   /// 21 (cmd + inner next_hop) + 48 (body header) + 16 (GCM tag) = 85.
-  static const int forwardLayerOverhead =
-      1 + GarlicHop.nodeIdLength + bodyHeaderLength + CryptoUtils.gcmTagLength;
+  static int get forwardLayerOverhead =>
+      1 +
+      GarlicHop.nodeIdLength +
+      bodyHeaderLength +
+      crypto.onion.aead.tagLength;
 
   /// Fixed bytes of the DELIVER plaintext: cmd + oh_id + payload_len (25).
   static const int deliverHeaderLength = 1 + GarlicHop.nodeIdLength + 4;
@@ -145,7 +150,7 @@ class GarlicBuilder {
   /// 1748 bytes tagged (master spec MS05, Decision 7).
   static int maxPayloadLength(int hopCount, {bool tagged = false}) =>
       maxCiphertextLength -
-      CryptoUtils.gcmTagLength -
+      crypto.onion.aead.tagLength -
       (tagged ? taggedDeliverHeaderLength : deliverHeaderLength) -
       (hopCount - 1) * forwardLayerOverhead;
 
@@ -163,7 +168,7 @@ class GarlicBuilder {
     required int returnHopCount,
   }) =>
       maxCiphertextLength -
-      CryptoUtils.gcmTagLength -
+      crypto.onion.aead.tagLength -
       ackedDeliverHeaderLength(tagged: tagged) -
       ReturnPathBlock.serializedLength(returnHopCount) -
       (hopCount - 1) * forwardLayerOverhead;
@@ -324,7 +329,7 @@ class GarlicBuilder {
   static Uint8List buildPacket(List<int> nextHop, List<int> body) {
     final packet = BytesBuilder()
       ..addByte(version)
-      ..add(CryptoUtils.randomBytes(4)) // packet_id
+      ..add(crypto.random.bytes(4)) // packet_id
       ..add(nextHop)
       ..add(body);
     final padding = packetSize - packet.length;
@@ -335,7 +340,7 @@ class GarlicBuilder {
         'flaschenpost v2 body does not fit the $packetSize-byte packet',
       );
     }
-    packet.add(CryptoUtils.randomBytes(padding));
+    packet.add(crypto.random.bytes(padding));
     return packet.toBytes();
   }
 
@@ -349,28 +354,26 @@ class GarlicBuilder {
     List<int> hopNodeId,
     List<int> plaintext,
   ) async {
-    final ephemeral = await CryptoUtils.generateEncryptionKeypair();
-    final shared = await CryptoUtils.x25519(
+    final onion = crypto.onion;
+    final ephemeral = await onion.dh.generateKeyPair();
+    // Wrap the hop key only after the ephemeral key is drawn: a malformed hop
+    // key fails here, with the same random draws consumed as a valid one.
+    final shared = await onion.dh.agree(
       ephemeral.privateKey,
-      hopEncryptionPublicKey,
+      onion.dh.publicKeyFromBytes(hopEncryptionPublicKey),
     );
-    final key = await CryptoUtils.hkdfSha256(
-      shared,
-      ephemeral.publicKey,
-      hkdfInfo,
-      CryptoUtils.aesKeyLength,
+    final key = await onion.kdf.derive(
+      ikm: shared,
+      salt: ephemeral.publicKey.bytes,
+      info: latin1Bytes(hkdfInfo),
+      length: onion.aead.keyLength,
     );
-    final nonce = CryptoUtils.randomBytes(CryptoUtils.gcmNonceLength);
-    final ciphertext = await CryptoUtils.aesGcmEncrypt(
-      key,
-      nonce,
-      plaintext,
-      hopNodeId,
-    );
+    final nonce = crypto.random.bytes(onion.aead.nonceLength);
+    final ciphertext = await onion.aead.seal(key, nonce, plaintext, hopNodeId);
 
     final body = BytesBuilder()
       ..add(nonce)
-      ..add(ephemeral.publicKey)
+      ..add(ephemeral.publicKey.bytes)
       ..add(_uint32be(ciphertext.length))
       ..add(ciphertext);
     return body.toBytes();

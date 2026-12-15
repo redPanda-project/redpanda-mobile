@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_utils.dart';
 import 'package:redpanda_light_client/src/security/gcm_framed_codec.dart';
 import 'package:test/test.dart';
@@ -76,7 +77,7 @@ void main() {
 
       expect(
         () => server.decrypt(frames),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 
@@ -88,7 +89,7 @@ void main() {
       // Same frame again: nonce counter 0 does not match expected 1.
       expect(
         () => server.decrypt(frame),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 
@@ -99,7 +100,7 @@ void main() {
 
       expect(
         () => server.decrypt(Uint8List.fromList([...frame1, ...frame0])),
-        throwsA(isA<GcmAuthenticationException>()),
+        throwsA(isA<AeadAuthenticationException>()),
       );
     });
 
@@ -124,7 +125,7 @@ void main() {
         final frames = await client.encrypt([9, 9]);
         expect(
           () => wrong.decrypt(frames),
-          throwsA(isA<GcmAuthenticationException>()),
+          throwsA(isA<AeadAuthenticationException>()),
         );
       },
     );

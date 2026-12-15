@@ -170,21 +170,6 @@ const Map<String, Map<String, int>> legacyUses = {
     'X25519KeyPairBytes': 5,
     'GcmAuthenticationException': 4,
   },
-  // LINK
-  '$_pkg/security/gcm_framed_codec.dart': {
-    'CryptoUtils': 17,
-    'GcmAuthenticationException': 1,
-  },
-  '$_pkg/network/active_peer.dart': {'CryptoUtils': 3, 'X25519KeyPairBytes': 1},
-  '$_pkg/models/key_pair.dart': {
-    'CryptoUtils': 2,
-    'Ed25519KeyPairBytes': 1,
-    'X25519KeyPairBytes': 1,
-  },
-  '$_pkg/models/node_id.dart': {'package:crypto': 1, 'CryptoUtils': 1},
-  // ONION
-  '$_pkg/garlic/garlic_builder.dart': {'CryptoUtils': 17},
-  '$_pkg/garlic/rgb_builder.dart': {'CryptoUtils': 1},
   // E2E
   '$_pkg/crypto/ratchet.dart': {'CryptoUtils': 24},
   '$_pkg/crypto/message_crypto_v3.dart': {'CryptoUtils': 8},
@@ -210,7 +195,7 @@ const Map<String, Map<String, int>> legacyUses = {
 /// The number of entries in [legacyUses]. The only number that depends on
 /// the length of the list; it exists so that adding an entry takes a second,
 /// deliberate edit. Lower it with every entry you delete.
-const int legacyFileCount = 18;
+const int legacyFileCount = 12;
 
 /// The public top-level declarations of the composition root, which the
 /// barrel and `crypto_testing.dart` re-export by name. A new public name
