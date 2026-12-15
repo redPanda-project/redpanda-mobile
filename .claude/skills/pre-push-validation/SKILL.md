@@ -87,6 +87,72 @@ tool/generate_protos.sh      # protoc + the pinned protoc_plugin
 
 and commit protos, `UPSTREAM.lock` and the regenerated Dart together.
 
+### 0b2. Vendored crypto registry (T189)
+
+The crypto registry (algorithms, suites, signature sets) is owned by
+`redPanda-project/redpandaj`, which generates
+`src/main/resources/crypto-registry.json`.
+`packages/redpanda_light_client/crypto-registry/crypto-registry.json` is a
+**vendored copy** — never hand-edit it. `tool/pre_push_validation.sh` runs:
+
+```bash
+tool/sync_crypto_registry.sh --check
+```
+
+followed by the script's offline tests (`tool/test_sync_crypto_registry.sh`;
+they need `git`, `curl` and `jq` or `python3`, and fail at once with a
+message if neither `jq` nor `python3` is installed).
+`--check` verifies four things: **integrity** always (the vendored file still
+hashes to `crypto-registry/UPSTREAM.lock`), and **pin content**: the vendored
+file equals, byte for byte, `src/main/resources/crypto-registry.json` at the
+redpandaj commit pinned in the lock (`upstream-commit`) — never a branch tip,
+never a work tree. The pin is read from a local git dir that contains it
+(`--git-dir <path>`, `$REDPANDAJ_GIT_DIR`, `../redpandaj/.git`; any branch may
+be checked out there) or, without a token, from
+`raw.githubusercontent.com/redPanda-project/redpandaj/<pin>/…`. If no source
+delivers the pin, the pre-push prints a NOTICE and passes on integrity alone;
+CI's `repo-checks` job runs the strict mode
+(`--check --require-pin-source`), which fails instead. And **provenance**: the
+pin is a commit (not a tag or tree id) on the redpandaj branch the lock names
+(`upstream-branch`, always `main`; the sync's former `--branch` option is
+gone):
+`git merge-base --is-ancestor` in a local git dir that has
+`refs/heads/<branch>` or `refs/remotes/origin/<branch>`, else GitHub's compare
+API (`compare/<branch>...<pin>` must say `behind` or `identical` with
+`merge_base_commit.sha` equal to the pin; `ahead`, `diverged` or another merge
+base always fails). The branch name in the lock is not trusted: only the
+names on `ALLOWED_BRANCHES` in `tool/sync_crypto_registry.sh` pass (only
+`main`), and never a name that looks like an object id, `HEAD`,
+or contains `..`, `~`, `^`, `:`; changing the allowlist is a reviewed change of
+the script. CI passes the workflow's own `github.token` as
+`GITHUB_TOKEN` against the API rate limit (no extra secret). So the pinned
+commit must be on GitHub before CI can be green, and it must stay on redpandaj
+`main` after the redpandaj change is merged (merge commit, no squash). And
+**freshness**: the vendored file equals the registry at the tip of redpandaj
+`main`, and the pin is the commit that last changed it there (local git dir
+with `main` containing the pin, else `raw.githubusercontent.com/…/main/…` and
+the commits API). Same policy as the vendored protos (`sync_protos.sh --check
+--ref main` in CI): a registry change merged on redpandaj `main` turns this
+step and CI red until it is re-synced here — intended: Java first, then
+`tool/sync_crypto_registry.sh --ref main` (it pins the commit that last
+changed the file). A tip known to differ fails locally too; a tip that cannot
+be read is a NOTICE locally and a failure in CI. GitHub API answers are read
+with `jq`, else `python3`.
+
+That the Dart rows in
+`lib/src/crypto/suite/standard_suites.dart` equal the vendored file is enforced
+by `test/crypto_core/registry_mirror_test.dart` (step 1d).
+
+To adopt an upstream registry change:
+
+```bash
+tool/sync_crypto_registry.sh --ref main   # or a local ../redpandaj, or --git-dir <path> --ref main; only main is allowed
+(cd packages/redpanda_light_client && flutter test test/crypto_core/registry_mirror_test.dart)
+```
+
+then adapt the Dart rows to what the mirror test reports and commit the JSON,
+`UPSTREAM.lock` and the rows together.
+
 ### 1 · Light Client Package (`packages/redpanda_light_client`)
 
 ```bash
@@ -140,6 +206,14 @@ if [ -d "test" ]; then flutter test; else echo "No test directory, skipping."; f
 
 > This regenerates `database.g.dart` and other generated files. If the generated
 > output differs from what's committed, the next analyze step may fail.
+
+> **build_runner retry:** when step 2c fails, `tool/pre_push_validation.sh`
+> removes `.dart_tool/build/asset_graph.json` (only that file), prints one line
+> saying so and runs the build once more; a second failure fails the step.
+> This recovers from the stale incremental state that a file deleted from the
+> path dependency leaves behind (`InvalidOutputException … Tried to delete
+> from package not in the build`, repeated on every re-run). By hand: delete
+> that file and build again.
 
 ---
 
@@ -200,6 +274,8 @@ together with real changes.
 | `non_abstract_class_inherits_abstract_member` | Add `clone()` and `copyWith()` to protobuf `GeneratedMessage` subclasses |
 | `use_super_parameters` | Use `super.paramName` instead of positional forwarding |
 | `build_runner` output differs | Commit the regenerated `.g.dart` files |
+| `build_runner` crashes with `InvalidOutputException … not in the build` | Stale incremental state: `rm .dart_tool/build/asset_graph.json`, build again (the script does this once by itself) |
+| Step 0b2 fails (crypto registry) | JSON and `UPSTREAM.lock` disagree (one was edited by hand or a sync was interrupted), or the copy differs from the file at the pinned commit (both changed together, or a wrong pin), or the pin is not on the lock's `upstream-branch`, or that branch is not `main` (the only name on the script's allowlist), or redpandaj `main` changed the registry after the pin ("not the latest registry on redpandaj main" / "not the commit that last changed"): re-sync with `tool/sync_crypto_registry.sh --ref main` (or `--git-dir <path> --ref main`; the message names the commit), run the mirror test, adapt the Dart rows. "neither jq nor python3": install one. A NOTICE "… NOT verified" is not a failure locally; CI fails on it. |
 | Analysis errors / warnings | Fix source code, re-run `flutter analyze` |
 | Tests fail | Fix tests or adjust code, re-run `flutter test` |
 
