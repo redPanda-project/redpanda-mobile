@@ -15,9 +15,10 @@ import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
+import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
-import 'v3_receive_test.dart' show Rig, channelId, chat, id;
+import 'v3_receive_test.dart' show Rig, channelId, chat, id, settle;
 
 /// A channel message whose encoding is not a valid protobuf: a
 /// length-delimited field 1 announcing five bytes that never follow.
@@ -29,6 +30,14 @@ class _UndecodableMessage extends ChannelMessage {
 
   @override
   Uint8List encode() => Uint8List.fromList([0x0A, 0x05]);
+}
+
+/// Fetches the next scripted batch and lets the state updates it emitted
+/// reach the listener (they are delivered asynchronously).
+Future<List<DecryptedMessage>> fetch(Rig rig) async {
+  final returned = await rig.client.fetchMessages(rig.ownOh);
+  await settle();
+  return returned;
 }
 
 /// The ratchet states the client published so far.
@@ -55,7 +64,7 @@ void main() {
     final rig = await Rig.create();
     rig.batches.add([rig.item(await rig.v4(_UndecodableMessage()))]);
 
-    final returned = await rig.client.fetchMessages(rig.ownOh);
+    final returned = await fetch(rig);
 
     expect(returned, isEmpty);
     final states = ratchetStates(rig);
@@ -75,7 +84,7 @@ void main() {
       'after the undecodable item',
     );
     rig.batches.add([rig.item(next)]);
-    final second = await rig.client.fetchMessages(rig.ownOh);
+    final second = await fetch(rig);
     expect(second.map((m) => m.content), ['after the undecodable item']);
   });
 
@@ -87,19 +96,20 @@ void main() {
 
     // The later message first: the key of counter 0 is stored as skipped.
     rig.batches.add([rig.item(later)]);
-    final first = await rig.client.fetchMessages(rig.ownOh);
+    final first = await fetch(rig);
     expect(first.map((m) => m.content), ['later']);
-    expect(ratchetStates(rig), hasLength(1));
+    // The fetch and the channel-ACK sent for 'later' each publish a state.
     expect(decodeState(ratchetStates(rig).last)['skipped'], hasLength(1));
+    final publishedBefore = ratchetStates(rig).length;
 
     // The out-of-order item uses the skipped key, then fails to decode.
     rig.batches.add([rig.item(skipped)]);
-    final second = await rig.client.fetchMessages(rig.ownOh);
+    final second = await fetch(rig);
 
     expect(second, isEmpty);
     expect(
-      ratchetStates(rig),
-      hasLength(2),
+      ratchetStates(rig).length,
+      greaterThan(publishedBefore),
       reason: 'the used skipped key was dropped and must be persisted',
     );
     expect(decodeState(ratchetStates(rig).last)['skipped'], isEmpty);
@@ -112,7 +122,7 @@ void main() {
     payload[payload.length - 1] ^= 0x01;
     rig.batches.add([rig.item(payload)]);
 
-    final returned = await rig.client.fetchMessages(rig.ownOh);
+    final returned = await fetch(rig);
 
     expect(returned, isEmpty);
     for (final json in ratchetStates(rig)) {
