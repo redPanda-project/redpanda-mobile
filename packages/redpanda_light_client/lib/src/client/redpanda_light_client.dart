@@ -5598,11 +5598,14 @@ class RedPandaLightClient implements RedPandaClient {
     // delivery — fetched messages reached the app only after it completed.
     // Failures are tolerated: the cursor has already moved past the batch,
     // so later fetches do not hand it out again even though the node still
-    // holds the unacknowledged items. They come back only when a fetch
-    // starts from an older cursor — after a restart that restored a cursor
-    // persisted before this fetch (the new one is published only at the end
-    // of it, as `OhMailboxUpdate`) — and are then deduplicated by message_id
-    // in the app layer. The chain serializes
+    // holds the unacknowledged items. They come back when a fetch starts
+    // from an older cursor — after a restart that restored a cursor
+    // persisted before this fetch (the new one is normally published at the
+    // end of it, as `OhMailboxUpdate`; a handle renewal running meanwhile
+    // can publish it earlier) — or when the node resets a cursor beyond its
+    // last assigned sequence to 0 and hands out everything unacknowledged
+    // again. They are then deduplicated by message_id in the app layer.
+    // The chain serializes
     // overlapping acks, which share the per-command response slot (157).
     if (response.items.isNotEmpty) {
       final ackCursor = response.nextCursor.toInt();
@@ -6356,7 +6359,16 @@ class RedPandaLightClient implements RedPandaClient {
 
     try {
       final result = await group.session.decrypt(payload);
-      final channelMessage = ChannelMessage.decode(result.plaintext);
+      final ChannelMessage channelMessage;
+      try {
+        channelMessage = ChannelMessage.decode(result.plaintext);
+      } on FormatException {
+        // `decrypt` has advanced the sender chain (or dropped a used skipped
+        // key) once signature and tag verified; persist that before the
+        // item is dropped below. It throws before any change otherwise.
+        _emitGroupState(group);
+        rethrow;
+      }
 
       if (channelMessage.isChannelAck) {
         _emitState(

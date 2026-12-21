@@ -14,10 +14,12 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
+import '../helpers/wait_for.dart';
 import 'v3_receive_test.dart' show Rig, channelId, chat, id, settle;
 
 /// A channel message whose encoding is not a valid protobuf: a
@@ -98,7 +100,12 @@ void main() {
     rig.batches.add([rig.item(later)]);
     final first = await fetch(rig);
     expect(first.map((m) => m.content), ['later']);
-    // The fetch and the channel-ACK sent for 'later' each publish a state.
+    // The fetch and the channel-ACK sent for 'later' each publish a state;
+    // wait for both, so a late one cannot count as published below.
+    await waitFor(
+      () => ratchetStates(rig).length >= 2,
+      description: 'the states of the fetch and of the channel-ACK',
+    );
     expect(decodeState(ratchetStates(rig).last)['skipped'], hasLength(1));
     final publishedBefore = ratchetStates(rig).length;
 
@@ -115,20 +122,62 @@ void main() {
     expect(decodeState(ratchetStates(rig).last)['skipped'], isEmpty);
   });
 
-  test('a v4 item that fails authentication leaves the stored ratchet state '
-      'as it is', () async {
-    final rig = await Rig.create();
-    final payload = await rig.v4(chat(1, 'tampered'));
-    payload[payload.length - 1] ^= 0x01;
-    rig.batches.add([rig.item(payload)]);
+  /// Publishes a known state first (a channel-ACK from the partner, which
+  /// sends nothing back), then fetches [tampered] and expects the state
+  /// published for it to equal the known one.
+  Future<void> expectStateUnchanged(
+    Rig rig,
+    Future<Uint8List> Function() tampered,
+  ) async {
+    final ack = ChannelMessage(
+      messageId: id(0xA0),
+      timestampMs: 0,
+      content: '',
+      ackMessageId: id(0xA1),
+    );
+    rig.batches.add([rig.item(await rig.v4(ack))]);
+    await fetch(rig);
+    await waitFor(
+      () => ratchetStates(rig).length == 1,
+      description: 'the state after the channel-ACK',
+    );
+    final before = decodeState(ratchetStates(rig).single);
+    expect(before['nr'], 1);
 
+    rig.batches.add([rig.item(await tampered())]);
     final returned = await fetch(rig);
 
     expect(returned, isEmpty);
-    for (final json in ratchetStates(rig)) {
-      // Publishing the unchanged session is harmless; it must not have moved.
-      expect(decodeState(json)['nr'], 0);
-      expect(decodeState(json)['skipped'], isEmpty);
-    }
+    await waitFor(
+      () => ratchetStates(rig).length == 2,
+      description: 'the state published for the tampered item',
+    );
+    // Publishing the unchanged session is harmless; it must not have moved.
+    expect(decodeState(ratchetStates(rig).last), before);
+  }
+
+  test('a v4 item that fails authentication leaves the stored ratchet state '
+      'as it is', () async {
+    final rig = await Rig.create();
+    await expectStateUnchanged(rig, () async {
+      final payload = await rig.v4(chat(1, 'tampered'));
+      payload[payload.length - 1] ^= 0x01;
+      return payload;
+    });
+  });
+
+  test('a v4 item with a replaced ratchet key in its header that fails '
+      'authentication leaves the stored ratchet state as it is', () async {
+    final rig = await Rig.create();
+    await expectStateUnchanged(rig, () async {
+      final payload = await rig.v4(chat(1, 'tampered header'));
+      final fresh = await crypto.e2e.dh.generateKeyPair();
+      payload.setRange(
+        1,
+        1 + fresh.publicKey.bytes.length,
+        fresh.publicKey.bytes,
+      );
+      return payload;
+    });
   });
 }
