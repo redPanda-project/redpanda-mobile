@@ -75,16 +75,26 @@ bool _envFlag(String name) {
 /// may have dialed, see [RedPandaNodeLauncher.connectedPorts]), so garlic
 /// hops between them are direct links (T214).
 ///
-/// Suites seed their relays with the entry node only; the relays connect to
-/// each other on their periodic peer-list exchange, ~25-30 s after boot —
-/// long after a client knows them as hop candidates. Until then a relay
-/// reaches the next relay through the entry only when the entry is
-/// XOR-closer to it (greedy fallback in redpandaj
-/// `OhForwarder.selectNextPeer`); otherwise the packet is dropped.
+/// Suites seed their relays with the entry node only; the relays learn each
+/// other from the entry's peer list (redpandaj `RequestPeerListJob`: once at
+/// boot, then every 30 s) and connect a few seconds later — long after a
+/// client knows them as hop candidates. Until then a relay without a direct
+/// link to the next relay depends on redpandaj `OhForwarder.selectNextPeer`:
+/// weighted graph routing over its node graph, else a greedy XOR step that
+/// must make strict progress, else the packet is dropped. That such drops on
+/// unmeshed relay pairs caused the MS06/T45 failures is inferred from the
+/// failure rates before and after this wait, not shown by a node log.
+///
+/// The default [timeout] of 60 s is two peer-list cycles; the mesh normally
+/// completes within one cycle after the last node booted. A mesh timeout is
+/// a real defect (node peering broken), not load.
+///
+/// Limitation: [RedPandaNodeLauncher.connectedPorts] only records handshakes,
+/// so a link that dropped again after its log line still counts as linked.
 Future<void> waitForNodeMesh(
   List<RedPandaNodeLauncher> nodes, {
-  Duration timeout = const Duration(seconds: 120),
-}) {
+  Duration timeout = const Duration(seconds: 60),
+}) async {
   final pairs = [
     for (var i = 0; i < nodes.length; i++)
       for (var j = i + 1; j < nodes.length; j++) (nodes[i], nodes[j]),
@@ -92,7 +102,8 @@ Future<void> waitForNodeMesh(
   bool linked((RedPandaNodeLauncher, RedPandaNodeLauncher) pair) =>
       pair.$1.connectedPorts.contains(pair.$2.port) ||
       pair.$2.connectedPorts.contains(pair.$1.port);
-  return waitFor(
+  final elapsed = Stopwatch()..start();
+  await waitFor(
     () => pairs.every(linked),
     timeout: timeout,
     interval: const Duration(milliseconds: 500),
@@ -100,6 +111,32 @@ Future<void> waitForNodeMesh(
         'nodes not meshed after $timeout, missing links: '
         '${pairs.where((p) => !linked(p)).map((p) => '${p.$1.port}-${p.$2.port}').join(', ')}',
   );
+  print('waitForNodeMesh: meshed after ${elapsed.elapsed.inMilliseconds} ms');
+}
+
+final RegExp _connectedLine = RegExp(
+  r'Connected successfully to \S*:(\d+) \(KadId',
+);
+
+/// Parses node stdout for redpandaj's `ConnectionHandler` line
+/// `Connected successfully to <ip>:<port> (KadId: <id>)`. [carry] is the
+/// unterminated tail of the previous chunk; returns the listening ports of
+/// the complete lines (greedy host, so IPv6 literals work; port 0 = a light
+/// client, skipped) and the new tail (dropped beyond 4096 chars).
+({List<int> ports, String carry}) scanConnectedPorts(
+  String carry,
+  String chunk,
+) {
+  final text = carry + chunk;
+  final lastNewline = text.lastIndexOf('\n');
+  var rest = lastNewline < 0 ? text : text.substring(lastNewline + 1);
+  if (rest.length > 4096) rest = '';
+  if (lastNewline < 0) return (ports: const [], carry: rest);
+  final ports = [
+    for (final m in _connectedLine.allMatches(text.substring(0, lastNewline)))
+      int.parse(m.group(1)!),
+  ];
+  return (ports: ports.where((p) => p != 0).toList(), carry: rest);
 }
 
 class RedPandaNodeLauncher {
@@ -120,12 +157,10 @@ class RedPandaNodeLauncher {
   /// read from its own log line `Connected successfully to <ip>:<port>`
   /// (ConnectionHandler, logged for e2e). Lets a suite wait until its relays
   /// have meshed (T214) instead of guessing the peer-list cycle with a sleep.
-  /// Only grows: a later disconnect is not tracked.
+  /// Cleared by [start]; otherwise only grows: a later disconnect is not
+  /// tracked.
   final Set<int> connectedPorts = {};
   String _stdoutCarry = '';
-  static final RegExp _connectedLine = RegExp(
-    r'Connected successfully to [^:\s]+:(\d+) ',
-  );
 
   // T78: forward through the NON-BLOCKING sinks, never through `stdout` /
   // `stderr` directly. Those are documented blocking IOSinks ("Provides a
@@ -209,6 +244,8 @@ class RedPandaNodeLauncher {
   }
 
   Future<void> start() async {
+    connectedPorts.clear();
+    _stdoutCarry = '';
     final jarPath = _findJarPath();
 
     print('Looking for JAR at: $jarPath');
@@ -341,19 +378,14 @@ class RedPandaNodeLauncher {
     }
   }
 
-  /// Feeds [connectedPorts] from the node's stdout; a line split across two
-  /// chunks is completed by the next one.
+  /// Feeds [connectedPorts] from the node's stdout (see [scanConnectedPorts]).
   void _scanForConnections(List<int> chunk) {
-    final text = _stdoutCarry + utf8.decode(chunk, allowMalformed: true);
-    final lastNewline = text.lastIndexOf('\n');
-    _stdoutCarry = lastNewline < 0 ? text : text.substring(lastNewline + 1);
-    if (_stdoutCarry.length > 4096) _stdoutCarry = '';
-    if (lastNewline < 0) return;
-    for (final m in _connectedLine.allMatches(text.substring(0, lastNewline))) {
-      final remote = int.parse(m.group(1)!);
-      // Port 0: a light client (no listening port), not a node.
-      if (remote != 0) connectedPorts.add(remote);
-    }
+    final scan = scanConnectedPorts(
+      _stdoutCarry,
+      utf8.decode(chunk, allowMalformed: true),
+    );
+    _stdoutCarry = scan.carry;
+    connectedPorts.addAll(scan.ports);
   }
 
   /// Best-effort `ss` output for sockets on [port]; empty if unavailable.

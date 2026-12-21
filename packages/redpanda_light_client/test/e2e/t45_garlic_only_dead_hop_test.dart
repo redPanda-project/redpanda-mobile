@@ -1,5 +1,9 @@
 @Tags(['e2e'])
-@Retry(2)
+// @Retry(1), not 2 (T214): the time-bounded send loop makes a false failure
+// negligible, so the retry only absorbs a setUp hiccup. A second retry would
+// let one real defect take up to 3 x 10 min (tag timeout) of the 30-min
+// serial CI e2e step and kill it instead of failing this test by name.
+@Retry(1)
 @Timeout(Duration(minutes: 10))
 library;
 
@@ -169,13 +173,18 @@ void main() async {
         // T214: Alice picks 3 of the 4 candidates uniformly (no R-ACK, so no
         // node scoring), so an attempt avoids the dead hop with p = 1/4. The
         // former 12 attempts left 0.75^12 = 3.2 % of runs failing although
-        // nothing was wrong; 36 attempts leave 0.75^36 < 0.003 %. A shorter
-        // per-attempt wait keeps the worst case at ~4 min: a late delivery of
-        // an earlier attempt is still collected by the next wait.
-        const maxAttempts = 36;
+        // nothing was wrong. The loop is bounded by time, not by count, so a
+        // real routing defect fails the named expectation below after
+        // ~4.5 min instead of eating the serial CI e2e step: an attempt
+        // (send + 6 s wait) took ~6.3 s over 30 runs under load, so 4 min
+        // allow ~38 attempts and a false failure needs all of them to hit the
+        // dead hop, 0.75^38 = 2e-5 (still 0.75^30 = 2e-4 at 8 s an attempt).
+        // A late delivery of an earlier attempt is collected by a later wait.
+        const sendBudget = Duration(minutes: 4);
+        final sending = Stopwatch()..start();
         var attempts = 0;
-        for (var attempt = 0; attempt < maxAttempts; attempt++) {
-          attempts = attempt + 1;
+        while (sending.elapsed < sendBudget) {
+          attempts++;
           messageId = await alice.sendMessage(
             channel.id,
             content,
@@ -193,7 +202,17 @@ void main() async {
           );
           if (received.messages.any((x) => x.content == content)) break;
         }
-        print('T45: $attempts of $maxAttempts send attempt(s) used');
+        // The last attempt had only 6 s for three hops, the deposit and Bob's
+        // poll: give it the former 12 s window once more (returns at once
+        // when the message is already there).
+        await received.waitUntil(
+          (m) => m.any((x) => x.content == content),
+          timeout: const Duration(seconds: 12),
+        );
+        print(
+          'T45: $attempts send attempt(s) in '
+          '${sending.elapsed.inSeconds} s (budget ${sendBudget.inSeconds} s)',
+        );
 
         expect(
           received.messages.map((m) => m.content),
