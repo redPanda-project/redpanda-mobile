@@ -145,8 +145,11 @@ void main() async {
         );
 
         await waitForRelayCandidates(alice, allRelayAddresses, who: 'Alice');
-        // Let the relay interconnections settle (30-second peer-list cycle).
-        await Future.delayed(const Duration(seconds: 5));
+        // Let the live relays mesh (30-second peer-list cycle) before any
+        // send: until then a relay-to-relay hop can be dropped even on an
+        // all-live path (T214, see waitForNodeMesh). Polled instead of the
+        // former fixed 5 s, which did not cover the cycle.
+        await waitForNodeMesh(launchers.sublist(1));
 
         // Kill one relay AFTER Alice learned it: from now on it is a dead hop
         // that the selector may still pick.
@@ -163,7 +166,16 @@ void main() async {
         final received = DeliveryCollector(bob);
         addTearDown(received.cancel);
 
-        for (var attempt = 0; attempt < 12; attempt++) {
+        // T214: Alice picks 3 of the 4 candidates uniformly (no R-ACK, so no
+        // node scoring), so an attempt avoids the dead hop with p = 1/4. The
+        // former 12 attempts left 0.75^12 = 3.2 % of runs failing although
+        // nothing was wrong; 36 attempts leave 0.75^36 < 0.003 %. A shorter
+        // per-attempt wait keeps the worst case at ~4 min: a late delivery of
+        // an earlier attempt is still collected by the next wait.
+        const maxAttempts = 36;
+        var attempts = 0;
+        for (var attempt = 0; attempt < maxAttempts; attempt++) {
+          attempts = attempt + 1;
           messageId = await alice.sendMessage(
             channel.id,
             content,
@@ -177,10 +189,11 @@ void main() async {
           );
           await received.waitUntil(
             (m) => m.any((x) => x.content == content),
-            timeout: const Duration(seconds: 12),
+            timeout: const Duration(seconds: 6),
           );
           if (received.messages.any((x) => x.content == content)) break;
         }
+        print('T45: $attempts of $maxAttempts send attempt(s) used');
 
         expect(
           received.messages.map((m) => m.content),

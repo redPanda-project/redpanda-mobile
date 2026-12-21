@@ -1,6 +1,9 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:convert';
 import 'package:path/path.dart' as p;
+
+import '../helpers/wait_for.dart';
 
 /// Environment variable that lets a CI run continue without the backend JAR.
 /// Deliberate exceptions only — see [e2eJarAvailable].
@@ -68,6 +71,37 @@ bool _envFlag(String name) {
   return value == 'true' || value == '1';
 }
 
+/// Waits until every pair of [nodes] has completed a handshake (either side
+/// may have dialed, see [RedPandaNodeLauncher.connectedPorts]), so garlic
+/// hops between them are direct links (T214).
+///
+/// Suites seed their relays with the entry node only; the relays connect to
+/// each other on their periodic peer-list exchange, ~25-30 s after boot —
+/// long after a client knows them as hop candidates. Until then a relay
+/// reaches the next relay through the entry only when the entry is
+/// XOR-closer to it (greedy fallback in redpandaj
+/// `OhForwarder.selectNextPeer`); otherwise the packet is dropped.
+Future<void> waitForNodeMesh(
+  List<RedPandaNodeLauncher> nodes, {
+  Duration timeout = const Duration(seconds: 120),
+}) {
+  final pairs = [
+    for (var i = 0; i < nodes.length; i++)
+      for (var j = i + 1; j < nodes.length; j++) (nodes[i], nodes[j]),
+  ];
+  bool linked((RedPandaNodeLauncher, RedPandaNodeLauncher) pair) =>
+      pair.$1.connectedPorts.contains(pair.$2.port) ||
+      pair.$2.connectedPorts.contains(pair.$1.port);
+  return waitFor(
+    () => pairs.every(linked),
+    timeout: timeout,
+    interval: const Duration(milliseconds: 500),
+    message: () =>
+        'nodes not meshed after $timeout, missing links: '
+        '${pairs.where((p) => !linked(p)).map((p) => '${p.$1.port}-${p.$2.port}').join(', ')}',
+  );
+}
+
 class RedPandaNodeLauncher {
   Process? _process;
   final int port;
@@ -81,6 +115,17 @@ class RedPandaNodeLauncher {
   // the last test" failure that let a run sit for hours in CI.
   StreamSubscription<List<int>>? _stdoutSub;
   StreamSubscription<List<int>>? _stderrSub;
+
+  /// Listening ports of the nodes this node has completed a handshake with,
+  /// read from its own log line `Connected successfully to <ip>:<port>`
+  /// (ConnectionHandler, logged for e2e). Lets a suite wait until its relays
+  /// have meshed (T214) instead of guessing the peer-list cycle with a sleep.
+  /// Only grows: a later disconnect is not tracked.
+  final Set<int> connectedPorts = {};
+  String _stdoutCarry = '';
+  static final RegExp _connectedLine = RegExp(
+    r'Connected successfully to [^:\s]+:(\d+) ',
+  );
 
   // T78: forward through the NON-BLOCKING sinks, never through `stdout` /
   // `stderr` directly. Those are documented blocking IOSinks ("Provides a
@@ -213,7 +258,10 @@ class RedPandaNodeLauncher {
     // chatty node can never block on a full stdout buffer. The sinks must stay
     // the non-blocking ones (T78) — draining the node only helps as long as
     // forwarding cannot block this isolate in turn.
-    _stdoutSub = _process!.stdout.listen((event) => _consoleOut.add(event));
+    _stdoutSub = _process!.stdout.listen((event) {
+      _consoleOut.add(event);
+      _scanForConnections(event);
+    });
     _stderrSub = _process!.stderr.listen((event) => _consoleErr.add(event));
 
     // Wait for the port to be open (up to 60 seconds)
@@ -290,6 +338,21 @@ class RedPandaNodeLauncher {
       if (dir.existsSync()) dir.deleteSync(recursive: true);
     } catch (e) {
       print('Failed to cleanup temp dir: $e');
+    }
+  }
+
+  /// Feeds [connectedPorts] from the node's stdout; a line split across two
+  /// chunks is completed by the next one.
+  void _scanForConnections(List<int> chunk) {
+    final text = _stdoutCarry + utf8.decode(chunk, allowMalformed: true);
+    final lastNewline = text.lastIndexOf('\n');
+    _stdoutCarry = lastNewline < 0 ? text : text.substring(lastNewline + 1);
+    if (_stdoutCarry.length > 4096) _stdoutCarry = '';
+    if (lastNewline < 0) return;
+    for (final m in _connectedLine.allMatches(text.substring(0, lastNewline))) {
+      final remote = int.parse(m.group(1)!);
+      // Port 0: a light client (no listening port), not a node.
+      if (remote != 0) connectedPorts.add(remote);
     }
   }
 

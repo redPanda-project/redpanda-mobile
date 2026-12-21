@@ -135,7 +135,14 @@ void main() async {
         waitForRelayCandidates(alice, relayAddresses, who: 'Alice'),
         waitForRelayCandidates(bob, relayAddresses, who: 'Bob'),
       ]);
-      await Future.delayed(const Duration(seconds: 5));
+      // T214: wait until the relays are connected to each other (see
+      // waitForNodeMesh); a fixed 5 s did not cover their ~30 s peer-list
+      // cycle. Before the mesh a relay-to-relay hop can be dropped. The
+      // forward send survives that by re-sending until Bob has it, but the
+      // R-ACK is one-shot (RoutingAckSender: no retries), so a return path
+      // over an unmeshed pair lost it and the test failed after 40 s with
+      // "Alice must receive an R-ACK" (~1 in 10 attempts under load).
+      await waitForNodeMesh(launchers.sublist(1));
 
       // Collect Alice's routing-ack feedback for the message she sends, and
       // Bob's deliveries on the production path (poll loop / Connection-Notify
