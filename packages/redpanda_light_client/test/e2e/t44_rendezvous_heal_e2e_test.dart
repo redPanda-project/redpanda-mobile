@@ -5,9 +5,9 @@
 // failure would just burn another full loop. Budget: setUp ~1 min + 7-min
 // recovery loop + delivery ~2 min. The merge-state wait exists only on the
 // in-band adoption path (the race below, adoption ~3.3 min after Alice's
-// registration): up to 4 min after the adoption, overlapping the delivery,
-// and cut at [_mergeWaitCutoff] into the test so that a miss fails on the
-// merge-state expectation, not on this timeout.
+// registration): it overlaps the delivery and runs to [_mergeWaitCutoff]
+// into the test, so that a miss fails on the merge-state expectation, not on
+// this timeout.
 @Timeout(Duration(minutes: 10))
 library;
 
@@ -168,23 +168,32 @@ void main() async {
         // otherwise a respawn loses the counterpart's entry_ts (newest-wins
         // guard) and republishes a record without Alice in it. ONE listener
         // for both update types, so the lists see Bob's emit order.
-        final inBandLogs = _InBandAdoptionLog(channel.id);
-        addTearDown(inBandLogs.restore);
+        final adoptionLogs = _AdoptionLog(channel.id);
+        addTearDown(adoptionLogs.restore);
         final counterpartOhMoves = <CounterpartOhUpdate>[];
         final mergeStates = <RendezvousStateUpdate>[];
         _AdoptionPath? path;
-        DateTime? adoptedAt;
         var mergeStateWithAdoption = false;
+        // Whether the in-band line was already logged when the first snapshot
+        // carrying Alice's mailbox reached the listener (null: no such
+        // snapshot yet).
+        bool? inBandBeforeMergeState;
+        var recordLookupLineSeen = false;
         final sub = bob.stateUpdates.listen((update) {
           if (update is RendezvousStateUpdate) {
             mergeStates.add(update);
+            if (inBandBeforeMergeState == null &&
+                update.channelId == channel.id &&
+                update.mergeStateJson.contains(nodeA)) {
+              inBandBeforeMergeState = adoptionLogs.inBandSeen;
+            }
           } else if (update is CounterpartOhUpdate &&
               update.channelId == channel.id) {
             if (counterpartOhMoves.isEmpty) {
-              adoptedAt = DateTime.now();
-              path = inBandLogs.seen
+              path = adoptionLogs.inBandSeen
                   ? _AdoptionPath.inBand
                   : _AdoptionPath.recordLookup;
+              recordLookupLineSeen = adoptionLogs.recordLookupSeen;
               mergeStateWithAdoption = mergeStates.any(
                 (m) =>
                     m.channelId == channel.id &&
@@ -231,6 +240,20 @@ void main() async {
           '(merge state with the adoption: $mergeStateWithAdoption)',
         );
         if (path == _AdoptionPath.recordLookup) {
+          // Positive check of the path: the record-lookup answer logs its
+          // adoption line synchronously right after the emit, so it is there
+          // by the time the update reaches the listener. Without it (and
+          // without the in-band line) the log wording or level changed and
+          // the path classification below is blind.
+          expect(
+            recordLookupLineSeen,
+            isTrue,
+            reason:
+                'Bob adopted Alice\'s mailbox but neither the in-band nor the '
+                'record-lookup adoption line was logged for this channel: '
+                'the client\'s log wording or level changed, update '
+                '_AdoptionLog',
+          );
           // The record-lookup answer emits the merge state and THEN the
           // adoption, in one synchronous call: on Bob's stream the snapshot
           // carrying Alice's mailbox must precede the CounterpartOhUpdate. A
@@ -243,6 +266,26 @@ void main() async {
                 'record-lookup adoption: a RendezvousStateUpdate carrying '
                 'Alice\'s mailbox must be emitted before the '
                 'CounterpartOhUpdate',
+          );
+        } else if (mergeStateWithAdoption) {
+          // In-band, but a snapshot carrying Alice's mailbox came first. The
+          // lookup answer that puts her entry into the merge state adopts her
+          // mailbox in the same synchronous call (her entry is new, so the
+          // record advances it, and Bob's counterpart set is still empty), so
+          // that is only legitimate when Bob's in-band handler logged its
+          // line between that call and the delivery to this listener — the
+          // adoption is then really the record lookup's. A snapshot that
+          // reached the listener BEFORE any in-band line means Bob resolved
+          // Alice's record and did not adopt from it: the joiner-side
+          // record-lookup adoption is broken and only Alice's in-band
+          // announce (after she read Bob's record) healed the channel.
+          expect(
+            inBandBeforeMergeState,
+            isTrue,
+            reason:
+                'Bob resolved Alice\'s record (a merge state carrying her '
+                'mailbox) before any in-band adoption but did not adopt her '
+                'mailbox from it',
           );
         }
 
@@ -273,16 +316,13 @@ void main() async {
         // announced herself, T161), and that path carries no merge state —
         // Bob's state only learns Alice's entry from the record afterwards.
         // The lookup the in-band update triggers is throttled (30 s) and may
-        // be swallowed; the read before Bob's next republish is what bounds
-        // the wait: one republish interval (3 min) plus sweep and lookup
-        // round trip. Cut where the test timeout would hit first, so a miss
-        // still fails on the expectations below.
+        // be swallowed; usually the read before Bob's next republish brings
+        // it (one republish interval of 3 min plus sweep and lookup round
+        // trip). That lookup is best effort too, so wait for the next one as
+        // well, up to [_mergeWaitCutoff]: a miss still fails on the
+        // expectations below, not on the test timeout.
         if (path == _AdoptionPath.inBand) {
-          final byAdoption = adoptedAt!.add(const Duration(minutes: 4));
-          final byTimeout = testStartedAt.add(_mergeWaitCutoff);
-          final mergeDeadline = byAdoption.isBefore(byTimeout)
-              ? byAdoption
-              : byTimeout;
+          final mergeDeadline = testStartedAt.add(_mergeWaitCutoff);
           while (mergeStates.isEmpty ||
               !mergeStates.last.mergeStateJson.contains(nodeA)) {
             if (DateTime.now().isAfter(mergeDeadline)) break;
@@ -307,8 +347,9 @@ void main() async {
 }
 
 /// The latest point into the test (setUp included) the in-band merge-state
-/// wait may run to: the 10-minute timeout minus room for the expectations
-/// and tearDown (disconnects, three JVM stops).
+/// wait may run to: the 10-minute timeout, which covers setUp and the test
+/// body (tearDown gets a fresh one), minus a conservative margin for the
+/// expectations after the wait.
 const _mergeWaitCutoff = Duration(minutes: 9, seconds: 20);
 
 /// How Bob adopted Alice's mailbox. The client has exactly two emit sites for
@@ -316,27 +357,38 @@ const _mergeWaitCutoff = Duration(minutes: 9, seconds: 20);
 /// synchronous call) and the in-band `oh_update` handler (no merge state).
 enum _AdoptionPath { recordLookup, inBand }
 
-/// Records whether the client logged an in-band counterpart-set change for
-/// one channel. The in-band handler logs it synchronously right BEFORE it
-/// emits the [CounterpartOhUpdate], and the update reaches a listener only in
-/// a later microtask, so at Bob's first adoption event the line is already
-/// there iff Bob took the in-band path. The sink is shared by both clients,
-/// but Alice cannot log it for this channel before Bob's adoption: she gets
-/// Bob's in-band announce only after Bob knows a mailbox of hers (T161).
-class _InBandAdoptionLog {
-  _InBandAdoptionLog(String channelId) : _previous = RpLog.sink {
+/// Records which adoption lines the client logged for one channel. The
+/// in-band handler logs its line synchronously right BEFORE it emits the
+/// [CounterpartOhUpdate], the record-lookup answer right AFTER it (same
+/// synchronous call), and the update reaches a listener only in a later
+/// microtask, so at Bob's first adoption event the line of his path is
+/// already there. The sink is shared by both clients (same isolate):
+/// - in-band: Alice cannot log it for this channel before Bob's adoption, she
+///   gets Bob's in-band announce only after Bob knows a mailbox of hers
+///   (T161), so at Bob's first adoption it is Bob's line;
+/// - record lookup: Alice logs the identical line when she adopts Bob's
+///   mailbox from the record (on the in-band path she always has), and the
+///   text carries nothing that tells the clients apart, so this flag only
+///   proves the line still exists with this wording and level.
+class _AdoptionLog {
+  _AdoptionLog(String channelId) : _previous = RpLog.sink {
     final previous = _previous;
     RpLog.sink = (message, level) {
       if (message.contains('channel $channelId counterpart mailbox set') &&
           message.contains('(in-band oh_update)')) {
-        seen = true;
+        inBandSeen = true;
+      }
+      if (message.contains('rendezvous recovery for $channelId adopted') &&
+          message.contains('from the DHT record')) {
+        recordLookupSeen = true;
       }
       previous(message, level);
     };
   }
 
   final void Function(String message, LogLevel level) _previous;
-  bool seen = false;
+  bool inBandSeen = false;
+  bool recordLookupSeen = false;
 
   void restore() => RpLog.sink = _previous;
 }
