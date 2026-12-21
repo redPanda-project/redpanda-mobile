@@ -5420,8 +5420,13 @@ class RedPandaLightClient implements RedPandaClient {
           if (item.payload.isNotEmpty &&
               item.payload[0] == MessageCryptoV4.version) {
             session ??= await _ratchetSessions[oh.channelId]!;
-            channelMessage = await session.decrypt(item.payload, oh.channelId!);
+            // Set before the call: `decrypt` commits the advanced chain (or
+            // drops a used skipped key) once the AEAD tag verifies, before it
+            // decodes the plaintext — an item that then fails to decode has
+            // still moved the session. Publishing an unchanged session after
+            // an authentication failure is harmless.
             ratchetAdvanced = true;
+            channelMessage = await session.decrypt(item.payload, oh.channelId!);
           } else {
             // T20: v3 envelopes are accepted only for the loopback self-test
             // — an untagged item whose message id has a pending loopback
