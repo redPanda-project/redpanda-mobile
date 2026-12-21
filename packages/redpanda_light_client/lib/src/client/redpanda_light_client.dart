@@ -5301,7 +5301,9 @@ class RedPandaLightClient implements RedPandaClient {
       );
     }
 
-    // Update cursor for next fetch
+    // Update cursor for next fetch. The next request asks only for items
+    // after this cursor, so an item of this batch that fails below is not
+    // fetched again — see the ack after the loop.
     final previousCursor = oh.lastCursor;
     oh.lastCursor = response.nextCursor.toInt();
 
@@ -5457,9 +5459,10 @@ class RedPandaLightClient implements RedPandaClient {
             diag.accept();
             continue;
           }
-          // Consume the tag only for an accepted reply: a transiently
-          // undecryptable item is re-delivered on the next fetch and must
-          // still find its tag, while a replayed ciphertext fails decryption
+          // Consume the tag only for an accepted reply: an item that fails
+          // leaves its tag outstanding for a later item carrying the same
+          // tag (this item itself is normally not fetched again — the cursor
+          // has moved past it), while a replayed ciphertext fails decryption
           // and can never resurrect an already consumed tag.
           if (tagHex != null) {
             _sessionTagStore.consume(tagHex);
@@ -5593,8 +5596,13 @@ class RedPandaLightClient implements RedPandaClient {
     // Acknowledge the fetched batch so the Full Node can delete it.
     // Fire-and-forget (T27): the ack signs a second request and used to gate
     // delivery — fetched messages reached the app only after it completed.
-    // Failures are tolerated: items are re-delivered on the next fetch and
-    // deduplicated by message_id in the app layer. The chain serializes
+    // Failures are tolerated: the cursor has already moved past the batch,
+    // so later fetches do not hand it out again even though the node still
+    // holds the unacknowledged items. They come back only when a fetch
+    // starts from an older cursor — after a restart that restored a cursor
+    // persisted before this fetch (the new one is published only at the end
+    // of it, as `OhMailboxUpdate`) — and are then deduplicated by message_id
+    // in the app layer. The chain serializes
     // overlapping acks, which share the per-command response slot (157).
     if (response.items.isNotEmpty) {
       final ackCursor = response.nextCursor.toInt();
