@@ -6356,7 +6356,16 @@ class RedPandaLightClient implements RedPandaClient {
 
     try {
       final result = await group.session.decrypt(payload);
-      final channelMessage = ChannelMessage.decode(result.plaintext);
+      final ChannelMessage channelMessage;
+      try {
+        channelMessage = ChannelMessage.decode(result.plaintext);
+      } on FormatException {
+        // `decrypt` has advanced the sender chain (or dropped a used skipped
+        // key) once signature and tag verified; persist that before the
+        // item is dropped below. It throws before any change otherwise.
+        _emitGroupState(group);
+        rethrow;
+      }
 
       if (channelMessage.isChannelAck) {
         _emitState(
