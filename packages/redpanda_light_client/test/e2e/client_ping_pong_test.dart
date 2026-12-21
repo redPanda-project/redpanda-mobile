@@ -28,8 +28,13 @@ void main() async {
     });
 
     tearDown(() async {
-      await client.disconnect();
-      await launcher.stop();
+      // Stop the node in `finally`: if setUp failed before the client was
+      // assigned, disconnect throws and the started node would leak.
+      try {
+        await client.disconnect();
+      } finally {
+        await launcher.stop();
+      }
     });
 
     test('Client exchanges PING/PONG over encrypted channel', () async {
