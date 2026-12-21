@@ -3,7 +3,8 @@
 // slow-but-successful path (a dropped first record_store is only healed by the
 // 3-minute periodic republish, see _rendezvousRepublishInterval), so a genuine
 // failure would just burn another full loop. Budget: setUp ~1 min + 7-min
-// recovery loop + delivery ~2 min.
+// recovery loop + delivery ~2 min; the merge-state wait (at most 4 min after
+// the adoption) overlaps the delivery and is near zero on the usual path.
 @Timeout(Duration(minutes: 10))
 library;
 
@@ -197,20 +198,7 @@ void main() async {
           contains(nodeA),
           reason: 'Bob must learn Alice\'s node-A mailbox from the DHT record',
         );
-
-        // The merge state travelled with it (TD117): one snapshot per
-        // resolved record, carrying Alice's participant entry.
-        expect(mergeStates, isNotEmpty);
-        expect(
-          mergeStates.last.channelId,
-          channel.id,
-          reason: 'the snapshot must name the channel it belongs to',
-        );
-        expect(
-          mergeStates.last.mergeStateJson,
-          contains(nodeA),
-          reason: 'the snapshot must carry the mailbox Bob just adopted',
-        );
+        final adoptedAt = DateTime.now();
 
         // And the channel now works: Bob's send reaches Alice.
         final aliceInbox = DeliveryCollector(alice);
@@ -229,6 +217,33 @@ void main() async {
           aliceInbox.messages.map((m) => m.content),
           contains(hello),
           reason: 'delivery must succeed over the DHT-discovered mailbox',
+        );
+
+        // The merge state must leave the worker too (TD117): one snapshot per
+        // resolved record, carrying Alice's participant entry. Waited for,
+        // not asserted at the adoption: Bob can also adopt Alice's mailbox
+        // from her in-band oh_update (she read Bob's entry from the record on
+        // her own republish and announced herself, T161), and that path
+        // carries no merge state — Bob's state only learns Alice's entry from
+        // the record afterwards (the lookup the in-band update triggers, or
+        // the read before his next republish). Bounded by one republish
+        // interval (3 min) plus sweep and lookup round trip.
+        final mergeDeadline = adoptedAt.add(const Duration(minutes: 4));
+        while (mergeStates.isEmpty ||
+            !mergeStates.last.mergeStateJson.contains(nodeA)) {
+          if (DateTime.now().isAfter(mergeDeadline)) break;
+          await Future.delayed(const Duration(seconds: 1));
+        }
+        expect(mergeStates, isNotEmpty);
+        expect(
+          mergeStates.last.channelId,
+          channel.id,
+          reason: 'the snapshot must name the channel it belongs to',
+        );
+        expect(
+          mergeStates.last.mergeStateJson,
+          contains(nodeA),
+          reason: 'the snapshot must carry the mailbox Bob just adopted',
         );
       },
       skip: jarAvailable ? null : 'RedPanda JAR not found',
