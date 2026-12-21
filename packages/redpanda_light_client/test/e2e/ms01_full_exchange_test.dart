@@ -47,10 +47,15 @@ void main() async {
     });
 
     tearDown(() async {
-      await alice.disconnect();
-      await bob.disconnect();
-      await Future.delayed(const Duration(seconds: 1));
-      await launcher.stop();
+      // Stop the node in `finally`: if setUp failed before the clients were
+      // assigned, disconnect throws and the started node would leak.
+      try {
+        await alice.disconnect();
+        await bob.disconnect();
+        await Future.delayed(const Duration(seconds: 1));
+      } finally {
+        await launcher.stop();
+      }
     });
 
     test(
