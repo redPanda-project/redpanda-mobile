@@ -2028,10 +2028,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// Upper bound for [_pendingLoopbacks] (insertion-ordered eviction).
   static const int _maxPendingLoopbacks = 16;
 
-  /// Payload of every T20 loopback self-test message. On receive, a v4
-  /// message with this content is swallowed and never surfaces as a chat
-  /// message; a v3 item without a pending entry is dropped regardless of its
-  /// content.
+  /// Payload of every T20 loopback self-test message. Receive never matches
+  /// on it: the self-test is recognised by its pending message id alone, and
+  /// a v4 chat message with this text is an ordinary chat message.
   static const String _loopbackContent = 'loopback self-test';
 
   /// Channel encryption keys indexed by channel ID.
@@ -5468,19 +5467,20 @@ class RedPandaLightClient implements RedPandaClient {
             _sessionTagStore.consume(tagHex);
             garlicStateChanged = true;
           }
-          // T20: a v4 message with a pending loopback message id or the
-          // loopback content is swallowed like a self-test message: it
-          // completes a pending test if there is one, never surfaces as a
-          // chat message and is never channel-ACKed.
+          // T20: a v4 message with a pending loopback message id is
+          // swallowed like a self-test message: it completes the pending
+          // test, never surfaces as a chat message and is never
+          // channel-ACKed. Its content is not checked (T212): a v4 chat
+          // message with the self-test text is a chat message.
           final loopback = _pendingLoopbacks.remove(
             _hexEncode(channelMessage.messageId),
           );
-          if (loopback != null || channelMessage.content == _loopbackContent) {
+          if (loopback != null) {
             diag
               ..kind = 'loopback'
               ..msg = _hexEncode(channelMessage.messageId);
-            if (loopback != null && !loopback.isCompleted) loopback.complete();
-            diag.finish(loopback == null ? 'no_pending_loopback' : null);
+            if (!loopback.isCompleted) loopback.complete();
+            diag.accept();
             continue;
           }
           // T21: an in-band mailbox failover announcement — apply the new
