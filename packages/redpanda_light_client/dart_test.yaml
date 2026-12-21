@@ -8,4 +8,15 @@ tags:
     # Conversation lab (test/lab): opt-in via RP_LAB=1, one long test that
     # starts its own node network. The tag timeout overrides the @Timeout
     # annotation, like for e2e above.
+    #
+    # Run it explicitly (local nodes: through the host's node lock):
+    #   RP_LAB=1 flutter test test/lab/conversation_lab_test.dart --tags lab
+    # CI and tool/pre_push_validation.sh exclude the tag on the command line
+    # (`--exclude-tags 'e2e || lab'`), so an RP_LAB=1 left in the environment
+    # cannot start the lab inside the unit-test step. Not excluded here on
+    # purpose: package:test unions a config `exclude_tags` with the command
+    # line, so `exclude_tags: lab` would make `--tags lab` select nothing
+    # ("No tests match", exit 79), and a tag-level `skip:` is lifted only by
+    # `--run-skipped`, which would also lift the lab's own RP_LAB/JAR guards.
+    # A plain `flutter test` without RP_LAB=1 skips the lab via that guard.
     timeout: 30m

@@ -220,8 +220,8 @@ flutter analyze
 
 E2E_NOTE=""
 if [ "$SKIP_TESTS" -eq 0 ]; then
-  step "4. flutter test --exclude-tags e2e (light client)"
-  flutter test --exclude-tags e2e
+  step "4. flutter test --exclude-tags 'e2e || lab' (light client)"
+  flutter test --exclude-tags 'e2e || lab'
 
   if [ "$WITH_E2E" -eq 1 ]; then
     step "4b. flutter test --tags e2e --concurrency=1 (light client)"
