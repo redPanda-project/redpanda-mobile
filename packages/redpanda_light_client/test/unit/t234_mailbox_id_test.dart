@@ -259,6 +259,32 @@ void main() {
       expect(holds(net.client, old), isTrue);
     });
 
+    for (final status in [Status.OK, Status.RATE_LIMIT]) {
+      test('expired stays while its host answers $status again after a '
+          'silence', () async {
+        final net = await network(nodes: 2);
+        final host = net.nodes.first..answersFetch = false;
+        final old = await mailbox(
+          derived: false,
+          channelId: 'other',
+          lifetime: const Duration(seconds: -1),
+        );
+        await net.client.restoreOutboundHandle(old);
+        await net.client.fetchMessages(old);
+        host
+          ..answersFetch = true
+          ..fetchStatus = status;
+        for (final after in [12, 13]) {
+          await net.client.fetchMessages(old);
+          net.clockOffset += Duration(hours: after);
+          net.elapsedOffset += Duration(hours: after);
+        }
+        await net.client.fetchMessages(old);
+        await net.client.sweepOhRedundancy();
+        expect(holds(net.client, old), isTrue);
+      });
+    }
+
     test('never triggers a failover, so it is not dropped with its '
         'content', () async {
       final net = await network();
@@ -832,6 +858,52 @@ void main() {
       await sweep(net);
       await sweep(net, after: const Duration(minutes: 61));
       expect(net.client.registeredOutboundHandles, [handles.single]);
+    });
+
+    test('whose host answers fetches but no renewal is replaced once, after an '
+        'hour', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 4);
+      final host = net.nodes.first..answersRegistration = false;
+      final others = net.nodes.skip(1);
+      int elsewhere() =>
+          others.fold(0, (sum, node) => sum + node.registrations.length);
+      final removed = removals(net);
+      for (final after in [2, 59]) {
+        await net.client.fetchMessages(handles.single);
+        await sweep(net, after: Duration(minutes: after));
+      }
+      expect(removed, isEmpty);
+      // The top-up to three, no replacement.
+      expect(elsewhere(), 2);
+
+      await net.client.fetchMessages(handles.single);
+      await sweep(net);
+      expect(removed, [HEX.encode(handles.single.ohId)]);
+      expect(elsewhere(), 3);
+      expect(net.client.registeredOutboundHandles, hasLength(3));
+      expect(host.fetches, isNotEmpty);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('is taken by the next node when the first one asked for its '
+        'replacement answers unreadably', () async {
+      final (net, handles) = await expired(['gone:1'], nodes: 2);
+      ScriptedNode? front;
+      for (final node in net.nodes) {
+        node.onRegistration = () {
+          front ??= node;
+          node.answersRegistration = node != front;
+          if (node == front) node.sendRegisterAnswer([0xff, 0xff, 0xff]);
+        };
+      }
+      final removed = removals(net);
+      await sweep(net);
+      await sweep(net, after: beyondGrace);
+      expect(removed, [HEX.encode(handles.single.ohId)]);
+      expect(net.nodes.map((n) => n.registrations.length), [1, 1]);
+      expect(
+        net.client.registeredOutboundHandles.single.serverEndpoint,
+        net.nodes.firstWhere((n) => n != front).endpoint,
+      );
     });
 
     test('that is renewed starts from the first item again', () async {
