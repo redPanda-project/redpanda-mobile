@@ -29,8 +29,8 @@ import 'test_helpers.dart';
 /// relay hop is silently dropped, so the send path must survive it by
 /// re-sending over FRESH hops until the message lands.
 ///
-/// Topology (suite-private ports, T30): one isolated entry node that both
-/// clients talk to, four relay candidates seeded with the entry address. All
+/// Topology (suite-private ports, T30, T238): one isolated entry node that both
+/// clients talk to, four relay candidates connected to it and to each other. All
 /// four are started (so Alice learns each as a hop candidate with its X25519
 /// key over the peer exchange); then ONE is STOPPED — a provably dead hop,
 /// exactly the realnet 2026-07-18 situation. Alice's hop selector picks 3 of
@@ -57,13 +57,14 @@ void main() async {
     late RedPandaLightClient bob;
 
     setUp(() async {
-      // Entry node first, isolated (T29 'none'); the relays are seeded with
-      // the entry address (T30) so they connect at boot and inter-connect via
-      // the periodic peer-list exchange.
-      for (final port in [entryPort, ...relayPorts]) {
+      // Entry node first, isolated (T29 'none'); every relay is seeded with
+      // the entry and the relays started before it (T30, T238), so all pairs
+      // connect at boot.
+      final ports = [entryPort, ...relayPorts];
+      for (var i = 0; i < ports.length; i++) {
         final launcher = RedPandaNodeLauncher(
-          port: port,
-          seeds: [if (port != entryPort) entryAddress],
+          port: ports[i],
+          seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
         );
         launchers.add(launcher);
         await launcher.start();
@@ -105,7 +106,6 @@ void main() async {
       try {
         await alice.disconnect();
         await bob.disconnect();
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
         for (final launcher in launchers) {
           await launcher.stop();
@@ -124,6 +124,7 @@ void main() async {
 
         final channel = await Channel.generate('T45 Garlic-only');
         final bobOH = await bob.registerOutboundHandle(channelId: channel.id);
+        final sinceRegistration = Stopwatch()..start();
         alice.addChannelKeys(
           channel.id,
           channel.encryptionKey,
@@ -155,16 +156,16 @@ void main() async {
           'T45: stopping relay $deadPort (prefix ${prefix(deadPort)}), '
           'survivors $survivors',
         );
-        // Let the live relays mesh (30-second peer-list cycle) before any
-        // send: until then a relay-to-relay hop can be dropped even on an
-        // all-live path (T214, see waitForNodeMesh). Polled instead of the
-        // former fixed 5 s, which did not cover the cycle.
+        // The live relays must be connected to each other before any send:
+        // until then a relay-to-relay hop can be dropped even on an all-live
+        // path (T214, see waitForNodeMesh).
         await waitForNodeMesh(liveRelays);
 
         // Kill one relay AFTER Alice learned it: from now on it is a dead hop
         // that the selector may still pick.
         await deadRelay.stop();
-        await Future.delayed(const Duration(seconds: 2));
+
+        await waitForOhAnnounce(sinceRegistration);
 
         // Garlic delivery is fire-and-forget: re-send the SAME logical message
         // id until Bob's poll sees it. Every attempt picks fresh hops, so an
