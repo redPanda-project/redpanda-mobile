@@ -137,6 +137,9 @@ was changed. Do not edit the files by hand. The source files are those of
 full, point `CRYPTO_VECTORS_DIR` at a directory holding that `acvp/` and the Wycheproof file
 under `wycheproof/`.
 
+The sigGen and sigVer cases left out have a non-empty context, which the adapters do not take.
+The keyGen cases are a sample: 2 of 10 for each scheme.
+
 | File | SHA-256 of the source file | Cases kept |
 | --- | --- | --- |
 """
@@ -160,6 +163,11 @@ small Java program of this project: an implementation independent of the one the
 The signatures are base64 here (hex in the source), nothing else is changed. Picked by
 `../select_signature_vectors.py`; SHA-256 of the source file:
 `{digest}`.
+
+The program is not part of this repository, so the source file cannot be rebuilt from here.
+These cases show that the Dart adapters agree with BouncyCastle 1.85, not with the adapters of
+redpandaj. For ML-DSA-87 that is shown by the signature block vectors of redpandaj, read by the
+tests of the signature block; redpandaj has no such file for SLH-DSA-SHA2-256s.
 """
 
 

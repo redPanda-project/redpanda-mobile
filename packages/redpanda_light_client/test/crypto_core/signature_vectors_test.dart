@@ -191,11 +191,17 @@ void main() {
           : _bytes(test, 'additionalRandomness');
       final random = FixedRandomSource([optRand]);
       final adapter = SlhDsaSha2256sAdapter(random);
-      final signature = await adapter.sign(
+      final message = _bytes(test, 'message');
+      expect(message, isNotEmpty);
+      final pending = adapter.sign(
         adapter.privateKeyFromBytes(sk.sublist(0, 96)),
-        _bytes(test, 'message'),
+        message,
       );
+      // Drawn and copied before the first await: the caller may reuse its
+      // buffer as soon as it holds the future.
       expect(random.isExhausted, isTrue);
+      message.fillRange(0, message.length, 0);
+      final signature = await pending;
       expect(hex(signature), hex(_bytes(test, 'signature')));
       expect(
         await _verifies(

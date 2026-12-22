@@ -12,6 +12,7 @@ import 'package:redpanda_light_client/src/crypto/provider/ed25519_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ml_dsa87_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/secure_random_source.dart';
 import 'package:redpanda_light_client/src/crypto/provider/slh_dsa_sha2_256s_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
 import 'package:test/test.dart';
 
 import 'support/signature_fixtures.dart';
@@ -60,6 +61,22 @@ void _hostileInput(Verifier Function() create, BcSignature Function() get) {
 
   test('the unchanged signature verifies', () async {
     expect(await check(), isTrue);
+  });
+
+  // A caller may wipe or reuse its lists as soon as it holds the future.
+  test('lists overwritten while verify is pending change nothing', () async {
+    final publicKey = Uint8List.fromList(good.publicKey);
+    final message = Uint8List.fromList(good.message);
+    final signature = Uint8List.fromList(good.signature);
+    final pending = verifier.verify(
+      PublicKey(verifier.id, publicKey),
+      message,
+      signature,
+    );
+    for (final list in [publicKey, message, signature]) {
+      list.fillRange(0, list.length, 0);
+    }
+    expect(await pending, isTrue);
   });
 
   test('signatures of another length are false', () async {
@@ -184,6 +201,20 @@ void _ownArguments(Signer Function(RandomSource) create, int seedLength) {
 }
 
 void main() {
+  test('the provider hands its random source to both signers', () async {
+    final random = RecordingRandomSource(SeededRandomSource(4));
+    final provider = StandardCryptoProvider(random: random);
+    for (final (id, seedLength) in [
+      (MlDsa87Adapter.algId, 32),
+      (SlhDsaSha2256sAdapter.algId, 96),
+    ]) {
+      final pair = await provider.signer(id).generateKeyPair();
+      expect(random.draws.map((d) => d.length), [seedLength]);
+      expect(pair.privateKey.bytes, random.draws.single);
+      random.draws.clear();
+    }
+  });
+
   group('ML-DSA-87', () {
     MlDsa87Adapter adapter([RandomSource? random]) =>
         MlDsa87Adapter(random ?? SecureRandomSource());

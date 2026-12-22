@@ -115,6 +115,12 @@ final class SlhDsaSha2256sAdapter implements Signer, Verifier {
         Uint8List.fromList(signature),
         pq.SlhDsaParams.sha2256s,
       );
+    } on OutOfMemoryError {
+      // These two say nothing about the signature: `false` would turn a
+      // shortage of this process into a verdict on the peer's bytes.
+      rethrow;
+    } on StackOverflowError {
+      rethrow;
     } catch (_) {
       return false;
     }

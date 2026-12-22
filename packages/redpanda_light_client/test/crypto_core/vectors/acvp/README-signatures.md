@@ -14,6 +14,9 @@ was changed. Do not edit the files by hand. The source files are those of
 full, point `CRYPTO_VECTORS_DIR` at a directory holding that `acvp/` and the Wycheproof file
 under `wycheproof/`.
 
+The sigGen and sigVer cases left out have a non-empty context, which the adapters do not take.
+The keyGen cases are a sample: 2 of 10 for each scheme.
+
 | File | SHA-256 of the source file | Cases kept |
 | --- | --- | --- |
 | `ML-DSA-keyGen-FIPS204-87.json` | `bd80fd2504626ebcbb90ae8d9e3a135b8b4ac8091a335bbdc0b1a6f377ca1c26` | 2 of 10 |
