@@ -3,7 +3,8 @@
 /// composite signatures — must pass the contract of its port unchanged.
 ///
 /// Each contract checks round trip, wrong key, tampering, declared lengths
-/// and the known-answer vectors handed in by the caller.
+/// and the known-answer vectors handed in by the caller. [kemContract] takes
+/// none: the KEM vectors are checked by test files of their own.
 library;
 
 import 'dart:typed_data';
@@ -157,16 +158,6 @@ void diffieHellmanContract(
 /// Turns a valid encoding into one the adapter must reject.
 typedef Degenerate = Uint8List Function(Uint8List valid);
 
-/// A known answer of a [Kem], hex encoded: the key pair derived from [seed]
-/// has [publicKey], and [ciphertext] opens to [sharedSecret].
-typedef KemVector = ({
-  String name,
-  String seed,
-  String publicKey,
-  String ciphertext,
-  String sharedSecret,
-});
-
 /// Contract of [Kem]. [degeneratePublicKeys] and [degenerateCiphertexts] are
 /// the encodings of the right length the algorithm must reject, each built
 /// from a valid one.
@@ -177,7 +168,6 @@ typedef KemVector = ({
 void kemContract(
   String name,
   Kem Function() create, {
-  List<KemVector> vectors = const [],
   Map<String, Degenerate> invalidPublicKeys = const {},
   Map<String, Degenerate> degeneratePublicKeys = const {},
   Map<String, Degenerate> degenerateCiphertexts = const {},
@@ -428,17 +418,6 @@ void kemContract(
         await expectLater(
           () => kem.decapsulate(pair.privateKey, bytes),
           kemError,
-        );
-      });
-    }
-
-    for (final vector in vectors) {
-      test('known answer: ${vector.name}', () async {
-        final pair = await kem.deriveKeyPair(unhex(vector.seed), '');
-        expect(hex(pair.publicKey.bytes), vector.publicKey);
-        expect(
-          hex(await kem.decapsulate(pair.privateKey, unhex(vector.ciphertext))),
-          vector.sharedSecret,
         );
       });
     }

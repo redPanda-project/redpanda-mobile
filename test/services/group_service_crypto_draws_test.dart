@@ -41,7 +41,7 @@ final class _RecordingSeededRandom implements RandomSource {
     final out = Uint8List.fromList(
       List<int>.generate(count, (_) => _random.nextInt(256)),
     );
-    draws.add(out);
+    draws.add(Uint8List.fromList(out));
     return out;
   }
 }

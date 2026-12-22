@@ -247,7 +247,9 @@ abstract interface class Kem {
 /// code. Replaceable in tests; the order and sizes of the draws are part of
 /// the behaviour that seeded replay vectors pin.
 abstract interface class RandomSource {
-  /// [count] random bytes.
+  /// [count] random bytes. Every draw is a new, modifiable list that belongs
+  /// to the caller, who may overwrite it: an implementation neither hands it
+  /// out again nor relies on its content afterwards.
   Uint8List bytes(int count);
 }
 
