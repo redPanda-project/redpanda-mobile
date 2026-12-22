@@ -147,6 +147,7 @@ const Set<String> compositionRootPublicNames = {
   'CryptoRoot',
   'crypto',
   'overrideCryptoForTesting',
+  'overrideCryptoBuildForTesting',
   'resetCryptoForTesting',
 };
 
@@ -1801,6 +1802,7 @@ class C {
         for (final source in [
           'void f() {\n  overrideCryptoForTesting(root);\n}',
           'void f() {\n  resetCryptoForTesting();\n}',
+          'void f() {\n  overrideCryptoBuildForTesting(build);\n}',
           'final make = resetCryptoForTesting;',
           'final r = CryptoRoot.standard(random: seeded);',
           'final r = CryptoRoot.standard();',
@@ -1830,6 +1832,7 @@ class C {
         const declarations = '''
 void overrideCryptoForTesting(CryptoRoot root) {}
 void resetCryptoForTesting() {}
+void overrideCryptoBuildForTesting(CryptoRoot Function() build) {}
 CryptoRoot get crypto => _crypto ??= CryptoRoot.standard();
 ''';
         expect(_kinds('$crypto/crypto_root.dart', declarations), isEmpty);
