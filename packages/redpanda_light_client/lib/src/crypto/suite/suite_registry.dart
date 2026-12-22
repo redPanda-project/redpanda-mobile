@@ -8,11 +8,12 @@ import 'suites.dart';
 /// The suites and signature schemes of this build: registry rows resolved
 /// against a [CryptoProvider] (MS-CA spec §8).
 ///
-/// Every algorithm and suite row is resolved in the constructor, so a row
-/// that names an algorithm the provider lacks fails at start-up, not at first
-/// use.
+/// Every algorithm row, suite row and fixed purpose is resolved in the
+/// constructor, so one that names an algorithm the provider lacks fails at
+/// start-up, not at first use.
 final class SuiteRegistry {
-  /// Builds the registry from [suites], [algorithms] and [signatureSets].
+  /// Builds the registry from [suites], [algorithms], [signatureSets] and
+  /// [fixedPurpose].
   ///
   /// Algorithm rows are addressed by the pair (id, role), so one id may name
   /// algorithms of different roles.
@@ -24,7 +25,8 @@ final class SuiteRegistry {
   /// high byte contradicts its row's layer, a key agreement that is neither DH
   /// nor KEM, a KEM on an onion or e2e row (only LINK suites take one), an
   /// onion row without cell size, a signature set that is empty or names an
-  /// algorithm twice, or a test-only suite (`0xFF00`–`0xFFFF`): this
+  /// algorithm twice, a fixed purpose whose algorithm has no hash row, or a
+  /// test-only suite (`0xFF00`–`0xFFFF`): this
   /// constructor always rejects those (spec §2.3).
   /// [UnknownCryptoIdException] is left to the lookups.
   SuiteRegistry({
@@ -32,11 +34,13 @@ final class SuiteRegistry {
     required List<AlgorithmRow> algorithms,
     required List<SuiteRow> suites,
     required List<SignatureSetRow> signatureSets,
+    Map<FixedPurpose, AlgId> fixedPurpose = const {},
   }) : this._(
          provider: provider,
          algorithms: algorithms,
          suites: suites,
          signatureSets: signatureSets,
+         fixedPurpose: fixedPurpose,
          allowTestSuites: false,
        );
 
@@ -50,11 +54,13 @@ final class SuiteRegistry {
     required List<AlgorithmRow> algorithms,
     required List<SuiteRow> suites,
     required List<SignatureSetRow> signatureSets,
+    Map<FixedPurpose, AlgId> fixedPurpose = const {},
   }) : this._(
          provider: provider,
          algorithms: algorithms,
          suites: suites,
          signatureSets: signatureSets,
+         fixedPurpose: fixedPurpose,
          allowTestSuites: true,
        );
 
@@ -63,12 +69,13 @@ final class SuiteRegistry {
     required List<AlgorithmRow> algorithms,
     required List<SuiteRow> suites,
     required List<SignatureSetRow> signatureSets,
+    required Map<FixedPurpose, AlgId> fixedPurpose,
     required bool allowTestSuites,
   }) : algorithmRows = List.unmodifiable(algorithms),
        suiteRows = List.unmodifiable(suites),
        signatureSetRows = List.unmodifiable(signatureSets) {
     try {
-      _resolve(allowTestSuites);
+      _resolve(allowTestSuites, fixedPurpose);
     } on UnknownCryptoIdException catch (e, stackTrace) {
       // From the provider or a suite id without a layer: here it is the
       // rows that are wrong, not an id the peer sent.
@@ -76,7 +83,7 @@ final class SuiteRegistry {
     }
   }
 
-  void _resolve(bool allowTestSuites) {
+  void _resolve(bool allowTestSuites, Map<FixedPurpose, AlgId> fixedPurpose) {
     final rows = <(AlgId, AlgorithmRole)>{};
     for (final row in algorithmRows) {
       if (!rows.add((row.id, row.role))) {
@@ -171,6 +178,11 @@ final class SuiteRegistry {
       }
     }
 
+    for (final MapEntry(key: purpose, value: id) in fixedPurpose.entries) {
+      requireRole(id, AlgorithmRole.hash, 'fixed purpose ${purpose.name}');
+      _fixedPurpose[purpose] = provider.digest(id);
+    }
+
     for (final row in signatureSetRows) {
       if (_signatureSets.containsKey(row.name)) {
         throw ArgumentError('duplicate signature set ${row.name}');
@@ -200,6 +212,7 @@ final class SuiteRegistry {
     algorithms: StandardSuites.algorithms,
     suites: StandardSuites.suites,
     signatureSets: StandardSuites.signatureSets,
+    fixedPurpose: StandardSuites.fixedPurpose,
   );
 
   /// The provider every suite and signature scheme of this registry was
@@ -219,6 +232,7 @@ final class SuiteRegistry {
   final Map<SuiteId, E2eSuite> _e2e = {};
   final Map<AlgId, SignatureScheme> _schemes = {};
   final Map<String, List<SignatureScheme>> _signatureSets = {};
+  final Map<FixedPurpose, Digest> _fixedPurpose = {};
 
   /// The LINK suite [id], over a DiffieHellman or a KEM. For an id the peer
   /// chose where a KEM is required, use [linkWithKem].
@@ -253,6 +267,10 @@ final class SuiteRegistry {
   /// registry order.
   List<SignatureScheme> signatureSet(String name) =>
       _find(_signatureSets, name, 'signature set');
+
+  /// The hash of one fixed purpose.
+  Digest fixedPurposeDigest(FixedPurpose purpose) =>
+      _find(_fixedPurpose, purpose, 'fixed purpose');
 
   static V _find<K, V>(Map<K, V> map, K key, String what) {
     final value = map[key];

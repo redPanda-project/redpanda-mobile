@@ -322,8 +322,12 @@ void main() {
           'X25519RawAdapter',
           'Ed25519Adapter',
           'Aes256GcmAdapter',
+          'ChaCha20Poly1305Adapter',
+          'HkdfAdapter',
           'HkdfSha256Adapter',
+          'HkdfSha512Adapter',
           'Sha256DigestAdapter',
+          'Sha512DigestAdapter',
           'SecureRandomSource',
           'StandardCryptoProvider',
           // Top-level functions count as well.

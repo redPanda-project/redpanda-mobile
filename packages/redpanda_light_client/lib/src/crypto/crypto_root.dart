@@ -42,7 +42,7 @@ final class CryptoRoot {
     e2e: registry.e2e(StandardSuites.e2eC1),
     signatures: registry.signatureScheme(StandardSuites.ed25519),
     random: registry.provider.random,
-    digest: registry.provider.digest(StandardSuites.hkdfSha256),
+    digest: registry.provider.digest(StandardSuites.sha256),
   );
 
   /// The real algorithms. [random] replaces the secure system source, for

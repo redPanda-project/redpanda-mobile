@@ -295,7 +295,7 @@ void main() {
     // `crypto-registry.json` in registry_mirror_test.dart; here only the
     // shape of toJson() that comparison relies on.
     test('toJson() has the shape of a crypto-registry.json row', () {
-      expect(StandardSuites.suites[1].toJson(), {
+      expect(StandardSuites.suites[3].toJson(), {
         'id': '0x0201',
         'name': 'O-C1',
         'layer': 'ONION',
@@ -347,7 +347,7 @@ void main() {
 
     test('the sizes in the algorithm rows are the lengths the adapters '
         'declare', () {
-      // The fake KEM row too: no KEM row ships yet.
+      // The fake KEM row too, next to the shipped ones.
       final provider = FakeAlgorithmsProvider(StandardCryptoProvider());
       for (final row in [...StandardSuites.algorithms, _fakeKemRow]) {
         final Map<String, Object> declared;
@@ -378,7 +378,6 @@ void main() {
             };
           case AlgorithmRole.kdf:
             final kdf = provider.kdf(row.id);
-            expect(provider.digest(row.id).length, kdf.hashLength);
             declared = {'hash': kdf.hashLength};
           case AlgorithmRole.kem:
             final kem = provider.kem(row.id);
@@ -405,10 +404,69 @@ void main() {
   group('SuiteRegistry.standard', () {
     final registry = SuiteRegistry.standard(StandardCryptoProvider());
 
-    test('ships exactly one suite per layer', () {
-      expect(registry.shipped(Layer.link), [const SuiteId(0x0100)]);
-      expect(registry.shipped(Layer.onion), [const SuiteId(0x0201)]);
-      expect(registry.shipped(Layer.e2e), [const SuiteId(0x0301)]);
+    test('ships exactly these suites per layer', () {
+      expect(registry.shipped(Layer.link), const [
+        SuiteId(0x0100),
+        SuiteId(0x0111),
+        SuiteId(0x0112),
+      ]);
+      expect(registry.shipped(Layer.onion), const [
+        SuiteId(0x0201),
+        SuiteId(0x0202),
+      ]);
+      expect(registry.shipped(Layer.e2e), const [SuiteId(0x0301)]);
+    });
+
+    test('resolves the protocol-24 suites to their ports', () {
+      for (final (id, aeadId) in const [(0x0111, 0x0301), (0x0112, 0x0302)]) {
+        final link = registry.linkWithKem(SuiteId(id));
+        expect(link.kem.id, const AlgId(0x0120));
+        expect(link.aead.id, AlgId(aeadId));
+        expect(link.kdf.id, const AlgId(0x0402));
+      }
+      final onion = registry.onion(const SuiteId(0x0202));
+      expect(onion.dh.id, const AlgId(0x0181));
+      expect(onion.aead.id, const AlgId(0x0302));
+      expect(onion.kdf.id, const AlgId(0x0402));
+      expect(onion.cellSize, 2048);
+    });
+
+    test('the hash of each KDF is one of the hash rows', () async {
+      final data = _pattern(100, 1);
+      for (final (kdf, hash) in const [(0x0401, 0x0501), (0x0402, 0x0502)]) {
+        expect(
+          await registry.provider.kdf(AlgId(kdf)).hash(data),
+          registry.provider.digest(AlgId(hash)).hash(data),
+        );
+      }
+    });
+
+    test('a fixed purpose needs a hash row, and a registry without the '
+        'purpose answers with the exception for unknown ids', () {
+      SuiteRegistry build(Map<FixedPurpose, AlgId> fixedPurpose) =>
+          SuiteRegistry(
+            provider: StandardCryptoProvider(),
+            algorithms: StandardSuites.algorithms,
+            suites: StandardSuites.suites,
+            signatureSets: StandardSuites.signatureSets,
+            fixedPurpose: fixedPurpose,
+          );
+      for (final id in const [AlgId(0x0401), AlgId(0x0503)]) {
+        expect(
+          () => build({FixedPurpose.fingerprint: id}),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.toString(),
+              'text',
+              contains('fixed purpose fingerprint'),
+            ),
+          ),
+        );
+      }
+      expect(
+        () => build(const {}).fixedPurposeDigest(FixedPurpose.fingerprint),
+        unknownId,
+      );
     });
 
     test('resolves each suite to ports with the registered ids', () {
@@ -467,7 +525,7 @@ void main() {
         returnsNormally,
         reason: 'shipped() returns a copy',
       );
-      expect(registry.shipped(Layer.link), hasLength(1));
+      expect(registry.shipped(Layer.link), hasLength(3));
     });
   });
 
@@ -560,20 +618,13 @@ void main() {
     );
 
     test('one id in two roles is two rows, not a duplicate', () {
-      final registry = build(
-        algorithms: [
-          ...StandardSuites.algorithms,
-          const AlgorithmRow(
-            id: StandardSuites.hkdfSha256,
-            name: 'x',
-            role: AlgorithmRole.hash,
-          ),
+      final registry = buildFake(
+        const [_fakeSuiteRow],
+        extra: const [
+          AlgorithmRow(id: fakeKdfId, name: 'x', role: AlgorithmRole.hash),
         ],
       );
-      expect(
-        registry.link(const SuiteId(0x0100)).kdf.id,
-        StandardSuites.hkdfSha256,
-      );
+      expect(registry.link(fakeLinkSuiteId).kdf.id, fakeKdfId);
     });
 
     test('a KEM row on an onion or e2e suite, or a key agreement role that '
@@ -722,7 +773,7 @@ void main() {
     test('a row naming an algorithm without a row, of another role, or '
         'missing in the provider', () {
       expect(
-        () => build(suites: [row(0x0102, Layer.link, aead: 0x0302)]),
+        () => build(suites: [row(0x0102, Layer.link, aead: 0x0303)]),
         throwsArgumentError,
       );
       expect(
@@ -760,13 +811,19 @@ void main() {
       final registry = SuiteRegistry.standard(StandardCryptoProvider());
       final covered = await _conformanceRun(registry);
       expect(covered, {for (final row in registry.suiteRows) row.id});
-      expect(covered, hasLength(3));
+      expect(covered, hasLength(6));
+      expect(
+        covered,
+        containsAll(const [SuiteId(0x0111), SuiteId(0x0112), SuiteId(0x0202)]),
+      );
     });
 
     test('with the fake suite 0xFF01 registered from test wiring', () async {
       final registry = _registryWithFakeSuite();
       expect(registry.shipped(Layer.link), [
         const SuiteId(0x0100),
+        const SuiteId(0x0111),
+        const SuiteId(0x0112),
         fakeLinkSuiteId,
       ]);
       final fake = registry.link(fakeLinkSuiteId);
@@ -779,7 +836,7 @@ void main() {
       final covered = await _conformanceRun(registry);
       expect(covered, {for (final row in registry.suiteRows) row.id});
       expect(covered, contains(fakeLinkSuiteId));
-      expect(covered, hasLength(4));
+      expect(covered, hasLength(7));
     });
   });
 

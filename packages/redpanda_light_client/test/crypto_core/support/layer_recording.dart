@@ -84,8 +84,7 @@ CryptoRoot layerRecordingRoot(LayerRecorder recorder, {RandomSource? random}) {
     SuiteRegistry(
       provider: provider,
       algorithms: [
-        // No row for the KDF id itself: no layer resolves it, and the digest
-        // CryptoRoot asks the provider for under that id needs none.
+        // No hash row: CryptoRoot asks the provider for its digest directly.
         standardRow(StandardSuites.ed25519),
         for (final layer in Layer.values) ...[
           AlgorithmRow(

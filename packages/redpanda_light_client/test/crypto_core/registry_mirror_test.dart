@@ -29,7 +29,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show sha256, sha512;
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
 import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
@@ -99,11 +99,9 @@ const _lengthKeysByRole = {
   'HASH': {'hash'},
 };
 
-/// The roles with a port test below. HASH rows have a Dart port but no
-/// adapter registered under their ids: all of them are listed in
-/// [_notImplementedAlgorithms]. A role gets a port test with its first
+/// The roles with a port test below. A role gets a port test with its first
 /// implemented row.
-const _rolesWithPortTest = {'DH', 'SIG', 'AEAD', 'KDF', 'KEM'};
+const _rolesWithPortTest = {'DH', 'SIG', 'AEAD', 'KDF', 'KEM', 'HASH'};
 
 /// Adapters the provider resolves although the registry has no row for their
 /// (id, role). `0x0103` ML-KEM-1024 has an adapter in the Java provider too,
@@ -142,72 +140,10 @@ const List<Map<String, Object?>> _notImplementedAlgorithms = [
       'signature': 29792,
     },
   },
-  {
-    'id': '0x0302',
-    'name': 'ChaCha20-Poly1305 (RFC 8439)',
-    'role': 'AEAD',
-    'lengths': {'key': 32, 'nonce': 12, 'tag': 16},
-  },
-  {
-    'id': '0x0402',
-    'name': 'HKDF-SHA-512 (RFC 5869; SHA-512 is the suite\'s hash)',
-    'role': 'KDF',
-    'lengths': {'hash': 64, 'maxExpand': 16320},
-  },
-  {
-    'id': '0x0501',
-    'name': 'SHA-256 (FIPS 180-4)',
-    'role': 'HASH',
-    'lengths': {'hash': 32},
-  },
-  {
-    'id': '0x0502',
-    'name': 'SHA-512 (FIPS 180-4)',
-    'role': 'HASH',
-    'lengths': {'hash': 64},
-  },
 ];
 
-/// Suite rows without a Dart implementation: registered upstream, unused on
-/// the wire until protocol 24.
-const List<Map<String, Object?>> _notImplementedSuites = [
-  {
-    'id': '0x0111',
-    'name': 'L-H1',
-    'layer': 'LINK',
-    'keyAgreement': {
-      'role': 'KEM',
-      'algorithms': ['0x0120'],
-    },
-    'aead': '0x0301',
-    'kdf': '0x0402',
-    'sizes': <String, Object?>{},
-  },
-  {
-    'id': '0x0112',
-    'name': 'L-H2',
-    'layer': 'LINK',
-    'keyAgreement': {
-      'role': 'KEM',
-      'algorithms': ['0x0120'],
-    },
-    'aead': '0x0302',
-    'kdf': '0x0402',
-    'sizes': <String, Object?>{},
-  },
-  {
-    'id': '0x0202',
-    'name': 'O-C2',
-    'layer': 'ONION',
-    'keyAgreement': {
-      'role': 'DH',
-      'algorithms': ['0x0181'],
-    },
-    'aead': '0x0302',
-    'kdf': '0x0402',
-    'sizes': {'cellSize': 2048},
-  },
-];
+/// Suite rows without a Dart implementation (none).
+const List<Map<String, Object?>> _notImplementedSuites = [];
 
 /// The registry order of all rows, implemented or not. The whole table's
 /// order counts, so a reordering upstream is red.
@@ -238,8 +174,8 @@ const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
 /// The `values` section (format 2): limits, lifetimes, signature sets with
 /// the `rp-sig-v1` encoding, anchor sets and fixed-purpose algorithms.
-/// Dart implements none of it yet (the `S-C` of `signatureSets` is not the
-/// raw signature scheme `S-C`), so every key is listed here and compared
+/// The keys Dart does not implement yet are listed here (the `S-C` of
+/// `signatureSets` is not the raw signature scheme `S-C`) and compared
 /// exactly. What is compared are the set members, limits and algorithm ids.
 /// The `rp-sig-v1` encoding itself is described only in the registry's
 /// `notes`, which this test ignores: it is NOT pinned here. The shared
@@ -254,17 +190,16 @@ const Map<String, Object?> _notImplementedValues = {
   'anchorSets': {
     'anchor-node-v1': ['0x0201', '0x0203', '0x0210'],
   },
-  'fixedPurpose': {
-    'fingerprint': '0x0501',
-    'proofOfWork': '0x0501',
-    'negativeCache': '0x0501',
-    'updateDigest': '0x0502',
-    'nodeSeedExpansion': '0x0501',
-  },
 };
 
-/// The `values` Dart implements (none yet).
-const Map<String, Object?> _dartValues = <String, Object?>{};
+/// The `values` Dart implements, computed from `StandardSuites`.
+final Map<String, Object?> _dartValues = {
+  'fixedPurpose': {
+    for (final MapEntry(key: purpose, value: id)
+        in StandardSuites.fixedPurpose.entries)
+      purpose.name: '0x${hex(id.toBytes()).toUpperCase()}',
+  },
+};
 
 // Descriptive text that is NOT compared — exactly the fields the registry's
 // own note names as prose: top-level `notes`, `suites[].purpose` and
@@ -463,7 +398,7 @@ void _checkMirror(
   List<Map<String, Object?>> notImplementedSuites = _notImplementedSuites,
   List<Map<String, Object?>> notImplementedSignatureSchemes =
       _notImplementedSignatureSchemes,
-  Map<String, Object?> dartValues = _dartValues,
+  Map<String, Object?>? dartValues,
   Map<String, Object?> notImplementedValues = _notImplementedValues,
   List<String> algorithmOrder = _algorithmOrder,
   List<String> suiteOrder = _suiteOrder,
@@ -590,7 +525,7 @@ void _checkMirror(
     jsonSchemes,
     _ignoredSignatureSchemeKeys,
   );
-  _expectSameValues(registry, dartValues, notImplementedValues);
+  _expectSameValues(registry, dartValues ?? _dartValues, notImplementedValues);
 
   // --- test-only range = SuiteId.isTestOnly -----------------------------
   final testOnly = registry['testOnlySuiteIds'] as _Json;
@@ -609,10 +544,7 @@ void _checkMirror(
 }
 
 /// Every id lookup of [CryptoProvider], with the registry role whose ids it
-/// must resolve. `digest` is the exception: its adapter is registered under
-/// the id of the KDF row (the suite's hash, `lengths.hash`), not under an id
-/// of the registry's HASH rows, which are still listed as not implemented.
-/// Pinned against the interface by the test 'the probe table lists every
+/// must resolve. Pinned against the interface by the test 'the probe table lists every
 /// lookup of CryptoProvider'.
 Map<String, ({String role, Object Function(AlgId) of})> _providerLookups(
   CryptoProvider provider,
@@ -622,7 +554,7 @@ Map<String, ({String role, Object Function(AlgId) of})> _providerLookups(
   'verifier': (role: 'SIG', of: provider.verifier),
   'aead': (role: 'AEAD', of: provider.aead),
   'kdf': (role: 'KDF', of: provider.kdf),
-  'digest': (role: 'KDF', of: provider.digest),
+  'digest': (role: 'HASH', of: provider.digest),
   'kem': (role: 'KEM', of: provider.kem),
 };
 
@@ -989,7 +921,6 @@ void main() {
         final hash = lengths['hash'] as int;
         final maxExpand = lengths['maxExpand'] as int;
         expect(kdf.hashLength, hash, reason: reason);
-        expect(provider.digest(algId(row)).length, hash, reason: reason);
         expect(await kdf.hash(const [1, 2, 3]), hasLength(hash));
         final prk = await kdf.extract(const <int>[], _pattern(hash, 1));
         expect(prk, hasLength(hash));
@@ -1001,6 +932,44 @@ void main() {
         await expectLater(
           kdf.expand(prk, const <int>[], maxExpand + 1),
           argumentError,
+        );
+      }
+    });
+
+    test('HASH: declared length, and the digest of the named function', () {
+      final expected = {
+        'SHA-256 (FIPS 180-4)': sha256,
+        'SHA-512 (FIPS 180-4)': sha512,
+      };
+      final rows = algorithmsOf('HASH');
+      expect(rows, hasLength(expected.length));
+      for (final row in rows) {
+        final lengths = row['lengths'] as _Json;
+        final reason = 'algorithm ${row['id']}';
+        final digest = provider.digest(algId(row));
+        expect(lengths, {'hash': digest.length}, reason: reason);
+        final data = _pattern(100, 1);
+        expect(
+          digest.hash(data),
+          expected[row['name']]!.convert(data).bytes,
+          reason: reason,
+        );
+      }
+    });
+
+    test('fixed purposes: the registry hands out the listed hash for every '
+        'purpose of the vendored registry', () {
+      final suites = SuiteRegistry.standard(provider);
+      final listed =
+          (registry['values'] as _Json)['fixedPurpose'] as Map<String, dynamic>;
+      expect(listed.keys.toSet(), {
+        for (final purpose in FixedPurpose.values) purpose.name,
+      });
+      for (final purpose in FixedPurpose.values) {
+        expect(
+          suites.fixedPurposeDigest(purpose).id,
+          AlgId(_id(listed[purpose.name], purpose.name)),
+          reason: purpose.name,
         );
       }
     });
@@ -1018,35 +987,41 @@ void main() {
       for (final row in jsonSuites) {
         final id = SuiteId(_id(row['id'], 'suite'));
         final sizes = row['sizes'] as _Json;
-        final DiffieHellman dh;
+        final AlgId agreement;
+        var agreementRole = 'DH';
         final Aead aead;
         final Kdf kdf;
         switch (row['layer']) {
           case 'LINK':
             final suite = suites.link(id);
-            (dh, aead, kdf) = (suite.dh, suite.aead, suite.kdf);
+            (aead, kdf) = (suite.aead, suite.kdf);
+            if (suite.usesKem) {
+              (agreement, agreementRole) = (suite.kem.id, 'KEM');
+            } else {
+              agreement = suite.dh.id;
+            }
             expect(sizes, isEmpty, reason: '${row['name']} sizes');
           case 'ONION':
             final suite = suites.onion(id);
-            (dh, aead, kdf) = (suite.dh, suite.aead, suite.kdf);
+            (agreement, aead, kdf) = (suite.dh.id, suite.aead, suite.kdf);
             expect(sizes, {
               'cellSize': suite.cellSize,
             }, reason: '${row['name']} sizes');
           case 'E2E':
             final suite = suites.e2e(id);
-            (dh, aead, kdf) = (suite.dh, suite.aead, suite.kdf);
+            (agreement, aead, kdf) = (suite.dh.id, suite.aead, suite.kdf);
             expect(sizes, isEmpty, reason: '${row['name']} sizes');
           default:
             fail('suite ${row['id']} has the unknown layer ${row['layer']}');
         }
         final keyAgreement = row['keyAgreement'] as _Json;
-        expect(keyAgreement['role'], 'DH', reason: '${row['name']}');
+        expect(keyAgreement['role'], agreementRole, reason: '${row['name']}');
         expect(
           [
             for (final id in keyAgreement['algorithms'] as List<dynamic>)
               AlgId(_id(id, 'key agreement')),
           ],
-          [dh.id],
+          [agreement],
           reason: '${row['name']} key agreement',
         );
         expect(AlgId(_id(row['aead'], 'aead')), aead.id);
@@ -1296,17 +1271,17 @@ void main() {
       }),
     );
     expectRed(
-      'removed not-implemented algorithm',
+      'removed hash algorithm',
       (c) => (c['algorithms'] as List<dynamic>).removeWhere(
         (r) => (r as _Json)['id'] == '0x0502',
       ),
     );
     expectRed(
-      'changed cellSize of a not-implemented suite',
+      'changed cellSize of the drill onion suite',
       (c) => (byId(c, 'suites', '0x0202')['sizes'] as _Json)['cellSize'] = 4096,
     );
     expectRed(
-      'changed aead of a not-implemented suite',
+      'changed aead of a phase-2 suite',
       (c) => byId(c, 'suites', '0x0111')['aead'] = '0x0302',
     );
     expectRed(
@@ -1318,7 +1293,7 @@ void main() {
       ),
     );
     expectRed(
-      'removed not-implemented suite',
+      'removed phase-2 suite',
       (c) => (c['suites'] as List<dynamic>).removeWhere(
         (r) => (r as _Json)['id'] == '0x0112',
       ),
@@ -1356,7 +1331,7 @@ void main() {
 
     // The lists in this file are part of the comparison: dropping an entry
     // (or listing a row Dart also implements) is red.
-    expectRed('two not-implemented suites swapped (L-H1, L-H2)', (c) {
+    expectRed('two suites swapped (L-H1, L-H2)', (c) {
       final list = c['suites'] as List<dynamic>;
       final a = list.indexWhere((r) => (r as _Json)['id'] == '0x0111');
       final b = list.indexWhere((r) => (r as _Json)['id'] == '0x0112');
@@ -1385,16 +1360,42 @@ void main() {
       expect(
         () => _checkMirror(
           registry,
-          notImplementedSuites: _notImplementedSuites.sublist(1),
-        ),
-        red,
-      );
-      expect(
-        () => _checkMirror(
-          registry,
           notImplementedValues: {
             for (final entry in _notImplementedValues.entries)
               if (entry.key != 'anchorSets') entry.key: entry.value,
+          },
+        ),
+        red,
+      );
+    });
+
+    test('a value listed as not implemented and implemented is red', () {
+      expect(
+        () => _checkMirror(
+          registry,
+          notImplementedValues: {..._notImplementedValues, ..._dartValues},
+        ),
+        throwsA(
+          isA<TestFailure>().having(
+            (f) => f.message,
+            'message',
+            contains('both implemented in Dart and listed'),
+          ),
+        ),
+      );
+    });
+
+    test('a value in neither place, or a changed Dart value, is red', () {
+      final red = throwsA(isA<TestFailure>());
+      expect(() => _checkMirror(registry, dartValues: const {}), red);
+      expect(
+        () => _checkMirror(
+          registry,
+          dartValues: {
+            'fixedPurpose': {
+              ..._dartValues['fixedPurpose']! as Map<String, String>,
+              'updateDigest': '0x0501',
+            },
           },
         ),
         red,

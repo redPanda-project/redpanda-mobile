@@ -17,13 +17,19 @@ Sources (download into an empty directory, keep the file names):
   evpciph_aes_common.txt  https://raw.githubusercontent.com/openssl/openssl/
                openssl-3.3.0/test/recipes/30-test_evp_data/evpciph_aes_common.txt
                the McGrew-Viega GCM specification test cases
+  sha512_test.go  https://raw.githubusercontent.com/golang/go/go1.23.0/src/crypto/sha512/sha512_test.go
+               SHA-512 of the empty message
+  evpciph_chacha.txt  https://raw.githubusercontent.com/openssl/openssl/
+               openssl-3.3.0/test/recipes/30-test_evp_data/evpciph_chacha.txt
+               the RFC 8439 2.8.2 example in hex
 
 Usage: python3 -I check_published_vectors.py published_vectors.dart <download-dir>
 """
 import re, sys
 
 SOURCES = ['rfc7748.txt', 'rfc5869.txt', 'rfc6234.txt', 'sha256_test.go',
-           'evpciph_aes_common.txt']
+           'evpciph_aes_common.txt', 'sha512_test.go',
+           'evpciph_chacha.txt']
 dart = open(sys.argv[1]).read()
 dart = re.sub(r"'\s*\n\s*'", '', dart)  # join adjacent string literals
 texts = {}

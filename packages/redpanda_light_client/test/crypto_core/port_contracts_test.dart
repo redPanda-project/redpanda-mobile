@@ -12,12 +12,15 @@ import 'dart:typed_data';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/provider/aes256_gcm_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/chacha20_poly1305_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ed25519_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/hkdf_sha256_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/hkdf_sha512_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_x25519_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/secure_random_source.dart';
 import 'package:redpanda_light_client/src/crypto/provider/sha256_digest_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/sha512_digest_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
 import 'package:redpanda_light_client/src/crypto/provider/x25519_raw_adapter.dart';
 import 'package:test/test.dart';
@@ -29,6 +32,60 @@ import 'support/hex.dart';
 import 'support/test_random_sources.dart';
 import 'vectors/generated_vectors.dart';
 import 'vectors/published_vectors.dart';
+
+/// The inputs of RFC 5869 A.1–A.3 with HMAC-SHA-512. The RFC gives no
+/// SHA-512 outputs; these were computed with Python's `hmac` and `hashlib`.
+const List<HkdfVector> _hkdfSha512Vectors = [
+  HkdfVector(
+    name: 'RFC 5869 A.1 inputs, SHA-512',
+    ikm: '0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b',
+    salt: '000102030405060708090a0b0c',
+    info: 'f0f1f2f3f4f5f6f7f8f9',
+    length: 42,
+    prk:
+        '665799823737ded04a88e47e54a5890bb2c3d247c7a4254a8e61350723590a26'
+        'c36238127d8661b88cf80ef802d57e2f7cebcf1e00e083848be19929c61b4237',
+    okm:
+        '832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c14815793'
+        '38da362cb8d9f925d7cb',
+  ),
+  HkdfVector(
+    name: 'RFC 5869 A.2 inputs, SHA-512',
+    ikm:
+        '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'
+        '202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f'
+        '404142434445464748494a4b4c4d4e4f',
+    salt:
+        '606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f'
+        '808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f'
+        'a0a1a2a3a4a5a6a7a8a9aaabacadaeaf',
+    info:
+        'b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf'
+        'd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef'
+        'f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff',
+    length: 82,
+    prk:
+        '35672542907d4e142c00e84499e74e1de08be86535f924e022804ad775dde27e'
+        'c86cd1e5b7d178c74489bdbeb30712beb82d4f97416c5a94ea81ebdf3e629e4a',
+    okm:
+        'ce6c97192805b346e6161e821ed165673b84f400a2b514b2fe23d84cd189ddf1'
+        'b695b48cbd1c8388441137b3ce28f16aa64ba33ba466b24df6cfcb021ecff235'
+        'f6a2056ce3af1de44d572097a8505d9e7a93',
+  ),
+  HkdfVector(
+    name: 'RFC 5869 A.3 inputs, SHA-512',
+    ikm: '0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b',
+    salt: '',
+    info: '',
+    length: 42,
+    prk:
+        'fd200c4987ac491313bd4a2a13287121247239e11c9ef82802044b66ef357e5b'
+        '194498d0682611382348572a7b1611de54764094286320578a863f36562b0df6',
+    okm:
+        'f5fa02b18298a72a8c23898a8703472c6eb179dc204c03425c970e3b164bf90f'
+        'ff22d04836d0e2343bac',
+  ),
+];
 
 void main() {
   kemContract(
@@ -67,6 +124,19 @@ void main() {
     vectors: [...gcmSpecAes256Vectors, ...wycheproofAes256GcmVectors],
   );
 
+  aeadContract(
+    'ChaCha20-Poly1305',
+    ChaCha20Poly1305Adapter.new,
+    vectors: rfc8439ChaCha20Poly1305Vectors,
+  );
+
+  kdfContract(
+    'HKDF-SHA-512',
+    HkdfSha512Adapter.new,
+    vectors: _hkdfSha512Vectors,
+    hashVectors: nistSha512Vectors,
+  );
+
   kdfContract(
     'HKDF-SHA-256',
     HkdfSha256Adapter.new,
@@ -79,6 +149,39 @@ void main() {
     () => const Sha256DigestAdapter(),
     vectors: nistSha256Vectors,
   );
+
+  digestContract(
+    'SHA-512',
+    () => const Sha512DigestAdapter(),
+    vectors: nistSha512Vectors,
+  );
+
+  group('ChaCha20-Poly1305', () {
+    test('a key or nonce of another length is an ArgumentError through the '
+        'future, for seal and open, even with an input shorter than the '
+        'tag', () async {
+      final aead = ChaCha20Poly1305Adapter();
+      for (final (key, nonce) in [
+        for (final length in [0, 16, 31, 33, 64]) (length, 12),
+        for (final length in [0, 8, 11, 13, 24]) (32, length),
+      ]) {
+        final reason = 'key $key B, nonce $nonce B';
+        final sealing = aead.seal(Uint8List(key), Uint8List(nonce), [
+          1,
+        ], const []);
+        await expectLater(sealing, throwsArgumentError, reason: reason);
+        for (final input in [3, 20]) {
+          final opening = aead.open(
+            Uint8List(key),
+            Uint8List(nonce),
+            Uint8List(input),
+            const [],
+          );
+          await expectLater(opening, throwsArgumentError, reason: reason);
+        }
+      }
+    });
+  });
 
   randomSourceContract('Random.secure()', SecureRandomSource.new);
 
@@ -432,8 +535,11 @@ void main() {
       expect(provider.signer(Ed25519Adapter.algId).id, AlgId(0x0201));
       expect(provider.verifier(Ed25519Adapter.algId).id, AlgId(0x0201));
       expect(provider.aead(Aes256GcmAdapter.algId).id, AlgId(0x0301));
+      expect(provider.aead(ChaCha20Poly1305Adapter.algId).id, AlgId(0x0302));
       expect(provider.kdf(HkdfSha256Adapter.algId).id, AlgId(0x0401));
-      expect(provider.digest(Sha256DigestAdapter.algId).id, AlgId(0x0401));
+      expect(provider.kdf(HkdfSha512Adapter.algId).id, AlgId(0x0402));
+      expect(provider.digest(Sha256DigestAdapter.algId).id, AlgId(0x0501));
+      expect(provider.digest(Sha512DigestAdapter.algId).id, AlgId(0x0502));
       expect(provider.random, isA<SecureRandomSource>());
     });
 

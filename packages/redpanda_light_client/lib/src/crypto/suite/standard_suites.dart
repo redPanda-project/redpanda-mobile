@@ -18,7 +18,11 @@ abstract final class StandardSuites {
   static const AlgId x25519Raw = AlgId(0x0181);
   static const AlgId ed25519 = AlgId(0x0201);
   static const AlgId aes256Gcm = AlgId(0x0301);
+  static const AlgId chaCha20Poly1305 = AlgId(0x0302);
   static const AlgId hkdfSha256 = AlgId(0x0401);
+  static const AlgId hkdfSha512 = AlgId(0x0402);
+  static const AlgId sha256 = AlgId(0x0501);
+  static const AlgId sha512 = AlgId(0x0502);
 
   // Suite ids (spec §2.3).
 
@@ -27,10 +31,13 @@ abstract final class StandardSuites {
   /// It has its own row `0x0100` L-P23 and is not `0x0101` L-C1, which is
   /// defined with the X25519 DHKEM: a suite id is never redefined. L-C1 and
   /// `0x0102` L-C2 stay reserved and are not shipped; protocol 24 uses
-  /// `0x0111` L-H1 and `0x0112` L-H2 over the hybrid KEM, which the registry
-  /// lists (phase 2) but Dart does not implement yet.
+  /// [linkH1] and [linkH2] over the hybrid KEM, registered but not yet used
+  /// on the wire.
   static const SuiteId linkP23 = SuiteId(0x0100);
+  static const SuiteId linkH1 = SuiteId(0x0111);
+  static const SuiteId linkH2 = SuiteId(0x0112);
   static const SuiteId onionC1 = SuiteId(0x0201);
+  static const SuiteId onionC2 = SuiteId(0x0202);
   static const SuiteId e2eC1 = SuiteId(0x0301);
 
   /// Name of the signature set of today's direct identities.
@@ -74,11 +81,38 @@ abstract final class StandardSuites {
       tagLength: 16,
     ),
     AlgorithmRow(
+      id: chaCha20Poly1305,
+      name: 'ChaCha20-Poly1305 (RFC 8439)',
+      role: AlgorithmRole.aead,
+      keyLength: 32,
+      nonceLength: 12,
+      tagLength: 16,
+    ),
+    AlgorithmRow(
       id: hkdfSha256,
       name: "HKDF-SHA-256 (RFC 5869; SHA-256 is the suite's hash)",
       role: AlgorithmRole.kdf,
       hashLength: 32,
       maxExpandLength: 8160,
+    ),
+    AlgorithmRow(
+      id: hkdfSha512,
+      name: "HKDF-SHA-512 (RFC 5869; SHA-512 is the suite's hash)",
+      role: AlgorithmRole.kdf,
+      hashLength: 64,
+      maxExpandLength: 16320,
+    ),
+    AlgorithmRow(
+      id: sha256,
+      name: 'SHA-256 (FIPS 180-4)',
+      role: AlgorithmRole.hash,
+      hashLength: 32,
+    ),
+    AlgorithmRow(
+      id: sha512,
+      name: 'SHA-512 (FIPS 180-4)',
+      role: AlgorithmRole.hash,
+      hashLength: 64,
     ),
   ];
 
@@ -92,12 +126,39 @@ abstract final class StandardSuites {
       kdf: hkdfSha256,
     ),
     SuiteRow(
+      id: linkH1,
+      name: 'L-H1',
+      layer: Layer.link,
+      keyAgreement: mlKem1024X25519,
+      keyAgreementRole: AlgorithmRole.kem,
+      aead: aes256Gcm,
+      kdf: hkdfSha512,
+    ),
+    SuiteRow(
+      id: linkH2,
+      name: 'L-H2',
+      layer: Layer.link,
+      keyAgreement: mlKem1024X25519,
+      keyAgreementRole: AlgorithmRole.kem,
+      aead: chaCha20Poly1305,
+      kdf: hkdfSha512,
+    ),
+    SuiteRow(
       id: onionC1,
       name: 'O-C1',
       layer: Layer.onion,
       keyAgreement: x25519Raw,
       aead: aes256Gcm,
       kdf: hkdfSha256,
+      cellSize: 2048,
+    ),
+    SuiteRow(
+      id: onionC2,
+      name: 'O-C2',
+      layer: Layer.onion,
+      keyAgreement: x25519Raw,
+      aead: chaCha20Poly1305,
+      kdf: hkdfSha512,
       cellSize: 2048,
     ),
     SuiteRow(
@@ -113,4 +174,13 @@ abstract final class StandardSuites {
   static const List<SignatureSetRow> signatureSets = [
     SignatureSetRow(name: signatureSetC, algorithms: [ed25519]),
   ];
+
+  /// The hash of each fixed purpose (`values.fixedPurpose` of the registry).
+  static const Map<FixedPurpose, AlgId> fixedPurpose = {
+    FixedPurpose.fingerprint: sha256,
+    FixedPurpose.proofOfWork: sha256,
+    FixedPurpose.negativeCache: sha256,
+    FixedPurpose.updateDigest: sha512,
+    FixedPurpose.nodeSeedExpansion: sha256,
+  };
 }
