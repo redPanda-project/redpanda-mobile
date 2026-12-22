@@ -1,5 +1,12 @@
 @Tags(['e2e'])
-@Retry(2)
+// @Retry(1), not 2 (T214): with the relays meshed before the send no first
+// attempt of 30 failed under load (before: 2 of 30). That alone is not
+// significant (0/30 at the old rate has p = 0.13); the mesh wait removes the
+// cause we found, and the retry absorbs a setUp hiccup. A second retry would
+// let a defect that hits only this suite take up to 3 x 10 min (tag timeout)
+// of the 30-min serial CI e2e step; a general routing defect overruns the
+// step anyway (the other routing suites keep @Retry(2)).
+@Retry(1)
 @Timeout(Duration(minutes: 10))
 library;
 
@@ -135,7 +142,17 @@ void main() async {
         waitForRelayCandidates(alice, relayAddresses, who: 'Alice'),
         waitForRelayCandidates(bob, relayAddresses, who: 'Bob'),
       ]);
-      await Future.delayed(const Duration(seconds: 5));
+      // T214: wait until the relays are connected to each other (see
+      // waitForNodeMesh); a fixed 5 s did not cover their 30 s peer-list
+      // cycle. Before the mesh a relay without a direct link to the next one
+      // falls back to graph routing, then a greedy step, and drops the packet
+      // when neither finds a next peer. The forward send survives a drop by
+      // re-sending until Bob has it, but the R-ACK is one-shot
+      // (RoutingAckSender: no retries); the test failed after 40 s with
+      // "Alice must receive an R-ACK" in 2 of 30 runs under load (first
+      // attempt), and in none of 30 with this wait. That the R-ACK was lost on
+      // an unmeshed pair is inferred from these rates, not shown by a node log.
+      await waitForNodeMesh(launchers.sublist(1));
 
       // Collect Alice's routing-ack feedback for the message she sends, and
       // Bob's deliveries on the production path (poll loop / Connection-Notify
