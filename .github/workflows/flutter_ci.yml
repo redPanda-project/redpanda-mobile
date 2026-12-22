@@ -112,6 +112,30 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Which JAR did this run test? `latest` is re-published on every
+      # redpandaj main build, so the release name alone does not say. Logs the
+      # file's sha256 and size, plus (best effort, never fails the job) the
+      # release's publish time, the asset digest GitHub recorded, and the
+      # commit the `latest` tag points to. An asset digest that differs from
+      # the sha256 means the release was re-published after the download.
+      - name: Log RedPanda JAR identity
+        run: |
+          JAR=references/redPandaj/target/redpanda.jar
+          if [ ! -f "$JAR" ]; then
+            echo "::warning::$JAR not present (download failed?)"
+            exit 0
+          fi
+          sha256sum "$JAR"
+          echo "size: $(stat -c %s "$JAR") bytes"
+          gh api repos/redPanda-project/redpandaj/releases/tags/latest \
+            --jq '"release \(.tag_name), published \(.published_at), asset digest \([.assets[] | select(.name == "redpanda.jar") | (.digest // "none")] | join(","))"' \
+            || echo "::warning::could not read the redpandaj latest release metadata"
+          gh api repos/redPanda-project/redpandaj/commits/latest \
+            --jq '"tag latest -> redpandaj commit \(.sha)"' \
+            || echo "::warning::could not resolve the redpandaj latest tag"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Check Formatting (Light Client)
         run: |
           cd packages/redpanda_light_client
@@ -122,12 +146,13 @@ jobs:
           cd packages/redpanda_light_client
           flutter analyze
 
-      # Fast, parallel: everything except the node-backed E2E suites.
+      # Fast, parallel: everything except the node-backed E2E suites and the
+      # opt-in conversation lab (tag `lab`, see dart_test.yaml).
       - name: Run Unit Tests (Light Client)
         timeout-minutes: 8
         run: |
           cd packages/redpanda_light_client
-          flutter test --exclude-tags e2e
+          flutter test --exclude-tags 'e2e || lab'
 
       # E2E serially (--concurrency=1): each suite spawns 2-4 java nodes, so
       # running several files at once starves the CI runner's 2 cores and the
