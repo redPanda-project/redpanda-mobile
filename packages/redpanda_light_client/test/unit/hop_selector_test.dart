@@ -240,4 +240,76 @@ void main() {
       }
     });
   });
+
+  group('unreachable nodes', () {
+    void dial(int i, {int failures = 0, bool connected = false}) {
+      final address = '10.0.0.$i:5000';
+      for (var n = 0; n < failures; n++) {
+        repo.updatePeer(address, isFailure: true);
+      }
+      if (connected) repo.updatePeer(address, isSuccess: true);
+    }
+
+    Set<int> pick() => {for (final hop in selector.selectHops()) hop.nodeId[0]};
+
+    setUp(() {
+      for (var i = 1; i <= 5; i++) {
+        addPeer(repo, '10.0.0.$i:5000', i);
+      }
+    });
+
+    test('are skipped while enough others remain', () {
+      dial(1, failures: 3);
+      dial(2, failures: 7);
+      // Failed often, but connected before.
+      dial(3, failures: 9, connected: true);
+      // Two failures; 5 was never dialled.
+      dial(4, failures: 2);
+      for (var run = 0; run < 20; run++) {
+        expect(pick(), {3, 4, 5});
+      }
+    });
+
+    test('stay eligible when the others are too few', () {
+      for (var i = 1; i <= 3; i++) {
+        dial(i, failures: 3);
+      }
+      final seen = <int>{};
+      for (var run = 0; run < 60; run++) {
+        final hops = pick();
+        expect(hops, hasLength(3));
+        seen.addAll(hops);
+      }
+      expect(seen, {1, 2, 3, 4, 5});
+    });
+
+    test('count as reachable with a second address not failing', () {
+      dial(1, failures: 3);
+      dial(2, failures: 3);
+      dial(3, failures: 3);
+      addPeer(repo, 'name:5000', 1);
+      for (var run = 0; run < 20; run++) {
+        expect(pick(), {1, 4, 5});
+      }
+    });
+
+    test('do not count towards leaving out a named node', () {
+      for (var i = 2; i <= 5; i++) {
+        dial(i, connected: i < 4);
+      }
+      dial(4, failures: 3);
+      final scorer = NodeScorer()
+        ..recordSuccess([HEX.encode(List<int>.filled(20, 4))], 10);
+      final soft = HopSelector(
+        repo,
+        nodeScorer: scorer,
+        softExclude: () => (addresses: {'10.0.0.1:5000'}, nodeIds: <String>{}),
+      );
+      var named = 0;
+      for (var run = 0; run < 60; run++) {
+        if (soft.selectHops().any((hop) => hop.nodeId[0] == 1)) named++;
+      }
+      expect(named, greaterThan(0));
+    });
+  });
 }
