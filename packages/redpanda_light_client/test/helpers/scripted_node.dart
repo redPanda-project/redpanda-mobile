@@ -69,11 +69,19 @@ class ScriptedNode implements Socket {
   /// Flaschenpost v2 packets (142).
   final List<Uint8List> garlic = [];
 
-  final _incoming = StreamController<Uint8List>();
+  var _incoming = StreamController<Uint8List>();
   final List<int> _buffer = [];
   bool _helloAnswered = false;
 
   static const _framed = {8, 120, 121, 122, 130, 141, 142, 150, 152, 156, 159};
+
+  /// Accepts a new connection after the last one was dropped ([destroy]).
+  void _accept() {
+    if (!_incoming.isClosed) return;
+    _incoming = StreamController<Uint8List>();
+    _buffer.clear();
+    _helloAnswered = false;
+  }
 
   void _send(List<int> data) {
     if (!_incoming.isClosed) _incoming.add(Uint8List.fromList(data));
@@ -184,9 +192,18 @@ class ScriptedNode implements Socket {
 /// A client connected to [nodes], with three further relay candidates that
 /// are known but never reachable.
 class ScriptedNetwork {
-  ScriptedNetwork._(this.client, this.nodes, this.relays, this.dialled);
+  ScriptedNetwork._(
+    this.client,
+    this.nodes,
+    this.relays,
+    this.dialled,
+    this.directory,
+  );
 
   final RedPandaLightClient client;
+
+  /// The client's peer directory.
+  final PeerRepository directory;
   final List<ScriptedNode> nodes;
   final List<TestHop> relays;
 
@@ -229,12 +246,12 @@ class ScriptedNetwork {
       socketFactory: (host, port) async {
         dialled.add('$host:$port');
         for (final node in nodes) {
-          if (node.endpoint == '$host:$port') return node;
+          if (node.endpoint == '$host:$port') return node.._accept();
         }
         throw const SocketException('unreachable in this test');
       },
     );
-    network = ScriptedNetwork._(client, nodes, relays, dialled);
+    network = ScriptedNetwork._(client, nodes, relays, dialled, repo);
     await client.connect();
     await waitFor(
       () => client.activePeerAddresses.length == nodeCount,

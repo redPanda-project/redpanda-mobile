@@ -443,6 +443,7 @@ void main() {
     test('without a connection to the host asks for one and spends no announce '
         'budget', () async {
       final net = await network();
+      net.directory.updatePeer('elsewhere:1');
       net.client.addChannelKeys(
         'chan',
         channelKey,
@@ -460,6 +461,131 @@ void main() {
         () => net.dialled.contains('elsewhere:1'),
         description: 'a connection to the host is requested',
       );
+    });
+
+    test('does not dial a host the peer directory does not know', () async {
+      final net = await network();
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [
+          await counterpart(derived: false, endpoint: 'elsewhere:1'),
+        ],
+        isChannelCreator: true,
+      );
+      await net.client.restoreOutboundHandle(await mailbox(derived: true));
+      net.client.queueOwnOhAnnounceForTesting('chan');
+      await net.client.flushPendingOhAnnounceForTesting('chan');
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(net.dialled, isNot(contains('elsewhere:1')));
+      expect(net.directory.knownAddresses, isNot(contains('elsewhere:1')));
+    });
+  });
+
+  group('an expired derived mailbox', () {
+    Future<(ScriptedNetwork, List<OHRegistration>)> expired(
+      List<String> endpoints,
+    ) async {
+      final net = await network(nodes: 3);
+      net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+      final handles = [
+        for (final endpoint in endpoints)
+          await mailbox(
+            derived: true,
+            endpoint: endpoint,
+            lifetime: const Duration(hours: -1),
+          ),
+      ];
+      for (final oh in handles) {
+        await net.client.restoreOutboundHandle(oh);
+      }
+      return (net, handles);
+    }
+
+    Set<String> ids(Iterable<List<int>> all) => {
+      for (final id in all) HEX.encode(id),
+    };
+
+    test('on a dead host is removed and replaced', () async {
+      final (net, handles) = await expired([
+        'gone:1',
+        'node0:5000',
+        'node1:5000',
+      ]);
+      final removed = <String>[];
+      net.client.stateUpdates.listen((update) {
+        if (update is OwnOhRemovedUpdate) {
+          removed.add(HEX.encode(update.ohId));
+        }
+      });
+      await net.client.sweepOhRedundancy();
+
+      expect(removed, [HEX.encode(handles.first.ohId)]);
+      final own = net.client.registeredOutboundHandles;
+      expect(own.map((oh) => oh.serverEndpoint).toSet(), {
+        'node0:5000',
+        'node1:5000',
+        'node2:5000',
+      });
+      expect(own, hasLength(3));
+      expect(holds(net.client, handles.first), isFalse);
+      expect(net.registrationCount, 3); // two renewals, one replacement
+    });
+
+    test('alone on a dead host is replaced in the same pass', () async {
+      final (net, handles) = await expired(['gone:1']);
+      await net.client.sweepOhRedundancy();
+      expect(holds(net.client, handles.single), isFalse);
+      expect(net.client.registeredOutboundHandles, hasLength(3));
+    });
+
+    test('on a live host is renewed, and none is added', () async {
+      final (net, handles) = await expired([
+        'node0:5000',
+        'node1:5000',
+        'node2:5000',
+      ]);
+      await net.client.sweepOhRedundancy();
+
+      expect(
+        ids(net.client.registeredOutboundHandles.map((oh) => oh.ohId)),
+        ids(handles.map((oh) => oh.ohId)),
+      );
+      expect(net.registrationCount, 3);
+      for (final oh in net.client.registeredOutboundHandles) {
+        expect(
+          oh.expiresAtMs,
+          greaterThan(DateTime.now().millisecondsSinceEpoch),
+        );
+      }
+    });
+  });
+
+  group('a lifetime in the answer that is not in the future', () {
+    Future<ScriptedNetwork> answering() async {
+      final net = await network();
+      final node = net.nodes.single;
+      node.answersRegistration = false;
+      node.onRegistration = () =>
+          node.answerRegistration(Status.OK, expiresAtMs: fixnum.Int64(1));
+      return net;
+    }
+
+    int inSixDays() =>
+        DateTime.now().add(const Duration(days: 6)).millisecondsSinceEpoch;
+
+    test('leaves a new mailbox the requested one', () async {
+      final net = await answering();
+      final oh = await net.client.registerOutboundHandle(channelId: 'chan');
+      expect(oh.expiresAtMs, greaterThan(inSixDays()));
+    });
+
+    test('leaves a renewed mailbox the requested one', () async {
+      final net = await answering();
+      final oh = await mailbox(derived: true, lifetime: Duration.zero);
+      expect(await net.client.renewOutboundHandle(oh), isTrue);
+      expect(oh.expiresAtMs, greaterThan(inSixDays()));
     });
   });
 
@@ -563,6 +689,89 @@ void main() {
       description: 'new set',
     );
     expect((await send()).route, isNot(contains(host)));
+  });
+
+  group('the mark of a HANDLE_EXPIRED receipt', () {
+    late ScriptedNetwork net;
+    late ScriptedNode node;
+    late OHRegistration own;
+    var received = 0;
+
+    setUp(() async {
+      net = await network();
+      node = net.nodes.single;
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [await counterpart(derived: true)],
+        isChannelCreator: true,
+      );
+      own = await mailbox(derived: true);
+      await net.client.restoreOutboundHandle(own);
+    });
+
+    /// One message to the counterpart, as it left.
+    Future<PeeledPacket> send() async {
+      node.garlic.clear();
+      await net.client.sendMessage('chan', 'hello');
+      await waitFor(() => node.garlic.isNotEmpty, description: 'deposit');
+      return (await net.peeled()).first;
+    }
+
+    Future<bool> endsAtHost() async =>
+        (await send()).route.last == HEX.encode(node.hop.nodeId);
+
+    Future<void> deliver(MailItem item) async {
+      node.mailbox.add(item..receivedAtMs = fixnum.Int64(++received));
+      await net.client.fetchMessages(own);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+
+    Future<void> expired(PeeledPacket sent) => deliver(
+      MailItem()
+        ..sessionTag = sent.ackTag!
+        ..payload = const RoutingAck(timestampMs: 1, status: 2).encode(),
+    );
+
+    test('lasts ten minutes, from the last receipt', () async {
+      await expired(await send());
+      net.elapsedOffset += const Duration(minutes: 9);
+      final again = await send();
+      expect(again.route.last, HEX.encode(node.hop.nodeId));
+
+      await expired(again);
+      net.elapsedOffset += const Duration(minutes: 9);
+      expect(await endsAtHost(), isTrue);
+      net.elapsedOffset += const Duration(minutes: 1);
+      expect(await endsAtHost(), isFalse);
+    });
+
+    test('is not set by a late receipt for a mailbox that is gone', () async {
+      final before = await send();
+      final partner = await RatchetSession.create(
+        channelKey: channelKey,
+        isChannelCreator: false,
+      );
+      final moved = await counterpart(derived: true, fill: 5);
+      await deliver(
+        MailItem()
+          ..payload = await partner.encrypt(
+            ChannelMessage(
+              messageId: Uint8List.fromList(List<int>.filled(16, 1)),
+              timestampMs: 1,
+              content: '',
+              ohUpdate: Uint8List.fromList(
+                utf8.encode(jsonEncode([moved.toJsonMap()])),
+              ),
+            ),
+            'chan',
+          ),
+      );
+      expect(net.client.counterpartOhIds('chan').single, moved.handleId);
+
+      await expired(before);
+      expect(await endsAtHost(), isFalse);
+    });
   });
 
   group('a register answer that did not arrive in time', () {
