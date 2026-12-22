@@ -667,11 +667,13 @@ void signatureContract(
   });
 }
 
-/// Contract of [Aead].
+/// Contract of [Aead]. [strictLengths] is false for an adapter that does not
+/// reject every key or nonce of another length than it declares.
 void aeadContract(
   String name,
   Aead Function() create, {
   List<AeadVector> vectors = const [],
+  bool strictLengths = true,
 }) {
   group('Aead contract: $name', () {
     late Aead aead;
@@ -716,6 +718,31 @@ void aeadContract(
     });
 
     Matcher throwsAuth() => throwsA(isA<AeadAuthenticationException>());
+
+    if (strictLengths) {
+      test('a key or nonce of another length is an '
+          'ArgumentError', () async {
+        final sealed = await aead.seal(key, nonce, plaintext, aad);
+        for (final (badKey, badNonce) in [
+          (Uint8List(aead.keyLength - 1), nonce),
+          (Uint8List(aead.keyLength + 1), nonce),
+          (key, Uint8List(aead.nonceLength - 1)),
+          (key, Uint8List(aead.nonceLength + 1)),
+        ]) {
+          final reason = 'key ${badKey.length} B, nonce ${badNonce.length} B';
+          await expectLater(
+            aead.seal(badKey, badNonce, plaintext, aad),
+            throwsArgumentError,
+            reason: reason,
+          );
+          await expectLater(
+            aead.open(badKey, badNonce, sealed, aad),
+            throwsArgumentError,
+            reason: reason,
+          );
+        }
+      });
+    }
 
     test('wrong key fails', () async {
       final sealed = await aead.seal(key, nonce, plaintext, aad);

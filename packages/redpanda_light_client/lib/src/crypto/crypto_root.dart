@@ -34,16 +34,26 @@ final class CryptoRoot {
   /// [random] and [digest] come from [SuiteRegistry.provider], the provider
   /// the registry resolved its suites against, so that key generation in
   /// the suites and [random] always draw from the same source.
+  ///
+  /// Throws [ArgumentError] if [registry] or its provider lacks one of the
+  /// suites, the signature scheme or the hash the root wires: a root that
+  /// cannot be built is a programming error, as with [SuiteRegistry].
   @visibleForTesting
-  factory CryptoRoot.fromRegistry(SuiteRegistry registry) => CryptoRoot._(
-    registry: registry,
-    link: registry.link(StandardSuites.linkP23),
-    onion: registry.onion(StandardSuites.onionC1),
-    e2e: registry.e2e(StandardSuites.e2eC1),
-    signatures: registry.signatureScheme(StandardSuites.ed25519),
-    random: registry.provider.random,
-    digest: registry.provider.digest(StandardSuites.sha256),
-  );
+  factory CryptoRoot.fromRegistry(SuiteRegistry registry) {
+    try {
+      return CryptoRoot._(
+        registry: registry,
+        link: registry.link(StandardSuites.linkP23),
+        onion: registry.onion(StandardSuites.onionC1),
+        e2e: registry.e2e(StandardSuites.e2eC1),
+        signatures: registry.signatureScheme(StandardSuites.ed25519),
+        random: registry.provider.random,
+        digest: registry.provider.digest(StandardSuites.sha256),
+      );
+    } on UnknownCryptoIdException catch (e, stackTrace) {
+      Error.throwWithStackTrace(ArgumentError(e.message), stackTrace);
+    }
+  }
 
   /// The real algorithms. [random] replaces the secure system source, for
   /// tests that need reproducible keys and nonces.
