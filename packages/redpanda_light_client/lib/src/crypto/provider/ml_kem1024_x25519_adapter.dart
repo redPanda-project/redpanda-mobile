@@ -72,24 +72,32 @@ final class MlKem1024X25519Adapter implements Kem {
   @override
   Future<CryptoKeyPair> generateKeyPair() async {
     final seed = drawExactly(_random, _seedLength);
-    final pair = await deriveKeyPair(seed, '');
-    wipe(seed);
-    return pair;
+    try {
+      return await deriveKeyPair(seed, '');
+    } finally {
+      wipe(seed);
+    }
   }
 
   @override
   Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label) async {
     checkDeriveArguments(seed, label, _seedLength, '$_name seed');
-    final keys = await _expand(seed);
-    wipe(keys.decapsulationKey);
-    wipe(keys.x25519Seed);
-    return CryptoKeyPair(
-      privateKey: PrivateKey(algId, Uint8List.fromList(seed)),
-      publicKey: PublicKey(
-        algId,
-        _concat([keys.encapsulationKey, keys.x25519PublicKey]),
-      ),
-    );
+    // The caller may overwrite its seed while this future is pending.
+    final own = Uint8List.fromList(seed);
+    try {
+      final keys = await _expand(own);
+      wipe(keys.decapsulationKey);
+      wipe(keys.x25519Seed);
+      return CryptoKeyPair(
+        privateKey: PrivateKey(algId, Uint8List.fromList(own)),
+        publicKey: PublicKey(
+          algId,
+          _concat([keys.encapsulationKey, keys.x25519PublicKey]),
+        ),
+      );
+    } finally {
+      wipe(own);
+    }
   }
 
   @override
@@ -104,9 +112,10 @@ final class MlKem1024X25519Adapter implements Kem {
 
     // Draw order: m, then sk_E.
     final ml = mlKem1024Encapsulate(ekM, _random);
-    final ephemeralSeed = drawExactly(_random, _x25519Length);
+    Uint8List? ephemeralSeed;
     Uint8List? ssX;
     try {
+      ephemeralSeed = drawExactly(_random, _x25519Length);
       final ephemeral = await _x25519.newKeyPairFromSeed(ephemeralSeed);
       final ctX = Uint8List.fromList(
         (await ephemeral.extractPublicKey()).bytes,
@@ -124,7 +133,7 @@ final class MlKem1024X25519Adapter implements Kem {
         ),
       );
     } finally {
-      wipe(ephemeralSeed);
+      if (ephemeralSeed != null) wipe(ephemeralSeed);
       wipe(ml.sharedSecret);
       if (ssX != null) wipe(ssX);
     }
@@ -186,15 +195,30 @@ final class MlKem1024X25519Adapter implements Kem {
     final x25519Seed = e.sublist(mlKem1024SeedLength);
     wipe(input);
     wipe(e);
-    final ml = mlKem1024KeyPair(mlKemSeed);
-    wipe(mlKemSeed);
-    final x = await _x25519.newKeyPairFromSeed(x25519Seed);
-    return (
-      encapsulationKey: ml.encapsulationKey,
-      decapsulationKey: ml.decapsulationKey,
-      x25519Seed: x25519Seed,
-      x25519PublicKey: Uint8List.fromList((await x.extractPublicKey()).bytes),
-    );
+    Uint8List? decapsulationKey;
+    var expanded = false;
+    try {
+      final ml = mlKem1024KeyPair(mlKemSeed);
+      decapsulationKey = ml.decapsulationKey;
+      final x = await _x25519.newKeyPairFromSeed(x25519Seed);
+      final x25519PublicKey = Uint8List.fromList(
+        (await x.extractPublicKey()).bytes,
+      );
+      expanded = true;
+      return (
+        encapsulationKey: ml.encapsulationKey,
+        decapsulationKey: ml.decapsulationKey,
+        x25519Seed: x25519Seed,
+        x25519PublicKey: x25519PublicKey,
+      );
+    } finally {
+      wipe(mlKemSeed);
+      // On success the caller owns, and wipes, these two.
+      if (!expanded) {
+        wipe(x25519Seed);
+        if (decapsulationKey != null) wipe(decapsulationKey);
+      }
+    }
   }
 
   /// X25519 of the own [keyPair] and the peer's 32-byte [peer]. Throws
@@ -211,8 +235,13 @@ final class MlKem1024X25519Adapter implements Kem {
         remotePublicKey: c.SimplePublicKey(peer, type: c.KeyPairType.x25519),
       );
       shared = Uint8List.fromList(await secret.extractBytes());
-    } catch (e) {
-      throw KemException('$_name: X25519 failed (${e.runtimeType})');
+    } catch (e, stackTrace) {
+      // Both keys have the right length: the safeguard that keeps an Error
+      // of the library from the caller. The cause stays with it.
+      Error.throwWithStackTrace(
+        KemException('$_name: X25519 failed (${e.runtimeType})', cause: e),
+        stackTrace,
+      );
     }
     // No early exit over the secret bytes.
     var bits = 0;

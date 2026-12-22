@@ -99,6 +99,46 @@ void main() {
     });
   });
 
+  // A caller may wipe or reuse its lists as soon as it holds the future.
+  test('hybrid: lists overwritten while a future is pending change '
+      'nothing', () async {
+    final kem = MlKem1024X25519Adapter(SeededRandomSource(8));
+    final original = Uint8List.fromList(List.generate(32, (i) => i + 1));
+    final expected = await kem.deriveKeyPair(original, '');
+
+    final seed = Uint8List.fromList(original);
+    final derived = kem.deriveKeyPair(seed, '');
+    seed.fillRange(0, seed.length, 0);
+    final pair = await derived;
+    expect(pair.privateKey.bytes, original);
+    expect(pair.publicKey.bytes, expected.publicKey.bytes);
+
+    final ek = Uint8List.fromList(expected.publicKey.bytes);
+    final encapsulation = kem.encapsulate(PublicKey(kem.id, ek));
+    ek.fillRange(0, ek.length, 0);
+    final sent = await encapsulation;
+
+    final privateBytes = Uint8List.fromList(original);
+    final ciphertext = Uint8List.fromList(sent.ciphertext);
+    final decapsulation = kem.decapsulate(
+      PrivateKey(kem.id, privateBytes),
+      ciphertext,
+    );
+    privateBytes.fillRange(0, privateBytes.length, 0);
+    ciphertext.fillRange(0, ciphertext.length, 0);
+    expect(await decapsulation, sent.sharedSecret);
+  });
+
+  test('a rejection by the library keeps its cause', () {
+    expect(
+      () => mlKem1024Decapsulate(
+        Uint8List(10),
+        Uint8List(mlKem1024CiphertextLength),
+      ),
+      throwsA(isA<KemException>().having((e) => e.cause, 'cause', isNotNull)),
+    );
+  });
+
   group('hybrid: an all-zero X25519 output', () {
     final kem = MlKem1024X25519Adapter(SeededRandomSource(4));
 

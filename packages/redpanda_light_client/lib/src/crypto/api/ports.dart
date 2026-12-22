@@ -181,7 +181,10 @@ final class Encapsulation {
 class KemException implements Exception {
   final String message;
 
-  KemException(this.message);
+  /// What the algorithm library threw, where the adapter caught it.
+  final Object? cause;
+
+  KemException(this.message, {this.cause});
 
   @override
   String toString() => 'KemException: $message';

@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_adapter.dart';
 import 'package:test/test.dart';
@@ -22,8 +23,21 @@ typedef _Check = Future<void> Function(_Json test);
 
 final Matcher _kemException = throwsA(isA<KemException>());
 
-final String _directory =
-    Platform.environment['CRYPTO_VECTORS_DIR'] ?? 'test/crypto_core/vectors';
+final String? _fullFiles = Platform.environment['CRYPTO_VECTORS_DIR'];
+
+final String _directory = _fullFiles ?? 'test/crypto_core/vectors';
+
+/// SHA-256 of the committed selection, so that no case drops out unnoticed.
+const Map<String, String> _selectionSha256 = {
+  'acvp/ML-KEM-keyGen-FIPS203-1024.json':
+      'e00ef178c4ce76f3a1d9ab55f85fb7e3e26ac586235931678353357cc7c90fef',
+  'acvp/ML-KEM-encapDecap-FIPS203-1024.json':
+      '5491ba1f61a1bfb90a9c0b76fa844df79e320f89290b777e51cbdfff5ffaea5d',
+  'wycheproof/mlkem_1024_test.json':
+      '1ef3963676ab2718f4fc4134a65b5ab147106e5b79aaf3ffc7e0fe19fe035420',
+  'wycheproof/mlkem_1024_encaps_test.json':
+      '238893d557951166caf89df1dc44ead6f19fc77ce6ecc0f2e0a170a9ccd7c231',
+};
 
 Uint8List _bytes(_Json test, String field) => unhex(test[field] as String);
 
@@ -160,6 +174,13 @@ void _run(String path, _Check Function(_Json group) checkFor) {
 }
 
 void main() {
+  test('the committed selection is unchanged', () {
+    for (final MapEntry(key: path, value: hash) in _selectionSha256.entries) {
+      final bytes = File('$_directory/$path').readAsBytesSync();
+      expect(sha256.convert(bytes).toString(), hash, reason: path);
+    }
+  }, skip: _fullFiles == null ? null : 'runs over the full files');
+
   _run('acvp/ML-KEM-keyGen-FIPS203-1024.json', (_) => _acvpKeyGen);
   _run(
     'acvp/ML-KEM-encapDecap-FIPS203-1024.json',

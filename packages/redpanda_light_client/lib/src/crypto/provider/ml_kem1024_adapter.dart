@@ -52,9 +52,11 @@ final class MlKem1024Adapter implements Kem {
   @override
   Future<CryptoKeyPair> generateKeyPair() async {
     final seed = drawExactly(_random, mlKem1024SeedLength);
-    final pair = await deriveKeyPair(seed, '');
-    wipe(seed);
-    return pair;
+    try {
+      return await deriveKeyPair(seed, '');
+    } finally {
+      wipe(seed);
+    }
   }
 
   @override
@@ -171,9 +173,16 @@ Encapsulation mlKem1024Encapsulate(Uint8List ek, RandomSource random) {
   try {
     final (ciphertext, sharedSecret) = pq.PqcKem.kyber1024.encapsulate(ek, m);
     return Encapsulation(ciphertext: ciphertext, sharedSecret: sharedSecret);
-  } catch (e) {
-    // The key is the peer's: whatever the library throws is its rejection.
-    throw KemException('ML-KEM-1024 encapsulation failed (${e.runtimeType})');
+  } catch (e, stackTrace) {
+    // The key passed its checks before: this is the safeguard that keeps an
+    // Error of the library from the caller. The cause stays with it.
+    Error.throwWithStackTrace(
+      KemException(
+        'ML-KEM-1024 encapsulation failed (${e.runtimeType})',
+        cause: e,
+      ),
+      stackTrace,
+    );
   } finally {
     wipe(m);
   }
@@ -188,7 +197,14 @@ Uint8List mlKem1024Decapsulate(
   final copy = Uint8List.fromList(ciphertext);
   try {
     return pq.PqcKem.kyber1024.decapsulate(decapsulationKey, copy);
-  } catch (e) {
-    throw KemException('ML-KEM-1024 decapsulation failed (${e.runtimeType})');
+  } catch (e, stackTrace) {
+    // The same safeguard: the caller has checked the ciphertext's length.
+    Error.throwWithStackTrace(
+      KemException(
+        'ML-KEM-1024 decapsulation failed (${e.runtimeType})',
+        cause: e,
+      ),
+      stackTrace,
+    );
   }
 }
