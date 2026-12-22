@@ -221,7 +221,9 @@ class RatchetSession {
   /// undecryptable payload leaves the session unchanged. Throws
   /// [FormatException] (bad version/length), [RatchetException] (gap too
   /// large, replayed/expired counter) or [AeadAuthenticationException]
-  /// (tampered payload or mismatching chains).
+  /// (tampered payload or mismatching chains). A [FormatException] from
+  /// decoding the plaintext as a [ChannelMessage] is thrown after the state
+  /// was committed: the caller must persist the session in that case too.
   Future<ChannelMessage> decrypt(List<int> payload, String channelId) {
     return _synchronized(() async {
       final header = MessageCryptoV4.parseHeader(payload);

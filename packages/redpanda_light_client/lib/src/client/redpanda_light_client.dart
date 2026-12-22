@@ -2028,10 +2028,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// Upper bound for [_pendingLoopbacks] (insertion-ordered eviction).
   static const int _maxPendingLoopbacks = 16;
 
-  /// Payload of every T20 loopback self-test message. On receive, a v4
-  /// message with this content is swallowed and never surfaces as a chat
-  /// message; a v3 item without a pending entry is dropped regardless of its
-  /// content.
+  /// Payload of every T20 loopback self-test message. Receive never matches
+  /// on it: the self-test is recognised by its pending message id alone, and
+  /// a v4 chat message with this text is an ordinary chat message.
   static const String _loopbackContent = 'loopback self-test';
 
   /// Channel encryption keys indexed by channel ID.
@@ -5301,7 +5300,9 @@ class RedPandaLightClient implements RedPandaClient {
       );
     }
 
-    // Update cursor for next fetch
+    // Update cursor for next fetch. The next request asks only for items
+    // after this cursor, so an item of this batch that fails below is not
+    // fetched again — see the ack after the loop.
     final previousCursor = oh.lastCursor;
     oh.lastCursor = response.nextCursor.toInt();
 
@@ -5420,8 +5421,13 @@ class RedPandaLightClient implements RedPandaClient {
           if (item.payload.isNotEmpty &&
               item.payload[0] == MessageCryptoV4.version) {
             session ??= await _ratchetSessions[oh.channelId]!;
-            channelMessage = await session.decrypt(item.payload, oh.channelId!);
+            // Set before the call: `decrypt` commits the advanced chain (or
+            // drops a used skipped key) once the AEAD tag verifies, before it
+            // decodes the plaintext — an item that then fails to decode has
+            // still moved the session. Publishing an unchanged session after
+            // an authentication failure is harmless.
             ratchetAdvanced = true;
+            channelMessage = await session.decrypt(item.payload, oh.channelId!);
           } else {
             // T20: v3 envelopes are accepted only for the loopback self-test
             // — an untagged item whose message id has a pending loopback
@@ -5452,27 +5458,29 @@ class RedPandaLightClient implements RedPandaClient {
             diag.accept();
             continue;
           }
-          // Consume the tag only for an accepted reply: a transiently
-          // undecryptable item is re-delivered on the next fetch and must
-          // still find its tag, while a replayed ciphertext fails decryption
+          // Consume the tag only for an accepted reply: an item that fails
+          // leaves its tag outstanding for a later item carrying the same
+          // tag (this item itself is normally not fetched again — the cursor
+          // has moved past it), while a replayed ciphertext fails decryption
           // and can never resurrect an already consumed tag.
           if (tagHex != null) {
             _sessionTagStore.consume(tagHex);
             garlicStateChanged = true;
           }
-          // T20: a v4 message with a pending loopback message id or the
-          // loopback content is swallowed like a self-test message: it
-          // completes a pending test if there is one, never surfaces as a
-          // chat message and is never channel-ACKed.
+          // T20: a v4 message with a pending loopback message id is
+          // swallowed like a self-test message: it completes the pending
+          // test, never surfaces as a chat message and is never
+          // channel-ACKed. Its content is not checked (T212): a v4 chat
+          // message with the self-test text is a chat message.
           final loopback = _pendingLoopbacks.remove(
             _hexEncode(channelMessage.messageId),
           );
-          if (loopback != null || channelMessage.content == _loopbackContent) {
+          if (loopback != null) {
             diag
               ..kind = 'loopback'
               ..msg = _hexEncode(channelMessage.messageId);
-            if (loopback != null && !loopback.isCompleted) loopback.complete();
-            diag.finish(loopback == null ? 'no_pending_loopback' : null);
+            if (!loopback.isCompleted) loopback.complete();
+            diag.accept();
             continue;
           }
           // T21: an in-band mailbox failover announcement — apply the new
@@ -5588,8 +5596,16 @@ class RedPandaLightClient implements RedPandaClient {
     // Acknowledge the fetched batch so the Full Node can delete it.
     // Fire-and-forget (T27): the ack signs a second request and used to gate
     // delivery — fetched messages reached the app only after it completed.
-    // Failures are tolerated: items are re-delivered on the next fetch and
-    // deduplicated by message_id in the app layer. The chain serializes
+    // Failures are tolerated: the cursor has already moved past the batch,
+    // so later fetches do not hand it out again even though the node still
+    // holds the unacknowledged items. They come back when a fetch starts
+    // from an older cursor — after a restart that restored a cursor
+    // persisted before this fetch (the new one is normally published at the
+    // end of it, as `OhMailboxUpdate`; a handle renewal running meanwhile
+    // can publish it earlier) — or when the node resets a cursor beyond its
+    // last assigned sequence to 0 and hands out everything unacknowledged
+    // again. They are then deduplicated by message_id in the app layer.
+    // The chain serializes
     // overlapping acks, which share the per-command response slot (157).
     if (response.items.isNotEmpty) {
       final ackCursor = response.nextCursor.toInt();
@@ -6343,7 +6359,16 @@ class RedPandaLightClient implements RedPandaClient {
 
     try {
       final result = await group.session.decrypt(payload);
-      final channelMessage = ChannelMessage.decode(result.plaintext);
+      final ChannelMessage channelMessage;
+      try {
+        channelMessage = ChannelMessage.decode(result.plaintext);
+      } on FormatException {
+        // `decrypt` has advanced the sender chain (or dropped a used skipped
+        // key) once signature and tag verified; persist that before the
+        // item is dropped below. It throws before any change otherwise.
+        _emitGroupState(group);
+        rethrow;
+      }
 
       if (channelMessage.isChannelAck) {
         _emitState(

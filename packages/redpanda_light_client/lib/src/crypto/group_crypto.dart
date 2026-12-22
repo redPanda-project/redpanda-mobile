@@ -304,6 +304,9 @@ class GroupCryptoSession {
   /// (buffer the item), [GroupCryptoException] for unknown senders, bad
   /// signatures, replays or oversized gaps, [AeadAuthenticationException]
   /// for tampered ciphertexts and [FormatException] for malformed input.
+  /// Every throw leaves the session unchanged; a returned result has already
+  /// advanced the chain (or dropped the used skipped key), whether or not
+  /// its plaintext decodes afterwards.
   Future<GroupDecryptResult> decrypt(List<int> payload) {
     return _synchronized(() async {
       final aead = crypto.e2e.aead;
