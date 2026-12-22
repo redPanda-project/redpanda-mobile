@@ -17,7 +17,8 @@
 ///  * `StandardSuites` is used only in `suite/` and the root, and no id is
 ///    made from a literal outside `api/`, `suite/`, `provider/` and the
 ///    root: no `AlgId(…)`/`SuiteId(…)`, no `AlgId.new`/`SuiteId.new`, no
-///    `readFrom([…])` of a list literal (spec §8.2). That covers the plain
+///    `readFrom([…])` of a list literal or `fromWire(…)` of a number
+///    literal (spec §8.2). That covers the plain
 ///    ways to name an algorithm constant. It is a text check, not a proof:
 ///    comparing `id.toString()` or `id.toBytes()` with a literal, or
 ///    decoding a constant defined elsewhere, is not detected and stays a
@@ -1654,6 +1655,8 @@ export 'registry_rows.dart';
         'final s = SuiteId.readFrom([1, 1]);',
         'final a = AlgId.readFrom(const <int>[0x01, 0x81], 0);',
         'final a = AlgId.readFrom(\n  <int>[1, 0x81],\n);',
+        'final s = SuiteId.fromWire(0x0111);',
+        'final a = AlgId . fromWire(\n  385,\n);',
       ]) {
         expect(_kinds('$crypto/ratchet.dart', source), {
           Violation.registryAccess,
@@ -1681,6 +1684,7 @@ export 'registry_rows.dart';
       expect(
         _kinds('$crypto/ratchet.dart', '''
 SuiteId read(List<int> b) => SuiteId.readFrom(b);
+SuiteId decoded(Offer offer) => SuiteId.fromWire(offer.suite);
 void write(AlgId id, BytesBuilder out) => id.writeTo(out);
 Map<AlgId, int> m = {};
 AlgId Function(int) f;

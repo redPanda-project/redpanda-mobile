@@ -176,27 +176,69 @@ final class Encapsulation {
   const Encapsulation({required this.ciphertext, required this.sharedSecret});
 }
 
-/// Key encapsulation (MS-CA spec §8). Interface only: no algorithm
+/// Thrown by a [Kem] for input the peer controls: a public key it cannot
+/// use, or a ciphertext it rejects.
+class KemException implements Exception {
+  final String message;
+
+  KemException(this.message);
+
+  @override
+  String toString() => 'KemException: $message';
+}
+
+/// Key encapsulation (MS-CA spec §8). Interface only: no shipped algorithm
 /// implements it yet.
+///
+/// **Errors.** Everything the peer determines ends as a [KemException], never
+/// as an [Error]: a public key of the wrong length, invalidly encoded, of
+/// another algorithm or degenerate, and a ciphertext of the wrong length or
+/// one the algorithm rejects. The caller's own arguments — a seed or private
+/// key of the wrong length, an unsupported label, a private key of another
+/// algorithm — are [ArgumentError]s, as with [DiffieHellman].
+///
+/// A ciphertext that was modified or made for another key never yields the
+/// sender's shared secret: [decapsulate] either throws or (implicit
+/// rejection) returns an unrelated secret.
 abstract interface class Kem {
   AlgId get id;
 
   int get publicKeyLength;
   int get privateKeyLength;
+
+  /// Length of the seed [deriveKeyPair] takes.
+  int get seedLength;
   int get ciphertextLength;
   int get sharedSecretLength;
+
+  /// Wraps wire bytes as a public key of this algorithm. Throws
+  /// [KemException] for bytes that are no public key encoding of this
+  /// algorithm; a degenerate key may also be rejected only by [encapsulate].
+  ///
+  /// The exception is thrown **synchronously**, see
+  /// [DiffieHellman.publicKeyFromBytes].
+  PublicKey publicKeyFromBytes(List<int> bytes);
+
+  /// Wraps persisted bytes as a private key of this algorithm.
+  /// Throws [ArgumentError] unless [bytes] is [privateKeyLength] long —
+  /// synchronously, see [DiffieHellman.publicKeyFromBytes].
+  PrivateKey privateKeyFromBytes(List<int> bytes);
 
   /// A fresh random key pair.
   Future<CryptoKeyPair> generateKeyPair();
 
-  /// The key pair determined by [seed]; [label] selects the per-algorithm
-  /// seed expansion.
+  /// The key pair determined by [seed]; see [DiffieHellman.deriveKeyPair] for
+  /// [label].
   Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label);
 
-  /// A fresh shared secret encapsulated to [publicKey].
+  /// A fresh shared secret encapsulated to [publicKey]. Throws
+  /// [KemException] for a key of another algorithm, a malformed or a
+  /// degenerate one.
   Future<Encapsulation> encapsulate(PublicKey publicKey);
 
-  /// The shared secret inside [ciphertext].
+  /// The shared secret inside [ciphertext]. Throws [KemException] for a
+  /// ciphertext of the wrong length or a rejected one, and [ArgumentError]
+  /// for a private key of another algorithm.
   Future<Uint8List> decapsulate(PrivateKey privateKey, List<int> ciphertext);
 }
 
@@ -223,7 +265,7 @@ abstract interface class Digest {
 }
 
 /// Looks up the port instance for an algorithm id. Implemented in
-/// `provider/`; every method throws [UnknownCryptoIdError] for an id the
+/// `provider/`; every method throws [UnknownCryptoIdException] for an id the
 /// provider does not implement in that role.
 abstract interface class CryptoProvider {
   DiffieHellman diffieHellman(AlgId id);
@@ -232,5 +274,6 @@ abstract interface class CryptoProvider {
   Aead aead(AlgId id);
   Kdf kdf(AlgId id);
   Digest digest(AlgId id);
+  Kem kem(AlgId id);
   RandomSource get random;
 }

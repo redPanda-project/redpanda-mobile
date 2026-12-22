@@ -151,7 +151,7 @@ final class _LayerRecordingProvider implements CryptoProvider {
         );
       }
     }
-    throw UnknownCryptoIdError('no per-layer DH for $id');
+    throw UnknownCryptoIdException('no per-layer DH for $id');
   }
 
   @override
@@ -164,7 +164,7 @@ final class _LayerRecordingProvider implements CryptoProvider {
         );
       }
     }
-    throw UnknownCryptoIdError('no per-layer AEAD for $id');
+    throw UnknownCryptoIdException('no per-layer AEAD for $id');
   }
 
   @override
@@ -177,7 +177,7 @@ final class _LayerRecordingProvider implements CryptoProvider {
         );
       }
     }
-    throw UnknownCryptoIdError('no per-layer KDF for $id');
+    throw UnknownCryptoIdException('no per-layer KDF for $id');
   }
 
   @override
@@ -192,6 +192,10 @@ final class _LayerRecordingProvider implements CryptoProvider {
 
   @override
   Digest digest(AlgId id) => _inner.digest(id);
+
+  // No layer has a KEM suite, so there is nothing to record.
+  @override
+  Kem kem(AlgId id) => _inner.kem(id);
 }
 
 final class _RecordingDh implements DiffieHellman {

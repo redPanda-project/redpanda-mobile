@@ -1,8 +1,8 @@
 import '../api/api.dart';
 
-/// What an algorithm does (MS-CA spec §1 "Role"). `hash` has no row of its
-/// own: the KDF row is also the suite's hash.
-enum AlgorithmRole { dh, sig, aead, kdf }
+/// What an algorithm does (MS-CA spec §1 "Role"). A `hash` row names a plain
+/// hash; the hash of a suite is that of its KDF row.
+enum AlgorithmRole { dh, sig, aead, kdf, kem, hash }
 
 /// How a signature set puts its signatures on the wire. `raw`: the one
 /// algorithm signs the message as given and the signature travels without
@@ -23,8 +23,11 @@ final class AlgorithmRow {
   final int? publicKeyLength;
   final int? privateKeyLength;
 
-  /// Length of the seed `deriveKeyPair` takes (dh and sig rows).
+  /// Length of the seed `deriveKeyPair` takes (dh, sig and kem rows).
   final int? seedLength;
+
+  /// Length of what `Kem.encapsulate` puts on the wire (kem rows).
+  final int? ciphertextLength;
   final int? sharedSecretLength;
   final int? signatureLength;
   final int? keyLength;
@@ -42,6 +45,7 @@ final class AlgorithmRow {
     this.publicKeyLength,
     this.privateKeyLength,
     this.seedLength,
+    this.ciphertextLength,
     this.sharedSecretLength,
     this.signatureLength,
     this.keyLength,
@@ -63,6 +67,7 @@ final class AlgorithmRow {
       'publicKey': ?publicKeyLength,
       'privateKey': ?privateKeyLength,
       'seed': ?seedLength,
+      'ciphertext': ?ciphertextLength,
       'sharedSecret': ?sharedSecretLength,
       'signature': ?signatureLength,
       'key': ?keyLength,
@@ -81,8 +86,14 @@ final class SuiteRow {
   final String name;
   final Layer layer;
 
-  /// The key agreement: one raw Diffie-Hellman (an [AlgorithmRole.dh] row).
+  /// The key agreement: one raw Diffie-Hellman or one KEM, as
+  /// [keyAgreementRole] says.
   final AlgId keyAgreement;
+
+  /// The role of the [keyAgreement] row: [AlgorithmRole.dh] or
+  /// [AlgorithmRole.kem]. [keyAgreement] alone does not tell, since an id may
+  /// name algorithms of different roles.
+  final AlgorithmRole keyAgreementRole;
   final AlgId aead;
   final AlgId kdf;
 
@@ -94,6 +105,7 @@ final class SuiteRow {
     required this.name,
     required this.layer,
     required this.keyAgreement,
+    this.keyAgreementRole = AlgorithmRole.dh,
     required this.aead,
     required this.kdf,
     this.cellSize,
@@ -105,7 +117,7 @@ final class SuiteRow {
     'name': name,
     'layer': layer.name.toUpperCase(),
     'keyAgreement': <String, Object>{
-      'role': AlgorithmRole.dh.name.toUpperCase(),
+      'role': keyAgreementRole.name.toUpperCase(),
       'algorithms': [_id(keyAgreement.toBytes())],
     },
     'aead': _id(aead.toBytes()),

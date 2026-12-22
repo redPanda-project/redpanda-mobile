@@ -13,10 +13,15 @@ import 'suites.dart';
 final class SuiteRegistry {
   /// Builds the registry from [suites], [algorithms] and [signatureSets].
   ///
-  /// Throws [UnknownCryptoIdError] when a row names an algorithm that has no
-  /// algorithm row of the right role or that [provider] does not implement,
-  /// and [ArgumentError] for a duplicate id, a suite id whose high byte
-  /// contradicts its row's layer, an onion row without cell size, or a
+  /// Algorithm rows are addressed by the pair (id, role), so one id may name
+  /// algorithms of different roles.
+  ///
+  /// Throws [UnknownCryptoIdException] when a row names an algorithm that has
+  /// no algorithm row of the right role or that [provider] does not implement,
+  /// and [ArgumentError] for a duplicate (id, role) pair, suite id or set
+  /// name, a suite id whose high byte contradicts its row's layer, a key
+  /// agreement that is neither DH nor KEM, a KEM on an onion or e2e row
+  /// (only LINK suites take one), an onion row without cell size, or a
   /// test-only suite (`0xFF00`–`0xFFFF`): this constructor always rejects
   /// those (spec §2.3).
   SuiteRegistry({
@@ -59,24 +64,36 @@ final class SuiteRegistry {
   }) : algorithmRows = List.unmodifiable(algorithms),
        suiteRows = List.unmodifiable(suites),
        signatureSetRows = List.unmodifiable(signatureSets) {
-    final roles = <AlgId, AlgorithmRole>{};
+    final rows = <(AlgId, AlgorithmRole)>{};
     for (final row in algorithms) {
-      if (roles.containsKey(row.id)) {
-        throw ArgumentError('duplicate algorithm row ${row.id}');
-      }
-      roles[row.id] = row.role;
-      if (row.role == AlgorithmRole.sig) {
-        _schemes[row.id] = SignatureScheme(
-          id: row.id,
-          signer: provider.signer(row.id),
-          verifier: provider.verifier(row.id),
+      if (!rows.add((row.id, row.role))) {
+        throw ArgumentError(
+          'duplicate ${row.role.name} algorithm row ${row.id}',
         );
+      }
+      // Rows that no suite has to name are resolved here; DH, AEAD and KDF
+      // adapters are resolved through the suites below.
+      switch (row.role) {
+        case AlgorithmRole.sig:
+          _schemes[row.id] = SignatureScheme(
+            id: row.id,
+            signer: provider.signer(row.id),
+            verifier: provider.verifier(row.id),
+          );
+        case AlgorithmRole.kem:
+          provider.kem(row.id);
+        case AlgorithmRole.hash:
+          provider.digest(row.id);
+        case AlgorithmRole.dh:
+        case AlgorithmRole.aead:
+        case AlgorithmRole.kdf:
+          break;
       }
     }
 
     void requireRole(AlgId id, AlgorithmRole role, String where) {
-      if (roles[id] != role) {
-        throw UnknownCryptoIdError(
+      if (!rows.contains((id, role))) {
+        throw UnknownCryptoIdException(
           '$where names $id, which is no ${role.name} algorithm row',
         );
       }
@@ -94,13 +111,32 @@ final class SuiteRegistry {
       } else if (row.id.layer != row.layer) {
         throw ArgumentError('$where is not a ${row.layer.name} id');
       }
-      requireRole(row.keyAgreement, AlgorithmRole.dh, where);
+      final role = row.keyAgreementRole;
+      if (role != AlgorithmRole.dh && role != AlgorithmRole.kem) {
+        throw ArgumentError('$where: ${role.name} is no key agreement');
+      }
+      if (role == AlgorithmRole.kem && row.layer != Layer.link) {
+        throw ArgumentError(
+          '$where: only a LINK suite takes a KEM, '
+          'a ${row.layer.name} suite takes a DiffieHellman',
+        );
+      }
+      requireRole(row.keyAgreement, role, where);
       requireRole(row.aead, AlgorithmRole.aead, where);
       requireRole(row.kdf, AlgorithmRole.kdf, where);
-      final dh = provider.diffieHellman(row.keyAgreement);
       final aead = provider.aead(row.aead);
       final kdf = provider.kdf(row.kdf);
       _layers[row.id] = row.layer;
+      if (role == AlgorithmRole.kem) {
+        _link[row.id] = LinkSuite.overKem(
+          id: row.id,
+          kem: provider.kem(row.keyAgreement),
+          aead: aead,
+          kdf: kdf,
+        );
+        continue;
+      }
+      final dh = provider.diffieHellman(row.keyAgreement);
       switch (row.layer) {
         case Layer.link:
           _link[row.id] = LinkSuite(id: row.id, dh: dh, aead: aead, kdf: kdf);
@@ -128,7 +164,7 @@ final class SuiteRegistry {
       _signatureSets[row.name] = List.unmodifiable([
         for (final id in row.algorithms)
           _schemes[id] ??
-              (throw UnknownCryptoIdError(
+              (throw UnknownCryptoIdException(
                 'signature set ${row.name} names $id, '
                 'which is no sig algorithm row',
               )),
@@ -186,7 +222,7 @@ final class SuiteRegistry {
   static V _find<K, V>(Map<K, V> map, K key, String what) {
     final value = map[key];
     if (value == null) {
-      throw UnknownCryptoIdError('no $what with id $key');
+      throw UnknownCryptoIdException('no $what with id $key');
     }
     return value;
   }

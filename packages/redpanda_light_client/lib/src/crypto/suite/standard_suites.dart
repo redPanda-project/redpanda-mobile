@@ -22,10 +22,11 @@ abstract final class StandardSuites {
 
   /// The protocol-23 link: raw X25519, AES-256-GCM, HKDF-SHA-256.
   ///
-  /// Its own row `0x0100` L-P23 because a suite id is never redefined:
-  /// `0x0101` L-C1 and `0x0102` L-C2 are reserved ids and are not shipped;
-  /// protocol 24 uses `0x0111` L-H1 and `0x0112` L-H2 over the hybrid KEM,
-  /// which the registry lists (phase 2) but Dart does not implement yet.
+  /// It has its own row `0x0100` L-P23 and is not `0x0101` L-C1, which is
+  /// defined with the X25519 DHKEM: a suite id is never redefined. L-C1 and
+  /// `0x0102` L-C2 stay reserved and are not shipped; protocol 24 uses
+  /// `0x0111` L-H1 and `0x0112` L-H2 over the hybrid KEM, which the registry
+  /// lists (phase 2) but Dart does not implement yet.
   static const SuiteId linkP23 = SuiteId(0x0100);
   static const SuiteId onionC1 = SuiteId(0x0201);
   static const SuiteId e2eC1 = SuiteId(0x0301);

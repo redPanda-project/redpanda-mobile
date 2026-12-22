@@ -405,7 +405,8 @@ enum Violation {
   /// `StandardSuites` is used outside `suite/` and the composition root, or
   /// an id is made from a literal outside `api/`, `suite/`, `provider/` and
   /// the root: `AlgId(…)`/`SuiteId(…)`, the tear-offs `AlgId.new`/
-  /// `SuiteId.new`, or `readFrom(` with a list literal (MS-CA spec §8.2:
+  /// `SuiteId.new`, `readFrom(` with a list literal, or `fromWire(` with a
+  /// number literal (MS-CA spec §8.2:
   /// protocol code gets ids from codecs and suites from the registry).
   ///
   /// This is a text check for the obvious forms, not a proof. It does not
@@ -539,6 +540,11 @@ final class CryptoImportRule {
   static final RegExp _idFromLiteralBytes = RegExp(
     r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\.\s*readFrom\s*\(\s*'
     r'(?:const\s*)?(?:<[^<>]*>\s*)?\[',
+  );
+
+  /// `AlgId.fromWire(0x0181)`: a number literal is a literal id.
+  static final RegExp _idFromLiteralNumber = RegExp(
+    r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\.\s*fromWire\s*\(\s*[0-9]',
   );
 
   /// The names of the classes, mixins, enums and extensions [source]
@@ -944,6 +950,15 @@ final class CryptoImportRule {
           Finding(
             Violation.registryAccess,
             '${decoded.group(1)}.readFrom([…]) literal',
+          ),
+        );
+      }
+      final number = _idFromLiteralNumber.firstMatch(scanned.code);
+      if (number != null) {
+        findings.add(
+          Finding(
+            Violation.registryAccess,
+            '${number.group(1)}.fromWire(…) literal',
           ),
         );
       }
