@@ -768,18 +768,21 @@ void main() {
       });
     }
 
-    test('refused for an hour is replaced once', () async {
-      final (net, handles) = await expired(['node0:5000'], nodes: 2);
-      net.nodes.first.registerStatus = Status.RATE_LIMIT;
-      net.nodes.last.registerStatus = Status.RATE_LIMIT;
-      final removed = removals(net);
-      await sweep(net);
-      net.nodes.last.registerStatus = Status.OK;
-      await sweep(net, after: const Duration(minutes: 59));
-      // The top-up took the free node meanwhile.
-      expect(removed, isEmpty);
-      expect(net.client.registeredOutboundHandles, hasLength(2));
-    });
+    test(
+      'refused for an hour stays once the top-up used the free node',
+      () async {
+        final (net, handles) = await expired(['node0:5000'], nodes: 2);
+        net.nodes.first.registerStatus = Status.RATE_LIMIT;
+        net.nodes.last.registerStatus = Status.RATE_LIMIT;
+        final removed = removals(net);
+        await sweep(net);
+        net.nodes.last.registerStatus = Status.OK;
+        await sweep(net, after: const Duration(minutes: 59));
+        // The top-up took the free node meanwhile.
+        expect(removed, isEmpty);
+        expect(net.client.registeredOutboundHandles, hasLength(2));
+      },
+    );
 
     test('refused for an hour gives way to one on a free node', () async {
       final (net, handles) = await expired(['node0:5000'], nodes: 2);
