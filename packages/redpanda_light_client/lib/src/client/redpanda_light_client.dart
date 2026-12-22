@@ -3819,9 +3819,9 @@ class RedPandaLightClient implements RedPandaClient {
     OHRegistration? replaces,
     // Receives the id of the node if it answers with anything but OK.
     Set<String>? refusedNodes,
-    // [replaces] is an expired mailbox: nothing changes without an OK answer,
-    // and the result is not taken over if that mailbox is wanted again.
-    bool requireAnswer = false,
+    // If set, [replaces] stays unless the new mailbox got an OK answer (no
+    // answer throws) and this still returns true after it.
+    bool Function()? takeOverIf,
   }) async {
     final keypair = await OHKeypair.generate();
     final ohId = OhId.derive(keypair.publicKeyBytes);
@@ -3887,7 +3887,7 @@ class RedPandaLightClient implements RedPandaClient {
         } on TimeoutException {
           responses.abandon(completer);
           diagResult = 'no_response';
-          if (requireAnswer) {
+          if (takeOverIf != null) {
             final id = activePeer.discoveredNodeId;
             if (id != null) refusedNodes?.add(id);
             throw RegistrationRejectedException('no response');
@@ -3946,12 +3946,11 @@ class RedPandaLightClient implements RedPandaClient {
       );
 
       // T234: the awaits above may have changed what is to be replaced.
-      if (requireAnswer &&
+      if (takeOverIf != null &&
           (activePeer == null ||
               _disconnected ||
-              _failoversInProgress.contains(channelId) ||
               !_registeredOHs.contains(replaces) ||
-              !_isReplaceable(replaces!))) {
+              !takeOverIf())) {
         diagResult = 'obsolete';
         return registration;
       }
@@ -3980,7 +3979,7 @@ class RedPandaLightClient implements RedPandaClient {
           );
         }
       }
-      if (requireAnswer && replaces != null) {
+      if (takeOverIf != null && replaces != null && _isExpired(replaces)) {
         _fetchFailureCounts.remove(_hexEncode(replaces.ohId));
         RpLog.info(
           'RedPandaLightClient: replaced the expired mailbox '
@@ -4352,7 +4351,8 @@ class RedPandaLightClient implements RedPandaClient {
   /// Moves the channel of [oldOh] to a fresh mailbox on a reachable node
   /// (T21): registers a NEW handle (new id + keypair) on a node other than
   /// the dead host, retires the old handle, publishes the replacement via
-  /// an [OwnOhSetUpdate] and queues the in-band `oh_update` announce.
+  /// an [OwnOhSetUpdate] and queues the in-band `oh_update` announce. Without
+  /// an OK for the new registration the old handle stays.
   ///
   /// Messages already deposited in the dead mailbox are not lost silently:
   /// the partner's unacknowledged sends re-queue on R-ACK timeout and are
@@ -4390,7 +4390,7 @@ class RedPandaLightClient implements RedPandaClient {
       OHRegistration? replacement;
       var refused = false;
       final refusedNodes = <String>{};
-      // A refusing node is passed over for the next one.
+      // A node that refuses or does not answer is passed over for the next one.
       while (replacement == null) {
         final refusing = {
           ..._nodesRefusingSince(_now().subtract(_refusalPause)),
@@ -4411,6 +4411,7 @@ class RedPandaLightClient implements RedPandaClient {
             replaces: oldOh,
             diagPurpose: 'failover',
             refusedNodes: refusedNodes,
+            takeOverIf: () => true,
           );
         } on RateLimitException {
           RpLog.info(
@@ -4428,10 +4429,9 @@ class RedPandaLightClient implements RedPandaClient {
           refused = true;
         }
       }
-      if (replacement?.serverEndpoint == null) {
-        // Never reached a node — roll back; the failure counter stays at
-        // the threshold, so a later failing fetch retries the failover.
-        if (replacement != null) _registeredOHs.remove(replacement);
+      if (replacement == null || !_registeredOHs.contains(replacement)) {
+        // Nothing took over — the old mailbox stays, and so does its failure
+        // count, so a later failing fetch retries the failover.
         if (refused) {
           _failoverRefusedAt[channelId] = _now();
         } else {
@@ -4445,7 +4445,7 @@ class RedPandaLightClient implements RedPandaClient {
       _fetchFailureCounts.remove(_hexEncode(oldOh.ohId));
       RpLog.info(
         'RedPandaLightClient: OH failover for channel $channelId — mailbox '
-        'moved from ${oldOh.serverEndpoint} to ${replacement!.serverEndpoint}',
+        'moved from ${oldOh.serverEndpoint} to ${replacement.serverEndpoint}',
       );
 
       // T42: announce the FULL current own-OH set (JSON array), not just the
@@ -5174,7 +5174,10 @@ class RedPandaLightClient implements RedPandaClient {
     _redundancySweepInProgress = true;
     try {
       for (final oh in List.of(_registeredOHs)) {
-        if (!_isExpired(oh)) continue;
+        if (!_isExpired(oh)) {
+          _refusedSince.remove(_hexEncode(oh.ohId));
+          continue;
+        }
         try {
           await _settleExpired(oh);
         } catch (e) {
@@ -5279,7 +5282,9 @@ class RedPandaLightClient implements RedPandaClient {
           diagPurpose: 'redundancy',
           refusedNodes: _refusedInSweep,
           replaces: replaceable.firstOrNull,
-          requireAnswer: replaceable.isNotEmpty,
+          takeOverIf: replaceable.isEmpty
+              ? null
+              : () => _stillToReplace(replaceable.first),
         );
         if (!_registeredOHs.contains(registration)) return false;
         if (registration.serverEndpoint != null) return true;
@@ -5512,12 +5517,19 @@ class RedPandaLightClient implements RedPandaClient {
         _isOlder(_refusedSince[key], expiredRefusalGrace);
   }
 
+  /// Whether the sweep may still put a new mailbox in the place of [oh]; a
+  /// failover of its channel goes first.
+  bool _stillToReplace(OHRegistration oh) =>
+      !_failoversInProgress.contains(oh.channelId) && _isReplaceable(oh);
+
   /// One expired mailbox of the sweep. A derived one is only renewed here; it
   /// goes when the top-up has a confirmed replacement ([_isReplaceable]). One
   /// of an earlier app version goes when its host is gone for good.
   Future<void> _settleExpired(OHRegistration oh) async {
     if (_sendablePeers.isEmpty) {
+      // Our own outage: neither grace period runs through it.
       _silentSince.remove(_hexEncode(oh.ohId));
+      _refusedSince.remove(_hexEncode(oh.ohId));
     } else if (!oh.isDerived) {
       // A refused clock says nothing about the expiry.
       if (!_clockRefused &&
@@ -5615,7 +5627,7 @@ class RedPandaLightClient implements RedPandaClient {
           diagPurpose: 'redundancy',
           refusedNodes: refused,
           replaces: replaced,
-          requireAnswer: replaced != null,
+          takeOverIf: replaced == null ? null : () => _stillToReplace(replaced),
         );
       } on RateLimitException {
         continue; // the next node; this one again on a later sweep

@@ -906,6 +906,66 @@ void main() {
       );
     });
 
+    test(
+      'gets a new hour for its renewal after an outage of our own',
+      () async {
+        final (net, handles) = await expired(['node0:5000'], nodes: 2);
+        final host = net.nodes.first..answersRegistration = false;
+        final other = net.nodes.last..registerStatus = Status.RATE_LIMIT;
+        final removed = removals(net);
+        await sweep(net);
+        for (final node in net.nodes) {
+          node
+            ..reachable = false
+            ..destroy();
+        }
+        await waitFor(() => net.client.activePeerAddresses.isEmpty);
+        await sweep(net);
+        other
+          ..reachable = true
+          ..registerStatus = Status.OK;
+        await waitFor(
+          () => net.client.activePeerAddresses.isNotEmpty,
+          timeout: const Duration(seconds: 60),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        await sweep(net, after: const Duration(hours: 1));
+
+        expect(host.reachable, isFalse);
+        expect(removed, isEmpty);
+        expect(net.client.registeredOutboundHandles, contains(handles.single));
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test('gets a new hour for its renewal when it expires again', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 2);
+      for (final node in net.nodes) {
+        node.registerStatus = Status.RATE_LIMIT;
+      }
+      final removed = removals(net);
+      await sweep(net);
+      // Valid again without an OK: the clock was set right.
+      final oh = handles.single;
+      oh.expiresAtMs = DateTime.now()
+          .add(const Duration(days: 1))
+          .millisecondsSinceEpoch;
+      await sweep(net);
+      // Days later it expires while its host is away for a moment.
+      oh.expiresAtMs = DateTime.now()
+          .subtract(const Duration(hours: 1))
+          .millisecondsSinceEpoch;
+      net.nodes.first
+        ..reachable = false
+        ..destroy();
+      net.nodes.last.registerStatus = Status.OK;
+      await waitFor(() => net.client.activePeerAddresses.length == 1);
+      await sweep(net, after: const Duration(days: 2));
+
+      expect(removed, isEmpty);
+      expect(net.client.registeredOutboundHandles, contains(oh));
+    });
+
     test('that is renewed starts from the first item again', () async {
       final (net, handles) = await expired(['node0:5000'], nodes: 1);
       handles.single.lastCursor = 2;
@@ -1410,6 +1470,49 @@ void main() {
       await fetch(net, oh, 12);
       expect(net.registrationCount, 2);
       expect(holds(net.client, oh), isTrue);
+    });
+
+    test('keeps the old mailbox until a new node confirms', () async {
+      final net = await network();
+      final oh = await channel(net, endpoint: 'gone:1');
+      final node = net.nodes.single..answersRegistration = false;
+
+      await fetch(net, oh, 3);
+      expect(node.registrations, hasLength(1));
+      // Longer than the client waits for the answer.
+      await Future<void>.delayed(const Duration(seconds: 11));
+      expect(holds(net.client, oh), isTrue);
+
+      node.answersRegistration = true;
+      net.clockOffset = const Duration(minutes: 2);
+      // The connection no longer waits for the lost answer.
+      net.elapsedOffset = const Duration(seconds: 31);
+      await fetch(net, oh, 1);
+      await waitFor(() => !holds(net.client, oh), description: 'moved');
+    });
+
+    test('passes over a silent node to the next one', () async {
+      final net = await network(nodes: 2);
+      final oh = await channel(net, endpoint: 'gone:1');
+      ScriptedNode? front;
+      for (final node in net.nodes) {
+        node.onRegistration = () {
+          front ??= node;
+          node.answersRegistration = node != front;
+        };
+      }
+
+      await fetch(net, oh, 3);
+      await waitFor(
+        () => !holds(net.client, oh),
+        timeout: const Duration(seconds: 20),
+        description: 'moved',
+      );
+      expect(net.nodes.map((n) => n.registrations.length), [1, 1]);
+      expect(
+        net.client.registeredOutboundHandles.single.serverEndpoint,
+        net.nodes.firstWhere((n) => n != front).endpoint,
+      );
     });
 
     test(
