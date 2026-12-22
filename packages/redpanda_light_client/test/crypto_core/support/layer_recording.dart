@@ -123,7 +123,7 @@ CryptoRoot layerRecordingRoot(LayerRecorder recorder, {RandomSource? random}) {
             cellSize: row.cellSize,
           ),
       ],
-      signatureSets: StandardSuites.signatureSets,
+      signatureSchemes: StandardSuites.signatureSchemes,
     ),
   );
 }

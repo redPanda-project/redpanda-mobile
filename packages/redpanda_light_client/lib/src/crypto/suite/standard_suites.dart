@@ -42,8 +42,13 @@ abstract final class StandardSuites {
   static const SuiteId onionC2 = SuiteId(0x0202);
   static const SuiteId e2eC1 = SuiteId(0x0301);
 
-  /// Name of the signature set of today's direct identities.
+  /// Name of the raw signature scheme of today's direct identities, and of
+  /// the signature set with the same member.
   static const String signatureSetC = 'S-C';
+  static const String signatureSetH = 'S-H';
+
+  /// Name of the node anchor set (spec §3.1).
+  static const String anchorSetNodeV1 = 'anchor-node-v1';
 
   static const List<AlgorithmRow> algorithms = [
     AlgorithmRow(
@@ -191,9 +196,23 @@ abstract final class StandardSuites {
     ),
   ];
 
-  static const List<SignatureSetRow> signatureSets = [
-    SignatureSetRow(name: signatureSetC, algorithms: [ed25519]),
+  /// The raw signature schemes of protocol 23 (`signatureSchemes` of the
+  /// registry).
+  static const List<SignatureSchemeRow> signatureSchemes = [
+    SignatureSchemeRow(name: signatureSetC, algorithms: [ed25519]),
   ];
+
+  /// The signature sets with the `rp-sig-v1` encoding
+  /// (`values.signatureSets` of the registry), members ascending by id.
+  static const Map<String, List<AlgId>> signatureSets = {
+    signatureSetC: [ed25519],
+    signatureSetH: [ed25519, mlDsa87],
+  };
+
+  /// The anchor sets (`values.anchorSets` of the registry).
+  static const Map<String, List<AlgId>> anchorSets = {
+    anchorSetNodeV1: [ed25519, mlDsa87, slhDsaSha2256s],
+  };
 
   /// The hash of each fixed purpose (`values.fixedPurpose` of the registry).
   static const Map<FixedPurpose, AlgId> fixedPurpose = {
