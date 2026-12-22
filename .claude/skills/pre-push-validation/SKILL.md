@@ -171,7 +171,7 @@ flutter analyze
 flutter test --exclude-tags 'e2e || lab'
 
 # 1e) E2E suites — CI always runs these, serially; locally via --with-e2e
-flutter test --tags e2e --concurrency=1
+flutter test test/e2e --tags e2e --concurrency=1
 ```
 
 > **Important:** Formatting checks ALL files in the directory, not just changed files.
@@ -288,7 +288,7 @@ Use this checklist to track progress:
 - [ ] Light Client: `dart format --output=none --set-exit-if-changed .`
 - [ ] Light Client: `flutter analyze`
 - [ ] Light Client: `flutter test --exclude-tags 'e2e || lab'`
-- [ ] Light Client: `flutter test --tags e2e --concurrency=1` (`--with-e2e`; required for lib/ or test/e2e changes)
+- [ ] Light Client: `flutter test test/e2e --tags e2e --concurrency=1` (`--with-e2e`; required for lib/ or test/e2e changes)
 - [ ] App: `flutter pub get`
 - [ ] App: `dart format --output=none --set-exit-if-changed .`
 - [ ] App: `dart run build_runner build --delete-conflicting-outputs`
