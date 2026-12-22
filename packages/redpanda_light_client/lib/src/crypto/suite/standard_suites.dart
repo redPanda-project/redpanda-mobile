@@ -42,8 +42,12 @@ abstract final class StandardSuites {
   static const SuiteId onionC2 = SuiteId(0x0202);
   static const SuiteId e2eC1 = SuiteId(0x0301);
 
-  /// Name of the raw signature scheme of today's direct identities, and of
-  /// the signature set with the same member.
+  /// Name of the raw signature scheme of today's direct identities.
+  static const String signatureSchemeC = 'S-C';
+
+  /// Names of the signature sets. Schemes and sets are separate namespaces:
+  /// the set [signatureSetC] has the member of the scheme [signatureSchemeC]
+  /// and the same name, but signs `rp-sig-v1` bytes.
   static const String signatureSetC = 'S-C';
   static const String signatureSetH = 'S-H';
 
@@ -199,7 +203,7 @@ abstract final class StandardSuites {
   /// The raw signature schemes of protocol 23 (`signatureSchemes` of the
   /// registry).
   static const List<SignatureSchemeRow> signatureSchemes = [
-    SignatureSchemeRow(name: signatureSetC, algorithms: [ed25519]),
+    SignatureSchemeRow(name: signatureSchemeC, algorithms: [ed25519]),
   ];
 
   /// The signature sets with the `rp-sig-v1` encoding

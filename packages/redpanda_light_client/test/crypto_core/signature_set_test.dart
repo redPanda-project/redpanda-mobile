@@ -19,19 +19,27 @@ const _fakeC = AlgId(0xFF23);
 /// A set the contract runs over.
 typedef _Case = ({String name, List<SignatureScheme> members});
 
-/// Counts the calls of a real verifier.
+/// Counts the calls of a real verifier. [publicKeyExtra] and
+/// [signatureExtra] make it declare other lengths than [_inner].
 final class _CountingVerifier implements Verifier {
-  _CountingVerifier(this._inner, this._calls);
+  _CountingVerifier(
+    this._inner,
+    this._calls, {
+    this.publicKeyExtra = 0,
+    this.signatureExtra = 0,
+  });
 
   final Verifier _inner;
   final List<AlgId> _calls;
+  final int publicKeyExtra;
+  final int signatureExtra;
 
   @override
   AlgId get id => _inner.id;
   @override
-  int get publicKeyLength => _inner.publicKeyLength;
+  int get publicKeyLength => _inner.publicKeyLength + publicKeyExtra;
   @override
-  int get signatureLength => _inner.signatureLength;
+  int get signatureLength => _inner.signatureLength + signatureExtra;
   @override
   PublicKey publicKeyFromBytes(List<int> bytes) =>
       _inner.publicKeyFromBytes(bytes);
@@ -429,6 +437,55 @@ void main() {
       expect(
         () => SignatureSet(name: 'S-T', members: members),
         throwsArgumentError,
+      );
+    }
+  });
+
+  test('a set needs a name', () {
+    for (final name in ['', ' ']) {
+      expect(
+        () => SignatureSet(name: name, members: [fakeSignatureScheme(_fakeA)]),
+        throwsArgumentError,
+        reason: '"$name"',
+      );
+    }
+  });
+
+  test('a scheme needs both halves of its algorithm, with equal lengths', () {
+    final a = fakeSignatureScheme(_fakeA);
+    final b = fakeSignatureScheme(_fakeB);
+    for (final (reason, id, signer, verifier) in [
+      ('signer', _fakeA, b.signer, a.verifier),
+      ('verifier', _fakeA, a.signer, b.verifier),
+      ('id', _fakeB, a.signer, a.verifier),
+      (
+        'public key length',
+        _fakeA,
+        a.signer,
+        _CountingVerifier(a.verifier, [], publicKeyExtra: 1),
+      ),
+      (
+        'signature length',
+        _fakeA,
+        a.signer,
+        _CountingVerifier(a.verifier, [], signatureExtra: 1),
+      ),
+    ]) {
+      expect(
+        () => SignatureScheme(id: id, signer: signer, verifier: verifier),
+        throwsArgumentError,
+        reason: reason,
+      );
+    }
+  });
+
+  test('the members of a set and the signed bytes cannot be modified', () {
+    for (final name in ['S-C', 'S-H']) {
+      final set = registry.signatureSet(name);
+      expect(() => set.members.removeLast(), throwsUnsupportedError);
+      expect(
+        () => set.signedBytes(context, message)[0] = 0,
+        throwsUnsupportedError,
       );
     }
   });

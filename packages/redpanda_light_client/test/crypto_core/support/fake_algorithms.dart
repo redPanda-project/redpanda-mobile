@@ -367,14 +367,12 @@ final class FakeAlgorithmsProvider implements CryptoProvider {
 
 /// A signature "algorithm" for tests of the signature sets, under any [id]:
 /// the signature is a digest over key and message, the public key equals the
-/// private key. No security whatsoever. Counts the calls of its verifier.
+/// private key. No security whatsoever.
 final class FakeSigner implements Signer, Verifier {
   FakeSigner(this.id);
 
   @override
   final AlgId id;
-
-  int verifications = 0;
 
   @override
   int get publicKeyLength => 32;
@@ -418,7 +416,6 @@ final class FakeSigner implements Signer, Verifier {
     List<int> message,
     List<int> signature,
   ) async {
-    verifications++;
     return publicKey.alg == id &&
         constantTimeEquals(_signature(publicKey.bytes, message), signature);
   }

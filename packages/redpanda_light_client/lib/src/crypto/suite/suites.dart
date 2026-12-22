@@ -76,17 +76,33 @@ final class E2eSuite {
   });
 }
 
-/// One signature algorithm: its signing and verifying half.
+/// One signature algorithm: its signing and verifying half. Java:
+/// `im.redpanda.crypto.suite.SignatureScheme`.
 final class SignatureScheme {
   final AlgId id;
   final Signer signer;
   final Verifier verifier;
 
-  const SignatureScheme({
+  /// Throws [ArgumentError] unless [signer] and [verifier] are both of the
+  /// algorithm [id] and declare the same public key and signature lengths.
+  SignatureScheme({
     required this.id,
     required this.signer,
     required this.verifier,
-  });
+  }) {
+    if (signer.id != id || verifier.id != id) {
+      throw ArgumentError(
+        'signature scheme $id has a signer of ${signer.id} and a verifier '
+        'of ${verifier.id}',
+      );
+    }
+    if (signer.publicKeyLength != verifier.publicKeyLength ||
+        signer.signatureLength != verifier.signatureLength) {
+      throw ArgumentError(
+        'signer and verifier of $id declare different lengths',
+      );
+    }
+  }
 
   int get publicKeyLength => signer.publicKeyLength;
   int get privateKeyLength => signer.privateKeyLength;

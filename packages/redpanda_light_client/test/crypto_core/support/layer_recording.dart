@@ -80,7 +80,7 @@ CryptoRoot layerRecordingRoot(LayerRecorder recorder, {RandomSource? random}) {
   final dhRow = standardRow(StandardSuites.x25519Raw);
   final aeadRow = standardRow(StandardSuites.aes256Gcm);
   final kdfRow = standardRow(StandardSuites.hkdfSha256);
-  return CryptoRoot.fromRegistry(
+  final root = CryptoRoot.fromRegistry(
     SuiteRegistry(
       provider: provider,
       algorithms: [
@@ -126,6 +126,10 @@ CryptoRoot layerRecordingRoot(LayerRecorder recorder, {RandomSource? random}) {
       signatureSchemes: StandardSuites.signatureSchemes,
     ),
   );
+  // Wiring reads the signature lengths to compare both halves of a scheme.
+  // The record starts with the first use of the finished root.
+  recorder.clear();
+  return root;
 }
 
 final class _LayerRecordingProvider implements CryptoProvider {

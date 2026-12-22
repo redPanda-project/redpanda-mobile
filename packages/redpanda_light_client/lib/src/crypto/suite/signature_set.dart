@@ -36,10 +36,13 @@ final class SignatureSet {
   /// The algorithms with their ports, ascending by id; unmodifiable.
   final List<SignatureScheme> members;
 
-  /// Throws [ArgumentError] without a member, or unless [members] are in
-  /// strictly ascending id order (so none is named twice).
+  /// Throws [ArgumentError] for a blank name, without a member, or unless
+  /// [members] are in strictly ascending id order (so none is named twice).
   SignatureSet({required this.name, required Iterable<SignatureScheme> members})
     : members = List.unmodifiable(members) {
+    if (name.trim().isEmpty) {
+      throw ArgumentError('a signature set needs a name');
+    }
     if (this.members.isEmpty) {
       throw ArgumentError('signature set $name has no member');
     }

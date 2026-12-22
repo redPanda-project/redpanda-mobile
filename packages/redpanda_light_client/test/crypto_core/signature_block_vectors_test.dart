@@ -143,14 +143,14 @@ void main() {
             testCase['signedBytes'],
           );
 
+          // Read outside the closure below: a case that cannot be read is
+          // not a block that was rejected.
+          final entries = _entries(testCase);
           if (testCase['expect'] == 'malformed') {
-            expect(
-              () => SignatureBlock(_entries(testCase)),
-              throwsFormatException,
-            );
+            expect(() => SignatureBlock(entries), throwsFormatException);
             return;
           }
-          final block = SignatureBlock(_entries(testCase));
+          final block = SignatureBlock(entries);
           expect(
             await set.verify(publicKeys, context, message, block),
             testCase['valid'],
