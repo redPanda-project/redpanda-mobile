@@ -37,9 +37,12 @@ import 'test_helpers.dart';
 /// having received and decrypted the message, auto-sends a Channel-ACK back
 /// over Alice's RGB, which flips her message to delivered.
 ///
-/// Same topology as the MS04/MS05 E2E (T30): suite-private ports — an
-/// isolated entry node + three relays explicitly seeded with the entry
-/// address. No shared ports between suites, hence no topology lock.
+/// Topology (T30): suite-private ports — an isolated entry node + three relays
+/// seeded with the entry address only. Unlike the other multi-node suites,
+/// which seed their relays with each other, this one keeps it that way on
+/// purpose: it shows that relays find each other through the entry's peer list
+/// (the mesh wait below fails if they do not). No shared ports between suites,
+/// hence no topology lock.
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
@@ -54,7 +57,7 @@ void main() async {
     late RedPandaLightClient bob;
     setUp(() async {
       // Entry node first, isolated (T29 'none'); the relays are seeded
-      // explicitly with the entry address (T30) — no dependency on the
+      // explicitly with the entry address only (T30, see the file comment) — no dependency on the
       // JAR's built-in 127.0.0.1:59558 seed, so a foreign node on that
       // port can no longer contaminate the topology.
       for (final port in [entryPort, ...relayPorts]) {
@@ -101,7 +104,6 @@ void main() async {
       try {
         await alice.disconnect();
         await bob.disconnect();
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
         for (final launcher in launchers) {
           await launcher.stop();
@@ -120,6 +122,7 @@ void main() async {
       final channel = await Channel.generate('MS06 Two-Layer ACK');
       final bobOH = await bob.registerOutboundHandle(channelId: channel.id);
       final aliceOH = await alice.registerOutboundHandle(channelId: channel.id);
+      final sinceRegistration = Stopwatch()..start();
 
       // Alice knows Bob's OH id (forward path) AND has her own OH for the
       // R-ACK return path — both preconditions for CMD_DELIVER_ACKED.
@@ -153,6 +156,9 @@ void main() async {
       // attempt), and in none of 30 with this wait. That the R-ACK was lost on
       // an unmeshed pair is inferred from these rates, not shown by a node log.
       await waitForNodeMesh(launchers.sublist(1));
+      // Usually over by now; the R-ACK is not re-sent, so do not rely on the
+      // mesh wait for it.
+      await waitForOhAnnounce(sinceRegistration);
 
       // Collect Alice's routing-ack feedback for the message she sends, and
       // Bob's deliveries on the production path (poll loop / Connection-Notify
@@ -199,7 +205,7 @@ void main() async {
             .cast<RoutingAckUpdate?>()
             .firstWhere((_) => true, orElse: () => null);
         if (storedAck == null) {
-          await Future.delayed(const Duration(milliseconds: 500));
+          await Future.delayed(const Duration(milliseconds: 100));
         }
       }
 
