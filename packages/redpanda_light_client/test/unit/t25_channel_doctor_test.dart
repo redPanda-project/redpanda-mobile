@@ -230,7 +230,7 @@ void main() {
   tearDownAll(() => ActivePeer.plaintextTransportForTesting = false);
 
   group('T25 runChannelDoctor', () {
-    test('healthy channel: all six stages are green', () async {
+    test('healthy channel: all seven stages are green', () async {
       final (client, socket, relays) = await connectedClient();
       addTearDown(client.disconnect);
       DoctorNodeScript(socket, relays, deliverOnFetch: true);
@@ -251,7 +251,7 @@ void main() {
 
       final report = await client.runChannelDoctor(channel.id);
 
-      expect(report.stages, hasLength(6));
+      expect(report.stages, hasLength(7));
       for (final stage in report.stages) {
         expect(
           stage.status,

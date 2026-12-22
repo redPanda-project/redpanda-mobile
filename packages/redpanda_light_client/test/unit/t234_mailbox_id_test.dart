@@ -1,0 +1,914 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:fixnum/fixnum.dart' as fixnum;
+import 'package:hex/hex.dart';
+import 'package:test/test.dart';
+
+import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/crypto/channel_message.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
+import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
+import 'package:redpanda_light_client/src/domain/oh_mailbox_update.dart';
+import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
+import 'package:redpanda_light_client/src/crypto/ratchet.dart';
+import 'package:redpanda_light_client/src/domain/channel.dart';
+import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
+import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:redpanda_light_client/src/domain/routing_ack.dart';
+import 'package:redpanda_light_client/src/domain/state_update.dart';
+import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
+import 'package:redpanda_light_client/src/generated/outbound.pb.dart'
+    hide RoutingAck;
+import 'package:redpanda_light_client/src/logging/logger.dart';
+import 'package:redpanda_light_client/src/network/active_peer.dart';
+
+import '../helpers/scripted_node.dart';
+import '../helpers/wait_for.dart';
+
+/// The derived form of a mailbox id, computed independently of the client.
+List<int> derivedId(List<int> authKey) => crypto.digest
+    .hash([...utf8.encode('redpanda.oh.v1'), ...authKey])
+    .sublist(0, 20);
+
+Future<OHRegistration> mailbox({
+  required bool derived,
+  String? channelId = 'chan',
+  String? endpoint = 'node0:5000',
+  Duration lifetime = const Duration(days: 7),
+  int fill = 7,
+}) async {
+  final keypair = await OHKeypair.generate();
+  return OHRegistration(
+    ohId: derived
+        ? derivedId(keypair.publicKeyBytes)
+        : List<int>.filled(20, fill),
+    keypair: keypair,
+    expiresAtMs: DateTime.now().add(lifetime).millisecondsSinceEpoch,
+    channelId: channelId,
+    serverEndpoint: endpoint,
+  );
+}
+
+final channelKey = List<int>.generate(32, (i) => i + 1);
+
+Future<OHDescriptor> counterpart({
+  required bool derived,
+  String endpoint = 'node0:5000',
+  int fill = 99,
+}) async {
+  final keypair = await OHKeypair.generate();
+  return OHDescriptor(
+    serverEndpoint: endpoint,
+    handleId: derived
+        ? derivedId(keypair.publicKeyBytes)
+        : List<int>.filled(20, fill),
+    authPublicKey: keypair.publicKeyBytes,
+  );
+}
+
+bool holds(RedPandaLightClient client, OHRegistration oh) => client
+    .registeredOutboundHandles
+    .any((h) => HEX.encode(h.ohId) == HEX.encode(oh.ohId));
+
+void main() {
+  setUpAll(() => ActivePeer.plaintextTransportForTesting = true);
+  tearDownAll(() => ActivePeer.plaintextTransportForTesting = false);
+
+  Future<ScriptedNetwork> network({int nodes = 1}) async {
+    final net = await ScriptedNetwork.start(nodeCount: nodes);
+    addTearDown(net.client.disconnect);
+    return net;
+  }
+
+  group('registration', () {
+    test('derives the mailbox id and signs the owner statement', () async {
+      final net = await network();
+      final registration = await net.client.registerOutboundHandle(
+        channelId: 'chan',
+      );
+      final request = net.nodes.single.registrations.single;
+
+      expect(registration.ohId, derivedId(registration.keypair.publicKeyBytes));
+      expect(request.ohId, registration.ohId);
+      final expiry = ByteData(8)
+        ..setInt64(0, request.requestedExpiresAt.toInt());
+      expect(request.ownerSignature, hasLength(64));
+      expect(
+        await registration.keypair.verify(
+          Uint8List.fromList([
+            ...utf8.encode('redpanda.oh.owner.v1'),
+            ...registration.ohId,
+            ...net.nodes.single.hop.nodeId,
+            ...expiry.buffer.asUint8List(),
+          ]),
+          Uint8List.fromList(request.ownerSignature),
+        ),
+        isTrue,
+      );
+    });
+
+    test('a renewal carries a new owner statement', () async {
+      final net = await network();
+      final oh = await mailbox(derived: true);
+      expect(await net.client.renewOutboundHandle(oh), isTrue);
+      expect(net.nodes.single.registrations.single.ownerSignature, isNotEmpty);
+    });
+
+    for (final status in [
+      Status.OH_ID_MISMATCH,
+      Status.INVALID_SIGNATURE,
+      Status.BAD_REQUEST,
+    ]) {
+      test('a $status answer throws and leaves no mailbox behind', () async {
+        final net = await network();
+        net.nodes.single.registerStatus = status;
+        await expectLater(
+          net.client.registerOutboundHandle(channelId: 'chan'),
+          throwsA(anything),
+        );
+        expect(net.client.registeredOutboundHandles, isEmpty);
+        expect(net.registrationCount, 1);
+      });
+    }
+  });
+
+  group('a mailbox of an earlier app version', () {
+    test('is fetched but neither renewed nor re-registered', () async {
+      final net = await network();
+      final old = await mailbox(
+        derived: false,
+        lifetime: const Duration(hours: 1),
+      );
+      await net.client.restoreOutboundHandle(old);
+      await net.client.fetchMessages(old);
+      await net.client.checkAndRenewExpiringHandles();
+      expect(await net.client.renewOutboundHandle(old), isFalse);
+
+      expect(net.nodes.single.fetches, isNotEmpty);
+      expect(net.registrationCount, 0);
+      expect(holds(net.client, old), isTrue);
+    });
+
+    for (final status in [Status.NOT_FOUND, Status.INVALID_SIGNATURE]) {
+      test('is removed when the node answers $status', () async {
+        final net = await network();
+        net.nodes.single.fetchStatus = status;
+        final old = await mailbox(derived: false);
+        await net.client.restoreOutboundHandle(old);
+        for (var i = 0; i < 3; i++) {
+          await net.client.fetchMessages(old);
+        }
+
+        await waitFor(() => !holds(net.client, old), description: 'removal');
+        expect(net.registrationCount, 0);
+      });
+    }
+
+    test('stays until the same refusal came three times in a row', () async {
+      final net = await network();
+      final node = net.nodes.single;
+      final old = await mailbox(derived: false);
+      await net.client.restoreOutboundHandle(old);
+      Future<void> fetch(Status status) async {
+        node.fetchStatus = status;
+        await net.client.fetchMessages(old);
+      }
+
+      await fetch(Status.NOT_FOUND);
+      expect(holds(net.client, old), isTrue);
+      await fetch(Status.NOT_FOUND);
+      await fetch(Status.OK); // starts over
+      await fetch(Status.NOT_FOUND);
+      await fetch(Status.NOT_FOUND);
+      expect(holds(net.client, old), isTrue);
+      await fetch(Status.INVALID_SIGNATURE); // another answer starts over
+      await fetch(Status.INVALID_SIGNATURE);
+      expect(holds(net.client, old), isTrue);
+      await fetch(Status.INVALID_SIGNATURE);
+      expect(holds(net.client, old), isFalse);
+      expect(net.registrationCount, 0);
+    });
+
+    test('is removed once it has expired', () async {
+      final net = await network();
+      final old = await mailbox(
+        derived: false,
+        channelId: 'other',
+        lifetime: const Duration(seconds: -1),
+      );
+      await net.client.restoreOutboundHandle(old);
+      await net.client.sweepOhRedundancy();
+      expect(holds(net.client, old), isFalse);
+    });
+
+    test('never triggers a failover, so it is not dropped with its '
+        'content', () async {
+      final net = await network();
+      final old = await mailbox(derived: false, endpoint: 'gone:1');
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [await counterpart(derived: true)],
+        isChannelCreator: true,
+      );
+      await net.client.restoreOutboundHandle(old);
+      for (var i = 0; i < 5; i++) {
+        await net.client.fetchMessages(old);
+      }
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(holds(net.client, old), isTrue);
+      expect(net.registrationCount, 0);
+    });
+  });
+
+  group('the redundancy sweep', () {
+    test('moves a channel to new mailboxes, keeps the old ones in the own set '
+        'and announces only the new ones', () async {
+      final net = await network(nodes: 3);
+      final old = await mailbox(derived: false);
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [await counterpart(derived: true)],
+        isChannelCreator: true,
+      );
+      await net.client.restoreOutboundHandle(old);
+      final sets = <OwnOhSetUpdate>[];
+      final sub = net.client.stateUpdates.of<OwnOhSetUpdate>().listen(sets.add);
+      addTearDown(sub.cancel);
+
+      await net.client.sweepOhRedundancy();
+
+      expect(net.registrationCount, 3);
+      // One own set per new mailbox, each holding everything so far.
+      expect(sets.map((s) => s.handles.length), [2, 3, 4]);
+      expect(
+        sets.last.handles.map((h) => HEX.encode(h.ohId)),
+        contains(HEX.encode(old.ohId)),
+      );
+      final announced = <String>[];
+      final partner = await RatchetSession.create(
+        channelKey: channelKey,
+        isChannelCreator: false,
+      );
+      var packets = <PeeledPacket>[];
+      await waitFor(
+        () => net.nodes.any((n) => n.garlic.isNotEmpty),
+        description: 'announce',
+      );
+      packets = await net.peeled();
+      final message = await partner.decrypt(
+        packets.firstWhere((p) => p.payload.isNotEmpty).payload,
+        'chan',
+      );
+      for (final entry in jsonDecode(utf8.decode(message.ohUpdate!)) as List) {
+        final d = OHDescriptor.fromJsonMap(entry as Map<String, dynamic>);
+        expect(d.handleId, derivedId(d.authPublicKey));
+        announced.add(HEX.encode(d.handleId));
+      }
+      expect(announced, hasLength(3));
+    });
+
+    test(
+      'a channel without any mailbox gets one on the second sweep',
+      () async {
+        final net = await network();
+        net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+
+        await net.client.sweepOhRedundancy();
+        expect(net.registrationCount, 0);
+
+        net.clockOffset = const Duration(minutes: 2);
+        await net.client.sweepOhRedundancy();
+        expect(net.registrationCount, 1);
+      },
+    );
+
+    test('a node that refuses every registration is asked once per '
+        'sweep', () async {
+      final net = await network();
+      net.nodes.single.registerStatus = Status.OH_ID_MISMATCH;
+      net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+      await net.client.restoreOutboundHandle(await mailbox(derived: false));
+
+      for (var minute = 0; minute < 4; minute++) {
+        net.clockOffset = Duration(minutes: 2 * minute);
+        await net.client.sweepOhRedundancy();
+        await net.client.sweepOhRedundancy(); // throttled
+      }
+      expect(net.registrationCount, 4);
+      expect(net.client.registeredOutboundHandles, hasLength(1));
+    });
+
+    test('addChannelKeys alone starts the poll loop', () async {
+      final previous = RpLog.sink;
+      addTearDown(() => RpLog.sink = previous);
+      final logs = <String>[];
+      RpLog.sink = (message, level) => logs.add(message);
+      final net = await network();
+      net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+      await waitFor(
+        () => logs.any((l) => l.contains('poll cycle fetched')),
+        timeout: const Duration(seconds: 10),
+        description: 'first poll cycle',
+      );
+    });
+  });
+
+  group('a derived mailbox the node refuses', () {
+    Future<List<OHRegistration>> channels(
+      ScriptedNetwork net,
+      int count,
+    ) async {
+      final out = <OHRegistration>[];
+      for (var i = 0; i < count; i++) {
+        net.client.addChannelKeys(
+          'chan$i',
+          channelKey,
+          counterpartOhSet: [await counterpart(derived: true)],
+          isChannelCreator: true,
+        );
+        final oh = await mailbox(derived: true, channelId: 'chan$i');
+        await net.client.restoreOutboundHandle(oh);
+        out.add(oh);
+      }
+      return out;
+    }
+
+    test('moves after three refusals', () async {
+      final net = await network(nodes: 2);
+      final oh = (await channels(net, 1)).single;
+      net.nodes.first.fetchStatus = Status.INVALID_SIGNATURE;
+      await net.client.fetchMessages(oh);
+      await net.client.fetchMessages(oh);
+      expect(net.registrationCount, 0);
+      await net.client.fetchMessages(oh);
+      await waitFor(
+        () => !holds(net.client, oh),
+        description: 'mailbox replaced',
+      );
+      expect(net.nodes.last.registrations, hasLength(1));
+    });
+
+    test('at most one such move per minute and device, even when every node '
+        'refuses everything', () async {
+      final net = await network(nodes: 2);
+      final ohs = await channels(net, 3);
+      for (final node in net.nodes) {
+        node.fetchStatus = Status.INVALID_SIGNATURE;
+        node.registerStatus = Status.INVALID_SIGNATURE;
+      }
+      Future<void> fetchAll() async {
+        for (var i = 0; i < 4; i++) {
+          for (final oh in ohs) {
+            await net.client.fetchMessages(oh);
+          }
+        }
+        await Future.delayed(const Duration(milliseconds: 300));
+      }
+
+      await fetchAll();
+      expect(net.registrationCount, 1);
+      net.clockOffset = const Duration(minutes: 2);
+      await fetchAll();
+      expect(net.registrationCount, 2);
+    });
+  });
+
+  group('the way to the counterpart', () {
+    Future<PeeledPacket> sendTo(
+      ScriptedNetwork net,
+      OHDescriptor target,
+    ) async {
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [target],
+        isChannelCreator: true,
+      );
+      await net.client.sendMessage('chan', 'hello');
+      await waitFor(
+        () => net.nodes.any((n) => n.garlic.isNotEmpty),
+        description: 'garlic packet',
+      );
+      return (await net.peeled()).single;
+    }
+
+    test(
+      'to a mailbox of an earlier app version ends at its host, in place of the '
+      'last relay',
+      () async {
+        final net = await network(nodes: 2);
+        final target = await counterpart(
+          derived: false,
+          endpoint: 'node1:5000',
+        );
+        final packet = await sendTo(net, target);
+        expect(packet.route, hasLength(3));
+        expect(packet.route.last, HEX.encode(net.nodes.last.hop.nodeId));
+        expect(net.client.lastSendHopCount, 3);
+      },
+    );
+
+    test('to a derived mailbox keeps its host out of the route', () async {
+      final net = await network(nodes: 2);
+      final target = await counterpart(derived: true, endpoint: 'node1:5000');
+      final packet = await sendTo(net, target);
+      expect(
+        packet.route,
+        isNot(contains(HEX.encode(net.nodes.last.hop.nodeId))),
+      );
+    });
+
+    test('a group handshake ends at the host of such a mailbox too', () async {
+      final net = await network(nodes: 2);
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [
+          await counterpart(derived: false, endpoint: 'node1:5000'),
+        ],
+        isChannelCreator: true,
+      );
+      await net.client.sendGroupHandshake('chan', [1, 2, 3]);
+      await waitFor(
+        () => net.nodes.any((n) => n.garlic.isNotEmpty),
+        description: 'garlic packet',
+      );
+      final packet = (await net.peeled()).single;
+      expect(packet.route.last, HEX.encode(net.nodes.last.hop.nodeId));
+    });
+
+    test('without a connection to the host asks for one and spends no announce '
+        'budget', () async {
+      final net = await network();
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [
+          await counterpart(derived: false, endpoint: 'elsewhere:1'),
+        ],
+        isChannelCreator: true,
+      );
+      await net.client.restoreOutboundHandle(await mailbox(derived: true));
+      net.client.queueOwnOhAnnounceForTesting('chan');
+      await net.client.flushPendingOhAnnounceForTesting('chan');
+
+      expect(net.client.pendingOhAnnounceSendsLeftForTesting('chan'), 3);
+      await waitFor(
+        () => net.dialled.contains('elsewhere:1'),
+        description: 'a connection to the host is requested',
+      );
+    });
+  });
+
+  test('a HANDLE_EXPIRED receipt looks the counterpart up again', () async {
+    final net = await network();
+    final node = net.nodes.single;
+    final channel = await Channel.generate('lookup');
+    net.client.addChannelKeys(
+      channel.id,
+      channel.encryptionKey,
+      channelSecret: channel.channelSecret,
+      counterpartOhSet: [await counterpart(derived: true, endpoint: 'gone:1')],
+      isChannelCreator: true,
+    );
+    final own = await mailbox(derived: true, channelId: channel.id);
+    await net.client.restoreOutboundHandle(own);
+    await net.client.sendMessage(channel.id, 'hello');
+    await waitFor(() => node.garlic.isNotEmpty, description: 'deposit');
+    final deposit = (await net.peeled()).single;
+
+    Future<int> lookups() async => (await net.peeled())
+        .where((p) => p.cmd == GarlicBuilder.cmdRecordLookup)
+        .length;
+    expect(await lookups(), 0);
+    node.mailbox.add(
+      MailItem()
+        ..sessionTag = deposit.ackTag!
+        ..payload = const RoutingAck(timestampMs: 1, status: 2).encode()
+        ..receivedAtMs = fixnum.Int64(DateTime.now().millisecondsSinceEpoch),
+    );
+    await net.client.fetchMessages(own);
+    await Future.delayed(const Duration(milliseconds: 500));
+    expect(await lookups(), greaterThan(0));
+  });
+
+  test('after a HANDLE_EXPIRED receipt the way to the counterpart ends at the '
+      'host, until its mailbox set changes', () async {
+    final net = await network();
+    final node = net.nodes.single;
+    final host = HEX.encode(node.hop.nodeId);
+    final theirs = await counterpart(derived: true);
+    net.client.addChannelKeys(
+      'chan',
+      channelKey,
+      counterpartOhSet: [theirs],
+      isChannelCreator: true,
+    );
+    final own = await mailbox(derived: true);
+    await net.client.restoreOutboundHandle(own);
+    final partner = await RatchetSession.create(
+      channelKey: channelKey,
+      isChannelCreator: false,
+    );
+
+    /// The route of one message to the counterpart.
+    Future<PeeledPacket> send() async {
+      node.garlic.clear();
+      await net.client.sendMessage('chan', 'hello');
+      await waitFor(() => node.garlic.isNotEmpty, description: 'deposit');
+      return (await net.peeled()).first;
+    }
+
+    final before = await send();
+    expect(before.route, isNot(contains(host)));
+    node.mailbox.add(
+      MailItem()
+        ..sessionTag = before.ackTag!
+        ..payload = const RoutingAck(timestampMs: 1, status: 2).encode()
+        ..receivedAtMs = fixnum.Int64(1),
+    );
+    await net.client.fetchMessages(own);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+
+    for (var i = 0; i < 2; i++) {
+      final after = await send();
+      expect(after.route.last, host);
+      expect(after.route, hasLength(before.route.length));
+    }
+
+    final moved = await counterpart(derived: true, fill: 5);
+    node.mailbox.add(
+      MailItem()
+        ..payload = await partner.encrypt(
+          ChannelMessage(
+            messageId: Uint8List.fromList(List<int>.filled(16, 1)),
+            timestampMs: 1,
+            content: '',
+            ohUpdate: Uint8List.fromList(
+              utf8.encode(jsonEncode([moved.toJsonMap()])),
+            ),
+          ),
+          'chan',
+        )
+        ..receivedAtMs = fixnum.Int64(2),
+    );
+    await net.client.fetchMessages(own);
+    await waitFor(
+      () =>
+          HEX.encode(net.client.counterpartOhIds('chan').single) ==
+          HEX.encode(moved.handleId),
+      description: 'new set',
+    );
+    expect((await send()).route, isNot(contains(host)));
+  });
+
+  group('a register answer that did not arrive in time', () {
+    test('is given up after a while, so the next one is read', () async {
+      final net = await network();
+      final node = net.nodes.single;
+      final oh = await mailbox(derived: true);
+      node.answersRegistration = false;
+      expect(await net.client.renewOutboundHandle(oh), isFalse);
+
+      net.elapsedOffset += const Duration(seconds: 31);
+      node.answersRegistration = true;
+      expect(await net.client.renewOutboundHandle(oh), isTrue);
+    });
+
+    test('is still dropped when it arrives late', () async {
+      final net = await network();
+      final node = net.nodes.single;
+      final oh = await mailbox(derived: true);
+      node.answersRegistration = false;
+      expect(await net.client.renewOutboundHandle(oh), isFalse);
+
+      net.elapsedOffset += const Duration(seconds: 15);
+      final next = net.client.renewOutboundHandle(oh);
+      await waitFor(
+        () => node.registrations.length == 2,
+        description: 'second request',
+      );
+      node.answerRegistration(Status.OK); // the late one
+      node.answerRegistration(Status.BAD_REQUEST); // the second one's
+      expect(await next, isFalse);
+    });
+  });
+
+  group('a node that refuses a registration', () {
+    test('is not asked again in the same pass when the clock steps '
+        'back', () async {
+      final net = await network();
+      final node = net.nodes.single..registerStatus = Status.OH_ID_MISMATCH;
+      node.onRegistration = () {
+        net.clockOffset -= const Duration(hours: 1);
+        // Ends a loop that would not end by itself.
+        if (node.registrations.length > 3) node.registerStatus = Status.OK;
+      };
+      net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+      await net.client.restoreOutboundHandle(
+        await mailbox(derived: true, channelId: 'other'),
+      );
+      await net.client.sweepOhRedundancy();
+      net.clockOffset = const Duration(minutes: 2);
+      await net.client.sweepOhRedundancy();
+
+      // One for 'chan'; 'other' has no channel here.
+      expect(node.registrations, hasLength(1));
+    });
+
+    void channels(ScriptedNetwork net, int count) {
+      for (var i = 0; i < count; i++) {
+        net.client.addChannelKeys('chan$i', channelKey, isChannelCreator: true);
+      }
+    }
+
+    Future<void> previousMailboxes(ScriptedNetwork net, int count) async {
+      for (var i = 0; i < count; i++) {
+        await net.client.restoreOutboundHandle(
+          await mailbox(derived: false, channelId: 'chan$i', fill: i + 1),
+        );
+      }
+    }
+
+    int derived(ScriptedNetwork net, String channelId) => net
+        .client
+        .registeredOutboundHandles
+        .where((oh) => oh.channelId == channelId && oh.isDerived)
+        .length;
+
+    for (final status in [Status.RATE_LIMIT, Status.INVALID_TIMESTAMP]) {
+      test('with $status is passed over, in every channel of the sweep, and '
+          'asked again on the next', () async {
+        final net = await network(nodes: 3);
+        net.nodes.first.registerStatus = status;
+        channels(net, 4);
+        await previousMailboxes(net, 4);
+
+        await net.client.sweepOhRedundancy();
+
+        expect(net.nodes.first.registrations, hasLength(1));
+        for (var i = 0; i < 4; i++) {
+          expect(derived(net, 'chan$i'), 2, reason: 'chan$i');
+        }
+
+        net.clockOffset = const Duration(minutes: 2);
+        await net.client.sweepOhRedundancy();
+        expect(net.nodes.first.registrations, hasLength(2));
+
+        net.nodes.first.registerStatus = Status.OK;
+        net.clockOffset = const Duration(minutes: 4);
+        await net.client.sweepOhRedundancy();
+        expect(derived(net, 'chan3'), 3);
+      });
+    }
+
+    test('everywhere: one registration per node and sweep, however many '
+        'channels', () async {
+      final net = await network(nodes: 2);
+      for (final node in net.nodes) {
+        node.registerStatus = Status.RATE_LIMIT;
+      }
+      channels(net, 20);
+      await previousMailboxes(net, 20);
+
+      await net.client.sweepOhRedundancy();
+      expect(net.registrationCount, 2);
+      net.clockOffset = const Duration(minutes: 2);
+      await net.client.sweepOhRedundancy();
+      expect(net.registrationCount, 4);
+    });
+  });
+
+  group('failover', () {
+    Future<OHRegistration> channel(
+      ScriptedNetwork net, {
+      String endpoint = 'node0:5000',
+    }) async {
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [await counterpart(derived: true)],
+        isChannelCreator: true,
+      );
+      final oh = await mailbox(derived: true, endpoint: endpoint);
+      await net.client.restoreOutboundHandle(oh);
+      return oh;
+    }
+
+    Future<void> fetch(
+      ScriptedNetwork net,
+      OHRegistration oh,
+      int times,
+    ) async {
+      for (var i = 0; i < times; i++) {
+        await net.client.fetchMessages(oh);
+      }
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
+
+    test('passes over a refusing node to the next one', () async {
+      final net = await network(nodes: 3);
+      final oh = await channel(net);
+      net.nodes[0].fetchStatus = Status.INVALID_SIGNATURE;
+      net.nodes[1].registerStatus = Status.BAD_REQUEST;
+      await fetch(net, oh, 3);
+
+      await waitFor(() => !holds(net.client, oh), description: 'moved');
+      expect(net.nodes[1].registrations, hasLength(1));
+      expect(net.nodes[2].registrations, hasLength(1));
+      expect(
+        net.client.registeredOutboundHandles.single.serverEndpoint,
+        'node2:5000',
+      );
+    });
+
+    test('with an unreachable host and a refused replacement is tried once a '
+        'minute, not with every fetch', () async {
+      final net = await network();
+      final oh = await channel(net, endpoint: 'gone:1');
+      net.nodes.single.registerStatus = Status.BAD_REQUEST;
+
+      await fetch(net, oh, 12);
+      expect(net.registrationCount, 1);
+      net.clockOffset = const Duration(minutes: 2);
+      await fetch(net, oh, 12);
+      expect(net.registrationCount, 2);
+      expect(holds(net.client, oh), isTrue);
+    });
+
+    test(
+      'follows renewals that stay refused although fetching works',
+      () async {
+        final net = await network(nodes: 2);
+        final oh = await channel(net);
+        net.nodes.first.registerStatus = Status.INVALID_SIGNATURE;
+        for (var i = 0; i < 3; i++) {
+          expect(await net.client.renewOutboundHandle(oh), isFalse);
+          await net.client.fetchMessages(oh);
+        }
+
+        await waitFor(() => !holds(net.client, oh), description: 'moved');
+        expect(net.nodes.last.registrations, hasLength(1));
+      },
+    );
+  });
+
+  group('a derived mailbox the node does not have', () {
+    test('is registered again at most once a minute when rate-limited, with '
+        'the cursor reset once', () async {
+      final net = await network();
+      final node = net.nodes.single;
+      node.fetchStatus = Status.NOT_FOUND;
+      node.registerStatus = Status.RATE_LIMIT;
+      final oh = await mailbox(derived: true);
+      oh.lastCursor = 7;
+      await net.client.restoreOutboundHandle(oh);
+      final updates = <OhMailboxUpdate>[];
+      final sub = net.client.stateUpdates.of<OhMailboxUpdate>().listen(
+        updates.add,
+      );
+      addTearDown(sub.cancel);
+      Future<void> fetchOften() async {
+        for (var i = 0; i < 12; i++) {
+          await net.client.fetchMessages(oh);
+          await Future.delayed(const Duration(milliseconds: 20));
+        }
+      }
+
+      await fetchOften();
+      expect(net.registrationCount, 1);
+      net.clockOffset = const Duration(minutes: 2);
+      await fetchOften();
+      expect(net.registrationCount, 2);
+      expect(updates.map((u) => u.lastCursor), [0]);
+    });
+
+    test(
+      'waits the minute after a registration without an answer too',
+      () async {
+        final net = await network();
+        final node = net.nodes.single;
+        node.fetchStatus = Status.NOT_FOUND;
+        node.answersRegistration = false;
+        final oh = await mailbox(derived: true);
+        await net.client.restoreOutboundHandle(oh);
+
+        await net.client.fetchMessages(oh);
+        await Future.delayed(const Duration(seconds: 11));
+        await net.client.fetchMessages(oh);
+        await Future.delayed(const Duration(milliseconds: 500));
+        expect(net.registrationCount, 1);
+      },
+    );
+  });
+
+  test('the own set reaches the app as soon as a mailbox of the sweep is '
+      'registered', () async {
+    final net = await network(nodes: 3);
+    net.nodes[1].answersRegistration = false;
+    net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+    await net.client.restoreOutboundHandle(await mailbox(derived: false));
+    final sets = <OwnOhSetUpdate>[];
+    final sub = net.client.stateUpdates.of<OwnOhSetUpdate>().listen(sets.add);
+    addTearDown(sub.cancel);
+
+    final sweep = net.client.sweepOhRedundancy();
+    await waitFor(
+      () => net.nodes[1].registrations.isNotEmpty,
+      description: 'the second registration is under way',
+    );
+    expect(sets.single.handles.where((oh) => oh.isDerived), hasLength(1));
+    await sweep;
+  });
+
+  test('a mailbox the sweep adds does not publish the record unread', () async {
+    final net = await network();
+    final channel = await Channel.generate('first');
+    net.client.addChannelKeys(
+      channel.id,
+      channel.encryptionKey,
+      channelSecret: channel.channelSecret,
+      isChannelCreator: true,
+    );
+    await net.client.sweepOhRedundancy();
+    net.clockOffset = const Duration(minutes: 2);
+    await net.client.sweepOhRedundancy();
+    await waitFor(
+      () => net.nodes.single.garlic.isNotEmpty,
+      description: 'rendezvous traffic',
+    );
+    await Future.delayed(const Duration(milliseconds: 500));
+
+    final commands = (await net.peeled()).map((p) => p.cmd).toList();
+    expect(commands.first, GarlicBuilder.cmdRecordLookup);
+    expect(commands, isNot(contains(GarlicBuilder.cmdRecordStore)));
+  });
+
+  test('no mailbox is added or moved while the restore is running', () async {
+    final net = await network(nodes: 3);
+    final own = [
+      for (var i = 0; i < 3; i++)
+        await mailbox(derived: true, endpoint: 'node$i:5000'),
+    ];
+    net.client.beginStateRestore();
+    net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+    await net.client.restoreOutboundHandle(own.first);
+    await net.client.sweepOhRedundancy();
+    await net.client.ensureOhRedundancy('chan');
+    expect(net.registrationCount, 0);
+
+    await net.client.restoreOutboundHandle(own[1]);
+    net.client.completeStateRestore();
+    // The held sweep did not use up its minute.
+    await net.client.sweepOhRedundancy();
+    expect(net.registrationCount, 1);
+  });
+
+  test('an announce naming another key for a known mailbox id is '
+      'adopted', () async {
+    final net = await network();
+    final theirs = await counterpart(derived: false);
+    net.client.addChannelKeys(
+      'chan',
+      channelKey,
+      counterpartOhId: theirs.handleId,
+      counterpartOhEndpoint: theirs.serverEndpoint,
+      isChannelCreator: true,
+    );
+    final own = await mailbox(derived: true);
+    await net.client.restoreOutboundHandle(own);
+    final partner = await RatchetSession.create(
+      channelKey: channelKey,
+      isChannelCreator: false,
+    );
+    final payload = await partner.encrypt(
+      ChannelMessage(
+        messageId: Uint8List.fromList(List<int>.filled(16, 1)),
+        timestampMs: 1,
+        content: '',
+        ohUpdate: Uint8List.fromList(
+          utf8.encode(jsonEncode([theirs.toJsonMap()])),
+        ),
+      ),
+      'chan',
+    );
+    net.nodes.single.mailbox.add(
+      MailItem()
+        ..payload = payload
+        ..receivedAtMs = fixnum.Int64(1),
+    );
+    final updates = <CounterpartOhUpdate>[];
+    final sub = net.client.stateUpdates.of<CounterpartOhUpdate>().listen(
+      updates.add,
+    );
+    addTearDown(sub.cancel);
+
+    await net.client.fetchMessages(own);
+    await waitFor(() => updates.isNotEmpty, description: 'new set');
+
+    expect(updates.single.descriptors.single.authPublicKey, isNotEmpty);
+  });
+}

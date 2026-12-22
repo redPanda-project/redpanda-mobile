@@ -13,7 +13,6 @@ import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/channel_rendezvous.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
-import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
 import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
@@ -29,6 +28,8 @@ import 'package:redpanda_light_client/src/models/peer_stats.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 
+import 'package:redpanda_light_client/src/crypto/oh_id.dart';
+import '../helpers/derived_registration.dart';
 import '../helpers/garlic_test_utils.dart';
 
 /// T160/T161 pairing order. A scripted in-memory node answers registration,
@@ -306,17 +307,18 @@ String participantHex({required bool creator}) => HEX.encode(
   ChannelRendezvous.participantId(channelSecret, isCreator: creator),
 );
 
-OHDescriptor creatorOh(int seed) => OHDescriptor(
-  serverEndpoint: 'creator$seed:59558',
-  handleId: List<int>.generate(20, (i) => (seed * 7 + i) & 0xFF),
-  authPublicKey: List<int>.generate(32, (i) => (seed + i) & 0xFF),
-);
+OHDescriptor creatorOh(int seed) => _descriptor('creator$seed:59558', seed);
 
-OHDescriptor joinerOh(int seed) => OHDescriptor(
-  serverEndpoint: 'joiner$seed:59558',
-  handleId: List<int>.generate(20, (i) => (seed * 11 + i + 100) & 0xFF),
-  authPublicKey: List<int>.generate(32, (i) => (seed + i + 50) & 0xFF),
-);
+OHDescriptor joinerOh(int seed) => _descriptor('joiner$seed:59558', seed + 50);
+
+OHDescriptor _descriptor(String endpoint, int seed) {
+  final key = List<int>.generate(32, (i) => (seed + i) & 0xFF);
+  return OHDescriptor(
+    serverEndpoint: endpoint,
+    handleId: OhId.derive(key),
+    authPublicKey: key,
+  );
+}
 
 /// A record published by the [creator] (or joiner) side alone:
 /// `[1 found][KademliaStore]`, the payload of a record_lookup answer.
@@ -378,12 +380,7 @@ Future<void> deliver(
 }
 
 Future<OHRegistration> restoredOwnOh(RedPandaLightClient client) async {
-  final oh = OHRegistration(
-    ohId: List.generate(20, (i) => 60 + i),
-    keypair: await OHKeypair.generate(),
-    expiresAtMs: DateTime.now()
-        .add(const Duration(days: 7))
-        .millisecondsSinceEpoch,
+  final oh = await derivedRegistration(
     channelId: chan,
     serverEndpoint: nodeEndpoint,
   );

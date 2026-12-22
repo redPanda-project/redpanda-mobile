@@ -63,6 +63,7 @@ void main() async {
         launchers.add(launcher);
         await launcher.start();
       }
+      await waitForNodeMesh(launchers);
     });
 
     tearDown(() async {

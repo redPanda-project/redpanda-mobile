@@ -219,6 +219,29 @@ void main() {
     expect(handles(replay).map((c) => c.ohId.first).toSet(), equals({3}));
   });
 
+  test('a mailbox the worker gave up is not replayed', () async {
+    final replay = WorkerReplayState();
+    for (final oh in [
+      await registration(1, channelId: 'c1'),
+      await registration(2, channelId: 'c1'),
+    ]) {
+      replay.recordOutboundHandle(
+        CmdRestoreOutboundHandle(
+          ohId: oh.ohId,
+          privateKeyBytes: oh.keypair.privateKeyBytes.toList(),
+          expiresAtMs: oh.expiresAtMs,
+          channelId: oh.channelId,
+          serverEndpoint: oh.serverEndpoint,
+        ),
+      );
+    }
+
+    final gone = await registration(1, channelId: 'c1');
+    replay.apply(OwnOhRemovedUpdate(ohId: gone.ohId, channelId: 'c1'));
+
+    expect(handles(replay).map((c) => c.ohId.first).toSet(), equals({2}));
+  });
+
   test('node scores are replayed, informational updates are not', () {
     final replay = WorkerReplayState();
     replay.apply(

@@ -56,6 +56,8 @@ void main() {
       expiresAtMs: 1,
     ),
     'CmdRestoreNodeScores': CmdRestoreNodeScores(const <NodeScore>[]),
+    'CmdBeginStateRestore': CmdBeginStateRestore(),
+    'CmdCompleteStateRestore': CmdCompleteStateRestore(),
     'CmdRegisterGroup': CmdRegisterGroup(
       const GroupRegistration(
         groupId: 'g1',

@@ -1,3 +1,4 @@
+import 'package:redpanda_light_client/src/crypto/oh_id.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 
 /// Represents a registered Outbound Handle on a Full Node.
@@ -18,6 +19,19 @@ class OHRegistration {
 
   /// Cursor for paginated fetching; updated after each fetch.
   int lastCursor;
+
+  /// Whether [ohId] is derived from the auth key ([OhId.derive]). A mailbox
+  /// of an earlier app version is only
+  /// emptied until it expires: it is never renewed or re-registered and it is
+  /// not handed out to anyone.
+  late final bool isDerived = () {
+    final derived = OhId.derive(keypair.publicKeyBytes);
+    if (ohId.length != derived.length) return false;
+    for (var i = 0; i < derived.length; i++) {
+      if (ohId[i] != derived[i]) return false;
+    }
+    return true;
+  }();
 
   OHRegistration({
     required this.ohId,

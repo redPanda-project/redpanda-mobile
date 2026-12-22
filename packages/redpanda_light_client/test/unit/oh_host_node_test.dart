@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
-import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/domain/oh_mailbox_update.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
@@ -15,6 +14,8 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 // (or ack/renew) sent to any other connected node answers NOT_FOUND — seen
 // in the field when the peer map order changed after a reconnect and the
 // client silently asked the wrong node forever.
+import '../helpers/derived_registration.dart';
+
 void main() {
   const hostEndpoint = '198.51.100.7:59558';
 
@@ -40,12 +41,7 @@ void main() {
   });
 
   Future<OHRegistration> registration() async {
-    return OHRegistration(
-      ohId: List.generate(20, (i) => i),
-      keypair: await OHKeypair.generate(),
-      expiresAtMs: DateTime.now()
-          .add(const Duration(days: 7))
-          .millisecondsSinceEpoch,
+    return derivedRegistration(
       channelId: 'host-channel',
       serverEndpoint: hostEndpoint,
     );

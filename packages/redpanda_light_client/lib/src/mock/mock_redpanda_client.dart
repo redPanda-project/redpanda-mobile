@@ -129,6 +129,12 @@ class MockRedPandaClient implements RedPandaClient {
   }
 
   @override
+  void beginStateRestore() {}
+
+  @override
+  void completeStateRestore() {}
+
+  @override
   Stream<DecryptedMessage> get incomingMessages =>
       _incomingMessageController.stream;
 

@@ -43,6 +43,18 @@ class RateLimitException implements Exception {
   String toString() => 'RateLimitException(RATE_LIMIT)';
 }
 
+/// A RegisterOhRequest was answered with any other status than OK; no mailbox
+/// was created or renewed.
+class RegistrationRejectedException implements Exception {
+  /// Proto Status name, e.g. 'INVALID_SIGNATURE'.
+  final String statusName;
+
+  RegistrationRejectedException(this.statusName);
+
+  @override
+  String toString() => 'RegistrationRejectedException($statusName)';
+}
+
 /// A send could not be handed to the network because the channel's
 /// counterpart OH mailbox id is not (yet) known.
 ///

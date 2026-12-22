@@ -261,6 +261,18 @@ class CmdRestoreRendezvousState extends IsolateCommand {
   CmdRestoreRendezvousState(this.channelId, this.mergeStateJson);
 }
 
+/// The restore of persisted state starts (T234): until
+/// [CmdCompleteStateRestore] the worker adds and moves no mailbox.
+class CmdBeginStateRestore extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+}
+
+class CmdCompleteStateRestore extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+}
+
 /// Re-activates a persisted OH registration inside the isolate so it gets
 /// polled and auto-renewed again. Carries only isolate-sendable primitives.
 class CmdRestoreOutboundHandle extends IsolateCommand {
@@ -500,7 +512,16 @@ class EventOhRegisterFailed extends IsolateEvent {
   /// True when the node rejected the registration with RATE_LIMIT (MS02b);
   /// the main side rebuilds a RateLimitException from it.
   final bool rateLimited;
-  EventOhRegisterFailed(this.requestId, this.error, {this.rateLimited = false});
+
+  /// Proto Status name when the node rejected the registration otherwise; the
+  /// main side rebuilds a RegistrationRejectedException from it.
+  final String? rejectedStatus;
+  EventOhRegisterFailed(
+    this.requestId,
+    this.error, {
+    this.rateLimited = false,
+    this.rejectedStatus,
+  });
 }
 
 /// Completion of a group operation (rotate/retry/handshake/rename, MS08).

@@ -517,7 +517,12 @@ class ActivePeer {
 
     RpLog.debug('ActivePeer($address): Handshake Verified.');
     _handshakeVerified = true;
-    if (plaintextTransportForTesting) _reportConnected();
+    if (plaintextTransportForTesting) {
+      // No key exchange will run: take the node id from the hello, so that
+      // scripted test nodes count as peers with a known identity.
+      discoveredNodeId ??= HEX.encode(_buffer.sublist(6, 26));
+      _reportConnected();
+    }
     // Otherwise the handshake timer keeps running and "connected" is only
     // reported once encryption is active (see [_finalizeEncryption]): the
     // client's connect edge immediately sends payload commands (subscribe,

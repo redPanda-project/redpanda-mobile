@@ -24,6 +24,7 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
+import '../helpers/derived_registration.dart';
 import '../helpers/garlic_test_utils.dart';
 
 /// T21 OH failover unit tests. A scripted in-memory Socket plays the ONE
@@ -201,15 +202,7 @@ final channelKey = List<int>.generate(32, (i) => i);
 final counterpartOhId = List<int>.generate(20, (i) => 100 + i);
 
 Future<OHRegistration> deadHostRegistration() async {
-  return OHRegistration(
-    ohId: List.generate(20, (i) => i),
-    keypair: await OHKeypair.generate(),
-    expiresAtMs: DateTime.now()
-        .add(const Duration(days: 7))
-        .millisecondsSinceEpoch,
-    channelId: 'chan',
-    serverEndpoint: deadEndpoint,
-  );
+  return derivedRegistration(channelId: 'chan', serverEndpoint: deadEndpoint);
 }
 
 void main() {

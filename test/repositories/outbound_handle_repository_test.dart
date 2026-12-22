@@ -114,7 +114,16 @@ void main() {
 
   group('ensureOwnDescriptor', () {
     test('returns persisted descriptor when a valid OH exists', () async {
-      final reg = await registration(channelId: 'channel-1');
+      final keypair = await OHKeypair.generate();
+      final reg = OHRegistration(
+        ohId: OhId.derive(keypair.publicKeyBytes),
+        keypair: keypair,
+        expiresAtMs: DateTime.now()
+            .add(const Duration(days: 7))
+            .millisecondsSinceEpoch,
+        channelId: 'channel-1',
+        serverEndpoint: 'node-1:59558',
+      );
       await repo.save(reg);
       final client = _RegisteringFakeClient();
 
