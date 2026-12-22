@@ -23,6 +23,10 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 /// candidates are ordered by score plus random jitter (scores steer, they
 /// never fully determine, so paths stay diverse) and nodes below the avoid
 /// threshold are dropped when enough other candidates exist.
+///
+/// [softExclude] names nodes (the own mailbox hosts) that are left out only
+/// while a full path can be built from other nodes known to work: connected
+/// to before or part of an R-ACK round trip, and not avoided by the scorer.
 class HopSelector {
   final PeerRepository _peerRepository;
 
@@ -37,7 +41,15 @@ class HopSelector {
   /// candidate set (e.g. to local nodes in E2E); null accepts all.
   final bool Function(PeerStats peer)? candidateFilter;
 
-  HopSelector(this._peerRepository, {this.candidateFilter, this.nodeScorer});
+  /// Optional soft exclusion by address and node id, read on each selection.
+  final ({Set<String> addresses, Set<String> nodeIds}) Function()? softExclude;
+
+  HopSelector(
+    this._peerRepository, {
+    this.candidateFilter,
+    this.nodeScorer,
+    this.softExclude,
+  });
 
   /// Picks up to [count] distinct hops. Returns fewer (possibly zero) hops
   /// when not enough eligible candidates are known — the caller decides how
@@ -67,6 +79,7 @@ class HopSelector {
       candidates.add(peer);
     }
 
+    _applySoftExclusion(candidates, count);
     candidates.shuffle();
 
     // MS06: drop unreliable nodes when the candidate set allows it, then
@@ -121,5 +134,37 @@ class HopSelector {
           ),
         )
         .toList();
+  }
+
+  /// Narrows [candidates] to the usable ones outside [softExclude] if one of
+  /// them is excluded and at least [count] usable others remain.
+  void _applySoftExclusion(List<PeerStats> candidates, int count) {
+    final soft = softExclude?.call();
+    if (soft == null) return;
+    final excluded = {
+      ...soft.nodeIds,
+      for (final address in soft.addresses)
+        ?_peerRepository.getPeer(address)?.nodeId,
+    };
+    if (!candidates.any((peer) => excluded.contains(peer.nodeId))) return;
+
+    final connected = <String>{
+      for (final address in _peerRepository.knownAddresses.toList())
+        if (_peerRepository.getPeer(address) case final peer?
+            when peer.successCount > 0)
+          ?peer.nodeId,
+    };
+    bool usable(String nodeId) =>
+        !(nodeScorer?.shouldAvoid(nodeId) ?? false) &&
+        (connected.contains(nodeId) ||
+            (nodeScorer?.hasDelivered(nodeId) ?? false));
+    final others = [
+      for (final peer in candidates)
+        if (!excluded.contains(peer.nodeId) && usable(peer.nodeId!)) peer,
+    ];
+    if (others.length < count) return;
+    candidates
+      ..clear()
+      ..addAll(others);
   }
 }

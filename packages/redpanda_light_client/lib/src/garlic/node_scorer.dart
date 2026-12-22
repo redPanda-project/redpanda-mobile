@@ -43,6 +43,10 @@ class NodeScorer {
     return score.successCount / total;
   }
 
+  /// True when [nodeIdHex] was part of at least one R-ACK round trip.
+  bool hasDelivered(String nodeIdHex) =>
+      (_scores[nodeIdHex]?.successCount ?? 0) > 0;
+
   /// True when [nodeIdHex] has enough data and falls below [avoidThreshold].
   bool shouldAvoid(String nodeIdHex) {
     final score = _scores[nodeIdHex];

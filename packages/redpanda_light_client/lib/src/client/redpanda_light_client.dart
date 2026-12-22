@@ -348,6 +348,7 @@ class RedPandaLightClient implements RedPandaClient {
       _peerRepository,
       candidateFilter: hopCandidateFilter,
       nodeScorer: _nodeScorer,
+      softExclude: _ownMailboxHosts,
     );
     _rgbBuilder = RgbBuilder(_hopSelector);
     _peerRepository.load().then((_) {
@@ -1425,6 +1426,15 @@ class RedPandaLightClient implements RedPandaClient {
   /// when the peer list knows it under a different address.
   String? _hostNodeId(String? endpoint) =>
       endpoint == null ? null : _livePeerFor(endpoint)?.discoveredNodeId;
+
+  /// The nodes hosting an own mailbox, which relay only if too few others do
+  /// (see [HopSelector.softExclude]).
+  ({Set<String> addresses, Set<String> nodeIds}) _ownMailboxHosts() => (
+    addresses: {
+      for (final oh in _registeredOHs) ..._hostAddresses(oh.serverEndpoint),
+    },
+    nodeIds: {for (final oh in _registeredOHs) ?_hostNodeId(oh.serverEndpoint)},
+  );
 
   /// T162: the node hosting our own mailbox [ownOh] as the closing hop of a
   /// path that ends in that mailbox (our RGBs and R-ACK return paths).

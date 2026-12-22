@@ -345,7 +345,14 @@ class ScriptedNetwork {
 /// The delivery inside a garlic packet: its command, target mailbox, the hops
 /// it travelled, the ack tag it asks for and the deposited payload.
 class PeeledPacket {
-  PeeledPacket(this.cmd, this.ohId, this.route, this.ackTag, this.payload);
+  PeeledPacket(
+    this.cmd,
+    this.ohId,
+    this.route,
+    this.ackTag,
+    this.payload, {
+    this.returnRoute = const [],
+  });
 
   final int cmd;
   final Uint8List ohId;
@@ -354,6 +361,9 @@ class PeeledPacket {
   final List<String> route;
   final Uint8List? ackTag;
   final Uint8List payload;
+
+  /// Node ids (hex) of the hops of the return path, in order.
+  final List<String> returnRoute;
 }
 
 Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
@@ -380,12 +390,17 @@ Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
     }
     final ohId = Uint8List.fromList(plain.sublist(1, 21));
     Uint8List? ackTag;
+    final returnRoute = <String>[];
     var offset = 21;
     if (cmd == GarlicBuilder.cmdDeliverTagged) {
       offset = 37;
     } else if (cmd == GarlicBuilder.cmdDeliverAcked) {
       final at = 22 + plain[21];
       ackTag = Uint8List.fromList(plain.sublist(at + 20, at + 36));
+      for (var i = 0; i < plain[at + 36]; i++) {
+        final start = at + 37 + i * 52;
+        returnRoute.add(HEX.encode(plain.sublist(start, start + 20)));
+      }
       offset = at + 37 + plain[at + 36] * 52;
     }
     final length = ByteData.sublistView(plain).getUint32(offset);
@@ -395,6 +410,7 @@ Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
       route,
       ackTag,
       Uint8List.fromList(plain.sublist(offset + 4, offset + 4 + length)),
+      returnRoute: returnRoute,
     );
   }
 }

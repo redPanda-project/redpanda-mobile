@@ -2,6 +2,7 @@ import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/garlic/hop_selector.dart';
+import 'package:redpanda_light_client/src/garlic/node_scorer.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 
 /// Adds a peer with the given identity to [repo]. [firstByte] controls the
@@ -131,5 +132,112 @@ void main() {
     final hops = filtered.selectHops(count: 3);
     expect(hops, hasLength(1));
     expect(hops.single.nodeId[0], 1);
+  });
+
+  group('soft exclusion', () {
+    String id(int firstByte) =>
+        HEX.encode(List<int>.filled(20, firstByte & 0xff));
+
+    /// Peers 1..[count], connected to before unless listed in [untried].
+    void addConnected(int count, {Set<int> untried = const {}}) {
+      for (var i = 1; i <= count; i++) {
+        addPeer(repo, '10.0.0.$i:5000', i);
+        if (!untried.contains(i)) {
+          repo.updatePeer('10.0.0.$i:5000', isSuccess: true);
+        }
+      }
+    }
+
+    Set<int> pick(
+      HopSelector selector, {
+      Set<String> excludeNodeIds = const {},
+    }) => {
+      for (final hop in selector.selectHops(excludeNodeIds: excludeNodeIds))
+        hop.nodeId[0],
+    };
+
+    HopSelector excluding({
+      Set<int> addresses = const {},
+      Set<int> nodeIds = const {},
+      NodeScorer? scorer,
+    }) => HopSelector(
+      repo,
+      nodeScorer: scorer,
+      softExclude: () => (
+        addresses: {for (final i in addresses) '10.0.0.$i:5000'},
+        nodeIds: {for (final i in nodeIds) id(i)},
+      ),
+    );
+
+    test('leaves the named nodes out while enough others remain', () {
+      addConnected(6);
+      final soft = excluding(addresses: {1}, nodeIds: {2, 3});
+      for (var run = 0; run < 20; run++) {
+        expect(pick(soft), {4, 5, 6});
+      }
+    });
+
+    test('covers a node listed under a second address', () {
+      addConnected(4);
+      addPeer(repo, 'name:5000', 1);
+      final soft = HopSelector(
+        repo,
+        softExclude: () => (addresses: {'name:5000'}, nodeIds: <String>{}),
+      );
+      for (var run = 0; run < 20; run++) {
+        expect(pick(soft), {2, 3, 4});
+      }
+    });
+
+    test('changes nothing when too few others remain', () {
+      // Four nodes: the submit node and the counterpart's host are excluded.
+      addConnected(4);
+      final four = excluding(nodeIds: {3});
+      expect(pick(four, excludeNodeIds: {id(1), id(2)}), {3, 4});
+      // Three candidates, two of them named.
+      expect(pick(excluding(nodeIds: {2, 3}), excludeNodeIds: {id(1)}), {
+        2,
+        3,
+        4,
+      });
+    });
+
+    test('prefers a named node over candidates never connected to', () {
+      addConnected(4, untried: {4});
+      final soft = excluding(nodeIds: {1});
+      var named = 0;
+      for (var run = 0; run < 40; run++) {
+        if (pick(soft).contains(1)) named++;
+      }
+      // Nothing is narrowed, so 3 of the 4 candidates are drawn.
+      expect(named, greaterThan(0));
+      // Only two usable others: the selection is as without soft exclusion.
+      expect(pick(soft, excludeNodeIds: {id(4)}), {1, 2, 3});
+    });
+
+    test('once narrowed, takes only candidates known to work', () {
+      addConnected(5, untried: {5});
+      final soft = excluding(nodeIds: {1});
+      for (var run = 0; run < 20; run++) {
+        expect(pick(soft), {2, 3, 4});
+      }
+    });
+
+    test('counts an R-ACK record and not a node the scorer avoids', () {
+      addConnected(4, untried: {4});
+      final scorer = NodeScorer()..recordSuccess([id(4)], 10);
+      final soft = excluding(nodeIds: {1}, scorer: scorer);
+      for (var run = 0; run < 20; run++) {
+        expect(pick(soft), {2, 3, 4});
+      }
+
+      for (var i = 0; i < 3; i++) {
+        scorer.recordFailure([id(2)]);
+      }
+      // Two usable others are left, so the named node stays a candidate.
+      for (var run = 0; run < 20; run++) {
+        expect(pick(soft), {1, 3, 4});
+      }
+    });
   });
 }
