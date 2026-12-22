@@ -356,7 +356,9 @@ final class FakeAlgorithmsProvider implements CryptoProvider {
   Verifier verifier(AlgId id) => _inner.verifier(id);
 
   @override
-  Digest digest(AlgId id) => _inner.digest(id);
+  Digest digest(AlgId id) =>
+      // The fake KDF's id is a hash too, for a registry with both rows.
+      _inner.digest(id == fakeKdfId ? const AlgId(0x0501) : id);
 
   @override
   Kem kem(AlgId id) => id == fakeKemId ? _kem : _inner.kem(id);

@@ -9,6 +9,17 @@ enum AlgorithmRole { dh, sig, aead, kdf, kem, hash }
 /// framing (the composite encoding of MS-CA spec §2.4 is a later phase).
 enum SignatureEncoding { raw }
 
+/// A use of a hash that no suite chooses (MS-CA spec §3.3, §8.2); the
+/// registry names one algorithm for each. The names are the keys of
+/// `values.fixedPurpose` in `crypto-registry.json`.
+enum FixedPurpose {
+  fingerprint,
+  proofOfWork,
+  negativeCache,
+  updateDigest,
+  nodeSeedExpansion,
+}
+
 /// An id as `crypto-registry.json` writes it: `0xNNNN`, four upper-case hex
 /// digits.
 String _id(List<int> bytes) =>

@@ -12,12 +12,15 @@ import 'dart:typed_data';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/provider/aes256_gcm_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/chacha20_poly1305_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ed25519_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/hkdf_sha256_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/hkdf_sha512_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_x25519_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/secure_random_source.dart';
 import 'package:redpanda_light_client/src/crypto/provider/sha256_digest_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/sha512_digest_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
 import 'package:redpanda_light_client/src/crypto/provider/x25519_raw_adapter.dart';
 import 'package:test/test.dart';
@@ -29,6 +32,82 @@ import 'support/hex.dart';
 import 'support/test_random_sources.dart';
 import 'vectors/generated_vectors.dart';
 import 'vectors/published_vectors.dart';
+
+/// The inputs of RFC 5869 A.1–A.3 with HMAC-SHA-512, and a long salt. The RFC
+/// gives no SHA-512 outputs; these were computed with Python's `hmac` and
+/// `hashlib`.
+const List<HkdfVector> _hkdfSha512Vectors = [
+  HkdfVector(
+    name: 'RFC 5869 A.1 inputs, SHA-512',
+    ikm: '0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b',
+    salt: '000102030405060708090a0b0c',
+    info: 'f0f1f2f3f4f5f6f7f8f9',
+    length: 42,
+    prk:
+        '665799823737ded04a88e47e54a5890bb2c3d247c7a4254a8e61350723590a26'
+        'c36238127d8661b88cf80ef802d57e2f7cebcf1e00e083848be19929c61b4237',
+    okm:
+        '832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c14815793'
+        '38da362cb8d9f925d7cb',
+  ),
+  HkdfVector(
+    name: 'RFC 5869 A.2 inputs, SHA-512',
+    ikm:
+        '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'
+        '202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f'
+        '404142434445464748494a4b4c4d4e4f',
+    salt:
+        '606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f'
+        '808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f'
+        'a0a1a2a3a4a5a6a7a8a9aaabacadaeaf',
+    info:
+        'b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf'
+        'd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef'
+        'f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff',
+    length: 82,
+    prk:
+        '35672542907d4e142c00e84499e74e1de08be86535f924e022804ad775dde27e'
+        'c86cd1e5b7d178c74489bdbeb30712beb82d4f97416c5a94ea81ebdf3e629e4a',
+    okm:
+        'ce6c97192805b346e6161e821ed165673b84f400a2b514b2fe23d84cd189ddf1'
+        'b695b48cbd1c8388441137b3ce28f16aa64ba33ba466b24df6cfcb021ecff235'
+        'f6a2056ce3af1de44d572097a8505d9e7a93',
+  ),
+  HkdfVector(
+    name: 'RFC 5869 A.3 inputs, SHA-512',
+    ikm: '0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b',
+    salt: '',
+    info: '',
+    length: 42,
+    prk:
+        'fd200c4987ac491313bd4a2a13287121247239e11c9ef82802044b66ef357e5b'
+        '194498d0682611382348572a7b1611de54764094286320578a863f36562b0df6',
+    okm:
+        'f5fa02b18298a72a8c23898a8703472c6eb179dc204c03425c970e3b164bf90f'
+        'ff22d04836d0e2343bac',
+  ),
+  HkdfVector(
+    name: 'a salt longer than the HMAC block of 128 bytes',
+    ikm: '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f',
+    salt:
+        '030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc'
+        'e3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bc'
+        'c3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959c'
+        'a3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c'
+        '838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c'
+        '636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c'
+        '434a51585f666d74',
+    info: '7270206c6f6e672073616c74',
+    length: 80,
+    prk:
+        '8e8346cdb4e72be44a0076772e793abf9a0a68a65925e10d0e5ba85c3a360ed2'
+        '98f29aea4bef027a0fe4a6407b8602b0290dd86f7462d9ea9f7ffbf15cdac173',
+    okm:
+        '622623c400eb3aa54581c474994c2cdd65b364c99078d98ce5de535bb3a6203d'
+        '43b201d0bccc19ebd242c3589dc910f39d63d116f1ced42549e8bc58344bc8c0'
+        'a89ce8139ea473706a0745a936e55c5b',
+  ),
+];
 
 void main() {
   kemContract(
@@ -65,6 +144,21 @@ void main() {
     'AES-256-GCM',
     Aes256GcmAdapter.new,
     vectors: [...gcmSpecAes256Vectors, ...wycheproofAes256GcmVectors],
+    // Its edges are pinned by the "today's behaviour" tests below.
+    strictLengths: false,
+  );
+
+  aeadContract(
+    'ChaCha20-Poly1305',
+    ChaCha20Poly1305Adapter.new,
+    vectors: rfc8439ChaCha20Poly1305Vectors,
+  );
+
+  kdfContract(
+    'HKDF-SHA-512',
+    HkdfSha512Adapter.new,
+    vectors: _hkdfSha512Vectors,
+    hashVectors: nistSha512Vectors,
   );
 
   kdfContract(
@@ -79,6 +173,71 @@ void main() {
     () => const Sha256DigestAdapter(),
     vectors: nistSha256Vectors,
   );
+
+  digestContract(
+    'SHA-512',
+    () => const Sha512DigestAdapter(),
+    vectors: nistSha512Vectors,
+  );
+
+  group('ChaCha20-Poly1305', () {
+    test('lists overwritten while a future is pending change '
+        'nothing', () async {
+      final aead = ChaCha20Poly1305Adapter();
+      final inputs = [
+        ref.pattern(32, 1),
+        ref.pattern(12, 40),
+        ref.pattern(100, 60),
+        ref.pattern(20, 90),
+      ];
+      List<Uint8List> copies() => [
+        for (final input in inputs) Uint8List.fromList(input),
+      ];
+      void overwrite(List<Uint8List> lists) {
+        for (final list in lists) {
+          list.fillRange(0, list.length, 0xaa);
+        }
+      }
+
+      final [key, nonce, plaintext, aad] = inputs;
+      final expected = await aead.seal(key, nonce, plaintext, aad);
+
+      final forSeal = copies();
+      final sealing = aead.seal(forSeal[0], forSeal[1], forSeal[2], forSeal[3]);
+      overwrite(forSeal);
+      expect(await sealing, expected);
+
+      final forOpen = [...copies(), Uint8List.fromList(expected)];
+      final opening = aead.open(forOpen[0], forOpen[1], forOpen[4], forOpen[3]);
+      overwrite(forOpen);
+      expect(await opening, plaintext);
+    });
+
+    test('a key or nonce of another length is an ArgumentError through the '
+        'future, for seal and open, even with an input shorter than the '
+        'tag', () async {
+      final aead = ChaCha20Poly1305Adapter();
+      for (final (key, nonce) in [
+        for (final length in [0, 16, 31, 33, 64]) (length, 12),
+        for (final length in [0, 8, 11, 13, 24]) (32, length),
+      ]) {
+        final reason = 'key $key B, nonce $nonce B';
+        final sealing = aead.seal(Uint8List(key), Uint8List(nonce), [
+          1,
+        ], const []);
+        await expectLater(sealing, throwsArgumentError, reason: reason);
+        for (final input in [3, 20]) {
+          final opening = aead.open(
+            Uint8List(key),
+            Uint8List(nonce),
+            Uint8List(input),
+            const [],
+          );
+          await expectLater(opening, throwsArgumentError, reason: reason);
+        }
+      }
+    });
+  });
 
   randomSourceContract('Random.secure()', SecureRandomSource.new);
 
@@ -432,8 +591,11 @@ void main() {
       expect(provider.signer(Ed25519Adapter.algId).id, AlgId(0x0201));
       expect(provider.verifier(Ed25519Adapter.algId).id, AlgId(0x0201));
       expect(provider.aead(Aes256GcmAdapter.algId).id, AlgId(0x0301));
+      expect(provider.aead(ChaCha20Poly1305Adapter.algId).id, AlgId(0x0302));
       expect(provider.kdf(HkdfSha256Adapter.algId).id, AlgId(0x0401));
-      expect(provider.digest(Sha256DigestAdapter.algId).id, AlgId(0x0401));
+      expect(provider.kdf(HkdfSha512Adapter.algId).id, AlgId(0x0402));
+      expect(provider.digest(Sha256DigestAdapter.algId).id, AlgId(0x0501));
+      expect(provider.digest(Sha512DigestAdapter.algId).id, AlgId(0x0502));
       expect(provider.random, isA<SecureRandomSource>());
     });
 

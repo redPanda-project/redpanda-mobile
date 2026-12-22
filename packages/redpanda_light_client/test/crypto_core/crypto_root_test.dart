@@ -27,9 +27,11 @@ void main() {
   });
 
   test('wires today\'s suite per layer, Ed25519, SHA-256 and the registry', () {
-    expect(crypto.link.id, crypto.registry.shipped(Layer.link).single);
-    expect(crypto.onion.id, crypto.registry.shipped(Layer.onion).single);
-    expect(crypto.e2e.id, crypto.registry.shipped(Layer.e2e).single);
+    // L-P23, O-C1 and E-C1, whatever else the registry ships.
+    expect(crypto.link.id, const SuiteId(0x0100));
+    expect(crypto.onion.id, const SuiteId(0x0201));
+    expect(crypto.e2e.id, const SuiteId(0x0301));
+    expect(crypto.link.usesKem, isFalse);
     expect(crypto.link.id.layer, Layer.link);
     expect(crypto.onion.id.layer, Layer.onion);
     expect(crypto.e2e.id.layer, Layer.e2e);
@@ -151,7 +153,10 @@ void main() {
     final root = CryptoRoot.of(provider);
     expect(root.random, same(random));
     expect(root.link.id, crypto.link.id);
-    expect(root.registry.shipped(Layer.link), hasLength(1));
+    expect(
+      root.registry.shipped(Layer.link),
+      crypto.registry.shipped(Layer.link),
+    );
     final pair = await root.link.dh.generateKeyPair();
     expect(pair.privateKey.bytes, SeededRandomSource(1).bytes(32));
   });
@@ -194,12 +199,19 @@ void main() {
       ],
       signatureSets: StandardSuites.signatureSets,
     );
-    final withoutDigest = SuiteRegistry.standard(
-      _NoDigestProvider(provider, StandardSuites.hkdfSha256),
+    // Without its hash row the registry builds, and only the root misses it.
+    final withoutDigest = SuiteRegistry(
+      provider: _NoDigestProvider(provider, StandardSuites.sha256),
+      algorithms: [
+        for (final row in StandardSuites.algorithms)
+          if (row.id != StandardSuites.sha256) row,
+      ],
+      suites: StandardSuites.suites,
+      signatureSets: StandardSuites.signatureSets,
     );
     for (final (registry, id) in [
       (withoutLinkSuite, StandardSuites.linkP23.toString()),
-      (withoutDigest, StandardSuites.hkdfSha256.toString()),
+      (withoutDigest, StandardSuites.sha256.toString()),
     ]) {
       expect(
         () => CryptoRoot.fromRegistry(registry),
@@ -238,9 +250,15 @@ void main() {
         ),
       ),
       // From wiring the root.
-      StandardSuites.hkdfSha256.toString(): () => CryptoRoot.fromRegistry(
-        SuiteRegistry.standard(
-          _NoDigestProvider(provider, StandardSuites.hkdfSha256),
+      StandardSuites.sha256.toString(): () => CryptoRoot.fromRegistry(
+        SuiteRegistry(
+          provider: _NoDigestProvider(provider, StandardSuites.sha256),
+          algorithms: [
+            for (final row in StandardSuites.algorithms)
+              if (row.id != StandardSuites.sha256) row,
+          ],
+          suites: StandardSuites.suites,
+          signatureSets: StandardSuites.signatureSets,
         ),
       ),
       // From the provider itself.

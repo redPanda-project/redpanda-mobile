@@ -1,11 +1,14 @@
 import '../api/api.dart';
 import 'aes256_gcm_adapter.dart';
+import 'chacha20_poly1305_adapter.dart';
 import 'ed25519_adapter.dart';
 import 'hkdf_sha256_adapter.dart';
+import 'hkdf_sha512_adapter.dart';
 import 'ml_kem1024_adapter.dart';
 import 'ml_kem1024_x25519_adapter.dart';
 import 'secure_random_source.dart';
 import 'sha256_digest_adapter.dart';
+import 'sha512_digest_adapter.dart';
 import 'x25519_raw_adapter.dart';
 
 /// The [CryptoProvider] over `package:cryptography`, `package:crypto` and
@@ -29,8 +32,11 @@ final class StandardCryptoProvider implements CryptoProvider {
   final MlKem1024Adapter _mlKem1024;
   final MlKem1024X25519Adapter _mlKem1024X25519;
   final Aes256GcmAdapter _aes256Gcm = Aes256GcmAdapter();
+  final ChaCha20Poly1305Adapter _chaCha20Poly1305 = ChaCha20Poly1305Adapter();
   final HkdfSha256Adapter _hkdfSha256 = HkdfSha256Adapter();
+  final HkdfSha512Adapter _hkdfSha512 = HkdfSha512Adapter();
   final Sha256DigestAdapter _sha256 = const Sha256DigestAdapter();
+  final Sha512DigestAdapter _sha512 = const Sha512DigestAdapter();
 
   @override
   DiffieHellman diffieHellman(AlgId id) =>
@@ -45,16 +51,25 @@ final class StandardCryptoProvider implements CryptoProvider {
       id == Ed25519Adapter.algId ? _ed25519 : _unknown(id, 'signature');
 
   @override
-  Aead aead(AlgId id) =>
-      id == Aes256GcmAdapter.algId ? _aes256Gcm : _unknown(id, 'AEAD');
+  Aead aead(AlgId id) {
+    if (id == Aes256GcmAdapter.algId) return _aes256Gcm;
+    if (id == ChaCha20Poly1305Adapter.algId) return _chaCha20Poly1305;
+    return _unknown(id, 'AEAD');
+  }
 
   @override
-  Kdf kdf(AlgId id) =>
-      id == HkdfSha256Adapter.algId ? _hkdfSha256 : _unknown(id, 'KDF');
+  Kdf kdf(AlgId id) {
+    if (id == HkdfSha256Adapter.algId) return _hkdfSha256;
+    if (id == HkdfSha512Adapter.algId) return _hkdfSha512;
+    return _unknown(id, 'KDF');
+  }
 
   @override
-  Digest digest(AlgId id) =>
-      id == Sha256DigestAdapter.algId ? _sha256 : _unknown(id, 'hash');
+  Digest digest(AlgId id) {
+    if (id == Sha256DigestAdapter.algId) return _sha256;
+    if (id == Sha512DigestAdapter.algId) return _sha512;
+    return _unknown(id, 'hash');
+  }
 
   @override
   Kem kem(AlgId id) {
