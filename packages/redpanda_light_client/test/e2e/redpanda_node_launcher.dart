@@ -139,6 +139,61 @@ final RegExp _connectedLine = RegExp(
   return (ports: ports.where((p) => p != 0).toList(), carry: rest);
 }
 
+/// Starts [nodes]: the first one (the entry node the others are seeded with)
+/// alone, then all others at once. If any start fails, every node is stopped
+/// and the failure is thrown.
+Future<void> startNodes(List<RedPandaNodeLauncher> nodes) async {
+  if (nodes.isEmpty) return;
+  try {
+    await nodes.first.start();
+    // Future.wait settles every start before it throws, so the stop below
+    // cannot miss a node that is still starting.
+    await Future.wait([for (final node in nodes.skip(1)) node.start()]);
+  } catch (_) {
+    try {
+      await stopNodes(nodes);
+    } catch (e) {
+      print('Stopping the nodes after a failed start failed too: $e');
+    }
+    rethrow;
+  }
+}
+
+/// Stops [nodes] at once. Every node is stopped even if stopping one of them
+/// throws; the first error is thrown afterwards.
+Future<void> stopNodes(Iterable<RedPandaNodeLauncher> nodes) async {
+  await Future.wait([for (final node in nodes) node.stop()]);
+}
+
+/// The line redpandaj's `ListenConsole` prints once it finds its stdin closed.
+/// The node starts that thread after everything else: port bound, identity and
+/// stores loaded, listeners set and permanent jobs started.
+const String _readyLine = 'stdin closed, disabling interactive console';
+
+/// How long [RedPandaNodeLauncher.start] waits for a node to be ready.
+const Duration _startTimeout = Duration(seconds: 60);
+
+/// Lines of node output quoted when a start fails.
+const int _quotedLines = 30;
+
+class _LineSink implements Sink<String> {
+  _LineSink(this.onLine);
+
+  final void Function(String line) onLine;
+
+  @override
+  void add(String line) => onLine(line);
+
+  @override
+  void close() {}
+}
+
+/// Turns the bytes of one output stream into calls of [onLine].
+Sink<List<int>> _lines(void Function(String line) onLine) =>
+    const Utf8Decoder(allowMalformed: true).startChunkedConversion(
+      const LineSplitter().startChunkedConversion(_LineSink(onLine)),
+    );
+
 class RedPandaNodeLauncher {
   Process? _process;
   final int port;
@@ -181,9 +236,13 @@ class RedPandaNodeLauncher {
   static final IOSink _consoleOut = stdout.nonBlocking;
   static final IOSink _consoleErr = stderr.nonBlocking;
 
+  /// JAR to run instead of the default one; may be changed between a
+  /// [stop] that keeps the data and the next [start].
+  String? jar;
+
   /// Throws [ArgumentError] when [port] is not in [minNodePort]–
   /// [maxNodePort] — checked before anything is created on disk.
-  RedPandaNodeLauncher({required int port, this.seeds = const []})
+  RedPandaNodeLauncher({required int port, this.seeds = const [], this.jar})
     : port = checkNodePort(port),
       _workingDir = Directory.systemTemp
           .createTempSync('redpanda_node_$port')
@@ -246,7 +305,7 @@ class RedPandaNodeLauncher {
   Future<void> start() async {
     connectedPorts.clear();
     _stdoutCarry = '';
-    final jarPath = _findJarPath();
+    final jarPath = jar ?? _findJarPath();
 
     print('Looking for JAR at: $jarPath');
 
@@ -277,34 +336,95 @@ class RedPandaNodeLauncher {
     };
 
     final args = [
+      // C1 only: this changes when and how far the JIT compiles, not what the
+      // node does. A test node lives for seconds and never repays C2.
+      '-XX:TieredStopAtLevel=1',
       '-jar',
       jarPath,
       // '--headless', // Not supported yet based on App.java source, but "headless" is default behavior essentially (console only)
     ];
 
     print('Starting Node on port $port...');
-    _process = await Process.start(
+    final elapsed = Stopwatch()..start();
+    final process = await Process.start(
       'java',
       args,
       workingDirectory: _workingDir,
       environment: env,
     );
+    _process = process;
+
+    final ready = Completer<void>();
+    final lastLines = <String>[];
+    void onLine(String line) {
+      lastLines.add(line);
+      if (lastLines.length > _quotedLines) lastLines.removeAt(0);
+      if (line.contains(_readyLine) && !ready.isCompleted) ready.complete();
+    }
+
+    final outLines = _lines(onLine);
+    final errLines = _lines(onLine);
+    final outDone = Completer<void>();
+    final errDone = Completer<void>();
 
     // Stream output to console for debugging. Keep the subscriptions so
     // stop() can cancel them (see the field doc) and drain the pipes so a
     // chatty node can never block on a full stdout buffer. The sinks must stay
     // the non-blocking ones (T78) — draining the node only helps as long as
     // forwarding cannot block this isolate in turn.
-    _stdoutSub = _process!.stdout.listen((event) {
+    _stdoutSub = process.stdout.listen((event) {
       _consoleOut.add(event);
       _scanForConnections(event);
-    });
-    _stderrSub = _process!.stderr.listen((event) => _consoleErr.add(event));
+      outLines.add(event);
+    }, onDone: outDone.complete);
+    _stderrSub = process.stderr.listen((event) {
+      _consoleErr.add(event);
+      errLines.add(event);
+    }, onDone: errDone.complete);
 
-    // Wait for the port to be open (up to 60 seconds)
-    print('Waiting for port $port to open...');
-    bool connected = false;
-    for (int i = 0; i < 120; i++) {
+    // The node prints the ready line only with a closed stdin (it offers an
+    // interactive console otherwise) and keeps running after it. Closing the
+    // pipe of an already dead process may fail; the exit code reports that.
+    process.stdin.close().ignore();
+
+    int? exitCode;
+    final exited = process.exitCode.then((code) => exitCode = code);
+
+    Future<Never> fail(String phase) async {
+      final code = exitCode;
+      if (code != null) {
+        // Let the output of the dead process arrive before quoting it.
+        await Future.wait([
+          outDone.future,
+          errDone.future,
+        ]).timeout(const Duration(seconds: 2), onTimeout: () => const []);
+      }
+      // Show who holds the port, then stop the JVM so it does not keep
+      // retrying the bind (and holding resources) after this test failed.
+      // stop() also releases the stdio pipes and the temp dir: a suite whose
+      // tearDown never reaches it would keep the test runner alive.
+      final holders = await _portHolders();
+      await stop();
+      final reason = code == null
+          ? 'not ready after ${_startTimeout.inSeconds} seconds'
+          : 'the process exited with code $code';
+      throw Exception(
+        'Node failed to start on port $port: $reason while $phase.\n'
+        'Last node output:\n${lastLines.join('\n')}'
+        '${holders.isEmpty ? '' : '\nss -tanp for port $port:\n$holders'}',
+      );
+    }
+
+    await Future.any([
+      ready.future,
+      exited,
+    ]).timeout(_startTimeout, onTimeout: () {});
+    if (!ready.isCompleted || exitCode != null) {
+      await fail('waiting for the line "$_readyLine"');
+    }
+
+    var connected = false;
+    while (!connected && exitCode == null && elapsed.elapsed < _startTimeout) {
       try {
         final socket = await Socket.connect(
           '127.0.0.1',
@@ -313,35 +433,16 @@ class RedPandaNodeLauncher {
         );
         await socket.close();
         connected = true;
-        break;
-      } catch (e) {
-        await Future.delayed(const Duration(milliseconds: 500));
+      } catch (_) {
+        await Future.delayed(const Duration(milliseconds: 50));
       }
     }
+    if (!connected || exitCode != null) await fail('connecting to the port');
 
-    if (!connected) {
-      // Show who holds the port, then stop the JVM so it does not keep
-      // retrying the bind (and holding resources) after this test failed.
-      final holders = await _portHolders();
-      await stop();
-      throw Exception(
-        'Node failed to start on port $port after 60 seconds.'
-        '${holders.isEmpty ? '' : '\nss -tanp for port $port:\n$holders'}',
-      );
-    }
-
-    // Give the node a moment to settle (initialize IDs, threads, etc.)
-    print('Port open. Waiting 2 seconds for node to settle...');
-    await Future.delayed(const Duration(seconds: 2));
-
-    if (await _processIsDead()) {
-      // Release the stdio subscriptions and the temp dir now, as the timeout
-      // path does — a suite whose tearDown never reaches stop() would leak
-      // them and keep the test runner alive.
-      await stop();
-      throw Exception('Node process died immediately. Check logs.');
-    }
-    print('Node $port successfully started and listening.');
+    print(
+      'Node $port successfully started and listening '
+      'after ${elapsed.elapsedMilliseconds} ms.',
+    );
   }
 
   Future<void> stop() async {
@@ -410,15 +511,6 @@ class RedPandaNodeLauncher {
       return '';
     } catch (_) {
       return '';
-    }
-  }
-
-  Future<bool> _processIsDead() async {
-    try {
-      await _process!.exitCode.timeout(const Duration(milliseconds: 100));
-      return true; // If we get an exit code, it's dead
-    } on TimeoutException {
-      return false; // Still running
     }
   }
 
