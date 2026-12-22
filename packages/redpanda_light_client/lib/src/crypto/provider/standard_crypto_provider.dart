@@ -50,6 +50,9 @@ final class StandardCryptoProvider implements CryptoProvider {
   Digest digest(AlgId id) =>
       id == Sha256DigestAdapter.algId ? _sha256 : _unknown(id, 'hash');
 
+  @override
+  Kem kem(AlgId id) => _unknown(id, 'KEM');
+
   static Never _unknown(AlgId id, String role) =>
-      throw UnknownCryptoIdError('no $role algorithm with id $id');
+      throw UnknownCryptoIdException('no $role algorithm with id $id');
 }

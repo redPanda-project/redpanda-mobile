@@ -100,10 +100,11 @@ const _lengthKeysByRole = {
   'HASH': {'hash'},
 };
 
-/// The registry roles Dart has a port for. KEM and HASH rows exist in the
-/// registry (format 2) but have no Dart port yet: all of them are listed in
-/// [_notImplementedAlgorithms].
-const _rolesWithDartPort = {'DH', 'SIG', 'AEAD', 'KDF'};
+/// The roles with a port test below. KEM and HASH rows have a Dart port but
+/// no adapter registered under their ids: all of them are listed in
+/// [_notImplementedAlgorithms]. A role gets a port test with its first
+/// implemented row.
+const _rolesWithPortTest = {'DH', 'SIG', 'AEAD', 'KDF'};
 
 // --- Registry content Dart does not implement yet -----------------------
 //
@@ -511,10 +512,6 @@ void _checkMirror(
 
   // Algorithms are addressed by the pair (id, role), suites by id (the
   // registry's note): one id may name algorithms of different roles.
-  // Only this comparison accepts that today: SuiteRegistry resolves
-  // algorithms by id alone and rejects a second row with the same id, so a
-  // registry with such a row fails the suites test of this file. Intentional
-  // until SuiteRegistry keys algorithms by (id, role) as well.
   final idRoles = <String>{};
   for (final row in jsonAlgorithms) {
     final where = 'algorithm ${row['id']}';
@@ -619,9 +616,11 @@ void _checkMirror(
 }
 
 /// Every id lookup of [CryptoProvider], with the registry role whose ids it
-/// must resolve. `digest` has no registry role of its own: the KDF row's id
-/// is also the suite's hash (`lengths.hash`). Pinned against the interface
-/// by the test 'the probe table lists every lookup of CryptoProvider'.
+/// must resolve. `digest` is the exception: its adapter is registered under
+/// the id of the KDF row (the suite's hash, `lengths.hash`), not under an id
+/// of the registry's HASH rows, which are still listed as not implemented.
+/// Pinned against the interface by the test 'the probe table lists every
+/// lookup of CryptoProvider'.
 Map<String, ({String role, Object Function(AlgId) of})> _providerLookups(
   CryptoProvider provider,
 ) => {
@@ -631,6 +630,7 @@ Map<String, ({String role, Object Function(AlgId) of})> _providerLookups(
   'aead': (role: 'AEAD', of: provider.aead),
   'kdf': (role: 'KDF', of: provider.kdf),
   'digest': (role: 'KDF', of: provider.digest),
+  'kem': (role: 'KEM', of: provider.kem),
 };
 
 /// Members of [CryptoProvider] that are no id lookup.
@@ -762,22 +762,19 @@ void main() {
 
   group('crypto-registry.json = what the Dart ports really do', () {
     test('every role of the registry is covered by a port test below, or '
-        'has no Dart port and only not-implemented rows', () {
+        'has only not-implemented rows', () {
       final roles = {
         for (final row in _rows(registry, 'algorithms')) row['role'],
       };
-      expect(roles, {..._rolesWithDartPort, 'KEM', 'HASH'});
-      // Dart knows exactly the roles with a port; a new Dart role (T217: KEM)
-      // must be added to the port tests and to _rolesWithDartPort.
-      expect({
+      expect(roles, {
         for (final role in AlgorithmRole.values) role.name.toUpperCase(),
-      }, _rolesWithDartPort);
+      });
       for (final row in _rows(registry, 'algorithms')) {
-        if (!_rolesWithDartPort.contains(row['role'])) {
+        if (!_rolesWithPortTest.contains(row['role'])) {
           expect(
             implementedAlgorithms.contains(_algorithmKey(row)),
             isFalse,
-            reason: '${_algorithmKey(row)} has no Dart port role',
+            reason: '${_algorithmKey(row)} is implemented without a port test',
           );
         }
       }
@@ -793,13 +790,13 @@ void main() {
       expect(source, contains(anchor));
       expect(
         () => _expectProbeTableCoversProvider(
-          source.replaceFirst(anchor, '$anchor  Kem kem(AlgId id);\n'),
+          source.replaceFirst(anchor, '$anchor  Kem other(AlgId id);\n'),
         ),
         throwsA(isA<TestFailure>()),
       );
       expect(
         () => _expectProbeTableCoversProvider(
-          source.replaceFirst(anchor, '$anchor  Kem kem(AlgId id, int n);\n'),
+          source.replaceFirst(anchor, '$anchor  Kem other(AlgId id, int n);\n'),
         ),
         throwsA(isA<TestFailure>()),
       );
@@ -807,7 +804,7 @@ void main() {
 
     // The production provider has no enumeration API, so every u16 id is
     // probed in every lookup role: an id counts as resolvable when the lookup
-    // returns instead of throwing UnknownCryptoIdError. The resolvable
+    // returns instead of throwing UnknownCryptoIdException. The resolvable
     // (id, role) pairs must be exactly the registry's algorithm rows, so an
     // adapter wired into the provider without a registry row (or a row
     // without an adapter) is red.
@@ -819,7 +816,7 @@ void main() {
         for (var id = 0; id <= 0xffff; id++) {
           try {
             lookup.of(AlgId(id));
-          } on UnknownCryptoIdError {
+          } on UnknownCryptoIdException {
             continue;
           }
           resolvable.add(

@@ -7,7 +7,10 @@ import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/provider/secure_random_source.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
+import 'package:redpanda_light_client/src/crypto/suite/standard_suites.dart';
 import 'package:redpanda_light_client/src/crypto/suite/suite_registry.dart';
+import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
+import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_algorithms.dart';
@@ -179,6 +182,83 @@ void main() {
     },
   );
 
+  test('CryptoRoot.fromRegistry: a registry or provider that lacks what the '
+      'root wires is an ArgumentError', () {
+    final provider = StandardCryptoProvider();
+    final withoutLinkSuite = SuiteRegistry(
+      provider: provider,
+      algorithms: StandardSuites.algorithms,
+      suites: [
+        for (final row in StandardSuites.suites)
+          if (row.id != StandardSuites.linkP23) row,
+      ],
+      signatureSets: StandardSuites.signatureSets,
+    );
+    final withoutDigest = SuiteRegistry.standard(
+      _NoDigestProvider(provider, StandardSuites.hkdfSha256),
+    );
+    for (final (registry, id) in [
+      (withoutLinkSuite, StandardSuites.linkP23.toString()),
+      (withoutDigest, StandardSuites.hkdfSha256.toString()),
+    ]) {
+      expect(
+        () => CryptoRoot.fromRegistry(registry),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains(id),
+          ),
+        ),
+      );
+    }
+  });
+
+  test('a root that cannot be built is a StateError from crypto, also '
+      'while a reply path of a peer is decoded', () {
+    final block = ReverseGarlicBlock(
+      version: ReverseGarlicBlock.currentVersion,
+      expiryTs: 1,
+      sessionTag: Uint8List(ReverseGarlicBlock.sessionTagLength),
+      ohId: Uint8List(GarlicHop.nodeIdLength),
+      hops: [
+        GarlicHop(nodeId: Uint8List(20), encryptionPublicKey: Uint8List(32)),
+      ],
+    ).serialize();
+
+    final provider = StandardCryptoProvider();
+    final builds = <String, CryptoRoot Function()>{
+      // From the constructor of the registry.
+      StandardSuites.linkP23.toString(): () => CryptoRoot.fromRegistry(
+        SuiteRegistry(
+          provider: provider,
+          algorithms: const [],
+          suites: StandardSuites.suites,
+          signatureSets: StandardSuites.signatureSets,
+        ),
+      ),
+      // From wiring the root.
+      StandardSuites.hkdfSha256.toString(): () => CryptoRoot.fromRegistry(
+        SuiteRegistry.standard(
+          _NoDigestProvider(provider, StandardSuites.hkdfSha256),
+        ),
+      ),
+      // From the provider itself.
+      'no random source': () => throw UnsupportedError('no random source'),
+    };
+    for (final MapEntry(key: cause, value: build) in builds.entries) {
+      overrideCryptoBuildForTesting(build);
+      final broken = throwsA(
+        isA<StateError>().having((e) => e.message, 'message', contains(cause)),
+      );
+      expect(() => crypto, broken);
+      expect(() => ReverseGarlicBlock.deserialize(block), broken);
+    }
+
+    resetCryptoForTesting();
+    expect(ReverseGarlicBlock.deserialize(block).hops, hasLength(1));
+  });
+
   // Review findings 2-2 / 6-4: the production path takes nothing from the
   // caller.
   test('the lazy production root draws from the secure system source', () {
@@ -246,4 +326,38 @@ final class _AliasingRandomSource implements RandomSource {
   Uint8List bytes(int count) => last = Uint8List.fromList(
     List<int>.generate(count, (i) => (_next++ * 31 + i) & 0xff),
   );
+}
+
+/// [_inner] without the digest registered under [_missing].
+final class _NoDigestProvider implements CryptoProvider {
+  _NoDigestProvider(this._inner, this._missing);
+
+  final CryptoProvider _inner;
+  final AlgId _missing;
+
+  @override
+  Digest digest(AlgId id) => id == _missing
+      ? throw UnknownCryptoIdException('no hash $id')
+      : _inner.digest(id);
+
+  @override
+  RandomSource get random => _inner.random;
+
+  @override
+  DiffieHellman diffieHellman(AlgId id) => _inner.diffieHellman(id);
+
+  @override
+  Signer signer(AlgId id) => _inner.signer(id);
+
+  @override
+  Verifier verifier(AlgId id) => _inner.verifier(id);
+
+  @override
+  Aead aead(AlgId id) => _inner.aead(id);
+
+  @override
+  Kdf kdf(AlgId id) => _inner.kdf(id);
+
+  @override
+  Kem kem(AlgId id) => _inner.kem(id);
 }

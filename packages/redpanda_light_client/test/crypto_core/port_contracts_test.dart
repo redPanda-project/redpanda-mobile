@@ -2,7 +2,8 @@
 /// `lib/src/crypto/provider/`, with known-answer vectors from published
 /// sources (see `vectors/`).
 ///
-/// `Kem` has no implementation in this step, so no contract runs for it.
+/// No shipped adapter implements `Kem` yet; its contract runs against the
+/// test fake in `suite_conformance_test.dart`.
 ///
 /// The tests named "today's behaviour" pin what the adapters do at the edges
 /// (low-order X25519 peer keys, GCM nonce and key lengths). They are not a
@@ -422,15 +423,16 @@ void main() {
       expect(provider.random, isA<SecureRandomSource>());
     });
 
-    test('throws UnknownCryptoIdError for an unknown id and for an id of '
+    test('throws UnknownCryptoIdException for an unknown id and for an id of '
         'another role', () {
-      final unknownId = throwsA(isA<UnknownCryptoIdError>());
+      final unknownId = throwsA(isA<UnknownCryptoIdException>());
       expect(() => provider.diffieHellman(unknown), unknownId);
       expect(() => provider.signer(unknown), unknownId);
       expect(() => provider.verifier(unknown), unknownId);
       expect(() => provider.aead(unknown), unknownId);
       expect(() => provider.kdf(unknown), unknownId);
       expect(() => provider.digest(unknown), unknownId);
+      expect(() => provider.kem(unknown), unknownId);
       expect(() => provider.aead(Ed25519Adapter.algId), unknownId);
       expect(() => provider.signer(X25519RawAdapter.algId), unknownId);
     });
