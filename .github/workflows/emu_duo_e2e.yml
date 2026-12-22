@@ -126,10 +126,79 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Which JAR did this run test? `latest` is re-published on every
+      # redpandaj main build, so the release name alone does not say. Logs the
+      # file's sha256 and size, plus (best effort, never fails the job) the
+      # release's publish time, the asset digest GitHub recorded, and the
+      # commit the `latest` tag points to. An asset digest that differs from
+      # the sha256 means the release was re-published after the download.
+      - name: Log RedPanda JAR identity
+        run: |
+          JAR=references/redPandaj/target/redpanda.jar
+          if [ ! -f "$JAR" ]; then
+            echo "::warning::$JAR not present (download failed?)"
+            exit 0
+          fi
+          sha256sum "$JAR"
+          echo "size: $(stat -c %s "$JAR") bytes"
+          gh api repos/redPanda-project/redpandaj/releases/tags/latest \
+            --jq '"release \(.tag_name), published \(.published_at), asset digest \([.assets[] | select(.name == "redpanda.jar") | (.digest // "none")] | join(","))"' \
+            || echo "::warning::could not read the redpandaj latest release metadata"
+          gh api repos/redPanda-project/redpandaj/commits/latest \
+            --jq '"tag latest -> redpandaj commit \(.sha)"' \
+            || echo "::warning::could not resolve the redpandaj latest tag"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Install dependencies + codegen (App)
         run: |
           flutter pub get
           dart run build_runner build --delete-conflicting-outputs
+
+      # Gradle dependency + wrapper cache. Split restore/save instead of
+      # actions/cache: that one saves only when the whole job succeeds, and a
+      # red gate run should still keep the dependencies it downloaded.
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      # The APK build inside run.sh resolves the Gradle plugins and
+      # dependencies from Maven Central / Google Maven, and twice a run died
+      # there on a network error or an HTTP 429 (dev.flutter.flutter-plugin-loader,
+      # kotlin-stdlib-2.0.21.pom not resolvable). So build the same APK here
+      # first, with ONE retry after 30 s; run.sh then rebuilds against a warm
+      # Gradle cache with no dependency download left to fail. The dart-defines
+      # are run.sh's local-node defaults, so its rebuild is mostly up to date;
+      # if they drift apart, run.sh still builds with its own values and only
+      # the Dart part is rebuilt. Only this build is retried, never the tests.
+      - name: Build test APK (warms Gradle, one retry)
+        run: |
+          build_apk() {
+            flutter build apk --profile \
+              --target=integration_test/emu_duo_e2e_test.dart \
+              --dart-define=RP_SEEDS=10.0.2.2:29558 \
+              --dart-define=RP_COORD=http://10.0.2.2:8123
+          }
+          if build_apk; then exit 0; fi
+          echo "::warning::APK build failed (attempt 1 of 2), retrying once in 30 s (usually a Gradle dependency download: network error or HTTP 429)"
+          sleep 30
+          build_apk
+
+      - name: Save Gradle cache
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
       - name: Run emulator duo E2E
         env:

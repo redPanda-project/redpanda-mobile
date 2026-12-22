@@ -147,7 +147,7 @@ registry mirror) and `crypto_root.dart` (composition root).
 ## Validation Steps Summary
 
 1. **Light Client** (`packages/redpanda_light_client`):
-   `flutter pub get` → `dart format --output=none --set-exit-if-changed .` → `flutter analyze` → `flutter test --exclude-tags e2e` → `flutter test --tags e2e --concurrency=1` (E2E: `--with-e2e`)
+   `flutter pub get` → `dart format --output=none --set-exit-if-changed .` → `flutter analyze` → `flutter test --exclude-tags 'e2e || lab'` → `flutter test --tags e2e --concurrency=1` (E2E: `--with-e2e`)
 
 2. **Main App** (project root):
    `flutter pub get` → `dart format --output=none --set-exit-if-changed .` → `dart run build_runner build --delete-conflicting-outputs` → `flutter analyze` → `flutter test`

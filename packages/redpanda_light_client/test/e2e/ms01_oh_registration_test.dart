@@ -36,9 +36,14 @@ void main() async {
     });
 
     tearDown(() async {
-      await client.disconnect();
-      await Future.delayed(const Duration(seconds: 1));
-      await launcher.stop();
+      // Stop the node in `finally`: if setUp failed before the client was
+      // assigned, disconnect throws and the started node would leak.
+      try {
+        await client.disconnect();
+        await Future.delayed(const Duration(seconds: 1));
+      } finally {
+        await launcher.stop();
+      }
     });
 
     test('Client connects, registers OH, and fetches messages', () async {
