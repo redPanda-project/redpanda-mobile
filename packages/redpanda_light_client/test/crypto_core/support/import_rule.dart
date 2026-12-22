@@ -373,7 +373,7 @@ enum Violation {
 
   /// A testing-only entry point is used in shipped code: the
   /// `@visibleForTesting` members `overrideCryptoForTesting`,
-  /// `resetCryptoForTesting`, `CryptoRoot.standard`/`.of`/`.fromRegistry`
+  /// `overrideCryptoBuildForTesting`, `resetCryptoForTesting`, `CryptoRoot.standard`/`.of`/`.fromRegistry`
   /// and `SuiteRegistry.withTestSuites` outside the files that declare or
   /// re-export them, or a directive that names `crypto_testing.dart`. The
   /// analyzer's `invalid_use_of_visible_for_testing_member` does not fire
@@ -483,6 +483,7 @@ final class CryptoImportRule {
   /// The functions that swap the crypto core of the isolate.
   static const Set<String> testingOnlyFunctions = {
     'overrideCryptoForTesting',
+    'overrideCryptoBuildForTesting',
     'resetCryptoForTesting',
   };
 
