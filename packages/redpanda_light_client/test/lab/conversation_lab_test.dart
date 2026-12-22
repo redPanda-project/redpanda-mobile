@@ -544,9 +544,11 @@ void main() {
           );
         }
         await Future.wait(launchers.map((l) => l.start()));
-        // The lab's budgets are about a network that is already running, not
-        // about one whose nodes have just started: clients that connect to
-        // nodes a second old pair noticeably slower.
+        // A node uses a connection to another node for DHT searches and stores
+        // only once that connection is 10 s old (redpandaj
+        // Peer.isIntegrated()). The lab's budgets are about a running network,
+        // and the launcher itself used to pause 2 s after each start; this
+        // pause keeps that head start.
         await Future<void>.delayed(nodeWarmUp);
         report['networkUpMs'] = clock.elapsedMilliseconds;
       }

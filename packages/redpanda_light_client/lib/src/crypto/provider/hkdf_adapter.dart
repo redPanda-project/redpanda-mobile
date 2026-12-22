@@ -9,6 +9,9 @@ import '../api/api.dart';
 ///
 /// `expand(extract(salt, ikm), info, n)` equals the library's one-shot
 /// `Hkdf(hmac: ..., outputLength: n).deriveKey(...)`.
+///
+/// Every method copies its arguments before it suspends, so a caller may
+/// reuse its buffers.
 abstract base class HkdfAdapter implements Kdf {
   HkdfAdapter(this._hmac, this._hash, this.hashLength, this._name);
 
@@ -26,7 +29,10 @@ abstract base class HkdfAdapter implements Kdf {
     // RFC 5869 §2.2: PRK = HMAC(salt, IKM). An empty salt stands for
     // HashLen zero bytes; HMAC pads the key with zeros to the block size, so
     // the empty key gives the same PRK.
-    final mac = await _hmac.calculateMac(ikm, secretKey: c.SecretKey(salt));
+    final mac = await _hmac.calculateMac(
+      Uint8List.fromList(ikm),
+      secretKey: c.SecretKey(Uint8List.fromList(salt)),
+    );
     return Uint8List.fromList(mac.bytes);
   }
 
@@ -40,14 +46,15 @@ abstract base class HkdfAdapter implements Kdf {
       );
     }
     // RFC 5869 §2.3: T(i) = HMAC(PRK, T(i-1) ‖ info ‖ i), OKM = T(1) ‖ T(2)…
-    final key = c.SecretKey(prk);
+    final key = c.SecretKey(Uint8List.fromList(prk));
+    final ownInfo = Uint8List.fromList(info);
     final out = Uint8List(length);
     var previous = const <int>[];
     var offset = 0;
     for (var counter = 1; offset < length; counter++) {
       final mac = await _hmac.calculateMac([
         ...previous,
-        ...info,
+        ...ownInfo,
         counter,
       ], secretKey: key);
       previous = mac.bytes;
@@ -60,7 +67,7 @@ abstract base class HkdfAdapter implements Kdf {
 
   @override
   Future<Uint8List> hash(List<int> data) async {
-    final hash = await _hash.hash(data);
+    final hash = await _hash.hash(Uint8List.fromList(data));
     return Uint8List.fromList(hash.bytes);
   }
 }

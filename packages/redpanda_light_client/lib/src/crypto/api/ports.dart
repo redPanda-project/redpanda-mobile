@@ -171,7 +171,11 @@ extension KdfDerive on Kdf {
     required List<int> salt,
     required List<int> info,
     required int length,
-  }) async => expand(await extract(salt, ikm), info, length);
+  }) async {
+    // Copied before the first await: a caller may reuse its buffer.
+    final ownInfo = Uint8List.fromList(info);
+    return expand(await extract(salt, ikm), ownInfo, length);
+  }
 }
 
 /// Encodes a protocol info/label string as bytes, one byte per char

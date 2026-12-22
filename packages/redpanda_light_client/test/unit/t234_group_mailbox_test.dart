@@ -360,6 +360,18 @@ void main() {
       expect(f.net.registrationCount, 1);
     });
 
+    test('an expired mailbox on a dead host stays while no other node takes '
+        'one', () async {
+      final (f, expired) = await expiredOn('gone:1');
+      f.net.nodes.single.registerStatus = Status.INVALID_TIMESTAMP;
+      f.net.elapsedOffset += const Duration(minutes: 11);
+      await f.sweep();
+      expect(f.net.registrationCount, 1);
+      expect(f.client.registeredOutboundHandles.where((oh) => oh.isDerived), [
+        expired,
+      ]);
+    });
+
     test('does not ask a refusing node again in the same pass when the clock '
         'steps back', () async {
       final f = await Fixture.start(asAdmin: false);
@@ -372,6 +384,80 @@ void main() {
       await f.sweep();
       expect(only.registrations, hasLength(1));
     });
+
+    for (final status in [Status.RATE_LIMIT, Status.INVALID_TIMESTAMP]) {
+      final accepted = status == Status.RATE_LIMIT;
+      test('an expired mailbox refused with $status for an hour '
+          '${accepted ? 'is replaced once by another node' : 'stays when all '
+                    'refuse'}', () async {
+        final f = await Fixture.start(asAdmin: false, nodeCount: 2);
+        final expired = await derivedRegistration(
+          channelId: groupId,
+          serverEndpoint: node,
+          lifetime: const Duration(hours: -1),
+        );
+        await f.client.restoreOutboundHandle(expired);
+        final host = f.net.nodes.first..registerStatus = status;
+        final other = f.net.nodes.last;
+        if (!accepted) other.registerStatus = status;
+        await f.sweep();
+        await f.sweep(after: const Duration(minutes: 59));
+        f.net.elapsedOffset += const Duration(minutes: 59);
+        await f.sweep();
+        expect(other.registrations, isEmpty);
+
+        f.net.elapsedOffset += const Duration(minutes: 2);
+        await f.sweep();
+        await f.sweep();
+        final derived = f.client.registeredOutboundHandles.where(
+          (oh) => oh.isDerived,
+        );
+        if (accepted) {
+          expect(derived.single.ohId, isNot(expired.ohId));
+          expect(derived.single.serverEndpoint, other.endpoint);
+          expect(other.registrations, hasLength(1));
+        } else {
+          expect(derived, [expired]);
+        }
+        expect(host.registrations, isNotEmpty);
+      });
+    }
+
+    test(
+      'an expired mailbox whose host answers NOT_FOUND to fetches and nothing '
+      'to the renewal is replaced after an hour',
+      () async {
+        final f = await Fixture.start(asAdmin: false, nodeCount: 2);
+        final expired = await derivedRegistration(
+          channelId: groupId,
+          serverEndpoint: node,
+          lifetime: const Duration(hours: -1),
+        );
+        await f.client.restoreOutboundHandle(expired);
+        f.net.nodes.first
+          ..fetchStatus = Status.NOT_FOUND
+          ..answersRegistration = false;
+        final other = f.net.nodes.last;
+        for (final minutes in [0, 59]) {
+          f.net.elapsedOffset += Duration(minutes: minutes);
+          await f.client.fetchMessages(expired);
+          await f.sweep();
+        }
+        expect(other.registrations, isEmpty);
+        expect(f.client.registeredOutboundHandles, contains(expired));
+
+        f.net.elapsedOffset += const Duration(minutes: 2);
+        await f.client.fetchMessages(expired);
+        await f.sweep();
+        final derived = f.client.registeredOutboundHandles.where(
+          (oh) => oh.isDerived,
+        );
+        expect(derived.single.ohId, isNot(expired.ohId));
+        expect(derived.single.serverEndpoint, other.endpoint);
+        expect(other.registrations, hasLength(1));
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
 
     test('passes a refusing node over for the next one', () async {
       final f = await Fixture.start(asAdmin: false, nodeCount: 2);

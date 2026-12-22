@@ -125,3 +125,25 @@ class DeliveryCollector {
 
   Future<void> cancel() => _sub.cancel();
 }
+
+/// How long after a mailbox registration its host node has announced it.
+///
+/// redpandaj `OhAnnounceJob.announceNewRegistration` schedules the announce of
+/// a new handle 0–2 s (`NEW_REGISTRATION_STAGGER_MS`) after the node handled
+/// the registration, before it answers the client; the insert stores the record
+/// on the host first, where the lookup of a relay finds it. 2 s is therefore
+/// the longest stagger, plus 1 s for the job to run on a loaded machine.
+const Duration ohAnnounceBound = Duration(seconds: 3);
+
+/// Waits out the rest of [ohAnnounceBound]; [sinceRegistration] must be
+/// started when the last `registerOutboundHandle` returned, so time spent
+/// waiting for other things counts.
+///
+/// A deposit forwarded by another node before the announce is parked there for
+/// 15 s (redpandaj `OhForwarder.RETRY_DELAY_MS`). A time bound, because
+/// nothing shows the announce from outside: the node logs it at debug level
+/// only, and a client can look up channel records but not mailbox announces.
+Future<void> waitForOhAnnounce(Stopwatch sinceRegistration) async {
+  final rest = ohAnnounceBound - sinceRegistration.elapsed;
+  if (rest > Duration.zero) await Future.delayed(rest);
+}
