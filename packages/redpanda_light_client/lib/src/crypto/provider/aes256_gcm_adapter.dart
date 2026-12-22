@@ -6,6 +6,9 @@ import '../api/api.dart';
 
 /// AES-256-GCM over `package:cryptography`: 32-byte key, 12-byte nonce,
 /// 16-byte tag appended to the ciphertext.
+///
+/// [seal] and [open] copy their arguments before they suspend, so a caller
+/// may reuse its buffers.
 final class Aes256GcmAdapter implements Aead {
   Aes256GcmAdapter();
 
@@ -33,10 +36,10 @@ final class Aes256GcmAdapter implements Aead {
     List<int> aad,
   ) async {
     final box = await _aesGcm.encrypt(
-      plaintext,
-      secretKey: c.SecretKey(key),
-      nonce: nonce,
-      aad: aad,
+      Uint8List.fromList(plaintext),
+      secretKey: c.SecretKey(Uint8List.fromList(key)),
+      nonce: Uint8List.fromList(nonce),
+      aad: Uint8List.fromList(aad),
     );
     final out = Uint8List(box.cipherText.length + box.mac.bytes.length);
     out.setRange(0, box.cipherText.length, box.cipherText);
@@ -63,9 +66,13 @@ final class Aes256GcmAdapter implements Aead {
     final tag = ciphertextWithTag.sublist(ciphertextWithTag.length - tagLength);
     try {
       final plaintext = await _aesGcm.decrypt(
-        c.SecretBox(cipherText, nonce: nonce, mac: c.Mac(tag)),
-        secretKey: c.SecretKey(key),
-        aad: aad,
+        c.SecretBox(
+          cipherText,
+          nonce: Uint8List.fromList(nonce),
+          mac: c.Mac(tag),
+        ),
+        secretKey: c.SecretKey(Uint8List.fromList(key)),
+        aad: Uint8List.fromList(aad),
       );
       return Uint8List.fromList(plaintext);
     } on c.SecretBoxAuthenticationError {

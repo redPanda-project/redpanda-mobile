@@ -29,7 +29,7 @@ class _FakeNode implements RedPandaNodeLauncher {
   }
 
   @override
-  Future<void> stop() async {
+  Future<void> stop({bool keepData = false}) async {
     log.add('stop $name');
     await stopped.future;
     if (stopError != null) throw stopError!;
@@ -135,6 +135,26 @@ void main() {
       expect(error, isA<StateError>());
     },
   );
+
+  // Without a running process: what kill() and stop() leave on disk.
+  test('kill removes the working directory, stop can keep it', () async {
+    Set<String> workingDirs() => {
+      for (final dir in Directory.systemTemp.listSync())
+        if (dir.path.split('/').last.startsWith('redpanda_node_21951'))
+          dir.path,
+    };
+    final before = workingDirs();
+    final node = RedPandaNodeLauncher(port: 21951);
+    addTearDown(node.stop);
+    final own = workingDirs().difference(before);
+    expect(own, hasLength(1));
+
+    await node.stop(keepData: true);
+    expect(Directory(own.single).existsSync(), isTrue);
+
+    await node.kill();
+    expect(Directory(own.single).existsSync(), isFalse);
+  });
 
   test(
     'a node process that ends is reported at once, with its output',

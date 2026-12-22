@@ -73,11 +73,16 @@ void main() {
   test('no test file outside test/e2e carries the e2e tag', () {
     // An annotation, or a `tags:` argument of test() / group().
     final tagged = RegExp(
-      '^\\s*@Tags\\([^)]*[\'"]e2e[\'"]|\\btags:[^,)\\]]*[\'"]e2e[\'"]',
+      '^\\s*@Tags\\([^)]*[\'"]e2e[\'"]|'
+      // A single tag, or one of a list or set.
+      '\\btags:\\s*(?:const\\s*)?(?:<String>\\s*)?(?:[\\[{][^\\]}]*)?[\'"]e2e[\'"]',
       multiLine: true,
     );
     expect(tagged.hasMatch("@Tags(['e2e'])"), isTrue);
     expect(tagged.hasMatch("  tags: 'e2e',"), isTrue);
+    expect(tagged.hasMatch("  tags: ['slow', 'e2e'],"), isTrue);
+    expect(tagged.hasMatch("  tags: const {'slow', 'e2e'},"), isTrue);
+    expect(tagged.hasMatch("  tags: 'lab', skip: 'e2e',"), isFalse);
 
     final offenders = [
       for (final file in Directory(

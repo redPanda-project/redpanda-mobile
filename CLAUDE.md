@@ -4,10 +4,14 @@
 
 Run `tool/pre_push_validation.sh` (the **Pre-Push Validation** skill,
 `.claude/skills/pre-push-validation/SKILL.md`) before every `report_progress` call.
-It mirrors the CI pipeline step by step (the node-backed E2E suites are opt-in
-via `--with-e2e` — **required** when `packages/redpanda_light_client/lib` or
-`test/e2e` changed, since CI always runs them) and catches formatting, analysis,
-and test failures before they reach GitHub Actions. A pass is exit code 0 **and**
+It mirrors the CI pipeline step by step, except for the node-backed E2E suites,
+and catches formatting, analysis, and unit-test failures before they reach
+GitHub Actions. The E2E suites are not required before a push: CI runs them on
+every PR into `main`, and **no PR is merged before Flutter CI, including E2E, is
+green on its head commit**. GitHub does not enforce this (`main` has no required
+checks), so check it before merging. Run them locally with `--with-e2e` when you
+want the answer sooner, e.g. while working on `test/e2e`, and always before a
+push that no PR run covers. A pass is exit code 0 **and**
 the last line `PRE_PUSH_VALIDATION_OK` — never reconstruct the steps as an
 ad-hoc `cmd | tail && echo OK` chain, and never pipe the script itself into
 `tail`: a pipe swallows the failing exit code (TD048). The script prints
@@ -152,13 +156,14 @@ registry mirror) and `crypto_root.dart` (composition root).
 ## Validation Steps Summary
 
 1. **Light Client** (`packages/redpanda_light_client`):
-   `flutter pub get` → `dart format --output=none --set-exit-if-changed .` → `flutter analyze` → `flutter test --exclude-tags 'e2e || lab'` → `flutter test test/e2e --tags e2e --concurrency=1` (E2E: `--with-e2e`)
+   `flutter pub get` → `dart format --output=none --set-exit-if-changed .` → `flutter analyze` → `flutter test --exclude-tags 'e2e || lab'` (E2E, `flutter test test/e2e --tags e2e --concurrency=1`: in CI before the merge, locally optional via `--with-e2e`)
 
 2. **Main App** (project root):
    `flutter pub get` → `dart format --output=none --set-exit-if-changed .` → `dart run build_runner build --delete-conflicting-outputs` → `flutter analyze` → `flutter test`
 
-> No push is allowed without a successful run of all steps
-> (`tool/pre_push_validation.sh` exits 0 and prints `PRE_PUSH_VALIDATION_OK`).
+> No push is allowed without a successful run of these steps
+> (`tool/pre_push_validation.sh` exits 0 and prints `PRE_PUSH_VALIDATION_OK`),
+> and no merge without a green Flutter CI run, including E2E, on the PR's head.
 > On failure: fix the problem and re-run the validation.
 
 ## Flutter / Dart Versions
