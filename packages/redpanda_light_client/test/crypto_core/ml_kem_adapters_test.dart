@@ -1,0 +1,221 @@
+/// What the ML-KEM adapters do beyond the port contract (which
+/// `port_contracts_test.dart` runs against them): the random draws, the
+/// all-zero check of the hybrid, the modulus boundary and hostile input.
+library;
+
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart' as c;
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_x25519_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
+import 'package:test/test.dart';
+
+import 'support/degenerate_kem_keys.dart';
+import 'support/hex.dart';
+import 'support/test_random_sources.dart';
+
+final Matcher _kemException = throwsA(isA<KemException>());
+
+Future<Uint8List> _x25519Public(List<int> seed) async {
+  final pair = await c.X25519().newKeyPairFromSeed(seed);
+  return Uint8List.fromList((await pair.extractPublicKey()).bytes);
+}
+
+void main() {
+  test('the provider resolves 0x0103 and 0x0120', () {
+    final provider = StandardCryptoProvider();
+    expect(provider.kem(const AlgId(0x0103)), isA<MlKem1024Adapter>());
+    expect(provider.kem(const AlgId(0x0120)), isA<MlKem1024X25519Adapter>());
+  });
+
+  group('random draws', () {
+    test('ML-KEM-1024: 64 bytes d‖z per key pair, 32 bytes m per '
+        'encapsulation, none to decapsulate', () async {
+      final random = RecordingRandomSource(SeededRandomSource(1));
+      final kem = MlKem1024Adapter(random);
+
+      final pair = await kem.generateKeyPair();
+      expect([for (final d in random.draws) d.length], [64]);
+      expect(pair.privateKey.bytes, random.draws.single);
+      random.draws.clear();
+
+      final sent = await kem.encapsulate(pair.publicKey);
+      expect([for (final d in random.draws) d.length], [32]);
+      final again = await MlKem1024Adapter(
+        FixedRandomSource(random.draws),
+      ).encapsulate(pair.publicKey);
+      expect(again.ciphertext, sent.ciphertext);
+      random.draws.clear();
+
+      await kem.decapsulate(pair.privateKey, sent.ciphertext);
+      expect(random.draws, isEmpty);
+    });
+
+    test('hybrid: 32 bytes per key pair; m, then sk_E per '
+        'encapsulation', () async {
+      final random = RecordingRandomSource(SeededRandomSource(2));
+      final kem = MlKem1024X25519Adapter(random);
+
+      final pair = await kem.generateKeyPair();
+      expect([for (final d in random.draws) d.length], [32]);
+      expect(pair.privateKey.bytes, random.draws.single);
+      random.draws.clear();
+
+      final sent = await kem.encapsulate(pair.publicKey);
+      expect([for (final d in random.draws) d.length], [32, 32]);
+      final [m, skE] = random.draws;
+      // The first draw is the ML-KEM message, the second the X25519 key.
+      final mlKem = await MlKem1024Adapter(FixedRandomSource([m])).encapsulate(
+        PublicKey(
+          MlKem1024Adapter.algId,
+          Uint8List.fromList(pair.publicKey.bytes.sublist(0, 1568)),
+        ),
+      );
+      expect(sent.ciphertext.sublist(0, 1568), mlKem.ciphertext);
+      expect(sent.ciphertext.sublist(1568), await _x25519Public(skE));
+      random.draws.clear();
+
+      await kem.decapsulate(pair.privateKey, sent.ciphertext);
+      expect(random.draws, isEmpty);
+    });
+
+    test('a source that returns too few bytes is a StateError, so the '
+        'library never draws the rest itself', () async {
+      for (final kem in <Kem>[
+        MlKem1024Adapter(_ShortRandomSource()),
+        MlKem1024X25519Adapter(_ShortRandomSource()),
+      ]) {
+        await expectLater(kem.generateKeyPair(), throwsStateError);
+      }
+      final pair = await MlKem1024Adapter(
+        SeededRandomSource(3),
+      ).generateKeyPair();
+      await expectLater(
+        MlKem1024Adapter(_ShortRandomSource()).encapsulate(pair.publicKey),
+        throwsStateError,
+      );
+    });
+  });
+
+  group('hybrid: an all-zero X25519 output', () {
+    final kem = MlKem1024X25519Adapter(SeededRandomSource(4));
+
+    // The library answers these points with 32 zero bytes, it does not
+    // throw: the rejection is the adapter's own check.
+    test('is what the library computes for every listed point', () async {
+      final x25519 = c.X25519();
+      final own = await x25519.newKeyPairFromSeed(List.filled(32, 7));
+      for (final MapEntry(key: name, value: point)
+          in smallOrderPoints.entries) {
+        final secret = await x25519.sharedSecretKey(
+          keyPair: own,
+          remotePublicKey: c.SimplePublicKey(
+            unhex(point),
+            type: c.KeyPairType.x25519,
+          ),
+        );
+        expect(await secret.extractBytes(), List.filled(32, 0), reason: name);
+      }
+    });
+
+    test('is rejected when encapsulating and when decapsulating', () async {
+      final pair = await kem.generateKeyPair();
+      final sent = await kem.encapsulate(pair.publicKey);
+      final degenerate = throwsA(
+        isA<KemException>().having(
+          (e) => e.message,
+          'message',
+          contains('all-zero'),
+        ),
+      );
+      for (final MapEntry(key: name, value: change) in smallOrderTails(
+        'X25519',
+      ).entries) {
+        // publicKeyFromBytes does not compute X25519.
+        final ek = kem.publicKeyFromBytes(change(pair.publicKey.bytes));
+        await expectLater(kem.encapsulate(ek), degenerate, reason: name);
+        await expectLater(
+          kem.decapsulate(pair.privateKey, change(sent.ciphertext)),
+          degenerate,
+          reason: name,
+        );
+      }
+    });
+  });
+
+  for (final kem in <Kem>[
+    MlKem1024Adapter(SeededRandomSource(5)),
+    MlKem1024X25519Adapter(SeededRandomSource(6)),
+  ]) {
+    group('hostile input, ${kem.id}', () {
+      test('coefficient q - 1 is a valid encoding, q is not', () async {
+        final ek = (await kem.generateKeyPair()).publicKey.bytes;
+        for (final index in [0, 1, 1023]) {
+          final accepted = withCoefficient(ek, index, 3328);
+          await kem.encapsulate(kem.publicKeyFromBytes(accepted));
+          expect(
+            () => kem.publicKeyFromBytes(withCoefficient(ek, index, 3329)),
+            _kemException,
+          );
+        }
+      });
+
+      test('public keys and ciphertexts of any length are a '
+          'KemException', () async {
+        final pair = await kem.generateKeyPair();
+        for (final length in [0, 1, 32, 1567, 1568, 1599, 1600, 1601, 10000]) {
+          final bytes = Uint8List(length);
+          if (length != kem.publicKeyLength) {
+            expect(() => kem.publicKeyFromBytes(bytes), _kemException);
+            await expectLater(
+              kem.encapsulate(PublicKey(kem.id, bytes)),
+              _kemException,
+            );
+          }
+          if (length != kem.ciphertextLength) {
+            await expectLater(
+              kem.decapsulate(pair.privateKey, bytes),
+              _kemException,
+            );
+          }
+        }
+      });
+
+      test('random bytes of the right length never raise an '
+          'Error', () async {
+        final noise = SeededRandomSource(7);
+        final pair = await kem.generateKeyPair();
+        for (var i = 0; i < 10; i++) {
+          expect(
+            () => kem.publicKeyFromBytes(noise.bytes(kem.publicKeyLength)),
+            _kemException,
+          );
+          // Implicit rejection: another secret, no exception.
+          expect(
+            await kem.decapsulate(
+              pair.privateKey,
+              noise.bytes(kem.ciphertextLength),
+            ),
+            hasLength(32),
+          );
+        }
+      });
+
+      test('a private key of the wrong length is the caller\'s '
+          'ArgumentError', () async {
+        final wrong = PrivateKey(kem.id, Uint8List(kem.privateKeyLength - 1));
+        await expectLater(
+          kem.decapsulate(wrong, Uint8List(kem.ciphertextLength)),
+          throwsArgumentError,
+        );
+      });
+    });
+  }
+}
+
+class _ShortRandomSource implements RandomSource {
+  @override
+  Uint8List bytes(int count) => Uint8List(count ~/ 2);
+}

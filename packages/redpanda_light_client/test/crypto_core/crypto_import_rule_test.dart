@@ -63,17 +63,17 @@ import 'support/import_rule.dart';
 /// Packages that implement cryptographic primitives (ciphers, signatures,
 /// key agreement, KDFs, hashes). Only `crypto/provider/` may import them.
 ///
-/// The first two are dependencies today. The others are listed so that
+/// The first three are dependencies today. The others are listed so that
 /// adding one of them is covered without touching this test.
 const Set<String> cryptoPackages = {
   'crypto',
   'cryptography',
+  'pqcrypto',
   // Not dependencies (yet):
   'cryptography_flutter',
   'cryptography_plus',
   'cryptography_flutter_plus',
   'pointycastle',
-  'pqcrypto',
   'post_quantum_crypto',
   'tom_pqc',
   'oqs',
