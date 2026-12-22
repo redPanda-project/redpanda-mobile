@@ -1,5 +1,11 @@
 @Tags(['e2e'])
-@Retry(2)
+// @Retry(1), not 2 (T214): the time-bounded send loop makes a false failure
+// negligible, so the retry only absorbs a setUp hiccup. A second retry would
+// let a defect that hits only this suite take up to 3 x 10 min (tag timeout)
+// of the 30-min serial CI e2e step and kill it instead of failing this test
+// by name; a general routing defect overruns the step anyway (the other
+// routing suites keep @Retry(2)).
+@Retry(1)
 @Timeout(Duration(minutes: 10))
 library;
 
@@ -24,14 +30,15 @@ import 'test_helpers.dart';
 /// re-sending over FRESH hops until the message lands.
 ///
 /// Topology (suite-private ports, T30): one isolated entry node that both
-/// clients talk to, four relay candidates seeded with the entry address. THREE
-/// relays stay alive; the FOURTH is started (so Alice learns it as a hop
-/// candidate with its X25519 key over the peer exchange) and then STOPPED — a
-/// provably dead hop, exactly the realnet 2026-07-18 situation. Alice's hop
-/// selector picks 3 of the 4 candidates per attempt, so many attempts route
-/// through the dead hop and are lost; the retry over fresh hops eventually
-/// picks three live relays and Bob receives the message. Bob's OH lives on the
-/// entry node; the final live relay forwards the deposit to it (MS02b).
+/// clients talk to, four relay candidates seeded with the entry address. All
+/// four are started (so Alice learns each as a hop candidate with its X25519
+/// key over the peer exchange); then ONE is STOPPED — a provably dead hop,
+/// exactly the realnet 2026-07-18 situation. Alice's hop selector picks 3 of
+/// the 4 candidates per attempt, so many attempts route through the dead hop
+/// and are lost; the retry over fresh hops eventually picks three live relays
+/// and Bob receives the message. Bob's OH lives on the entry node; the final
+/// live relay forwards the deposit to it (MS02b). Which relay dies is chosen
+/// from the relays' KadIds, see [chooseDeadRelay].
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
@@ -39,17 +46,13 @@ void main() async {
   // left bound by one wedged the other (TD120). Every e2e suite keeps a
   // disjoint range; `e2e_port_isolation_test.dart` pins that.
   const entryPort = 20660;
-  const liveRelayPorts = [20661, 20662, 20663];
-  const deadRelayPort = 20664;
+  const relayPorts = [20661, 20662, 20663, 20664];
   const entryAddress = '127.0.0.1:$entryPort';
-  final liveRelayAddresses = liveRelayPorts.map((p) => '127.0.0.1:$p').toSet();
-  const deadRelayAddress = '127.0.0.1:$deadRelayPort';
   // Alice may pick ANY of the four candidates (three live + one dead).
-  final allRelayAddresses = {...liveRelayAddresses, deadRelayAddress};
+  final allRelayAddresses = relayPorts.map((p) => '127.0.0.1:$p').toSet();
 
   group('E2E T45/T41: garlic-only delivery survives a dead relay hop', () {
     final launchers = <RedPandaNodeLauncher>[];
-    RedPandaNodeLauncher? deadRelay;
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
 
@@ -57,7 +60,7 @@ void main() async {
       // Entry node first, isolated (T29 'none'); the relays are seeded with
       // the entry address (T30) so they connect at boot and inter-connect via
       // the periodic peer-list exchange.
-      for (final port in [entryPort, ...liveRelayPorts]) {
+      for (final port in [entryPort, ...relayPorts]) {
         final launcher = RedPandaNodeLauncher(
           port: port,
           seeds: [if (port != entryPort) entryAddress],
@@ -65,13 +68,6 @@ void main() async {
         launchers.add(launcher);
         await launcher.start();
       }
-      // The soon-to-be-dead relay: start it so its identity + X25519 key reach
-      // Alice through the peer exchange, then stop it mid-test.
-      deadRelay = RedPandaNodeLauncher(
-        port: deadRelayPort,
-        seeds: [entryAddress],
-      );
-      await deadRelay!.start();
 
       Future<Socket> entryOnly(String host, int port) {
         if ('$host:$port' != entryAddress) {
@@ -115,9 +111,6 @@ void main() async {
           await launcher.stop();
         }
         launchers.clear();
-        // deadRelay is normally stopped mid-test; stop again is a no-op safety.
-        await deadRelay?.stop();
-        deadRelay = null;
       }
     });
 
@@ -145,13 +138,32 @@ void main() async {
         );
 
         await waitForRelayCandidates(alice, allRelayAddresses, who: 'Alice');
-        // Let the relay interconnections settle (30-second peer-list cycle).
-        await Future.delayed(const Duration(seconds: 5));
+        final relayKadIds = {
+          for (final peer in alice.getDebugPeerStats())
+            if (allRelayAddresses.contains(peer.address) && peer.nodeId != null)
+              int.parse(peer.address.split(':').last): peer.nodeId!,
+        };
+        final deadPort = chooseDeadRelay(relayKadIds);
+        final relays = launchers.sublist(1);
+        final deadRelay = relays.firstWhere((l) => l.port == deadPort);
+        final liveRelays = relays.where((l) => l != deadRelay).toList();
+        String prefix(int port) => relayKadIds[port]!.substring(0, 2);
+        final survivors = [
+          for (final l in liveRelays) '${l.port}:${prefix(l.port)}',
+        ].join(' ');
+        print(
+          'T45: stopping relay $deadPort (prefix ${prefix(deadPort)}), '
+          'survivors $survivors',
+        );
+        // Let the live relays mesh (30-second peer-list cycle) before any
+        // send: until then a relay-to-relay hop can be dropped even on an
+        // all-live path (T214, see waitForNodeMesh). Polled instead of the
+        // former fixed 5 s, which did not cover the cycle.
+        await waitForNodeMesh(liveRelays);
 
         // Kill one relay AFTER Alice learned it: from now on it is a dead hop
         // that the selector may still pick.
-        await deadRelay!.stop();
-        deadRelay = null;
+        await deadRelay.stop();
         await Future.delayed(const Duration(seconds: 2));
 
         // Garlic delivery is fire-and-forget: re-send the SAME logical message
@@ -163,7 +175,21 @@ void main() async {
         final received = DeliveryCollector(bob);
         addTearDown(received.cancel);
 
-        for (var attempt = 0; attempt < 12; attempt++) {
+        // T214: [chooseDeadRelay] makes an attempt avoid the dead hop with
+        // p >= 1/4 (exactly 1/4 when the four prefixes differ). The former
+        // 12 attempts left 0.75^12 = 3.2 % of runs failing although nothing
+        // was wrong. The loop is bounded by time, not by count, so a
+        // real routing defect fails the named expectation below after
+        // ~4.5 min instead of eating the serial CI e2e step: an attempt
+        // (send + 6 s wait) took ~6.3 s over 30 runs under load, so 4 min
+        // allow ~38 attempts and a false failure needs all of them to hit the
+        // dead hop, 0.75^38 = 2e-5 (still 0.75^30 = 2e-4 at 8 s an attempt).
+        // A late delivery of an earlier attempt is collected by a later wait.
+        const sendBudget = Duration(minutes: 4);
+        final sending = Stopwatch()..start();
+        var attempts = 0;
+        while (sending.elapsed < sendBudget) {
+          attempts++;
           messageId = await alice.sendMessage(
             channel.id,
             content,
@@ -177,10 +203,21 @@ void main() async {
           );
           await received.waitUntil(
             (m) => m.any((x) => x.content == content),
-            timeout: const Duration(seconds: 12),
+            timeout: const Duration(seconds: 6),
           );
           if (received.messages.any((x) => x.content == content)) break;
         }
+        // The last attempt had only 6 s for three hops, the deposit and Bob's
+        // poll: give it the former 12 s window once more (returns at once
+        // when the message is already there).
+        await received.waitUntil(
+          (m) => m.any((x) => x.content == content),
+          timeout: const Duration(seconds: 12),
+        );
+        print(
+          'T45: $attempts send attempt(s) in '
+          '${sending.elapsed.inSeconds} s (budget ${sendBudget.inSeconds} s)',
+        );
 
         expect(
           received.messages.map((m) => m.content),
@@ -196,4 +233,29 @@ void main() async {
       skip: jarAvailable ? null : 'RedPanda JAR not found',
     );
   });
+}
+
+/// Picks the relay port to stop from the relays' KadIds (hex, keyed by port).
+///
+/// `HopSelector.selectHops` is not uniform: it shuffles the candidates, then
+/// takes one per distinct first KadId byte and only then tops up with the
+/// candidates it skipped. A dead relay that is the ONLY holder of its prefix
+/// while the four relays show just two or three prefixes is therefore in
+/// EVERY selection, and the test would fail after its full budget although
+/// nothing is broken (~1.2 % of runs with random KadIds). So:
+/// - four distinct prefixes: any choice avoids the dead hop with p = 1/4;
+///   stop the highest port (deterministic, the former fixed choice);
+/// - otherwise stop a relay that SHARES its prefix (highest such port). With
+///   one shared pair the survivors have distinct prefixes and an attempt
+///   avoids the dead hop with p = 1/2; with two pairs (no survivor set can be
+///   prefix-distinct) p = 1/4; with a triple p = 1/3; with one prefix for
+///   all four the selection is uniform, p = 1/4.
+int chooseDeadRelay(Map<int, String> kadIdsByPort) {
+  String prefix(int port) => kadIdsByPort[port]!.substring(0, 2);
+  final ports = kadIdsByPort.keys.toList()..sort();
+  final shared = [
+    for (final port in ports)
+      if (ports.where((p) => prefix(p) == prefix(port)).length > 1) port,
+  ];
+  return shared.isEmpty ? ports.last : shared.last;
 }
