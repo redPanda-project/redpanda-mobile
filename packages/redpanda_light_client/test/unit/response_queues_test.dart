@@ -61,10 +61,13 @@ void main() {
     expect(await renew(a), isFalse);
     final next = renew(b);
     await received(b, 1);
-    a.answerRegistration(Status.BAD_REQUEST);
-    await Future<void>.delayed(const Duration(milliseconds: 100));
     b.answerRegistration(Status.OK);
     expect(await next, isTrue);
+
+    a.answerRegistration(Status.BAD_REQUEST); // the late one
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    a.answersRegistration = true;
+    expect(await renew(a), isTrue);
   });
 
   test('registrations on two nodes at once get their own answers', () async {
