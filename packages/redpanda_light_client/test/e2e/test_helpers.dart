@@ -21,14 +21,14 @@ import '../helpers/wait_for.dart';
 Future<bool> waitForEncryption(
   RedPandaLightClient client, {
   int maxWaitMs = 40000,
-  int intervalMs = 500,
+  int intervalMs = 50,
 }) async {
-  final iterations = maxWaitMs ~/ intervalMs;
-  for (int i = 0; i < iterations; i++) {
+  final elapsed = Stopwatch()..start();
+  while (!client.isEncryptionActive) {
+    if (elapsed.elapsedMilliseconds >= maxWaitMs) return false;
     await Future.delayed(Duration(milliseconds: intervalMs));
-    if (client.isEncryptionActive) return true;
   }
-  return false;
+  return true;
 }
 
 /// Polls until [client] knows every relay in [relayAddresses] incl. its
