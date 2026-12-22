@@ -13,6 +13,7 @@ import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/wait_for.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
 
@@ -56,7 +57,6 @@ void main() async {
       try {
         await alice.disconnect();
         await bob.disconnect();
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
         await launcher.stop();
       }
@@ -106,8 +106,19 @@ void main() async {
         expect(messages.first.channelId, equals(sharedChannel.id));
         expect(bobOH.lastCursor, greaterThan(0));
 
-        // The mailbox update for persistence was emitted.
+        // The AckFetch runs in the background and the client reports no event
+        // for its completion. This pause lets it reach the node before the
+        // fetch below; polling that fetch instead would ack the items itself
+        // and hide a missing AckFetch.
         await Future.delayed(const Duration(milliseconds: 100));
+
+        // The mailbox update for persistence was emitted.
+        await waitFor(
+          () =>
+              updates.isNotEmpty && updates.last.lastCursor == bobOH.lastCursor,
+          description: 'mailbox update with the new cursor',
+          interval: const Duration(milliseconds: 50),
+        );
         expect(updates, isNotEmpty);
         expect(updates.last.lastCursor, equals(bobOH.lastCursor));
         expect(updates.last.channelId, equals(sharedChannel.id));
@@ -183,6 +194,9 @@ void main() async {
         // Wait for the first copy, then give a possible second copy time to
         // land too (the node does not dedup, so both may arrive on the wire).
         await delivery.waitForCount(1);
+        // Fixed window on purpose: it gives a second copy the chance to show
+        // up so that the check below can see it. There is no event to wait
+        // for, because a correct client delivers nothing more.
         await Future.delayed(const Duration(seconds: 1));
         final received = delivery.messages;
 
