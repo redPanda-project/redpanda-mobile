@@ -485,9 +485,10 @@ void main() {
 
   group('an expired derived mailbox', () {
     Future<(ScriptedNetwork, List<OHRegistration>)> expired(
-      List<String> endpoints,
-    ) async {
-      final net = await network(nodes: 3);
+      List<String> endpoints, {
+      int nodes = 3,
+    }) async {
+      final net = await network(nodes: nodes);
       net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
       final handles = [
         for (final endpoint in endpoints)
@@ -507,19 +508,38 @@ void main() {
       for (final id in all) HEX.encode(id),
     };
 
-    test('on a dead host is removed and replaced', () async {
-      final (net, handles) = await expired([
-        'gone:1',
-        'node0:5000',
-        'node1:5000',
-      ]);
+    /// One sweep, [after] the previous one.
+    Future<void> sweep(
+      ScriptedNetwork net, {
+      Duration after = const Duration(minutes: 2),
+    }) async {
+      net.clockOffset += after;
+      net.elapsedOffset += after;
+      await net.client.sweepOhRedundancy();
+    }
+
+    const beyondGrace = Duration(minutes: 11);
+
+    List<String> removals(ScriptedNetwork net) {
       final removed = <String>[];
       net.client.stateUpdates.listen((update) {
         if (update is OwnOhRemovedUpdate) {
           removed.add(HEX.encode(update.ohId));
         }
       });
-      await net.client.sweepOhRedundancy();
+      return removed;
+    }
+
+    test('on a dead host is removed and replaced', () async {
+      final (net, handles) = await expired([
+        'gone:1',
+        'node0:5000',
+        'node1:5000',
+      ]);
+      final removed = removals(net);
+      await sweep(net);
+      expect(removed, isEmpty);
+      await sweep(net, after: beyondGrace);
 
       expect(removed, [HEX.encode(handles.first.ohId)]);
       final own = net.client.registeredOutboundHandles;
@@ -535,7 +555,8 @@ void main() {
 
     test('alone on a dead host is replaced in the same pass', () async {
       final (net, handles) = await expired(['gone:1']);
-      await net.client.sweepOhRedundancy();
+      await sweep(net);
+      await sweep(net, after: beyondGrace);
       expect(holds(net.client, handles.single), isFalse);
       expect(net.client.registeredOutboundHandles, hasLength(3));
     });
@@ -559,6 +580,94 @@ void main() {
           greaterThan(DateTime.now().millisecondsSinceEpoch),
         );
       }
+    });
+
+    test('renewed by another path during the sweep is kept', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 1);
+      final node = net.nodes.single;
+      node.answersRegistration = false;
+      node.onRegistration = () {
+        if (node.registrations.length < 2) return;
+        node.answerRegistration(
+          Status.OK,
+          expiresAtMs: node.registrations.first.requestedExpiresAt,
+        );
+        node.answerRegistration(Status.RATE_LIMIT);
+      };
+      final removed = removals(net);
+      final renewal = net.client.renewOutboundHandle(handles.single);
+      await sweep(net);
+      expect(await renewal, isTrue);
+      expect(removed, isEmpty);
+      expect(holds(net.client, handles.single), isTrue);
+    });
+
+    for (final status in [Status.INVALID_TIMESTAMP, Status.RATE_LIMIT]) {
+      test('stays while its host answers $status', () async {
+        final (net, handles) = await expired([
+          'node0:5000',
+          'node1:5000',
+          'node2:5000',
+        ]);
+        for (final node in net.nodes) {
+          node.registerStatus = status;
+        }
+        final removed = removals(net);
+        await sweep(net);
+        await sweep(net, after: beyondGrace);
+        expect(removed, isEmpty);
+        expect(net.client.registeredOutboundHandles, hasLength(handles.length));
+      });
+    }
+
+    test('an answer of the host starts the grace period anew', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 2);
+      final host = net.nodes.first..answersRegistration = false;
+      await sweep(net);
+      host
+        ..answersRegistration = true
+        ..registerStatus = Status.RATE_LIMIT;
+      await sweep(net);
+      host.answersRegistration = false;
+      await sweep(net, after: beyondGrace);
+      expect(holds(net.client, handles.single), isTrue);
+    });
+
+    test('stays while its host is out of reach for less than the grace '
+        'period', () async {
+      final (net, handles) = await expired(['gone:1']);
+      final removed = removals(net);
+      await sweep(net);
+      await sweep(net, after: const Duration(minutes: 8));
+      expect(removed, isEmpty);
+      expect(holds(net.client, handles.single), isTrue);
+    });
+
+    test('stays while no other node can take over', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 1);
+      net.nodes.single.answersRegistration = false;
+      final removed = removals(net);
+      await sweep(net);
+      await sweep(net, after: beyondGrace);
+      expect(removed, isEmpty);
+      expect(holds(net.client, handles.single), isTrue);
+    });
+
+    test('a silent host is asked once per sweep, and its mailboxes move to '
+        'other nodes', () async {
+      final (net, handles) = await expired(['node0:5000', 'node0:5000']);
+      final host = net.nodes.first..answersRegistration = false;
+      await sweep(net);
+      expect(host.registrations, hasLength(1));
+      await sweep(net, after: beyondGrace);
+      expect(host.registrations, hasLength(2));
+      for (final oh in handles) {
+        expect(holds(net.client, oh), isFalse);
+      }
+      expect(
+        net.client.registeredOutboundHandles.map((oh) => oh.serverEndpoint),
+        unorderedEquals(['node1:5000', 'node2:5000']),
+      );
     });
   });
 
