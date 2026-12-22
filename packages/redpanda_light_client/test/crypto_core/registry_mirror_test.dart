@@ -20,7 +20,8 @@
 ///
 /// Not compared — the registry's own prose, listed in the `_ignored…`
 /// constants below. Every other key must be known here, so a new field is
-/// never ignored by accident. `phase` must be 1: this is the phase 1 mirror,
+/// never ignored by accident. `phase` must be [_mirroredPhase] (the Dart rows are
+/// the phase 1 subset, the phase 2 rows are listed as not implemented),
 /// and `generatedFrom` must name the Java class the mirror follows.
 library;
 
@@ -214,6 +215,30 @@ const List<Map<String, Object?>> _notImplementedSuites = [
   },
 ];
 
+/// The registry order of all rows, implemented or not. The whole table's
+/// order counts, so a reordering upstream is red.
+const _algorithmOrder = [
+  '0x0120 KEM',
+  '0x0181 DH',
+  '0x0201 SIG',
+  '0x0203 SIG',
+  '0x0210 SIG',
+  '0x0301 AEAD',
+  '0x0302 AEAD',
+  '0x0401 KDF',
+  '0x0402 KDF',
+  '0x0501 HASH',
+  '0x0502 HASH',
+];
+const _suiteOrder = [
+  '0x0100',
+  '0x0111',
+  '0x0112',
+  '0x0201',
+  '0x0202',
+  '0x0301',
+];
+
 /// Signature scheme rows without a Dart implementation (none).
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
@@ -221,7 +246,10 @@ const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 /// the `rp-sig-v1` encoding, anchor sets and fixed-purpose algorithms.
 /// Dart implements none of it yet (the `S-C` of `signatureSets` is not the
 /// raw signature scheme `S-C`), so every key is listed here and compared
-/// exactly.
+/// exactly. What is compared are the set members, limits and algorithm ids.
+/// The `rp-sig-v1` encoding itself is described only in the registry's
+/// `notes`, which this test ignores: it is NOT pinned here. The shared
+/// cross-language vectors must cover that format when Dart implements it.
 const Map<String, Object?> _notImplementedValues = {
   'limits': <String, Object?>{},
   'lifetimes': <String, Object?>{},
@@ -339,8 +367,9 @@ void _expectSameRows(
   List<Map<String, Object?>> dart,
   List<Map<String, Object?>> notInDart,
   List<_Json> json,
-  Set<String> ignored,
-) {
+  Set<String> ignored, {
+  List<Object?>? order,
+}) {
   final dartIds = [for (final row in dart) identifier(row)];
   final notInDartIds = [for (final row in notInDart) identifier(row)];
   final jsonIds = [for (final row in json) identifier(row)];
@@ -374,6 +403,14 @@ void _expectSameRows(
     reason:
         '$what: crypto-registry.json (actual) and the Dart StandardSuites '
         '(expected) do not list the Dart rows in the same order',
+  );
+  expect(
+    jsonIds,
+    order ?? [...dartIds, ...notInDartIds],
+    reason:
+        '$what: crypto-registry.json (actual) lists the rows in another '
+        'order than the expected registry order (expected) — the order of '
+        'the whole table counts',
   );
   final expectedById = {
     for (final row in [...dart, ...notInDart]) identifier(row): row,
@@ -434,6 +471,8 @@ void _checkMirror(
       _notImplementedSignatureSchemes,
   Map<String, Object?> dartValues = _dartValues,
   Map<String, Object?> notImplementedValues = _notImplementedValues,
+  List<String> algorithmOrder = _algorithmOrder,
+  List<String> suiteOrder = _suiteOrder,
 }) {
   // --- schema ---------------------------------------------------------
   expect(
@@ -542,6 +581,7 @@ void _checkMirror(
     notImplementedAlgorithms,
     jsonAlgorithms,
     _ignoredAlgorithmKeys,
+    order: algorithmOrder,
   );
   _expectSameRows(
     'suite',
@@ -550,6 +590,7 @@ void _checkMirror(
     notImplementedSuites,
     jsonSuites,
     _ignoredSuiteKeys,
+    order: suiteOrder,
   );
   _expectSameRows(
     'signature scheme',
@@ -1252,6 +1293,23 @@ void main() {
 
     // The lists in this file are part of the comparison: dropping an entry
     // (or listing a row Dart also implements) is red.
+    expectRed('two not-implemented suites swapped (L-H1, L-H2)', (c) {
+      final list = c['suites'] as List<dynamic>;
+      final a = list.indexWhere((r) => (r as _Json)['id'] == '0x0111');
+      final b = list.indexWhere((r) => (r as _Json)['id'] == '0x0112');
+      final tmp = list[a];
+      list[a] = list[b];
+      list[b] = tmp;
+    });
+    expectRed('two not-implemented algorithms swapped (ML-DSA, SLH-DSA)', (c) {
+      final list = c['algorithms'] as List<dynamic>;
+      final a = list.indexWhere((r) => (r as _Json)['id'] == '0x0203');
+      final b = list.indexWhere((r) => (r as _Json)['id'] == '0x0210');
+      final tmp = list[a];
+      list[a] = list[b];
+      list[b] = tmp;
+    });
+
     test('an entry taken out of a not-implemented list is red', () {
       final red = throwsA(isA<TestFailure>());
       expect(
@@ -1337,6 +1395,7 @@ void main() {
       _checkMirror(
         withAlgorithm(sameIdOtherRole),
         algorithms: [...StandardSuites.algorithms, sameIdOtherRole],
+        algorithmOrder: [..._algorithmOrder, '0x0181 AEAD'],
       );
     });
 
