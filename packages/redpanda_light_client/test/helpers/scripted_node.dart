@@ -46,6 +46,15 @@ class ScriptedNode implements Socket {
   /// False: registrations are received and never answered.
   bool answersRegistration = true;
 
+  /// False: fetches are received and never answered.
+  bool answersFetch = true;
+
+  /// False: no new connection is accepted.
+  bool reachable = true;
+
+  /// Sends a register answer with [protobuf] as its body.
+  void sendRegisterAnswer(List<int> protobuf) => _sendFrame(151, protobuf);
+
   /// Runs when a registration arrives, before it is answered.
   void Function()? onRegistration;
 
@@ -139,6 +148,7 @@ class ScriptedNode implements Socket {
         );
       case 152:
         fetches.add(FetchRequest.fromBuffer(payload));
+        if (!answersFetch) return;
         final response = FetchResponse()
           ..status = fetchStatus
           ..nextCursor = fixnum.Int64.ZERO;
@@ -246,7 +256,9 @@ class ScriptedNetwork {
       socketFactory: (host, port) async {
         dialled.add('$host:$port');
         for (final node in nodes) {
-          if (node.endpoint == '$host:$port') return node.._accept();
+          if (node.endpoint == '$host:$port' && node.reachable) {
+            return node.._accept();
+          }
         }
         throw const SocketException('unreachable in this test');
       },

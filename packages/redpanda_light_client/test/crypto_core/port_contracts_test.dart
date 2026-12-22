@@ -189,6 +189,125 @@ void main() {
     vectors: nistSha512Vectors,
   );
 
+  // A caller may wipe or reuse its lists as soon as it holds the future.
+  group('lists overwritten while a future is pending change nothing', () {
+    Future<T> overwritten<T>(
+      List<List<int>> inputs,
+      Future<T> Function(List<Uint8List> lists) call,
+    ) {
+      final lists = [for (final input in inputs) Uint8List.fromList(input)];
+      final future = call(lists);
+      for (final list in lists) {
+        list.fillRange(0, list.length, 0xaa);
+      }
+      return future;
+    }
+
+    test('AES-256-GCM', () async {
+      final aead = Aes256GcmAdapter();
+      final key = ref.pattern(32, 1);
+      final nonce = ref.pattern(12, 40);
+      final plaintext = ref.pattern(100, 60);
+      final aad = ref.pattern(20, 90);
+      final expected = await aead.seal(key, nonce, plaintext, aad);
+
+      expect(
+        await overwritten([
+          key,
+          nonce,
+          plaintext,
+          aad,
+        ], (l) => aead.seal(l[0], l[1], l[2], l[3])),
+        expected,
+      );
+      expect(
+        await overwritten([
+          key,
+          nonce,
+          expected,
+          aad,
+        ], (l) => aead.open(l[0], l[1], l[2], l[3])),
+        plaintext,
+      );
+    });
+
+    test('X25519', () async {
+      final dh = X25519RawAdapter(SecureRandomSource());
+      final seed = ref.pattern(32, 1);
+      final expected = await dh.deriveKeyPair(seed, '');
+      final pair = await overwritten([seed], (l) => dh.deriveKeyPair(l[0], ''));
+      expect(pair.privateKey.bytes, seed);
+      expect(pair.publicKey.bytes, expected.publicKey.bytes);
+
+      final peer = await dh.deriveKeyPair(ref.pattern(32, 40), '');
+      expect(
+        await overwritten(
+          [seed, peer.publicKey.bytes],
+          (l) => dh.agree(
+            dh.privateKeyFromBytes(l[0]),
+            dh.publicKeyFromBytes(l[1]),
+          ),
+        ),
+        await dh.agree(expected.privateKey, peer.publicKey),
+      );
+    });
+
+    test('Ed25519', () async {
+      final signer = Ed25519Adapter(SecureRandomSource());
+      final seed = ref.pattern(32, 1);
+      final message = ref.pattern(100, 60);
+      final expected = await signer.deriveKeyPair(seed, '');
+      final pair = await overwritten([
+        seed,
+      ], (l) => signer.deriveKeyPair(l[0], ''));
+      expect(pair.privateKey.bytes, seed);
+      expect(pair.publicKey.bytes, expected.publicKey.bytes);
+
+      expect(
+        await overwritten([
+          message,
+        ], (l) => signer.sign(expected.privateKey, l[0])),
+        await signer.sign(expected.privateKey, message),
+      );
+    });
+
+    for (final (name, kdf) in <(String, Kdf)>[
+      ('HKDF-SHA-256', HkdfSha256Adapter()),
+      ('HKDF-SHA-512', HkdfSha512Adapter()),
+    ]) {
+      test(name, () async {
+        final salt = ref.pattern(32, 1);
+        final ikm = ref.pattern(100, 40);
+        final info = ref.pattern(20, 90);
+        // More than two blocks: `info` goes into each of them.
+        final length = 2 * kdf.hashLength + 1;
+
+        final prk = await kdf.extract(salt, ikm);
+        expect(
+          await overwritten([salt, ikm], (l) => kdf.extract(l[0], l[1])),
+          prk,
+        );
+        final okm = await kdf.expand(prk, info, length);
+        expect(
+          await overwritten([prk, info], (l) => kdf.expand(l[0], l[1], length)),
+          okm,
+        );
+        expect(
+          await overwritten(
+            [salt, ikm, info],
+            (l) =>
+                kdf.derive(salt: l[0], ikm: l[1], info: l[2], length: length),
+          ),
+          okm,
+        );
+        expect(
+          await overwritten([ikm], (l) => kdf.hash(l[0])),
+          await kdf.hash(ikm),
+        );
+      });
+    }
+  });
+
   group('ChaCha20-Poly1305', () {
     test('lists overwritten while a future is pending change '
         'nothing', () async {

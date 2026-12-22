@@ -6,8 +6,8 @@
 #
 #   --with-e2e    also run the node-backed E2E suites (CI ALWAYS runs them;
 #                 locally they are opt-in because they take ~20 min and need
-#                 a backend JAR + Java 21). Required before pushing anything
-#                 that touches packages/redpanda_light_client/lib or test/e2e.
+#                 a backend JAR + Java 21). Not required before a push; they
+#                 must be green in CI on the PR's head before the merge.
 #   --skip-tests  formatting + analysis + build_runner only (quick loop while
 #                 iterating; NOT sufficient before a push). Cannot be combined
 #                 with --with-e2e.
