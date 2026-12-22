@@ -423,6 +423,42 @@ void main() {
       });
     }
 
+    test(
+      'an expired mailbox whose host answers NOT_FOUND to fetches and nothing '
+      'to the renewal is replaced after an hour',
+      () async {
+        final f = await Fixture.start(asAdmin: false, nodeCount: 2);
+        final expired = await derivedRegistration(
+          channelId: groupId,
+          serverEndpoint: node,
+          lifetime: const Duration(hours: -1),
+        );
+        await f.client.restoreOutboundHandle(expired);
+        f.net.nodes.first
+          ..fetchStatus = Status.NOT_FOUND
+          ..answersRegistration = false;
+        final other = f.net.nodes.last;
+        for (final minutes in [0, 59]) {
+          f.net.elapsedOffset += Duration(minutes: minutes);
+          await f.client.fetchMessages(expired);
+          await f.sweep();
+        }
+        expect(other.registrations, isEmpty);
+        expect(f.client.registeredOutboundHandles, contains(expired));
+
+        f.net.elapsedOffset += const Duration(minutes: 2);
+        await f.client.fetchMessages(expired);
+        await f.sweep();
+        final derived = f.client.registeredOutboundHandles.where(
+          (oh) => oh.isDerived,
+        );
+        expect(derived.single.ohId, isNot(expired.ohId));
+        expect(derived.single.serverEndpoint, other.endpoint);
+        expect(other.registrations, hasLength(1));
+      },
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
     test('passes a refusing node over for the next one', () async {
       final f = await Fixture.start(asAdmin: false, nodeCount: 2);
       f.net.nodes.first.registerStatus = Status.BAD_REQUEST;
