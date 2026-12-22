@@ -13,6 +13,7 @@ import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/wait_for.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
 
@@ -54,9 +55,7 @@ void main() async {
       launcherA = RedPandaNodeLauncher(port: portA, seeds: [nodeB, nodeC]);
       launcherB = RedPandaNodeLauncher(port: portB, seeds: [nodeA, nodeC]);
       launcherC = RedPandaNodeLauncher(port: portC, seeds: [nodeA, nodeB]);
-      await launcherA.start();
-      await launcherB.start();
-      await launcherC.start();
+      await startNodes([launcherA, launcherB, launcherC]);
 
       // Sends go direct (no garlic): the redundancy set is exercised exactly
       // when a host may be dead, and a garlic one-shot over a possibly-dead
@@ -84,23 +83,18 @@ void main() async {
       try {
         await alice.disconnect();
         await bob.disconnect();
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
-        await launcherA.stop();
-        await launcherB.stop();
-        await launcherC.stop();
+        await stopNodes([launcherA, launcherB, launcherC]);
       }
     });
 
-    Future<void> waitConnected(RedPandaLightClient c, String endpoint) async {
-      final deadline = DateTime.now().add(const Duration(seconds: 60));
-      while (!c.activePeerAddresses.contains(endpoint)) {
-        if (DateTime.now().isAfter(deadline)) {
-          fail('client never connected to $endpoint');
-        }
-        await Future.delayed(const Duration(milliseconds: 500));
-      }
-    }
+    Future<void> waitConnected(RedPandaLightClient c, String endpoint) =>
+        waitFor(
+          () => c.activePeerAddresses.contains(endpoint),
+          timeout: const Duration(seconds: 60),
+          interval: const Duration(milliseconds: 50),
+          description: 'client connected to $endpoint',
+        );
 
     test('delivery over the second OH when the first OH host dies', () async {
       await bob.connect();
@@ -170,14 +164,14 @@ void main() async {
       // third mailbox lands on C and is incidental to the failover check.
       expect(bobEndpoints, containsAll(<String>{nodeA, nodeB}));
 
-      final announceDeadline = DateTime.now().add(const Duration(seconds: 90));
-      while (counterpartOhMoves.isEmpty ||
-          counterpartOhMoves.last.descriptors.length < 2) {
-        if (DateTime.now().isAfter(announceDeadline)) {
-          fail('Alice never received the two-mailbox oh_update');
-        }
-        await Future.delayed(const Duration(milliseconds: 500));
-      }
+      await waitFor(
+        () =>
+            counterpartOhMoves.isNotEmpty &&
+            counterpartOhMoves.last.descriptors.length >= 2,
+        timeout: const Duration(seconds: 90),
+        interval: const Duration(milliseconds: 100),
+        description: 'Alice received the two-mailbox oh_update',
+      );
       expect(
         counterpartOhMoves.last.descriptors
             .map((d) => d.serverEndpoint)
@@ -205,9 +199,24 @@ void main() async {
       }
       expect(bobInbox.messages.map((m) => m.content), contains(before));
 
+      // Bob's fetches and acks trailing the message above finish within
+      // milliseconds, and nothing reports when. A fetch in flight to a node
+      // that dies holds up all of Bob's later fetches for its full 10 s
+      // timeout, so give them a moment before stopping the node.
+      await Future.delayed(const Duration(milliseconds: 500));
+
       // ── Node A dies (Bob's FIRST mailbox host). ──────────────────────
       await launcherA.stop();
-      await Future.delayed(const Duration(seconds: 3));
+      // Send only once both clients know the node is gone.
+      await waitFor(
+        () =>
+            !alice.activePeerAddresses.contains(nodeA) &&
+            !bob.activePeerAddresses.contains(nodeA),
+        interval: const Duration(milliseconds: 50),
+        message: () =>
+            'the stopped node $nodeA is still an active peer of '
+            'alice=${alice.activePeerAddresses} bob=${bob.activePeerAddresses}',
+      );
 
       // Alice's next send fans out to BOTH of Bob's mailboxes. The copy for
       // node A is lost, the copy for node B lands immediately — Bob receives
