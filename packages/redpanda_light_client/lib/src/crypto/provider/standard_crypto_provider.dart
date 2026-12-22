@@ -4,23 +4,27 @@ import 'chacha20_poly1305_adapter.dart';
 import 'ed25519_adapter.dart';
 import 'hkdf_sha256_adapter.dart';
 import 'hkdf_sha512_adapter.dart';
+import 'ml_dsa87_adapter.dart';
 import 'ml_kem1024_adapter.dart';
 import 'ml_kem1024_x25519_adapter.dart';
 import 'secure_random_source.dart';
 import 'sha256_digest_adapter.dart';
 import 'sha512_digest_adapter.dart';
+import 'slh_dsa_sha2_256s_adapter.dart';
 import 'x25519_raw_adapter.dart';
 
 /// The [CryptoProvider] over `package:cryptography`, `package:crypto` and
 /// `package:pqcrypto`: one adapter instance per algorithm.
 final class StandardCryptoProvider implements CryptoProvider {
-  /// [random] feeds key generation and encapsulation; defaults to the secure system source.
+  /// [random] feeds key generation, encapsulation and hedged signing; defaults to the secure system source.
   factory StandardCryptoProvider({RandomSource? random}) =>
       StandardCryptoProvider._(random ?? SecureRandomSource());
 
   StandardCryptoProvider._(this.random)
     : _x25519 = X25519RawAdapter(random),
       _ed25519 = Ed25519Adapter(random),
+      _mlDsa87 = MlDsa87Adapter(random),
+      _slhDsa = SlhDsaSha2256sAdapter(random),
       _mlKem1024 = MlKem1024Adapter(random),
       _mlKem1024X25519 = MlKem1024X25519Adapter(random);
 
@@ -29,6 +33,8 @@ final class StandardCryptoProvider implements CryptoProvider {
 
   final X25519RawAdapter _x25519;
   final Ed25519Adapter _ed25519;
+  final MlDsa87Adapter _mlDsa87;
+  final SlhDsaSha2256sAdapter _slhDsa;
   final MlKem1024Adapter _mlKem1024;
   final MlKem1024X25519Adapter _mlKem1024X25519;
   final Aes256GcmAdapter _aes256Gcm = Aes256GcmAdapter();
@@ -43,12 +49,20 @@ final class StandardCryptoProvider implements CryptoProvider {
       id == X25519RawAdapter.algId ? _x25519 : _unknown(id, 'Diffie-Hellman');
 
   @override
-  Signer signer(AlgId id) =>
-      id == Ed25519Adapter.algId ? _ed25519 : _unknown(id, 'signature');
+  Signer signer(AlgId id) {
+    if (id == Ed25519Adapter.algId) return _ed25519;
+    if (id == MlDsa87Adapter.algId) return _mlDsa87;
+    if (id == SlhDsaSha2256sAdapter.algId) return _slhDsa;
+    return _unknown(id, 'signature');
+  }
 
   @override
-  Verifier verifier(AlgId id) =>
-      id == Ed25519Adapter.algId ? _ed25519 : _unknown(id, 'signature');
+  Verifier verifier(AlgId id) {
+    if (id == Ed25519Adapter.algId) return _ed25519;
+    if (id == MlDsa87Adapter.algId) return _mlDsa87;
+    if (id == SlhDsaSha2256sAdapter.algId) return _slhDsa;
+    return _unknown(id, 'signature');
+  }
 
   @override
   Aead aead(AlgId id) {

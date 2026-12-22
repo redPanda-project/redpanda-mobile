@@ -15,6 +15,7 @@ import 'package:test/test.dart';
 import 'port_contracts.dart';
 import 'support/fake_algorithms.dart';
 import 'support/hex.dart';
+import 'support/signature_fixtures.dart';
 
 // --- Test wiring of the fake suite: rows only, no change to lib/. ---------
 
@@ -485,6 +486,27 @@ void main() {
       expect(onion.cellSize, 2048);
     });
 
+    test('sign and verify for every signature algorithm row', () async {
+      for (final row in registry.algorithmRows) {
+        if (row.role != AlgorithmRole.sig) continue;
+        final scheme = registry.signatureScheme(row.id);
+        // One SLH-DSA signature takes seconds in Dart: this row alone is
+        // checked on a committed BouncyCastle key and signature.
+        if (row.id == StandardSuites.slhDsaSha2256s) {
+          expect(
+            await fixtureRoundTrip(
+              scheme.signer,
+              scheme.verifier,
+              bcSignatures('SLH-DSA-SHA2-256s').single,
+            ),
+            isTrue,
+          );
+        } else {
+          await _signatureRoundTrip(scheme);
+        }
+      }
+    });
+
     test('signature scheme and set lookup', () {
       final scheme = registry.signatureScheme(const AlgId(0x0201));
       expect(scheme.id, const AlgId(0x0201));
@@ -500,7 +522,7 @@ void main() {
       expect(() => registry.onion(const SuiteId(0x0100)), unknownId);
       expect(() => registry.e2e(const SuiteId(0x0201)), unknownId);
       expect(() => registry.link(fakeLinkSuiteId), unknownId);
-      expect(() => registry.signatureScheme(const AlgId(0x0203)), unknownId);
+      expect(() => registry.signatureScheme(const AlgId(0x0204)), unknownId);
       expect(() => registry.signatureScheme(const AlgId(0x0181)), unknownId);
       expect(() => registry.signatureSet('S-H'), unknownId);
       expect(

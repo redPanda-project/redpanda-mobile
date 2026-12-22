@@ -32,6 +32,20 @@ void main() {
   });
 
   group('random draws', () {
+    test('the provider hands its random source to both KEMs', () async {
+      final random = RecordingRandomSource(SeededRandomSource(12));
+      final provider = StandardCryptoProvider(random: random);
+      for (final (id, seedLength) in [
+        (MlKem1024Adapter.algId, 64),
+        (MlKem1024X25519Adapter.algId, 32),
+      ]) {
+        final pair = await provider.kem(id).generateKeyPair();
+        expect([for (final d in random.draws) d.length], [seedLength]);
+        expect(pair.privateKey.bytes, random.draws.single);
+        random.draws.clear();
+      }
+    });
+
     test('ML-KEM-1024: 64 bytes d‖z per key pair, 32 bytes m per '
         'encapsulation, none to decapsulate', () async {
       final random = RecordingRandomSource(SeededRandomSource(1));

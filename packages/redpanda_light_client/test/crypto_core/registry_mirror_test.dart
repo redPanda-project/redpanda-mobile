@@ -36,6 +36,7 @@ import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
 import 'package:test/test.dart';
 
 import 'support/hex.dart';
+import 'support/signature_fixtures.dart';
 import 'vectors/generated_vectors.dart';
 
 /// The `formatVersion` whose schema the key sets below describe.
@@ -116,31 +117,8 @@ const _adaptersWithoutRegistryRow = {'0x0103 KEM'};
 // implementing the row in `StandardSuites` is red, and so is a row in the
 // registry that is in neither place.
 
-/// Algorithm rows without a Dart adapter (T217 adds them).
-const List<Map<String, Object?>> _notImplementedAlgorithms = [
-  {
-    'id': '0x0203',
-    'name': 'ML-DSA-87 (FIPS 204)',
-    'role': 'SIG',
-    'lengths': {
-      'publicKey': 2592,
-      'privateKey': 32,
-      'seed': 32,
-      'signature': 4627,
-    },
-  },
-  {
-    'id': '0x0210',
-    'name': 'SLH-DSA-SHA2-256s (FIPS 205)',
-    'role': 'SIG',
-    'lengths': {
-      'publicKey': 64,
-      'privateKey': 96,
-      'seed': 96,
-      'signature': 29792,
-    },
-  },
-];
+/// Algorithm rows without a Dart adapter (none).
+const List<Map<String, Object?>> _notImplementedAlgorithms = [];
 
 /// Suite rows without a Dart implementation (none).
 const List<Map<String, Object?>> _notImplementedSuites = [];
@@ -874,12 +852,28 @@ void main() {
         expect(verifier.publicKeyLength, lengths['publicKey'], reason: reason);
         expect(verifier.signatureLength, lengths['signature'], reason: reason);
         final seed = lengths['seed'] as int;
-        final pair = await signer.deriveKeyPair(_pattern(seed, 1), '');
+        // One SLH-DSA signature takes seconds in Dart: for this row alone a
+        // committed BouncyCastle key and signature stand in for fresh ones.
+        final fixture = algId(row) == StandardSuites.slhDsaSha2256s
+            ? bcSignatures('SLH-DSA-SHA2-256s').single
+            : null;
+        final pair = await signer.deriveKeyPair(
+          fixture?.seed ?? _pattern(seed, 1),
+          '',
+        );
         expect(pair.publicKey.bytes, hasLength(lengths['publicKey'] as int));
         expect(pair.privateKey.bytes, hasLength(lengths['privateKey'] as int));
+        final message = fixture?.message ?? _pattern(5, 0);
+        final signature =
+            fixture?.signature ?? await signer.sign(pair.privateKey, message);
         expect(
-          await signer.sign(pair.privateKey, _pattern(5, 0)),
+          signature,
           hasLength(lengths['signature'] as int),
+          reason: reason,
+        );
+        expect(
+          await verifier.verify(pair.publicKey, message, signature),
+          isTrue,
           reason: reason,
         );
         await expectLater(
@@ -1240,16 +1234,15 @@ void main() {
     );
     expectRed('changed generatedFrom', (c) => c['generatedFrom'] = 'x');
 
-    // Rows and values that Dart does not implement yet are pinned as
-    // strictly as the implemented ones.
+    // The signature rows, and the values Dart does not implement yet.
     expectRed(
-      'changed length of a not-implemented algorithm',
+      'changed signature length of ML-DSA',
       (c) =>
           (byId(c, 'algorithms', '0x0203')['lengths'] as _Json)['signature'] =
               4628,
     );
     expectRed(
-      'renamed not-implemented algorithm',
+      'renamed ML-DSA',
       (c) => byId(c, 'algorithms', '0x0203')['name'] = 'ML-DSA-65 (FIPS 204)',
     );
     expectRed(
@@ -1339,7 +1332,7 @@ void main() {
       list[a] = list[b];
       list[b] = tmp;
     });
-    expectRed('two not-implemented algorithms swapped (ML-DSA, SLH-DSA)', (c) {
+    expectRed('two algorithms swapped (ML-DSA, SLH-DSA)', (c) {
       final list = c['algorithms'] as List<dynamic>;
       final a = list.indexWhere((r) => (r as _Json)['id'] == '0x0203');
       final b = list.indexWhere((r) => (r as _Json)['id'] == '0x0210');
@@ -1348,12 +1341,17 @@ void main() {
       list[b] = tmp;
     });
 
-    test('an entry taken out of a not-implemented list is red', () {
+    test('a row or value in neither place is red', () {
       final red = throwsA(isA<TestFailure>());
+      // No algorithm row is listed any more: a Dart row taken away leaves the
+      // registry's row in neither place.
       expect(
         () => _checkMirror(
           registry,
-          notImplementedAlgorithms: _notImplementedAlgorithms.sublist(1),
+          algorithms: [
+            for (final row in StandardSuites.algorithms)
+              if (row.id != StandardSuites.slhDsaSha2256s) row,
+          ],
         ),
         red,
       );
