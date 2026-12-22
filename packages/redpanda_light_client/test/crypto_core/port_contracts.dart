@@ -157,12 +157,28 @@ void diffieHellmanContract(
 /// Turns a valid encoding into one the adapter must reject.
 typedef Degenerate = Uint8List Function(Uint8List valid);
 
+/// A known answer of a [Kem], hex encoded: the key pair derived from [seed]
+/// has [publicKey], and [ciphertext] opens to [sharedSecret].
+typedef KemVector = ({
+  String name,
+  String seed,
+  String publicKey,
+  String ciphertext,
+  String sharedSecret,
+});
+
 /// Contract of [Kem]. [degeneratePublicKeys] and [degenerateCiphertexts] are
 /// the encodings of the right length the algorithm must reject, each built
 /// from a valid one.
+///
+/// [invalidPublicKeys] are no encodings of a public key: already
+/// `publicKeyFromBytes` must reject them. [degeneratePublicKeys] may also be
+/// rejected only by `encapsulate`.
 void kemContract(
   String name,
   Kem Function() create, {
+  List<KemVector> vectors = const [],
+  Map<String, Degenerate> invalidPublicKeys = const {},
   Map<String, Degenerate> degeneratePublicKeys = const {},
   Map<String, Degenerate> degenerateCiphertexts = const {},
 }) {
@@ -291,7 +307,16 @@ void kemContract(
         () => kem.deriveKeyPair(seed, 'label'),
         throwsArgumentError,
       );
+      final pair = await kem.generateKeyPair();
+      final sent = await kem.encapsulate(pair.publicKey);
       for (final delta in [-1, 1]) {
+        await expectLater(
+          () => kem.decapsulate(
+            PrivateKey(kem.id, _pattern(kem.privateKeyLength + delta)),
+            sent.ciphertext,
+          ),
+          throwsArgumentError,
+        );
         await expectLater(
           () => kem.deriveKeyPair(_pattern(kem.seedLength + delta), ''),
           throwsArgumentError,
@@ -362,6 +387,20 @@ void kemContract(
       expect(privateKey.bytes, pair.privateKey.bytes);
     });
 
+    for (final MapEntry(key: label, value: invalid)
+        in invalidPublicKeys.entries) {
+      test('invalid public key encoding is rejected: $label', () async {
+        final pair = await kem.generateKeyPair();
+        final bytes = invalid(Uint8List.fromList(pair.publicKey.bytes));
+        expect(bytes, hasLength(kem.publicKeyLength));
+        expect(() => kem.publicKeyFromBytes(bytes), kemError);
+        await expectLater(
+          () => kem.encapsulate(PublicKey(kem.id, bytes)),
+          kemError,
+        );
+      });
+    }
+
     for (final MapEntry(key: label, value: degenerate)
         in degeneratePublicKeys.entries) {
       test('degenerate public key is rejected: $label', () async {
@@ -389,6 +428,17 @@ void kemContract(
         await expectLater(
           () => kem.decapsulate(pair.privateKey, bytes),
           kemError,
+        );
+      });
+    }
+
+    for (final vector in vectors) {
+      test('known answer: ${vector.name}', () async {
+        final pair = await kem.deriveKeyPair(unhex(vector.seed), '');
+        expect(hex(pair.publicKey.bytes), vector.publicKey);
+        expect(
+          hex(await kem.decapsulate(pair.privateKey, unhex(vector.ciphertext))),
+          vector.sharedSecret,
         );
       });
     }

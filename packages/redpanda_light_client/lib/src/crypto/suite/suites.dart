@@ -34,7 +34,9 @@ final class LinkSuite {
       _dh ??
       (throw StateError('LINK suite $id uses a KEM, not a DiffieHellman'));
 
-  /// The KEM; available only if [usesKem].
+  /// The KEM; available only if [usesKem]. For a suite id from the peer, get
+  /// the suite from `SuiteRegistry.linkWithKem`, which never ends in this
+  /// [StateError].
   Kem get kem =>
       _kem ??
       (throw StateError('LINK suite $id uses a DiffieHellman, not a KEM'));
