@@ -430,6 +430,7 @@ void main() {
       ? 'RedPanda JAR not found'
       : null;
 
+  const nodeWarmUp = Duration(seconds: 3);
   const basePort = 20700;
   final nodeAddresses = [
     for (var i = 0; i < nodeCount; i++) '127.0.0.1:${basePort + i}',
@@ -543,6 +544,10 @@ void main() {
           );
         }
         await Future.wait(launchers.map((l) => l.start()));
+        // The lab's budgets are about a network that is already running, not
+        // about one whose nodes have just started: clients that connect to
+        // nodes a second old pair noticeably slower.
+        await Future<void>.delayed(nodeWarmUp);
         report['networkUpMs'] = clock.elapsedMilliseconds;
       }
 
