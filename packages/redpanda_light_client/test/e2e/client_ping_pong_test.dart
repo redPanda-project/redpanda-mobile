@@ -5,7 +5,9 @@ import 'package:test/test.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import '../helpers/wait_for.dart';
 import 'redpanda_node_launcher.dart';
+import 'test_helpers.dart';
 
 void main() async {
   final jarAvailable = e2eJarAvailable();
@@ -38,28 +40,34 @@ void main() async {
     });
 
     test('Client exchanges PING/PONG over encrypted channel', () async {
-      // Capture stdout to verify PING/PONG logs
-      // Note: In a real unit test we might want to mock the logger or expose a stream.
-      // For this E2E, we assume if the connection holds and encryption is active, PINGs are flowing.
-      // But we can also check if the client stays connected for > 5 seconds, as the server usually pings every few seconds.
-
       await client.connect();
 
-      // Wait for handshake
-      await Future.delayed(const Duration(seconds: 4));
       expect(
-        client.isEncryptionActive,
+        await waitForEncryption(client, maxWaitMs: 10000),
         isTrue,
         reason: "Encryption should be active",
       );
 
-      // Wait for PING/PONG exchange (Server pings shortly after handshake)
-      await Future.delayed(const Duration(seconds: 4));
-
+      // Both directions. The client has answered a PING of the node, and the
+      // node has answered one of the client: only the PONG to a measured PING
+      // gives the node a latency. The node pings a few seconds after the
+      // handshake, the client on its 3 s connection check.
+      bool nodeAnsweredPing() => client.getDebugPeerStats().any(
+        (p) => p.address == '127.0.0.1:$nodePort' && p.averageLatencyMs < 9999,
+      );
+      await waitFor(
+        () => client.isPongSent && nodeAnsweredPing(),
+        timeout: const Duration(seconds: 15),
+        interval: const Duration(milliseconds: 50),
+        message: () =>
+            'no PING/PONG exchange within 15s: client answered the node: '
+            '${client.isPongSent}, node answered the client: '
+            '${nodeAnsweredPing()}',
+      );
       expect(
-        client.isPongSent,
+        client.isEncryptionActive,
         isTrue,
-        reason: "Client should have responded to PING with PONG",
+        reason: "The connection should survive the PING/PONG exchange",
       );
     }, skip: jarAvailable ? null : 'RedPanda JAR not found');
   });
