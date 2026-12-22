@@ -5,7 +5,7 @@ import 'package:test/test.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
-import '../helpers/wait_for.dart';
+import 'package:redpanda_light_client/src/models/connection_status.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
 
@@ -40,33 +40,48 @@ void main() async {
     });
 
     test('Client exchanges PING/PONG over encrypted channel', () async {
+      // Every status change from here on; the seeded current value is skipped.
+      final statuses = <ConnectionStatus>[];
+      final statusSubscription = client.connectionStatus
+          .skip(1)
+          .listen(statuses.add);
+      addTearDown(statusSubscription.cancel);
+
+      final sinceConnect = Stopwatch()..start();
       await client.connect();
 
       expect(
-        await waitForEncryption(client, maxWaitMs: 10000),
+        await waitForEncryption(client, maxWaitMs: 4000),
         isTrue,
         reason: "Encryption should be active",
       );
 
-      // Both directions. The client has answered a PING of the node, and the
-      // node has answered one of the client: only the PONG to a measured PING
-      // gives the node a latency. The node pings a few seconds after the
-      // handshake, the client on its 3 s connection check.
-      bool nodeAnsweredPing() => client.getDebugPeerStats().any(
-        (p) => p.address == '127.0.0.1:$nodePort' && p.averageLatencyMs < 9999,
+      // Fixed window on purpose: it shows a non-event, namely that the
+      // connection is not dropped while PINGs flow. It covers two connection
+      // checks of the client (every 3 s) and the first maintenance round of
+      // the node, which comes a few seconds after its start.
+      await Future.delayed(const Duration(seconds: 8) - sinceConnect.elapsed);
+
+      // The client has answered a PING: the node sends its first one as part
+      // of the handshake (its periodic PING is not checked here).
+      expect(
+        client.isPongSent,
+        isTrue,
+        reason: "Client should have responded to PING with PONG",
       );
-      await waitFor(
-        () => client.isPongSent && nodeAnsweredPing(),
-        timeout: const Duration(seconds: 15),
-        interval: const Duration(milliseconds: 50),
-        message: () =>
-            'no PING/PONG exchange within 15s: client answered the node: '
-            '${client.isPongSent}, node answered the client: '
-            '${nodeAnsweredPing()}',
+      // The node has answered the client's PINGs. The successes of a peer are
+      // its handshake plus one per measured PONG.
+      final node = client.getDebugPeerStats().singleWhere(
+        (p) => p.address == '127.0.0.1:$nodePort',
       );
       expect(
-        client.isEncryptionActive,
-        isTrue,
+        node.successCount,
+        greaterThanOrEqualTo(3),
+        reason: "The node should have answered two PINGs of the client",
+      );
+      expect(
+        statuses,
+        isNot(contains(ConnectionStatus.disconnected)),
         reason: "The connection should survive the PING/PONG exchange",
       );
     }, skip: jarAvailable ? null : 'RedPanda JAR not found');

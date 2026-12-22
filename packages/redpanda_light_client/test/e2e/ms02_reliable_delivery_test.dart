@@ -188,9 +188,10 @@ void main() async {
         // Wait for the first copy, then give a possible second copy time to
         // land too (the node does not dedup, so both may arrive on the wire).
         await delivery.waitForCount(1);
-        // Fixed window on purpose: it gives a second copy the chance to show
-        // up so that the check below can see it. There is no event to wait
-        // for, because a correct client delivers nothing more.
+        // Fixed window on purpose: it gives a copy under another id the chance
+        // to show up so that the check below can see it. The check counts
+        // distinct ids, so a second delivery under the same id does not show
+        // there. There is no event to wait for.
         await Future.delayed(const Duration(seconds: 1));
         final received = delivery.messages;
 
