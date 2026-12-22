@@ -70,9 +70,20 @@ void main() {
     });
 
     test('readFrom rejects a short buffer', () {
-      expect(() => AlgId.readFrom([1]), throwsRangeError);
-      expect(() => AlgId.readFrom([1, 2, 3], 2), throwsRangeError);
-      expect(() => AlgId.readFrom([1, 2], -1), throwsRangeError);
+      expect(() => AlgId.readFrom([1]), throwsFormatException);
+      expect(() => AlgId.readFrom([1, 2, 3], 2), throwsFormatException);
+      expect(() => AlgId.readFrom([1, 2], -1), throwsFormatException);
+    });
+
+    test('fromWire takes a u16; anything else is an unknown id', () {
+      expect(AlgId.fromWire(0), const AlgId(0));
+      expect(AlgId.fromWire(0xFFFF), const AlgId(0xFFFF));
+      expect(SuiteId.fromWire(0x0111), const SuiteId(0x0111));
+      final unknownId = throwsA(isA<UnknownCryptoIdException>());
+      for (final value in [-1, 0x10000, 0x10181, 0xFFFFFFFF]) {
+        expect(() => AlgId.fromWire(value), unknownId, reason: '$value');
+        expect(() => SuiteId.fromWire(value), unknownId, reason: '$value');
+      }
     });
 
     test('is not equal to a SuiteId of the same value', () {
@@ -93,7 +104,7 @@ void main() {
       const SuiteId(0x0301).writeTo(out);
       expect(out.toBytes(), [0x03, 0x01]);
       expect(SuiteId.readFrom([0, 0x02, 0x01], 1), const SuiteId(0x0201));
-      expect(() => SuiteId.readFrom([1]), throwsRangeError);
+      expect(() => SuiteId.readFrom([1]), throwsFormatException);
       expect(const SuiteId(0x0101).toString(), '0x0101');
     });
 
@@ -115,7 +126,7 @@ void main() {
 
     test('an id without a layer in the high byte throws; 0xFF00–0xFFFF is '
         'test-only', () {
-      final unknownId = throwsA(isA<UnknownCryptoIdError>());
+      final unknownId = throwsA(isA<UnknownCryptoIdException>());
       expect(() => const SuiteId(0x0001).layer, unknownId);
       expect(() => const SuiteId(0x0401).layer, unknownId);
       expect(() => const SuiteId(0xFF01).layer, unknownId);

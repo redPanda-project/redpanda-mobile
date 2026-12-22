@@ -16,8 +16,9 @@
 ///    variables, typedefs) are not used outside `provider/` and the root.
 ///  * `StandardSuites` is used only in `suite/` and the root, and no id is
 ///    made from a literal outside `api/`, `suite/`, `provider/` and the
-///    root: no `AlgId(…)`/`SuiteId(…)`, no `AlgId.new`/`SuiteId.new`, no
-///    `readFrom([…])` of a list literal (spec §8.2). That covers the plain
+///    root: no `AlgId(…)`/`SuiteId(…)`, no tear-off of `new` or `fromWire`, no
+///    `readFrom([…])` of a list literal or `fromWire(…)` of a number
+///    literal (spec §8.2). That covers the plain
 ///    ways to name an algorithm constant. It is a text check, not a proof:
 ///    comparing `id.toString()` or `id.toBytes()` with a literal, or
 ///    decoding a constant defined elsewhere, is not detected and stays a
@@ -62,17 +63,17 @@ import 'support/import_rule.dart';
 /// Packages that implement cryptographic primitives (ciphers, signatures,
 /// key agreement, KDFs, hashes). Only `crypto/provider/` may import them.
 ///
-/// The first two are dependencies today. The others are listed so that
+/// The first three are dependencies today. The others are listed so that
 /// adding one of them is covered without touching this test.
 const Set<String> cryptoPackages = {
   'crypto',
   'cryptography',
+  'pqcrypto',
   // Not dependencies (yet):
   'cryptography_flutter',
   'cryptography_plus',
   'cryptography_flutter_plus',
   'pointycastle',
-  'pqcrypto',
   'post_quantum_crypto',
   'tom_pqc',
   'oqs',
@@ -146,6 +147,7 @@ const Set<String> compositionRootPublicNames = {
   'CryptoRoot',
   'crypto',
   'overrideCryptoForTesting',
+  'overrideCryptoBuildForTesting',
   'resetCryptoForTesting',
 };
 
@@ -320,8 +322,12 @@ void main() {
           'X25519RawAdapter',
           'Ed25519Adapter',
           'Aes256GcmAdapter',
+          'ChaCha20Poly1305Adapter',
+          'HkdfAdapter',
           'HkdfSha256Adapter',
+          'HkdfSha512Adapter',
           'Sha256DigestAdapter',
+          'Sha512DigestAdapter',
           'SecureRandomSource',
           'StandardCryptoProvider',
           // Top-level functions count as well.
@@ -1653,6 +1659,18 @@ export 'registry_rows.dart';
         'final s = SuiteId.readFrom([1, 1]);',
         'final a = AlgId.readFrom(const <int>[0x01, 0x81], 0);',
         'final a = AlgId.readFrom(\n  <int>[1, 0x81],\n);',
+        'final s = SuiteId.fromWire(0x0111);',
+        'final a = AlgId . fromWire(\n  385,\n);',
+        'final s = SuiteId.fromWire((0x0111));',
+        'final s = SuiteId.fromWire(( (273)));',
+        'final s = (SuiteId.fromWire)(0x0111);',
+        'final ids = [0x0111].map(SuiteId.fromWire);',
+        'final f = AlgId . fromWire;\nfinal a = f(385);',
+        'final s = SuiteId.readFrom(([1, 0x11]));',
+        'final s = SuiteId.readFrom(( (const <int>[1, 0x11])));',
+        'final s = (SuiteId.readFrom)([1, 0x11]);',
+        'final ids = [\n  [1, 0x11],\n].map(SuiteId.readFrom);',
+        'final f = AlgId . readFrom;\nfinal a = f([1, 0x81]);',
       ]) {
         expect(_kinds('$crypto/ratchet.dart', source), {
           Violation.registryAccess,
@@ -1673,6 +1691,7 @@ export 'registry_rows.dart';
         "bool isOld(AlgId id) => id.toString() == '0x0181';",
         'bool isOld(AlgId id) => id.toBytes()[1] == 0x81;',
         'final s = SuiteId.readFrom(someConstantBytes);',
+        'final s = SuiteId.fromWire(someConstantNumber);',
       ]) {
         expect(_kinds('$crypto/ratchet.dart', source), isEmpty, reason: source);
       }
@@ -1680,6 +1699,7 @@ export 'registry_rows.dart';
       expect(
         _kinds('$crypto/ratchet.dart', '''
 SuiteId read(List<int> b) => SuiteId.readFrom(b);
+SuiteId decoded(Offer offer) => SuiteId.fromWire(offer.suite);
 void write(AlgId id, BytesBuilder out) => id.writeTo(out);
 Map<AlgId, int> m = {};
 AlgId Function(int) f;
@@ -1785,6 +1805,7 @@ class C {
         for (final source in [
           'void f() {\n  overrideCryptoForTesting(root);\n}',
           'void f() {\n  resetCryptoForTesting();\n}',
+          'void f() {\n  overrideCryptoBuildForTesting(build);\n}',
           'final make = resetCryptoForTesting;',
           'final r = CryptoRoot.standard(random: seeded);',
           'final r = CryptoRoot.standard();',
@@ -1814,6 +1835,7 @@ class C {
         const declarations = '''
 void overrideCryptoForTesting(CryptoRoot root) {}
 void resetCryptoForTesting() {}
+void overrideCryptoBuildForTesting(CryptoRoot Function() build) {}
 CryptoRoot get crypto => _crypto ??= CryptoRoot.standard();
 ''';
         expect(_kinds('$crypto/crypto_root.dart', declarations), isEmpty);

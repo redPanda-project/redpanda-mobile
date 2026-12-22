@@ -16,6 +16,8 @@ dependencies:
   fixnum: ^1.1.0
   bs58: ^1.0.2
   crypto: ^3.0.7
+  # Pinned exactly: raise only after reading the diff.
+  pqcrypto: 0.4.5
   meta: ^1.16.0
   # path: ^1.9.0
 

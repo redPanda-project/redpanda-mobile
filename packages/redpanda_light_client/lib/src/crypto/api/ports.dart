@@ -82,7 +82,9 @@ abstract interface class Verifier {
 
   /// True iff [signature] is a valid signature of [message] under
   /// [publicKey]. Returns `false` for any malformed input (wrong lengths,
-  /// key of another algorithm) instead of throwing.
+  /// key of another algorithm) instead of throwing. A `false` can also stem
+  /// from a shortage of resources inside an algorithm: do not record it as
+  /// lasting proof that a signature is invalid.
   Future<bool> verify(
     PublicKey publicKey,
     List<int> message,
@@ -102,6 +104,12 @@ class AeadAuthenticationException implements Exception {
 }
 
 /// Authenticated encryption with associated data.
+///
+/// Callers leave the arguments of [seal] and [open] unchanged until the
+/// future completes. A key or nonce of another length than [keyLength] or
+/// [nonceLength] is an error of the caller, not of the peer: an adapter
+/// answers with an [ArgumentError] through the future, except where it keeps
+/// the behaviour of protocol 23 (AES-256-GCM).
 abstract interface class Aead {
   AlgId get id;
 
@@ -129,6 +137,9 @@ abstract interface class Aead {
 }
 
 /// Extract-and-expand key derivation (RFC 5869 shape) plus the suite's hash.
+///
+/// Callers leave the arguments unchanged until the future completes: an
+/// adapter may read them after it has suspended.
 abstract interface class Kdf {
   AlgId get id;
 
@@ -176,27 +187,87 @@ final class Encapsulation {
   const Encapsulation({required this.ciphertext, required this.sharedSecret});
 }
 
-/// Key encapsulation (MS-CA spec §8). Interface only: no algorithm
-/// implements it yet.
+/// Thrown by a [Kem] for input the peer controls: a public key it cannot
+/// use, or a ciphertext it rejects.
+class KemException implements Exception {
+  final String message;
+
+  /// What the algorithm library threw, where the adapter caught it. It may
+  /// hold the rejected value (`ArgumentError.invalidValue`), so log this
+  /// exception and not [cause].
+  final Object? cause;
+
+  KemException(this.message, {this.cause});
+
+  /// Names [cause] by its type and, for an argument or state error, its
+  /// message where that is a text of the library. Never the whole cause or a
+  /// message of another type: an error may print the value it rejected, and
+  /// that value may be key material.
+  @override
+  String toString() {
+    final cause = this.cause;
+    if (cause == null) return 'KemException: $message';
+    final detail = switch (cause) {
+      // `ArgumentError.message` is dynamic: `ArgumentError(bytes)`.
+      ArgumentError(:final String message) => ': $message',
+      StateError(:final message) => ': $message',
+      _ => '',
+    };
+    return 'KemException: $message, caused by ${cause.runtimeType}$detail';
+  }
+}
+
+/// Key encapsulation (MS-CA spec §8).
+///
+/// **Errors.** Everything the peer determines ends as a [KemException], never
+/// as an [Error]: a public key of the wrong length, invalidly encoded, of
+/// another algorithm or degenerate, and a ciphertext of the wrong length or
+/// one the algorithm rejects. The caller's own arguments — a seed or private
+/// key of the wrong length, an unsupported label, a private key of another
+/// algorithm — are [ArgumentError]s, as with [DiffieHellman].
+///
+/// A ciphertext that was modified or made for another key never yields the
+/// sender's shared secret: [decapsulate] either throws or (implicit
+/// rejection) returns an unrelated secret.
 abstract interface class Kem {
   AlgId get id;
 
   int get publicKeyLength;
   int get privateKeyLength;
+
+  /// Length of the seed [deriveKeyPair] takes.
+  int get seedLength;
   int get ciphertextLength;
   int get sharedSecretLength;
+
+  /// Wraps wire bytes as a public key of this algorithm. Throws
+  /// [KemException] for bytes that are no public key encoding of this
+  /// algorithm; a degenerate key may also be rejected only by [encapsulate].
+  ///
+  /// The exception is thrown **synchronously**, see
+  /// [DiffieHellman.publicKeyFromBytes].
+  PublicKey publicKeyFromBytes(List<int> bytes);
+
+  /// Wraps persisted bytes as a private key of this algorithm.
+  /// Throws [ArgumentError] unless [bytes] is [privateKeyLength] long —
+  /// synchronously, see [DiffieHellman.publicKeyFromBytes].
+  PrivateKey privateKeyFromBytes(List<int> bytes);
 
   /// A fresh random key pair.
   Future<CryptoKeyPair> generateKeyPair();
 
-  /// The key pair determined by [seed]; [label] selects the per-algorithm
-  /// seed expansion.
+  /// The key pair determined by [seed]; see [DiffieHellman.deriveKeyPair] for
+  /// [label].
   Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label);
 
-  /// A fresh shared secret encapsulated to [publicKey].
+  /// A fresh shared secret encapsulated to [publicKey]. Throws
+  /// [KemException] for a key of another algorithm, a malformed or a
+  /// degenerate one.
   Future<Encapsulation> encapsulate(PublicKey publicKey);
 
-  /// The shared secret inside [ciphertext].
+  /// The shared secret inside [ciphertext]. Throws [KemException] for a
+  /// ciphertext of the wrong length or a rejected one, and [ArgumentError]
+  /// for a private key of another algorithm.
   Future<Uint8List> decapsulate(PrivateKey privateKey, List<int> ciphertext);
 }
 
@@ -206,7 +277,9 @@ abstract interface class Kem {
 /// code. Replaceable in tests; the order and sizes of the draws are part of
 /// the behaviour that seeded replay vectors pin.
 abstract interface class RandomSource {
-  /// [count] random bytes.
+  /// [count] random bytes. Every draw is a new, modifiable list that belongs
+  /// to the caller, who may overwrite it: an implementation neither hands it
+  /// out again nor relies on its content afterwards.
   Uint8List bytes(int count);
 }
 
@@ -223,7 +296,7 @@ abstract interface class Digest {
 }
 
 /// Looks up the port instance for an algorithm id. Implemented in
-/// `provider/`; every method throws [UnknownCryptoIdError] for an id the
+/// `provider/`; every method throws [UnknownCryptoIdException] for an id the
 /// provider does not implement in that role.
 abstract interface class CryptoProvider {
   DiffieHellman diffieHellman(AlgId id);
@@ -232,5 +305,6 @@ abstract interface class CryptoProvider {
   Aead aead(AlgId id);
   Kdf kdf(AlgId id);
   Digest digest(AlgId id);
+  Kem kem(AlgId id);
   RandomSource get random;
 }

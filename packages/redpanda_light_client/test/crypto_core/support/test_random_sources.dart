@@ -36,3 +36,22 @@ final class RecordingRandomSource implements RandomSource {
     return out;
   }
 }
+
+/// Returns the given [draws] one after the other, for known-answer tests. A
+/// draw of another size, or one more than given, is a [StateError].
+final class FixedRandomSource implements RandomSource {
+  FixedRandomSource(List<List<int>> draws) : _draws = [...draws];
+
+  final List<List<int>> _draws;
+
+  /// True once every given draw has been taken.
+  bool get isExhausted => _draws.isEmpty;
+
+  @override
+  Uint8List bytes(int count) {
+    if (_draws.isEmpty || _draws.first.length != count) {
+      throw StateError('unexpected draw of $count bytes');
+    }
+    return Uint8List.fromList(_draws.removeAt(0));
+  }
+}
