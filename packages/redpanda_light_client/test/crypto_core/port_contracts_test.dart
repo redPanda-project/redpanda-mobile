@@ -14,6 +14,8 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/provider/aes256_gcm_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/chacha20_poly1305_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ed25519_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/ml_dsa87_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/slh_dsa_sha2_256s_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/hkdf_sha256_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/hkdf_sha512_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_adapter.dart';
@@ -117,6 +119,13 @@ void main() {
     vectors: rfc8032Ed25519Vectors,
     verifyVectors: wycheproofEd25519Vectors,
   );
+
+  // SLH-DSA-SHA2-256s cannot run this contract (seconds per signature): see
+  // signature_adapters_test.dart and signature_vectors_test.dart.
+  signatureContract('ML-DSA-87', () {
+    final adapter = MlDsa87Adapter(SecureRandomSource());
+    return (signer: adapter, verifier: adapter);
+  }, tamperStride: 29);
 
   aeadContract(
     'AES-256-GCM',
@@ -534,6 +543,10 @@ void main() {
       expect(provider.diffieHellman(X25519RawAdapter.algId).id, AlgId(0x0181));
       expect(provider.signer(Ed25519Adapter.algId).id, AlgId(0x0201));
       expect(provider.verifier(Ed25519Adapter.algId).id, AlgId(0x0201));
+      expect(provider.signer(MlDsa87Adapter.algId).id, AlgId(0x0203));
+      expect(provider.verifier(MlDsa87Adapter.algId).id, AlgId(0x0203));
+      expect(provider.signer(SlhDsaSha2256sAdapter.algId).id, AlgId(0x0210));
+      expect(provider.verifier(SlhDsaSha2256sAdapter.algId).id, AlgId(0x0210));
       expect(provider.aead(Aes256GcmAdapter.algId).id, AlgId(0x0301));
       expect(provider.aead(ChaCha20Poly1305Adapter.algId).id, AlgId(0x0302));
       expect(provider.kdf(HkdfSha256Adapter.algId).id, AlgId(0x0401));

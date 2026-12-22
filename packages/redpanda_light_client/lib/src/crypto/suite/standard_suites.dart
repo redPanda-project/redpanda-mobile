@@ -17,6 +17,8 @@ abstract final class StandardSuites {
   static const AlgId mlKem1024X25519 = AlgId(0x0120);
   static const AlgId x25519Raw = AlgId(0x0181);
   static const AlgId ed25519 = AlgId(0x0201);
+  static const AlgId mlDsa87 = AlgId(0x0203);
+  static const AlgId slhDsaSha2256s = AlgId(0x0210);
   static const AlgId aes256Gcm = AlgId(0x0301);
   static const AlgId chaCha20Poly1305 = AlgId(0x0302);
   static const AlgId hkdfSha256 = AlgId(0x0401);
@@ -71,6 +73,24 @@ abstract final class StandardSuites {
       privateKeyLength: 32,
       seedLength: 32,
       signatureLength: 64,
+    ),
+    AlgorithmRow(
+      id: mlDsa87,
+      name: 'ML-DSA-87 (FIPS 204)',
+      role: AlgorithmRole.sig,
+      publicKeyLength: 2592,
+      privateKeyLength: 32,
+      seedLength: 32,
+      signatureLength: 4627,
+    ),
+    AlgorithmRow(
+      id: slhDsaSha2256s,
+      name: 'SLH-DSA-SHA2-256s (FIPS 205)',
+      role: AlgorithmRole.sig,
+      publicKeyLength: 64,
+      privateKeyLength: 96,
+      seedLength: 96,
+      signatureLength: 29792,
     ),
     AlgorithmRow(
       id: aes256Gcm,

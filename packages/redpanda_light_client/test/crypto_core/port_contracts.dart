@@ -426,6 +426,9 @@ void kemContract(
 
 /// Contract of [Signer] and [Verifier] of one signature algorithm.
 ///
+/// [tamperStride] spaces the flipped signature bytes: every byte by default,
+/// a sample for signatures of several kilobytes.
+///
 /// The known-answer [vectors] require a deterministic signature algorithm.
 /// [verifyVectors] are published verification cases: the valid ones must
 /// verify, the invalid ones (modified, truncated or extended signatures,
@@ -436,6 +439,7 @@ void signatureContract(
   ({Signer signer, Verifier verifier}) Function() create, {
   List<Ed25519Vector> vectors = const [],
   List<SignatureVerifyVector> verifyVectors = const [],
+  int tamperStride = 1,
 }) {
   group('Signer/Verifier contract: $name', () {
     late Signer signer;
@@ -525,7 +529,10 @@ void signatureContract(
     test('tampered signature fails', () async {
       final pair = await signer.generateKeyPair();
       final signature = await signer.sign(pair.privateKey, message);
-      for (var index = 0; index < signature.length; index++) {
+      for (final index in [
+        for (var i = 0; i < signature.length; i += tamperStride) i,
+        signature.length - 1,
+      ]) {
         expect(
           await verifier.verify(
             pair.publicKey,
