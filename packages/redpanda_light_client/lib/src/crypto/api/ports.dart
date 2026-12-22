@@ -190,20 +190,24 @@ final class Encapsulation {
 class KemException implements Exception {
   final String message;
 
-  /// What the algorithm library threw, where the adapter caught it.
+  /// What the algorithm library threw, where the adapter caught it. It may
+  /// hold the rejected value (`ArgumentError.invalidValue`), so log this
+  /// exception and not [cause].
   final Object? cause;
 
   KemException(this.message, {this.cause});
 
   /// Names [cause] by its type and, for an argument or state error, its
-  /// message. Never the whole cause: an error may print the value it
-  /// rejected, and that value may be key material.
+  /// message where that is a text of the library. Never the whole cause or a
+  /// message of another type: an error may print the value it rejected, and
+  /// that value may be key material.
   @override
   String toString() {
     final cause = this.cause;
     if (cause == null) return 'KemException: $message';
     final detail = switch (cause) {
-      ArgumentError(:final message?) => ': $message',
+      // `ArgumentError.message` is dynamic: `ArgumentError(bytes)`.
+      ArgumentError(:final String message) => ': $message',
       StateError(:final message) => ': $message',
       _ => '',
     };
