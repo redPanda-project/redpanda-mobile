@@ -1730,6 +1730,10 @@ class RedPandaLightClient implements RedPandaClient {
   /// handle keeps failing while the new one registers).
   final Set<String> _failoversInProgress = {};
 
+  /// Completes when the last queued failover is through registering: they run
+  /// one after the other, so each knows which nodes did not answer.
+  Future<void> _failoverTurn = Future.value();
+
   /// Pending in-band `oh_update` announcements per channel: the descriptor
   /// of the NEW own mailbox still to be told to the partner. Re-sent (same
   /// message id — the partner deduplicates) on the next poll cycles until
@@ -2549,6 +2553,9 @@ class RedPandaLightClient implements RedPandaClient {
     );
     if (alreadyKnown) return;
 
+    if (registration.isDerived && _isExpired(registration)) {
+      _expiredAtRestore.add(_hexEncode(registration.ohId));
+    }
     _registeredOHs.add(registration);
     _startPolling();
   }
@@ -3921,6 +3928,7 @@ class RedPandaLightClient implements RedPandaClient {
           final id = activePeer.discoveredNodeId;
           if (id != null) refusedNodes?.add(id);
           if (takeOverIf != null) {
+            if (id != null) _nodeRefusedAt[id] = _now();
             throw RegistrationRejectedException('no response');
           }
           RpLog.info(
@@ -4257,7 +4265,8 @@ class RedPandaLightClient implements RedPandaClient {
   final Map<String, DateTime> _failoverRefusedAt = {};
 
   /// Node id (hex) → when it last answered a registration with anything but
-  /// OK. Other nodes are asked first for a while.
+  /// OK, or left one unanswered that needed an answer. Other nodes are asked
+  /// first for a while.
   final Map<String, DateTime> _nodeRefusedAt = {};
 
   void _noteNodeAnswer(ActivePeer peer, Status status) {
@@ -4340,16 +4349,21 @@ class RedPandaLightClient implements RedPandaClient {
     }
     if (count < failoverFetchFailureThreshold) return;
     if (!_canFailOver(oh)) return;
-    _startFailover(oh, reason, count);
+    _startFailover(oh, reason, count, unanswered: true);
   }
 
   bool _canFailOver(OHRegistration oh) {
     final channelId = oh.channelId;
     if (channelId == null) return false;
+    if (_failoversInProgress.contains(channelId)) return false;
+    return _isFailoverPossible(oh, channelId);
+  }
+
+  /// [_canFailOver] apart from the running failover.
+  bool _isFailoverPossible(OHRegistration oh, String channelId) {
     // Group mailboxes (MS08) have no 1:1 ratchet to announce over — out of
     // scope for T21.
     if (_groups.containsKey(channelId)) return false;
-    if (_failoversInProgress.contains(channelId)) return false;
     // While mailboxes are still being restored the own set is incomplete.
     if (_restorePending || !_registeredOHs.contains(oh)) return false;
     if (_isWithin(_failoverRefusedAt[channelId], _refusalPause)) return false;
@@ -4364,10 +4378,16 @@ class RedPandaLightClient implements RedPandaClient {
     return _ratchetSessions[channelId] != null;
   }
 
-  void _startFailover(OHRegistration oh, String reason, int count) {
+  void _startFailover(
+    OHRegistration oh,
+    String reason,
+    int count, {
+    bool unanswered = false,
+  }) {
     unawaited(
       _failoverOwnHandle(
         oh,
+        unanswered: unanswered,
         diagReason: reason,
         diagFailCount: count,
       ).catchError((Object e) {
@@ -4394,6 +4414,8 @@ class RedPandaLightClient implements RedPandaClient {
   /// followed by exactly one `done`.
   Future<void> _failoverOwnHandle(
     OHRegistration oldOh, {
+    // Started because of unanswered fetches: an answered one calls it off.
+    bool unanswered = false,
     String? diagReason,
     int? diagFailCount,
   }) async {
@@ -4416,7 +4438,21 @@ class RedPandaLightClient implements RedPandaClient {
     // T180 diagnostics: how the failover ended.
     var diagResult = 'error';
     OHRegistration? diagReplacement;
+    bool stillWanted() =>
+        !unanswered ||
+        (_fetchFailureCounts[_hexEncode(oldOh.ohId)] ?? 0) >=
+            failoverFetchFailureThreshold;
+    final before = _failoverTurn;
+    final turn = Completer<void>();
+    _failoverTurn = turn.future;
     try {
+      await before;
+      if (_disconnected ||
+          !_isFailoverPossible(oldOh, channelId) ||
+          !stillWanted()) {
+        diagResult = 'obsolete';
+        return;
+      }
       final hostAddresses = _hostAddresses(oldOh.serverEndpoint);
       OHRegistration? replacement;
       var refused = false;
@@ -4427,22 +4463,40 @@ class RedPandaLightClient implements RedPandaClient {
           ..._nodesRefusingSince(_now().subtract(_refusalPause)),
           ...refusedNodes,
         };
-        final hasCandidate = _sendablePeers.any(
-          (p) =>
-              !hostAddresses.contains(p.address) &&
-              _nodeIdOf(p) != null &&
-              !refusing.contains(p.discoveredNodeId),
+        bool hasCandidate(Set<String> addresses, Set<String> nodeIds) =>
+            _sendablePeers.any(
+              (p) =>
+                  !addresses.contains(p.address) &&
+                  _nodeIdOf(p) != null &&
+                  !nodeIds.contains(p.discoveredNodeId),
+            );
+        // Nodes without a mailbox of this channel first, the others only when
+        // none of those is left.
+        final others = _registeredOHs.where(
+          (oh) => oh.channelId == channelId && !identical(oh, oldOh),
         );
-        if (!hasCandidate) break;
+        var addresses = {
+          ...hostAddresses,
+          for (final oh in others) ..._hostAddresses(oh.serverEndpoint),
+        };
+        var nodeIds = {
+          ...refusing,
+          for (final oh in others) ?_hostNodeId(oh.serverEndpoint),
+        };
+        if (!hasCandidate(addresses, nodeIds)) {
+          addresses = hostAddresses;
+          nodeIds = refusing;
+          if (!hasCandidate(addresses, nodeIds)) break;
+        }
         try {
           replacement = await registerOutboundHandle(
             channelId: channelId,
-            excludeEndpoints: hostAddresses,
-            excludeNodeIds: refusing,
+            excludeEndpoints: addresses,
+            excludeNodeIds: nodeIds,
             replaces: oldOh,
             diagPurpose: 'failover',
             refusedNodes: refusedNodes,
-            takeOverIf: () => true,
+            takeOverIf: stillWanted,
           );
         } on RateLimitException {
           RpLog.info(
@@ -4466,10 +4520,11 @@ class RedPandaLightClient implements RedPandaClient {
         if (refused) {
           _failoverRefusedAt[channelId] = _now();
         } else {
-          diagResult = 'no_node';
+          diagResult = replacement == null ? 'no_node' : 'obsolete';
         }
         return;
       }
+      turn.complete(); // the announce does not hold up the next one
 
       diagResult = 'moved';
       diagReplacement = replacement;
@@ -4484,6 +4539,7 @@ class RedPandaLightClient implements RedPandaClient {
       _queueOwnOhAnnounce(channelId);
       await _sendPendingOhUpdate(channelId);
     } finally {
+      if (!turn.isCompleted) turn.complete();
       _failoversInProgress.remove(channelId);
       if (RpDiag.enabled) {
         RpDiag.emit(DiagEvt.ohFailover, {
@@ -5508,6 +5564,13 @@ class RedPandaLightClient implements RedPandaClient {
   /// ... or has refused to renew it for this long.
   static const Duration expiredRefusalGrace = Duration(minutes: 60);
 
+  /// Shorter for one that was expired already when it was restored: an app
+  /// session may be shorter than [expiredHostGrace].
+  static const Duration restoredExpiredHostGrace = Duration(minutes: 1);
+
+  /// Ids (hex) of those, until an OK renewal.
+  final Set<String> _expiredAtRestore = {};
+
   /// An expired mailbox of an earlier app version is removed once its host has
   /// not answered for this long.
   static const Duration expiredEarlierHostGrace = Duration(hours: 24);
@@ -5544,7 +5607,10 @@ class RedPandaLightClient implements RedPandaClient {
   bool _isReplaceable(OHRegistration oh) {
     if (!oh.isDerived || !_isExpired(oh)) return false;
     final key = _hexEncode(oh.ohId);
-    return _isOlder(_silentSince[key], expiredHostGrace) ||
+    final hostGrace = _expiredAtRestore.contains(key)
+        ? restoredExpiredHostGrace
+        : expiredHostGrace;
+    return _isOlder(_silentSince[key], hostGrace) ||
         _isOlder(_refusedSince[key], expiredRefusalGrace);
   }
 
@@ -6017,6 +6083,7 @@ class RedPandaLightClient implements RedPandaClient {
     diagResult('ok');
     _renewalRefusalCounts.remove(key);
     _refusedSince.remove(key);
+    _expiredAtRestore.remove(key);
     // The node may have created an expired mailbox anew (numbering from 1).
     if (wasExpired) oh.lastCursor = 0;
 

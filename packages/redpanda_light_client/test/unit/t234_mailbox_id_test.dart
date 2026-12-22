@@ -603,6 +603,8 @@ void main() {
       List<String> endpoints, {
       int nodes = 3,
       bool coupled = false,
+      // Expired already when restored; else it expires while the client runs.
+      bool atRestore = false,
     }) async {
       final net = await network(nodes: nodes);
       net.client.addChannelKeys(
@@ -616,11 +618,14 @@ void main() {
           await mailbox(
             derived: true,
             endpoint: endpoint,
-            lifetime: const Duration(hours: -1),
+            lifetime: Duration(hours: atRestore ? -1 : 1),
           ),
       ];
       for (final oh in handles) {
         await net.client.restoreOutboundHandle(oh);
+        oh.expiresAtMs = DateTime.now()
+            .subtract(const Duration(hours: 1))
+            .millisecondsSinceEpoch;
       }
       return (net, handles);
     }
@@ -761,6 +766,38 @@ void main() {
       final removed = removals(net);
       await sweep(net);
       await sweep(net, after: const Duration(minutes: 8));
+      expect(removed, isEmpty);
+      expect(holds(net.client, handles.single), isTrue);
+    });
+
+    test('expired already at restore, on a dead host, is replaced after a '
+        'minute', () async {
+      final (net, handles) = await expired(['gone:1'], atRestore: true);
+      final removed = removals(net);
+      await sweep(net);
+      expect(removed, isEmpty);
+      await sweep(net);
+      expect(removed, [HEX.encode(handles.single.ohId)]);
+    });
+
+    test('expired again after a renewal gets the full grace period', () async {
+      // Four nodes: one stays free for a replacement.
+      final (net, handles) = await expired(
+        ['node0:5000'],
+        nodes: 4,
+        atRestore: true,
+      );
+      final removed = removals(net);
+      await sweep(net); // renewed
+      handles.single.expiresAtMs = DateTime.now()
+          .subtract(const Duration(hours: 1))
+          .millisecondsSinceEpoch;
+      net.nodes.first
+        ..reachable = false
+        ..destroy();
+      await waitFor(() => net.client.activePeerAddresses.length == 3);
+      await sweep(net);
+      await sweep(net);
       expect(removed, isEmpty);
       expect(holds(net.client, handles.single), isTrue);
     });
@@ -1535,6 +1572,123 @@ void main() {
         net.client.registeredOutboundHandles.single.serverEndpoint,
         net.nodes.firstWhere((n) => n != front).endpoint,
       );
+    });
+
+    /// A derived mailbox of 'chan' on each of [endpoints]; the first is on the
+    /// host that goes away.
+    Future<List<OHRegistration>> mailboxes(
+      ScriptedNetwork net,
+      List<String> endpoints,
+    ) async {
+      final first = await channel(net, endpoint: endpoints.first);
+      final rest = [
+        for (final endpoint in endpoints.skip(1))
+          await mailbox(derived: true, endpoint: endpoint),
+      ];
+      for (final oh in rest) {
+        await net.client.restoreOutboundHandle(oh);
+      }
+      return [first, ...rest];
+    }
+
+    String movedTo(ScriptedNetwork net, List<OHRegistration> before) => net
+        .client
+        .registeredOutboundHandles
+        .singleWhere((oh) => !before.contains(oh))
+        .serverEndpoint!;
+
+    test('takes the node without a mailbox of the channel', () async {
+      final net = await network(nodes: 3);
+      final all = await mailboxes(net, ['gone:1', 'node0:5000', 'node1:5000']);
+      await fetch(net, all.first, 3);
+
+      await waitFor(() => !holds(net.client, all.first), description: 'moved');
+      expect(movedTo(net, all), 'node2:5000');
+      expect(net.registrationCount, 1);
+    });
+
+    test('takes an occupied node when no other one is left', () async {
+      final net = await network(nodes: 2);
+      final all = await mailboxes(net, ['gone:1', 'node0:5000', 'node1:5000']);
+      await fetch(net, all.first, 3);
+
+      await waitFor(() => !holds(net.client, all.first), description: 'moved');
+      expect(net.registrationCount, 1);
+    });
+
+    test('takes an occupied node when the free one refuses', () async {
+      final net = await network(nodes: 2);
+      final all = await mailboxes(net, ['gone:1', 'node0:5000']);
+      net.nodes.last.registerStatus = Status.BAD_REQUEST;
+      await fetch(net, all.first, 3);
+
+      await waitFor(() => !holds(net.client, all.first), description: 'moved');
+      expect(movedTo(net, all), 'node0:5000');
+      expect(net.nodes.map((n) => n.registrations.length), [1, 1]);
+    });
+
+    test('of several channels asks each silent node once', () async {
+      final net = await network(nodes: 2);
+      for (final node in net.nodes) {
+        node.answersRegistration = false;
+      }
+      final all = <OHRegistration>[];
+      for (var i = 0; i < 5; i++) {
+        net.client.addChannelKeys(
+          'chan$i',
+          channelKey,
+          counterpartOhSet: [await counterpart(derived: true)],
+          isChannelCreator: true,
+        );
+        all.add(
+          await mailbox(derived: true, channelId: 'chan$i', endpoint: 'gone:1'),
+        );
+        await net.client.restoreOutboundHandle(all.last);
+      }
+      for (final oh in all) {
+        for (var i = 0; i < 3; i++) {
+          await net.client.fetchMessages(oh);
+        }
+      }
+      // Longer than the client waits for both answers, one after the other.
+      await Future<void>.delayed(const Duration(seconds: 25));
+
+      expect(net.nodes.map((n) => n.registrations.length), [1, 1]);
+      expect(net.client.registeredOutboundHandles, all);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('does not take over once the old mailbox answers a fetch '
+        'again', () async {
+      final net = await network(nodes: 2);
+      final host = net.nodes.first;
+      final other = net.nodes.last;
+      final oh = await channel(net);
+      host
+        ..reachable = false
+        ..destroy();
+      await waitFor(() => net.client.activePeerAddresses.length == 1);
+      var back = false;
+      other.onRegistration = () {
+        other.answersRegistration = false;
+        final expiry = other.registrations.last.requestedExpiresAt;
+        () async {
+          host.reachable = true;
+          net.clockOffset += const Duration(minutes: 2);
+          await net.client.addPeer(host.endpoint);
+          await waitFor(() => net.client.activePeerAddresses.length == 2);
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          await net.client.fetchMessages(oh);
+          other.answerRegistration(Status.OK, expiresAtMs: expiry);
+          back = true;
+        }();
+      };
+
+      await fetch(net, oh, 3);
+      await waitFor(() => back, description: 'the old host answered');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      expect(host.fetches, isNotEmpty);
+      expect(net.client.registeredOutboundHandles, [oh]);
     });
 
     test(
