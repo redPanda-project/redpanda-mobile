@@ -173,8 +173,31 @@ class GroupHandshakeEvent extends StateUpdate {
   });
 }
 
-/// Hard cap on the group size in v1 (master spec MS08, Decision 2).
+/// Upper bound on the size of a group that already exists (master spec
+/// MS08, Decision 2). Checked by `registerGroup` (restore at app start)
+/// and `rotateGroupKey`, so persisted groups with more than
+/// [maxNewGroupMembers] members keep being restored and keep sending and
+/// receiving messages. A key rotation of such a group (also the one after
+/// removing a member) carries the full member list in one cell and fits
+/// only up to about 11 members, i.e. removals in groups of up to about 12.
+/// New members are admitted only up to [maxNewGroupMembers].
 const int maxGroupMembers = 20;
+
+/// Admission limit for new groups and joins (T212), checked by
+/// `GroupService.createGroup`, its JoinAccept handling and the create-group
+/// screen. A key rotation carries the full member list in one sealed box
+/// that is the whole payload of one garlic cell. Up to this many members
+/// the box fits the acked budget with the regular return path closed by
+/// the own OH host (`GarlicBuilder.maxAckedPayloadLength` with
+/// `defaultHopCount` forward and `defaultHopCount + 1` return hops).
+///
+/// The limit holds under assumptions on the field lengths, as fixed in
+/// `group_rotation_size_test.dart`: display names of 16 ASCII characters,
+/// a group name of 16 characters, IPv4 OH endpoints of at most 21
+/// characters and a two-byte key epoch. Display names (the labels of the
+/// 1:1 chats) and the group name have no length limit; longer names, or
+/// non-ASCII ones, enlarge the box.
+const int maxNewGroupMembers = 9;
 
 /// Thrown when a group fan-out could not reach every member (Frontend MS08).
 /// The caller retries with the same message id — receivers deduplicate, so

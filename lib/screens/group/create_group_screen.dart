@@ -77,7 +77,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'Members (from your channels, max. ${maxGroupMembers - 1})',
+                    'Members (from your channels, max. ${maxNewGroupMembers - 1})',
                     style: Theme.of(context).textTheme.labelLarge,
                   ),
                 ),
@@ -108,7 +108,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                               setState(() {
                                 if (checked == true) {
                                   if (_selectedChannelIds.length + 1 <
-                                      maxGroupMembers) {
+                                      maxNewGroupMembers) {
                                     _selectedChannelIds.add(channel.id);
                                   }
                                 } else {
