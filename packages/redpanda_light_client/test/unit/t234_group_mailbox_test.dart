@@ -344,8 +344,14 @@ void main() {
       expect(f.own.ohId, expired.ohId);
     });
 
-    test('an expired mailbox on a dead host is removed and replaced', () async {
+    test('an expired mailbox on a dead host is removed and replaced after the '
+        'grace period', () async {
       final (f, expired) = await expiredOn('gone:1');
+      expect(f.client.registeredOutboundHandles, contains(expired));
+      expect(f.net.registrationCount, 0);
+
+      f.net.elapsedOffset += const Duration(minutes: 11);
+      await f.sweep();
       final derived = f.client.registeredOutboundHandles.where(
         (oh) => oh.isDerived,
       );

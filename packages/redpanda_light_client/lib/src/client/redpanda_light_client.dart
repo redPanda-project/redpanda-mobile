@@ -5117,6 +5117,7 @@ class RedPandaLightClient implements RedPandaClient {
     if (last != null && now.difference(last) < redundancySweepInterval) return;
     _lastRedundancySweep = now;
     _refusedInSweep.clear();
+    _silentInSweep.clear();
     _redundancySweepInProgress = true;
     try {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -5388,8 +5389,20 @@ class RedPandaLightClient implements RedPandaClient {
     _emitGroupState(group);
   }
 
-  /// An expired mailbox of the sweep: a derived one is renewed first. Without
-  /// a confirmation it is removed, and the sweep registers another one.
+  /// How long the host of an expired derived mailbox has to stay unreachable
+  /// or silent before the sweep replaces the mailbox.
+  static const Duration expiredHostGrace = Duration(minutes: 10);
+
+  /// Mailbox id (hex) → first renewal of the sweep its host did not answer
+  /// ([_elapsed]). Any answer to a renewal removes the entry.
+  final Map<String, Duration> _unansweredSince = {};
+
+  /// Hosts that left a renewal of the current sweep unanswered.
+  final Set<String?> _silentInSweep = {};
+
+  /// An expired mailbox of the sweep: a derived one is renewed first. It is
+  /// removed, and the sweep registers another one, once its host has not
+  /// answered for [expiredHostGrace] and another node can take over.
   Future<void> _settleExpired(OHRegistration oh) async {
     if (!oh.isDerived) {
       _dropOwnHandle(oh, 'expired');
@@ -5398,8 +5411,31 @@ class RedPandaLightClient implements RedPandaClient {
     final channelId = oh.channelId;
     // Without any connection nothing could replace it.
     if (_sendablePeers.isEmpty) return;
-    if (await renewOutboundHandle(oh)) return;
+    var outcome = 'no_response';
+    if (!_silentInSweep.contains(oh.serverEndpoint)) {
+      await _renewAndReport(oh, (result) => outcome = result);
+    }
+    // Renewed here or by another path meanwhile.
+    if (oh.expiresAtMs > DateTime.now().millisecondsSinceEpoch) return;
+    if (outcome == 'no_response') {
+      _silentInSweep.add(oh.serverEndpoint);
+    } else if (outcome != 'host_not_connected' && outcome != 'host_unknown') {
+      return; // the host answered
+    }
+    final key = _hexEncode(oh.ohId);
+    final since = _unansweredSince.putIfAbsent(key, _elapsed);
+    if (_elapsed() - since < expiredHostGrace) return;
+    final hostAddresses = _hostAddresses(oh.serverEndpoint);
+    if (!_sendablePeers.any(
+      (p) => !hostAddresses.contains(p.address) && _nodeIdOf(p) != null,
+    )) {
+      return;
+    }
     if (_disconnected || _failoversInProgress.contains(channelId)) return;
+    // The replacement goes to another node.
+    final hostNodeId = _hostNodeId(oh.serverEndpoint);
+    if (hostNodeId != null) _refusedInSweep.add(hostNodeId);
+    _unansweredSince.remove(key);
     _dropOwnHandle(oh, 'expired');
     // It had a mailbox: the replacement does not wait for a second sweep.
     if (channelId != null) _channelsWithoutMailbox.add(channelId);
@@ -5715,7 +5751,12 @@ class RedPandaLightClient implements RedPandaClient {
   /// On success, updates [OHRegistration.expiresAtMs] and emits an
   /// [OhMailboxUpdate] so the app layer can persist the new expiry.
   /// Returns true if the Full Node confirmed the renewal.
-  Future<bool> renewOutboundHandle(OHRegistration oh) async {
+  Future<bool> renewOutboundHandle(OHRegistration oh) => _renewAndReport(oh);
+
+  Future<bool> _renewAndReport(
+    OHRegistration oh, [
+    void Function(String result)? outcome,
+  ]) async {
     // T234: a mailbox of an earlier app version only runs out (the guard sits
     // here because the renewal timer, NOT_FOUND and Notify all lead here).
     if (!oh.isDerived) return false;
@@ -5725,6 +5766,7 @@ class RedPandaLightClient implements RedPandaClient {
       return ok;
     } finally {
       _diagOhEvent(DiagEvt.ohRenew, oh, result);
+      outcome?.call(result);
     }
   }
 
@@ -5790,6 +5832,7 @@ class RedPandaLightClient implements RedPandaClient {
 
     final response = RegisterOhResponse.fromBuffer(responseBytes);
     _noteNodeAnswer(activePeer, response.status);
+    _unansweredSince.remove(_hexEncode(oh.ohId));
     if (response.status == Status.RATE_LIMIT) {
       // MS02b: max 5 registrations/min per connection. The renewal timer
       // fires every 5 minutes, so simply failing this cycle is backoff enough.
