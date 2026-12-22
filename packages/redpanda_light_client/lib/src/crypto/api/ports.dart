@@ -181,7 +181,10 @@ final class Encapsulation {
 class KemException implements Exception {
   final String message;
 
-  KemException(this.message);
+  /// What the algorithm library threw, where the adapter caught it.
+  final Object? cause;
+
+  KemException(this.message, {this.cause});
 
   @override
   String toString() => 'KemException: $message';
@@ -247,7 +250,9 @@ abstract interface class Kem {
 /// code. Replaceable in tests; the order and sizes of the draws are part of
 /// the behaviour that seeded replay vectors pin.
 abstract interface class RandomSource {
-  /// [count] random bytes.
+  /// [count] random bytes. Every draw is a new, modifiable list that belongs
+  /// to the caller, who may overwrite it: an implementation neither hands it
+  /// out again nor relies on its content afterwards.
   Uint8List bytes(int count);
 }
 
