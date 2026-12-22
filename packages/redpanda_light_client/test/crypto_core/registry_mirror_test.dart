@@ -7,7 +7,7 @@
 /// `tool/sync_crypto_registry.sh`.
 ///
 /// Any difference in either direction is a failure: an id, a role, a length,
-/// a layer, an algorithm of a suite, a size, a signature scheme, a row that
+/// a layer, an algorithm of a suite, a size, a signature scheme or set, a row that
 /// only one side has, and any key or format version this test does not know
 /// (so that an upstream schema extension cannot pass unnoticed).
 ///
@@ -20,8 +20,7 @@
 ///
 /// Not compared — the registry's own prose, listed in the `_ignored…`
 /// constants below. Every other key must be known here, so a new field is
-/// never ignored by accident. `phase` must be [_mirroredPhase] (the Dart rows are
-/// a subset of its rows, the rest are listed as not implemented),
+/// never ignored by accident. `phase` must be [_mirroredPhase],
 /// and `generatedFrom` must name the Java class the mirror follows.
 library;
 
@@ -150,28 +149,27 @@ const _suiteOrder = [
 /// Signature scheme rows without a Dart implementation (none).
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
-/// The `values` section (format 2): limits, lifetimes, signature sets with
-/// the `rp-sig-v1` encoding, anchor sets and fixed-purpose algorithms.
-/// The keys Dart does not implement yet are listed here (the `S-C` of
-/// `signatureSets` is not the raw signature scheme `S-C`) and compared
-/// exactly. What is compared are the set members, limits and algorithm ids.
-/// The `rp-sig-v1` encoding itself is described only in the registry's
-/// `notes`, which this test ignores: it is NOT pinned here. The shared
-/// cross-language vectors must cover that format when Dart implements it.
+/// The `values` not implemented in Dart: only sections that are empty
+/// upstream. A new limit or lifetime makes the test red. Nothing with content
+/// may be listed here (see the test 'only values that are empty upstream are
+/// listed').
 const Map<String, Object?> _notImplementedValues = {
   'limits': <String, Object?>{},
   'lifetimes': <String, Object?>{},
-  'signatureSets': {
-    'S-C': ['0x0201'],
-    'S-H': ['0x0201', '0x0203'],
-  },
-  'anchorSets': {
-    'anchor-node-v1': ['0x0201', '0x0203', '0x0210'],
-  },
 };
 
-/// The `values` Dart implements, computed from `StandardSuites`.
+Map<String, List<String>> _setsJson(Map<String, List<AlgId>> sets) => {
+  for (final MapEntry(key: name, value: ids) in sets.entries)
+    name: [for (final id in ids) '0x${hex(id.toBytes()).toUpperCase()}'],
+};
+
+/// The `values` Dart implements, computed from `StandardSuites`. The
+/// `rp-sig-v1` encoding of the sets is described only in the registry's
+/// `notes`, which this test ignores; `signature_block_vectors_test.dart` pins
+/// it.
 final Map<String, Object?> _dartValues = {
+  'signatureSets': _setsJson(StandardSuites.signatureSets),
+  'anchorSets': _setsJson(StandardSuites.anchorSets),
   'fixedPurpose': {
     for (final MapEntry(key: purpose, value: id)
         in StandardSuites.fixedPurpose.entries)
@@ -370,7 +368,7 @@ void _checkMirror(
   _Json registry, {
   List<AlgorithmRow> algorithms = StandardSuites.algorithms,
   List<SuiteRow> suites = StandardSuites.suites,
-  List<SignatureSetRow> signatureSets = StandardSuites.signatureSets,
+  List<SignatureSchemeRow> signatureSchemes = StandardSuites.signatureSchemes,
   List<Map<String, Object?>> notImplementedAlgorithms =
       _notImplementedAlgorithms,
   List<Map<String, Object?>> notImplementedSuites = _notImplementedSuites,
@@ -498,7 +496,7 @@ void _checkMirror(
   _expectSameRows(
     'signature scheme',
     (row) => row['name'],
-    [for (final row in signatureSets) row.toJson()],
+    [for (final row in signatureSchemes) row.toJson()],
     notImplementedSignatureSchemes,
     jsonSchemes,
     _ignoredSignatureSchemeKeys,
@@ -1037,13 +1035,37 @@ void main() {
       );
     });
 
+    test('signature and anchor sets: the registry resolves every listed name '
+        'to the listed algorithms, and no other name', () {
+      final suites = SuiteRegistry.standard(provider);
+      final values = registry['values'] as _Json;
+      for (final (key, names, lookup) in [
+        ('signatureSets', suites.signatureSetNames, suites.signatureSet),
+        ('anchorSets', suites.anchorSetNames, suites.anchorSet),
+      ]) {
+        final listed = values[key] as Map<String, dynamic>;
+        expect(names, listed.keys, reason: key);
+        for (final MapEntry(key: name, value: ids) in listed.entries) {
+          expect(lookup(name).name, name);
+          expect(lookup(name).algIds, [
+            for (final id in ids as List<dynamic>) AlgId(_id(id, name)),
+          ], reason: name);
+        }
+      }
+    });
+
     test('signature schemes: the registry resolves every name to the listed '
         'algorithms; "raw" = the RFC 8032 signature over the message as '
         'given', () async {
       final suites = SuiteRegistry.standard(provider);
       for (final row in _rows(registry, 'signatureSchemes')) {
         final name = row['name'] as String;
-        final schemes = suites.signatureSet(name);
+        final dartRow = suites.signatureSchemeRows.singleWhere(
+          (r) => r.name == name,
+        );
+        final schemes = [
+          for (final id in dartRow.algorithms) suites.signatureScheme(id),
+        ];
         expect(
           [for (final scheme in schemes) scheme.id],
           [
@@ -1360,11 +1382,27 @@ void main() {
           registry,
           notImplementedValues: {
             for (final entry in _notImplementedValues.entries)
-              if (entry.key != 'anchorSets') entry.key: entry.value,
+              if (entry.key != 'limits') entry.key: entry.value,
           },
         ),
         red,
       );
+      expect(
+        () => _checkMirror(
+          registry,
+          dartValues: {..._dartValues}..remove('anchorSets'),
+        ),
+        red,
+      );
+    });
+
+    // A value with content is implemented and compared through `_dartValues`,
+    // not copied into the not-implemented list.
+    test('only values that are empty upstream are listed', () {
+      for (final MapEntry(key: key, value: value)
+          in _notImplementedValues.entries) {
+        expect(value, isEmpty, reason: key);
+      }
     });
 
     test('a value listed as not implemented and implemented is red', () {
@@ -1524,7 +1562,7 @@ void main() {
         () => _checkMirror(registry, suites: StandardSuites.suites.sublist(1)),
         red,
       );
-      expect(() => _checkMirror(registry, signatureSets: const []), red);
+      expect(() => _checkMirror(registry, signatureSchemes: const []), red);
     });
   });
 }

@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as pc;
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
 
 /// Ids in the test-only range.
 const AlgId fakeDhId = AlgId(0xFF81);
@@ -362,4 +363,66 @@ final class FakeAlgorithmsProvider implements CryptoProvider {
 
   @override
   Kem kem(AlgId id) => id == fakeKemId ? _kem : _inner.kem(id);
+}
+
+/// A signature "algorithm" for tests of the signature sets, under any [id]:
+/// the signature is a digest over key and message, the public key equals the
+/// private key. No security whatsoever.
+final class FakeSigner implements Signer, Verifier {
+  FakeSigner(this.id);
+
+  @override
+  final AlgId id;
+
+  @override
+  int get publicKeyLength => 32;
+  @override
+  int get privateKeyLength => 32;
+  @override
+  int get signatureLength => 32;
+
+  @override
+  PublicKey publicKeyFromBytes(List<int> bytes) =>
+      PublicKey(id, Uint8List.fromList(bytes));
+
+  @override
+  PrivateKey privateKeyFromBytes(List<int> bytes) =>
+      PrivateKey(id, Uint8List.fromList(bytes));
+
+  @override
+  Future<CryptoKeyPair> generateKeyPair() =>
+      deriveKeyPair(List<int>.filled(32, id.toBytes()[1]), '');
+
+  @override
+  Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label) async =>
+      CryptoKeyPair(
+        privateKey: privateKeyFromBytes(seed),
+        publicKey: publicKeyFromBytes(seed),
+      );
+
+  Uint8List _signature(List<int> key, List<int> message) => Uint8List.fromList(
+    pc.sha256.convert([...id.toBytes(), ...key, ...message]).bytes,
+  );
+
+  @override
+  Future<Uint8List> sign(PrivateKey privateKey, List<int> message) async {
+    if (privateKey.alg != id) throw ArgumentError('key of another algorithm');
+    return _signature(privateKey.bytes, message);
+  }
+
+  @override
+  Future<bool> verify(
+    PublicKey publicKey,
+    List<int> message,
+    List<int> signature,
+  ) async {
+    return publicKey.alg == id &&
+        constantTimeEquals(_signature(publicKey.bytes, message), signature);
+  }
+}
+
+/// [FakeSigner] as the scheme of [id].
+SignatureScheme fakeSignatureScheme(AlgId id) {
+  final fake = FakeSigner(id);
+  return SignatureScheme(id: id, signer: fake, verifier: fake);
 }

@@ -4,9 +4,10 @@ import '../api/api.dart';
 /// hash; the hash of a suite is that of its KDF row.
 enum AlgorithmRole { dh, sig, aead, kdf, kem, hash }
 
-/// How a signature set puts its signatures on the wire. `raw`: the one
+/// How a signature scheme puts its signature on the wire. `raw`: the one
 /// algorithm signs the message as given and the signature travels without
-/// framing (the composite encoding of MS-CA spec §2.4 is a later phase).
+/// framing. The composite signatures of the signature sets (MS-CA spec §2.4)
+/// are not rows of this kind, see `SignatureSet`.
 enum SignatureEncoding { raw }
 
 /// A use of a hash that no suite chooses (MS-CA spec §3.3, §8.2); the
@@ -137,14 +138,16 @@ final class SuiteRow {
   };
 }
 
-/// One signature set (MS-CA spec §2.3): the algorithms an identity signs
-/// with, always all of them.
-final class SignatureSetRow {
+/// One raw signature scheme of protocol 23 (`signatureSchemes` of the
+/// registry): the algorithm an identity signs with, over the message as given.
+/// Not one of the signature sets (`values.signatureSets`), which have the
+/// same names in part.
+final class SignatureSchemeRow {
   final String name;
   final List<AlgId> algorithms;
   final SignatureEncoding signatureEncoding;
 
-  const SignatureSetRow({
+  const SignatureSchemeRow({
     required this.name,
     required this.algorithms,
     this.signatureEncoding = SignatureEncoding.raw,

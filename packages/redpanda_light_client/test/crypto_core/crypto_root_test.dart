@@ -197,7 +197,7 @@ void main() {
         for (final row in StandardSuites.suites)
           if (row.id != StandardSuites.linkP23) row,
       ],
-      signatureSets: StandardSuites.signatureSets,
+      signatureSchemes: StandardSuites.signatureSchemes,
     );
     // Without its hash row the registry builds, and only the root misses it.
     final withoutDigest = SuiteRegistry(
@@ -207,7 +207,7 @@ void main() {
           if (row.id != StandardSuites.sha256) row,
       ],
       suites: StandardSuites.suites,
-      signatureSets: StandardSuites.signatureSets,
+      signatureSchemes: StandardSuites.signatureSchemes,
     );
     for (final (registry, id) in [
       (withoutLinkSuite, StandardSuites.linkP23.toString()),
@@ -246,6 +246,7 @@ void main() {
           provider: provider,
           algorithms: const [],
           suites: StandardSuites.suites,
+          signatureSchemes: StandardSuites.signatureSchemes,
           signatureSets: StandardSuites.signatureSets,
         ),
       ),
@@ -258,6 +259,7 @@ void main() {
               if (row.id != StandardSuites.sha256) row,
           ],
           suites: StandardSuites.suites,
+          signatureSchemes: StandardSuites.signatureSchemes,
           signatureSets: StandardSuites.signatureSets,
         ),
       ),

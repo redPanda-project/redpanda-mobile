@@ -1,8 +1,8 @@
 /// Registry mirror, `SuiteRegistry` and the conformance run over **every**
 /// registered row, including the fake suite `0xFF01` that only this test
 /// wires in (MS-CA spec §8.2 and acceptance criterion 1, as far as phase 1
-/// goes: DH agree + KDF + AEAD round trip per suite row, sign/verify per
-/// signature row).
+/// goes: DH agree or KEM + KDF + AEAD round trip per suite row, sign/verify per
+/// signature scheme row, signature set and anchor set).
 library;
 
 import 'dart:typed_data';
@@ -78,7 +78,9 @@ SuiteRegistry _registryWithFakeSuite() => SuiteRegistry.withTestSuites(
   provider: FakeAlgorithmsProvider(StandardCryptoProvider()),
   algorithms: [...StandardSuites.algorithms, ..._fakeAlgorithmRows],
   suites: [...StandardSuites.suites, _fakeSuiteRow],
+  signatureSchemes: StandardSuites.signatureSchemes,
   signatureSets: StandardSuites.signatureSets,
+  anchorSets: StandardSuites.anchorSets,
 );
 
 SuiteRegistry _kemRegistry() => SuiteRegistry.withTestSuites(
@@ -89,7 +91,9 @@ SuiteRegistry _kemRegistry() => SuiteRegistry.withTestSuites(
     _fakeKemRow,
   ],
   suites: [...StandardSuites.suites, _fakeKemSuiteRow],
+  signatureSchemes: StandardSuites.signatureSchemes,
   signatureSets: StandardSuites.signatureSets,
+  anchorSets: StandardSuites.anchorSets,
 );
 
 // --- The conformance run -------------------------------------------------
@@ -245,6 +249,59 @@ Future<void> _signatureRoundTrip(SignatureScheme scheme) async {
   );
 }
 
+/// Signs and verifies with every member of [set]; each member is needed.
+Future<void> _signatureSetRoundTrip(SignatureSet set) async {
+  final pairs = {
+    for (final member in set.members)
+      member.id: await member.signer.generateKeyPair(),
+  };
+  final publicKeys = {
+    for (final MapEntry(key: id, value: pair) in pairs.entries)
+      id: pair.publicKey,
+  };
+  final context = latin1Bytes('conformance');
+  final message = _pattern(200, 5);
+  final block = await set.sign(
+    {
+      for (final MapEntry(key: id, value: pair) in pairs.entries)
+        id: pair.privateKey,
+    },
+    context,
+    message,
+  );
+  expect(block.algIds, set.algIds);
+  expect(await set.verify(publicKeys, context, message, block), isTrue);
+  expect(
+    await set.verify(publicKeys, context, flipBit(message, 0), block),
+    isFalse,
+  );
+  for (var i = 0; i < block.entries.length; i++) {
+    final entries = [...block.entries];
+    entries[i] = SignatureBlockEntry(
+      entries[i].alg,
+      flipBit(entries[i].signature, 0),
+    );
+    expect(
+      await set.verify(publicKeys, context, message, SignatureBlock(entries)),
+      isFalse,
+      reason: '${set.name}: member ${entries[i].alg}',
+    );
+  }
+}
+
+/// [set] with its SLH-DSA member replaced by a fake of the same id: one
+/// SLH-DSA signature takes seconds in Dart. The adapter itself is covered by
+/// its own tests.
+SignatureSet _withFakeSlhDsa(SignatureSet set) => SignatureSet(
+  name: set.name,
+  members: [
+    for (final member in set.members)
+      member.id == StandardSuites.slhDsaSha2256s
+          ? fakeSignatureScheme(member.id)
+          : member,
+  ],
+);
+
 /// Runs the round trips over every row of [registry]; returns the suite ids
 /// it covered.
 Future<Set<SuiteId>> _conformanceRun(SuiteRegistry registry) async {
@@ -277,13 +334,26 @@ Future<Set<SuiteId>> _conformanceRun(SuiteRegistry registry) async {
       expect(covered.add(id), isTrue, reason: 'suite $id shipped twice');
     }
   }
-  for (final row in registry.signatureSetRows) {
-    final schemes = registry.signatureSet(row.name);
-    expect(schemes.map((s) => s.id), row.algorithms);
-    for (final scheme in schemes) {
-      expect(registry.signatureScheme(scheme.id), same(scheme));
-      await _signatureRoundTrip(scheme);
+  for (final row in registry.signatureSchemeRows) {
+    for (final id in row.algorithms) {
+      await _signatureRoundTrip(registry.signatureScheme(id));
     }
+  }
+  expect(registry.signatureSetNames, StandardSuites.signatureSets.keys);
+  expect(registry.anchorSetNames, StandardSuites.anchorSets.keys);
+  for (final set in [
+    for (final name in registry.signatureSetNames) registry.signatureSet(name),
+    for (final name in registry.anchorSetNames) registry.anchorSet(name),
+  ]) {
+    expect(
+      set.algIds,
+      StandardSuites.signatureSets[set.name] ??
+          StandardSuites.anchorSets[set.name],
+    );
+    for (final member in set.members) {
+      expect(registry.signatureScheme(member.id), same(member));
+    }
+    await _signatureSetRoundTrip(_withFakeSlhDsa(set));
   }
   return covered;
 }
@@ -320,7 +390,7 @@ void main() {
           'sharedSecret': 32,
         },
       });
-      expect(StandardSuites.signatureSets.single.toJson(), {
+      expect(StandardSuites.signatureSchemes.single.toJson(), {
         'name': 'S-C',
         'algorithms': ['0x0201'],
         'signatureEncoding': 'raw',
@@ -449,7 +519,7 @@ void main() {
             provider: StandardCryptoProvider(),
             algorithms: StandardSuites.algorithms,
             suites: StandardSuites.suites,
-            signatureSets: StandardSuites.signatureSets,
+            signatureSchemes: StandardSuites.signatureSchemes,
             fixedPurpose: fixedPurpose,
           );
       for (final id in const [AlgId(0x0401), AlgId(0x0503)]) {
@@ -507,13 +577,22 @@ void main() {
       }
     });
 
-    test('signature scheme and set lookup', () {
+    test('signature scheme, signature set and anchor set lookup', () {
       final scheme = registry.signatureScheme(const AlgId(0x0201));
       expect(scheme.id, const AlgId(0x0201));
       expect(scheme.publicKeyLength, 32);
       expect(scheme.privateKeyLength, 32);
       expect(scheme.signatureLength, 64);
-      expect(registry.signatureSet('S-C'), [same(scheme)]);
+      expect(registry.signatureSet('S-C').members, [same(scheme)]);
+      expect(registry.signatureSet('S-H').algIds, const [
+        AlgId(0x0201),
+        AlgId(0x0203),
+      ]);
+      expect(registry.anchorSet('anchor-node-v1').algIds, const [
+        AlgId(0x0201),
+        AlgId(0x0203),
+        AlgId(0x0210),
+      ]);
     });
 
     test('an unknown id, and an id of another layer, is a clear error', () {
@@ -524,7 +603,13 @@ void main() {
       expect(() => registry.link(fakeLinkSuiteId), unknownId);
       expect(() => registry.signatureScheme(const AlgId(0x0204)), unknownId);
       expect(() => registry.signatureScheme(const AlgId(0x0181)), unknownId);
-      expect(() => registry.signatureSet('S-H'), unknownId);
+      // Signature sets and anchor sets are separate lookups.
+      for (final name in const ['S-X', 'anchor-node-v1']) {
+        expect(() => registry.signatureSet(name), unknownId, reason: name);
+      }
+      for (final name in const ['anchor-node-v2', 'S-H']) {
+        expect(() => registry.anchorSet(name), unknownId, reason: name);
+      }
       expect(
         () => registry.link(const SuiteId(0x0102)),
         throwsA(
@@ -557,13 +642,17 @@ void main() {
     SuiteRegistry build({
       List<AlgorithmRow>? algorithms,
       List<SuiteRow>? suites,
-      List<SignatureSetRow>? signatureSets,
+      List<SignatureSchemeRow>? signatureSchemes,
+      Map<String, List<AlgId>>? signatureSets,
+      Map<String, List<AlgId>>? anchorSets,
       CryptoProvider? withProvider,
     }) => SuiteRegistry(
       provider: withProvider ?? provider,
       algorithms: algorithms ?? StandardSuites.algorithms,
       suites: suites ?? StandardSuites.suites,
+      signatureSchemes: signatureSchemes ?? StandardSuites.signatureSchemes,
       signatureSets: signatureSets ?? StandardSuites.signatureSets,
+      anchorSets: anchorSets ?? StandardSuites.anchorSets,
     );
 
     SuiteRow row(
@@ -599,7 +688,7 @@ void main() {
       );
     });
 
-    test('a duplicate suite id, algorithm id or signature set name', () {
+    test('a duplicate suite id, algorithm id, scheme name or set name', () {
       expect(
         () =>
             build(suites: [...StandardSuites.suites, row(0x0100, Layer.link)]),
@@ -616,10 +705,19 @@ void main() {
       );
       expect(
         () => build(
-          signatureSets: [
-            ...StandardSuites.signatureSets,
-            ...StandardSuites.signatureSets,
+          signatureSchemes: [
+            ...StandardSuites.signatureSchemes,
+            ...StandardSuites.signatureSchemes,
           ],
+        ),
+        throwsArgumentError,
+      );
+      // One name space for signature and anchor sets.
+      expect(
+        () => build(
+          anchorSets: {
+            'S-H': [StandardSuites.ed25519],
+          },
         ),
         throwsArgumentError,
       );
@@ -636,7 +734,7 @@ void main() {
         ...extra,
       ],
       suites: suites,
-      signatureSets: StandardSuites.signatureSets,
+      signatureSchemes: StandardSuites.signatureSchemes,
     );
 
     test('one id in two roles is two rows, not a duplicate', () {
@@ -762,20 +860,39 @@ void main() {
       );
     });
 
-    test('a signature set that is empty or names an algorithm twice', () {
+    test('a signature scheme that is empty or names an algorithm twice', () {
       for (final algorithms in [
         <AlgId>[],
         [StandardSuites.ed25519, StandardSuites.ed25519],
       ]) {
         expect(
           () => build(
-            signatureSets: [
-              SignatureSetRow(name: 'S-T', algorithms: algorithms),
+            signatureSchemes: [
+              SignatureSchemeRow(name: 'S-T', algorithms: algorithms),
             ],
           ),
           throwsArgumentError,
           reason: '$algorithms',
         );
+      }
+    });
+
+    test('a signature or anchor set that is empty, names an algorithm twice '
+        'or out of order, or names no signature algorithm', () {
+      for (final algorithms in [
+        <AlgId>[],
+        [StandardSuites.ed25519, StandardSuites.ed25519],
+        [StandardSuites.mlDsa87, StandardSuites.ed25519],
+        [const AlgId(0x0204)],
+        [StandardSuites.x25519Raw],
+      ]) {
+        final rows = {'S-T': algorithms};
+        for (final construct in [
+          () => build(signatureSets: rows),
+          () => build(anchorSets: rows),
+        ]) {
+          expect(construct, throwsArgumentError, reason: '$algorithms');
+        }
       }
     });
 
@@ -827,8 +944,8 @@ void main() {
       );
       expect(
         () => build(
-          signatureSets: const [
-            SignatureSetRow(name: 'S-X', algorithms: [AlgId(0x0181)]),
+          signatureSchemes: const [
+            SignatureSchemeRow(name: 'S-X', algorithms: [AlgId(0x0181)]),
           ],
         ),
         throwsArgumentError,
@@ -840,7 +957,7 @@ void main() {
           provider: provider,
           algorithms: [...StandardSuites.algorithms, ..._fakeAlgorithmRows],
           suites: [_fakeSuiteRow],
-          signatureSets: StandardSuites.signatureSets,
+          signatureSchemes: StandardSuites.signatureSchemes,
         ),
         throwsArgumentError,
       );
@@ -848,7 +965,8 @@ void main() {
   });
 
   group('conformance over every registry row', () {
-    test('standard registry: every suite and signature row', () async {
+    test('standard registry: every suite, scheme row, signature set and anchor '
+        'set', () async {
       final registry = SuiteRegistry.standard(StandardCryptoProvider());
       final covered = await _conformanceRun(registry);
       expect(covered, {for (final row in registry.suiteRows) row.id});
