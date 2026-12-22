@@ -33,8 +33,9 @@ import 'support/test_random_sources.dart';
 import 'vectors/generated_vectors.dart';
 import 'vectors/published_vectors.dart';
 
-/// The inputs of RFC 5869 A.1–A.3 with HMAC-SHA-512. The RFC gives no
-/// SHA-512 outputs; these were computed with Python's `hmac` and `hashlib`.
+/// The inputs of RFC 5869 A.1–A.3 with HMAC-SHA-512, and a long salt. The RFC
+/// gives no SHA-512 outputs; these were computed with Python's `hmac` and
+/// `hashlib`.
 const List<HkdfVector> _hkdfSha512Vectors = [
   HkdfVector(
     name: 'RFC 5869 A.1 inputs, SHA-512',
@@ -85,6 +86,27 @@ const List<HkdfVector> _hkdfSha512Vectors = [
         'f5fa02b18298a72a8c23898a8703472c6eb179dc204c03425c970e3b164bf90f'
         'ff22d04836d0e2343bac',
   ),
+  HkdfVector(
+    name: 'a salt longer than the HMAC block of 128 bytes',
+    ikm: '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f',
+    salt:
+        '030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc'
+        'e3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bc'
+        'c3cad1d8dfe6edf4fb020910171e252c333a41484f565d646b727980878e959c'
+        'a3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c'
+        '838a91989fa6adb4bbc2c9d0d7dee5ecf3fa01080f161d242b323940474e555c'
+        '636a71787f868d949ba2a9b0b7bec5ccd3dae1e8eff6fd040b121920272e353c'
+        '434a51585f666d74',
+    info: '7270206c6f6e672073616c74',
+    length: 80,
+    prk:
+        '8e8346cdb4e72be44a0076772e793abf9a0a68a65925e10d0e5ba85c3a360ed2'
+        '98f29aea4bef027a0fe4a6407b8602b0290dd86f7462d9ea9f7ffbf15cdac173',
+    okm:
+        '622623c400eb3aa54581c474994c2cdd65b364c99078d98ce5de535bb3a6203d'
+        '43b201d0bccc19ebd242c3589dc910f39d63d116f1ced42549e8bc58344bc8c0'
+        'a89ce8139ea473706a0745a936e55c5b',
+  ),
 ];
 
 void main() {
@@ -122,6 +144,8 @@ void main() {
     'AES-256-GCM',
     Aes256GcmAdapter.new,
     vectors: [...gcmSpecAes256Vectors, ...wycheproofAes256GcmVectors],
+    // Its edges are pinned by the "today's behaviour" tests below.
+    strictLengths: false,
   );
 
   aeadContract(
@@ -157,6 +181,38 @@ void main() {
   );
 
   group('ChaCha20-Poly1305', () {
+    test('lists overwritten while a future is pending change '
+        'nothing', () async {
+      final aead = ChaCha20Poly1305Adapter();
+      final inputs = [
+        ref.pattern(32, 1),
+        ref.pattern(12, 40),
+        ref.pattern(100, 60),
+        ref.pattern(20, 90),
+      ];
+      List<Uint8List> copies() => [
+        for (final input in inputs) Uint8List.fromList(input),
+      ];
+      void overwrite(List<Uint8List> lists) {
+        for (final list in lists) {
+          list.fillRange(0, list.length, 0xaa);
+        }
+      }
+
+      final [key, nonce, plaintext, aad] = inputs;
+      final expected = await aead.seal(key, nonce, plaintext, aad);
+
+      final forSeal = copies();
+      final sealing = aead.seal(forSeal[0], forSeal[1], forSeal[2], forSeal[3]);
+      overwrite(forSeal);
+      expect(await sealing, expected);
+
+      final forOpen = [...copies(), Uint8List.fromList(expected)];
+      final opening = aead.open(forOpen[0], forOpen[1], forOpen[4], forOpen[3]);
+      overwrite(forOpen);
+      expect(await opening, plaintext);
+    });
+
     test('a key or nonce of another length is an ArgumentError through the '
         'future, for seal and open, even with an input shorter than the '
         'tag', () async {
