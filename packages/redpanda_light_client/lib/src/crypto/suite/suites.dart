@@ -77,7 +77,8 @@ final class E2eSuite {
 }
 
 /// One signature algorithm: its signing and verifying half. Java:
-/// `im.redpanda.crypto.suite.SignatureScheme`.
+/// `im.redpanda.crypto.suite.SignatureSet.Member`; unlike that type it also
+/// carries the raw signature scheme.
 final class SignatureScheme {
   final AlgId id;
   final Signer signer;
