@@ -57,9 +57,8 @@ abstract class RedPandaClient {
   Future<void> addPeer(String address);
 
   /// Runs a loopback self-test for [channelId] (T20): deposits a test
-  /// message into the channel's OWN mailbox over the regular send path
-  /// (garlic-routed when hops are available, direct deposit otherwise) and
-  /// waits until the regular fetch pipeline receives and decrypts it. The
+  /// message into the channel's OWN mailbox over the regular garlic send path
+  /// and waits until the regular fetch pipeline receives and decrypts it. The
   /// test message never surfaces as a chat message.
   ///
   /// Never throws — failures (no own mailbox, not connected, timeout) are

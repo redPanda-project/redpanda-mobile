@@ -14,6 +14,7 @@ import 'package:redpanda_light_client/redpanda_light_client.dart'
         ConnectionStatus,
         DepositException,
         DepositStatus,
+        GroupSendException,
         RoutingAck,
         RoutingAckUpdate,
         UnknownCounterpartException;
@@ -92,6 +93,31 @@ void main() {
         expect(msg.lastRetryAt, isNotNull);
       },
     );
+
+    test('a group message that reached nobody stays pending and goes out '
+        'later under the same id', () async {
+      await GroupRepository(db).insertGroup(
+        groupId: 'channel-1',
+        label: 'group',
+        isAdmin: false,
+        myMemberId: 'a' * 64,
+        mySignSeed: '00' * 32,
+        myX25519Priv: '00' * 32,
+        keyEpoch: 1,
+        members: [],
+      );
+      client.groupSendError = GroupSendException(['b' * 64], null, 'ab' * 16);
+      final id = await insertPending();
+
+      await outbox.runPass();
+      expect((await messageById(id)).status, MessageStatus.pending);
+
+      client.groupSendError = null;
+      await outbox.runPass(ignoreBackoff: true);
+
+      expect(client.sentGroupMessages.single.messageId, 'ab' * 16);
+      expect((await messageById(id)).status, MessageStatus.sent);
+    });
 
     test('message is marked failed after maxRetries attempts', () async {
       final id = await insertPending(retryCount: OutboxService.maxRetries);

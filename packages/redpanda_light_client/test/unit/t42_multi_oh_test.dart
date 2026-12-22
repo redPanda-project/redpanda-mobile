@@ -131,7 +131,6 @@ class ScriptedSocket implements Socket {
 const liveEndpoint = 'scripted:1';
 
 Future<(RedPandaLightClient, ScriptedSocket, List<TestHop>)> connectedClient({
-  Duration depositResponseTimeout = const Duration(seconds: 10),
   int hopCount = 3,
 }) async {
   final socket = ScriptedSocket();
@@ -151,7 +150,6 @@ Future<(RedPandaLightClient, ScriptedSocket, List<TestHop>)> connectedClient({
     selfNodeId: NodeId.fromPublicKey(keys),
     selfKeys: keys,
     seeds: [liveEndpoint],
-    depositResponseTimeout: depositResponseTimeout,
     peerRepository: repo,
     socketFactory: (h, p) async {
       if (h == 'scripted') return socket;

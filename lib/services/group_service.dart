@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -33,6 +34,10 @@ class GroupService {
   /// is stuck buffering.
   static const Duration rotationRetryInterval = Duration(minutes: 1);
 
+  /// Invites (group id, 1:1 conversation id) that could not be sent yet,
+  /// retried with the rotations. In memory only.
+  final Set<(String, String)> _unsentInvites = {};
+
   GroupService(this._client, this._groups, this._outboundHandles);
 
   void start() {
@@ -47,10 +52,11 @@ class GroupService {
     _rotationRetryTimer ??= Timer.periodic(
       rotationRetryInterval,
       (_) => unawaited(
-        retryPendingRotations().catchError(
-          (Object e) =>
-              debugPrint('GroupService: rotation retry pass failed: $e'),
-        ),
+        retryUnsentInvites()
+            .then((_) => retryPendingRotations())
+            .catchError(
+              (Object e) => debugPrint('GroupService: retry pass failed: $e'),
+            ),
       ),
     );
   }
@@ -140,10 +146,33 @@ class GroupService {
     // each accepted invite bumps the epoch with the grown member list.
     await _client.rotateGroupKey(groupId, members: [me], label: name);
 
+    // The group exists by now: a failing invite neither fails the creation
+    // nor holds back the other invites.
     for (final channel in inviteChannels) {
-      await sendInvite(groupId, channel.id);
+      await _inviteOrKeep(groupId, channel.id);
     }
     return groupId;
+  }
+
+  /// Sends the invites again that could not be sent so far.
+  Future<void> retryUnsentInvites() async {
+    for (final (groupId, conversationId) in List.of(_unsentInvites)) {
+      if (await _groups.getGroup(groupId) == null) {
+        _unsentInvites.remove((groupId, conversationId));
+        continue;
+      }
+      await _inviteOrKeep(groupId, conversationId);
+    }
+  }
+
+  Future<void> _inviteOrKeep(String groupId, String conversationId) async {
+    try {
+      await sendInvite(groupId, conversationId);
+      _unsentInvites.remove((groupId, conversationId));
+    } catch (e) {
+      debugPrint('GroupService: invite for $groupId not sent yet: $e');
+      _unsentInvites.add((groupId, conversationId));
+    }
   }
 
   /// Sends (or re-sends) an invite proposal for [groupId] over the 1:1
@@ -170,6 +199,38 @@ class GroupService {
       throw StateError('no pending invite for group $groupId');
     }
 
+    // The group is already there if an earlier attempt could not send the
+    // answer: send it again with the same identity, the one the network
+    // client has registered.
+    final me = await _ownMember(groupId) ?? await _joinLocally(invite);
+
+    final accept = GroupHandshake.accept(
+      groupIdHex: groupId,
+      memberIdHex: me.memberIdHex,
+      x25519PubHex: me.x25519PubHex,
+      ohId: me.ohId!,
+      ohEndpoint: me.ohEndpoint!,
+    );
+    await _client.sendGroupHandshake(invite.conversationId, accept.encode());
+    await _groups.deleteInvite(groupId);
+  }
+
+  /// The own member entry of an already stored group, null without one.
+  Future<GroupMemberInfo?> _ownMember(String groupId) async {
+    final group = await _groups.getGroup(groupId);
+    if (group == null) return null;
+    for (final member in await _groups.getMembers(groupId)) {
+      if (member.memberId == group.myMemberId) {
+        return GroupRepository.memberToInfo(member);
+      }
+    }
+    return null;
+  }
+
+  /// Creates the own identity and group mailbox for [invite], stores the
+  /// group and registers it with the network client.
+  Future<GroupMemberInfo> _joinLocally(GroupInviteRow invite) async {
+    final groupId = invite.groupId;
     final signKeys = await crypto.signatures.signer.generateKeyPair();
     final x25519Keys = await crypto.e2e.dh.generateKeyPair();
     final myMemberId = HEX.encode(signKeys.publicKey.bytes);
@@ -224,19 +285,17 @@ class GroupService {
       ),
     );
 
-    final accept = GroupHandshake.accept(
-      groupIdHex: groupId,
-      memberIdHex: myMemberId,
-      x25519PubHex: HEX.encode(x25519Keys.publicKey.bytes),
-      ohId: ownDescriptor.handleId,
-      ohEndpoint: ownDescriptor.serverEndpoint,
-    );
-    await _client.sendGroupHandshake(invite.conversationId, accept.encode());
-    await _groups.deleteInvite(groupId);
+    return me;
   }
 
-  Future<void> dismissInvite(String groupId) {
-    return _groups.deleteInvite(groupId);
+  /// Drops a pending invite, along with the group an unfinished accept has
+  /// already stored (still without a key).
+  Future<void> dismissInvite(String groupId) async {
+    final group = await _groups.getGroup(groupId);
+    if (group != null && !group.isAdmin && group.keyEpoch == 0) {
+      await _groups.deleteGroup(groupId);
+    }
+    await _groups.deleteInvite(groupId);
   }
 
   /// Removes [memberId] from the group and rotates the key so the removed

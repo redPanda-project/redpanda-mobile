@@ -171,8 +171,14 @@ class HomeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // using channelsProvider from channel_repository.dart
     final channelsAsync = ref.watch(channelsProvider);
-    final groups = ref.watch(groupsProvider).value ?? const [];
     final invites = ref.watch(groupInvitesProvider).value ?? const [];
+    // A group whose invite is still open (the answer is not sent yet) shows
+    // as the invite only.
+    final openIds = {for (final invite in invites) invite.groupId};
+    final groups = [
+      for (final group in ref.watch(groupsProvider).value ?? const [])
+        if (!openIds.contains(group.groupId)) group,
+    ];
     final topInset = MediaQuery.paddingOf(context).top;
 
     return Scaffold(
@@ -238,7 +244,10 @@ class HomeScreen extends ConsumerWidget {
                                 } catch (e) {
                                   messenger.showSnackBar(
                                     SnackBar(
-                                      content: Text('Could not join group: $e'),
+                                      content: Text(
+                                        'Could not join the group yet, please '
+                                        'try again. ($e)',
+                                      ),
                                     ),
                                   );
                                 }
