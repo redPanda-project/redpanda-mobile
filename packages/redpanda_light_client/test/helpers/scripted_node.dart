@@ -16,6 +16,16 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'garlic_test_utils.dart';
 import 'wait_for.dart';
 
+/// A request the node received and has not answered. [answer] sends on the
+/// connection the request came in on, and nothing once that one is gone.
+class HeldRequest {
+  HeldRequest(this.command, this.payload, this.answer);
+
+  final int command;
+  final Uint8List payload;
+  final void Function(List<int> protobuf) answer;
+}
+
 /// A scripted full node with its own identity: it announces a public key, so
 /// the client knows its node id and can use it as a garlic hop. The exchange
 /// stays plaintext (`ActivePeer.plaintextTransportForTesting`).
@@ -48,6 +58,17 @@ class ScriptedNode implements Socket {
 
   /// False: fetches are received and never answered.
   bool answersFetch = true;
+
+  /// Requests with these commands (150, 152, 156) go to [held] instead of
+  /// being answered.
+  final Set<int> hold = {};
+  final List<HeldRequest> held = [];
+
+  /// Connections accepted so far.
+  int connections = 0;
+
+  /// Sends a fetch answer of its own accord on the current connection.
+  void sendFetchAnswer(List<int> protobuf) => _sendFrame(153, protobuf);
 
   /// False: no new connection is accepted.
   bool reachable = true;
@@ -86,6 +107,7 @@ class ScriptedNode implements Socket {
 
   /// Accepts a new connection after the last one was dropped ([destroy]).
   void _accept() {
+    connections++;
     if (!_incoming.isClosed) return;
     _incoming = StreamController<Uint8List>();
     _buffer.clear();
@@ -134,6 +156,21 @@ class ScriptedNode implements Socket {
   }
 
   void _handle(int command, Uint8List payload) {
+    if (hold.contains(command)) {
+      final connection = _incoming;
+      if (command == 150) {
+        registrations.add(RegisterOhRequest.fromBuffer(payload));
+      }
+      if (command == 152) fetches.add(FetchRequest.fromBuffer(payload));
+      held.add(
+        HeldRequest(command, payload, (protobuf) {
+          if (!identical(connection, _incoming)) return;
+          // The answer command is the request's plus one.
+          _sendFrame(command + 1, protobuf);
+        }),
+      );
+      return;
+    }
     switch (command) {
       case 142:
         garlic.add(payload);
@@ -226,7 +263,10 @@ class ScriptedNetwork {
   /// Added to the client's monotonic clock.
   Duration elapsedOffset = Duration.zero;
 
-  static Future<ScriptedNetwork> start({int nodeCount = 1}) async {
+  static Future<ScriptedNetwork> start({
+    int nodeCount = 1,
+    Duration fetchResponseTimeout = const Duration(seconds: 10),
+  }) async {
     final nodes = [
       for (var i = 0; i < nodeCount; i++)
         await ScriptedNode.create('node$i:5000', 10 + i),
@@ -251,6 +291,7 @@ class ScriptedNetwork {
       selfKeys: keys,
       seeds: [for (final node in nodes) node.endpoint],
       peerRepository: repo,
+      fetchResponseTimeout: fetchResponseTimeout,
       now: () => DateTime.now().add(network.clockOffset),
       elapsed: () => watch.elapsed + network.elapsedOffset,
       socketFactory: (host, port) async {

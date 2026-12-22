@@ -68,6 +68,17 @@ Future<OHDescriptor> counterpart({
   );
 }
 
+/// Waits until every node of [net] is connected again.
+Future<void> redialed(ScriptedNetwork net) async {
+  await waitFor(
+    () => net.client.activePeerAddresses.length == net.nodes.length,
+    timeout: const Duration(seconds: 15),
+    description: 'redialed',
+  );
+  // The node id arrives right after the magic.
+  await Future<void>.delayed(const Duration(milliseconds: 100));
+}
+
 bool holds(RedPandaLightClient client, OHRegistration oh) => client
     .registeredOutboundHandles
     .any((h) => HEX.encode(h.ohId) == HEX.encode(oh.ohId));
@@ -274,6 +285,7 @@ void main() {
         host
           ..answersFetch = true
           ..fetchStatus = status;
+        await redialed(net);
         for (final after in [12, 13]) {
           await net.client.fetchMessages(old);
           net.clockOffset += Duration(hours: after);
@@ -808,6 +820,7 @@ void main() {
             ..registerStatus = Status.OK
             ..answersRegistration = true;
         }
+        await redialed(net);
         await sweep(net);
         expect(removed, [HEX.encode(handles.single.ohId)]);
         expect(net.client.registeredOutboundHandles, hasLength(2));
@@ -869,6 +882,7 @@ void main() {
           others.fold(0, (sum, node) => sum + node.registrations.length);
       final removed = removals(net);
       for (final after in [2, 59]) {
+        await redialed(net);
         await net.client.fetchMessages(handles.single);
         await sweep(net, after: Duration(minutes: after));
       }
@@ -876,6 +890,7 @@ void main() {
       // The top-up to three, no replacement.
       expect(elsewhere(), 2);
 
+      await redialed(net);
       await net.client.fetchMessages(handles.single);
       await sweep(net);
       expect(removed, [HEX.encode(handles.single.ohId)]);
@@ -1308,15 +1323,17 @@ void main() {
 
       net.elapsedOffset += const Duration(seconds: 31);
       node.answersRegistration = true;
+      await redialed(net);
       expect(await net.client.renewOutboundHandle(oh), isTrue);
     });
 
-    test('is still dropped when it arrives late', () async {
+    test('does not count for a later request when it arrives late', () async {
       final net = await network();
       final node = net.nodes.single;
       final oh = await mailbox(derived: true);
-      node.answersRegistration = false;
+      node.hold.add(150);
       expect(await net.client.renewOutboundHandle(oh), isFalse);
+      await redialed(net);
 
       net.elapsedOffset += const Duration(seconds: 15);
       final next = net.client.renewOutboundHandle(oh);
@@ -1324,8 +1341,13 @@ void main() {
         () => node.registrations.length == 2,
         description: 'second request',
       );
-      node.answerRegistration(Status.OK); // the late one
-      node.answerRegistration(Status.BAD_REQUEST); // the second one's
+      // The late one.
+      node.held[0].answer(
+        (RegisterOhResponse()..status = Status.OK).writeToBuffer(),
+      );
+      node.held[1].answer(
+        (RegisterOhResponse()..status = Status.BAD_REQUEST).writeToBuffer(),
+      );
       expect(await next, isFalse);
     });
   });
