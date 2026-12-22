@@ -1652,8 +1652,9 @@ class RedPandaLightClient implements RedPandaClient {
   Timer? _pollingTimer;
   Timer? _renewalTimer;
 
-  // Guards against overlapping timer ticks: fetch cycles share the
-  // per-command slot in _pendingResponses, so they must not race.
+  // Guards against overlapping timer ticks, so one cycle at a time walks
+  // the mailboxes and tracks [_cycleFetchPhase]. The fetches themselves are
+  // serialized by [fetchMessages] (T212).
   bool _pollInProgress = false;
   bool _renewalInProgress = false;
 
@@ -1822,9 +1823,9 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// Handles an unsolicited Notify (command 161, T38): the node signals that
   /// a subscribed mailbox received new mail. Pulls the mailbox poll forward
-  /// instead of firing a standalone fetch — the poll cycle serializes the
-  /// signed fetch round-trips (they share the per-command response slot 153),
-  /// so an out-of-band fetch could race a running cycle. A Notify for an
+  /// instead of firing a standalone fetch, so the cycle keeps track of which
+  /// mailboxes it has fetched (fetches themselves are serialized by
+  /// [fetchMessages], T212). A Notify for an
   /// unknown OH is ignored (only logged). The regular poll loop stays as the
   /// fallback for missed Notifies.
   ///
@@ -5172,8 +5173,31 @@ class RedPandaLightClient implements RedPandaClient {
     }
   }
 
+  /// Fetches one batch from [oh]'s mailbox. Calls on one client instance run
+  /// one after the other, whatever mailbox they target (T212): the response
+  /// (153) carries no request id and is matched through the single
+  /// per-command slot in [_pendingResponses], so an overlapping call would
+  /// take over that slot and leave the other one waiting out
+  /// [fetchResponseTimeout]. The response carries no request id, so a
+  /// response that arrives only after its call timed out is not matched to
+  /// that call. The response timeout of a call starts when its
+  /// request is sent, not while it waits for its turn. An error of one call
+  /// reaches only its own caller; the next call runs regardless. A call that
+  /// gets its turn after [disconnect] returns no items and sends nothing.
   @override
-  Future<List<DecryptedMessage>> fetchMessages(OHRegistration oh) async {
+  Future<List<DecryptedMessage>> fetchMessages(OHRegistration oh) {
+    final result = _fetchTail.then((_) => _fetchMessagesInTurn(oh));
+    _fetchTail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  /// Tail of the [fetchMessages] chain (T212). Nothing awaited inside a
+  /// fetch calls [fetchMessages] again — the poll cycle that calls it runs
+  /// from timers only — so the chain cannot wait on itself.
+  Future<void> _fetchTail = Future.value();
+
+  Future<List<DecryptedMessage>> _fetchMessagesInTurn(OHRegistration oh) async {
+    if (_disconnected) return [];
     // Phase telemetry (T27): durations only, logged at the end.
     final fetchStarted = DateTime.now();
     Duration sinceStart() => DateTime.now().difference(fetchStarted);
@@ -5250,7 +5274,9 @@ class RedPandaLightClient implements RedPandaClient {
       responseBytes = await completer.future.timeout(fetchResponseTimeout);
       activePeer.consecutiveFetchTimeouts = 0;
     } on TimeoutException {
-      _pendingResponses.remove(_cmdOutboundFetchRes);
+      if (identical(_pendingResponses[_cmdOutboundFetchRes], completer)) {
+        _pendingResponses.remove(_cmdOutboundFetchRes);
+      }
       RpLog.info(
         'RedPandaLightClient: fetchMessages() timed out waiting for response',
       );
