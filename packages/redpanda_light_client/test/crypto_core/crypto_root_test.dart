@@ -9,6 +9,8 @@ import 'package:redpanda_light_client/src/crypto/provider/secure_random_source.d
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
 import 'package:redpanda_light_client/src/crypto/suite/standard_suites.dart';
 import 'package:redpanda_light_client/src/crypto/suite/suite_registry.dart';
+import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
+import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:test/test.dart';
 
 import 'support/fake_algorithms.dart';
@@ -222,6 +224,57 @@ void main() {
         ),
       );
     }
+  });
+
+  test('a root that cannot be built is a StateError from crypto, also '
+      'while a reply path of a peer is decoded', () {
+    final block = ReverseGarlicBlock(
+      version: ReverseGarlicBlock.currentVersion,
+      expiryTs: 1,
+      sessionTag: Uint8List(ReverseGarlicBlock.sessionTagLength),
+      ohId: Uint8List(GarlicHop.nodeIdLength),
+      hops: [
+        GarlicHop(nodeId: Uint8List(20), encryptionPublicKey: Uint8List(32)),
+      ],
+    ).serialize();
+
+    final provider = StandardCryptoProvider();
+    final builds = <String, CryptoRoot Function()>{
+      // From the constructor of the registry.
+      StandardSuites.linkP23.toString(): () => CryptoRoot.fromRegistry(
+        SuiteRegistry(
+          provider: provider,
+          algorithms: const [],
+          suites: StandardSuites.suites,
+          signatureSets: StandardSuites.signatureSets,
+        ),
+      ),
+      // From wiring the root.
+      StandardSuites.sha256.toString(): () => CryptoRoot.fromRegistry(
+        SuiteRegistry(
+          provider: _NoDigestProvider(provider, StandardSuites.sha256),
+          algorithms: [
+            for (final row in StandardSuites.algorithms)
+              if (row.id != StandardSuites.sha256) row,
+          ],
+          suites: StandardSuites.suites,
+          signatureSets: StandardSuites.signatureSets,
+        ),
+      ),
+      // From the provider itself.
+      'no random source': () => throw UnsupportedError('no random source'),
+    };
+    for (final MapEntry(key: cause, value: build) in builds.entries) {
+      overrideCryptoBuildForTesting(build);
+      final broken = throwsA(
+        isA<StateError>().having((e) => e.message, 'message', contains(cause)),
+      );
+      expect(() => crypto, broken);
+      expect(() => ReverseGarlicBlock.deserialize(block), broken);
+    }
+
+    resetCryptoForTesting();
+    expect(ReverseGarlicBlock.deserialize(block).hops, hasLength(1));
   });
 
   // Review findings 2-2 / 6-4: the production path takes nothing from the
