@@ -109,6 +109,12 @@ final class MlDsa87Adapter implements Signer, Verifier {
         Uint8List.fromList(signature),
         pq.DilithiumParams.mlDsa87,
       );
+    } on OutOfMemoryError {
+      // These two say nothing about the signature: `false` would turn a
+      // shortage of this process into a verdict on the peer's bytes.
+      rethrow;
+    } on StackOverflowError {
+      rethrow;
     } catch (_) {
       return false;
     }
