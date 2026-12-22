@@ -28,6 +28,7 @@ const Status$json = {
     {'1': 'RATE_LIMIT', '2': 6},
     {'1': 'QUOTA_EXCEEDED', '2': 7},
     {'1': 'BAD_REQUEST', '2': 8},
+    {'1': 'OH_ID_MISMATCH', '2': 9},
   ],
 };
 
@@ -35,8 +36,8 @@ const Status$json = {
 final $typed_data.Uint8List statusDescriptor = $convert.base64Decode(
     'CgZTdGF0dXMSFgoSU1RBVFVTX1VOU1BFQ0lGSUVEEAASBgoCT0sQARIVChFJTlZBTElEX1NJR0'
     '5BVFVSRRACEhUKEUlOVkFMSURfVElNRVNUQU1QEAMSCgoGUkVQTEFZEAQSDQoJTk9UX0ZPVU5E'
-    'EAUSDgoKUkFURV9MSU1JVBAGEhIKDlFVT1RBX0VYQ0VFREVEEAcSDwoLQkFEX1JFUVVFU1QQCA'
-    '==');
+    'EAUSDgoKUkFURV9MSU1JVBAGEhIKDlFVT1RBX0VYQ0VFREVEEAcSDwoLQkFEX1JFUVVFU1QQCB'
+    'ISCg5PSF9JRF9NSVNNQVRDSBAJ');
 
 @$core.Deprecated('Use registerOhRequestDescriptor instead')
 const RegisterOhRequest$json = {
@@ -60,6 +61,7 @@ const RegisterOhRequest$json = {
     {'1': 'timestamp_ms', '3': 4, '4': 1, '5': 3, '10': 'timestampMs'},
     {'1': 'nonce', '3': 5, '4': 1, '5': 12, '10': 'nonce'},
     {'1': 'signature', '3': 6, '4': 1, '5': 12, '10': 'signature'},
+    {'1': 'owner_signature', '3': 7, '4': 1, '5': 12, '10': 'ownerSignature'},
   ],
 };
 
@@ -68,7 +70,8 @@ final $typed_data.Uint8List registerOhRequestDescriptor = $convert.base64Decode(
     'ChFSZWdpc3Rlck9oUmVxdWVzdBITCgVvaF9pZBgBIAEoDFIEb2hJZBIrChJvaF9hdXRoX3B1Ym'
     'xpY19rZXkYAiABKAxSD29oQXV0aFB1YmxpY0tleRIwChRyZXF1ZXN0ZWRfZXhwaXJlc19hdBgD'
     'IAEoA1IScmVxdWVzdGVkRXhwaXJlc0F0EiEKDHRpbWVzdGFtcF9tcxgEIAEoA1ILdGltZXN0YW'
-    '1wTXMSFAoFbm9uY2UYBSABKAxSBW5vbmNlEhwKCXNpZ25hdHVyZRgGIAEoDFIJc2lnbmF0dXJl');
+    '1wTXMSFAoFbm9uY2UYBSABKAxSBW5vbmNlEhwKCXNpZ25hdHVyZRgGIAEoDFIJc2lnbmF0dXJl'
+    'EicKD293bmVyX3NpZ25hdHVyZRgHIAEoDFIOb3duZXJTaWduYXR1cmU=');
 
 @$core.Deprecated('Use registerOhResponseDescriptor instead')
 const RegisterOhResponse$json = {
@@ -238,6 +241,7 @@ const OhNodeRecord$json = {
     {'1': 'endpoint', '3': 3, '4': 1, '5': 9, '10': 'endpoint'},
     {'1': 'announced_at_ms', '3': 4, '4': 1, '5': 3, '10': 'announcedAtMs'},
     {'1': 'padding', '3': 5, '4': 1, '5': 12, '10': 'padding'},
+    {'1': 'owner_proof', '3': 6, '4': 1, '5': 12, '10': 'ownerProof'},
   ],
 };
 
@@ -245,7 +249,8 @@ const OhNodeRecord$json = {
 final $typed_data.Uint8List ohNodeRecordDescriptor = $convert.base64Decode(
     'CgxPaE5vZGVSZWNvcmQSHAoKb2hfaWRfaGFzaBgBIAEoDFIIb2hJZEhhc2gSFwoHbm9kZV9pZB'
     'gCIAEoDFIGbm9kZUlkEhoKCGVuZHBvaW50GAMgASgJUghlbmRwb2ludBImCg9hbm5vdW5jZWRf'
-    'YXRfbXMYBCABKANSDWFubm91bmNlZEF0TXMSGAoHcGFkZGluZxgFIAEoDFIHcGFkZGluZw==');
+    'YXRfbXMYBCABKANSDWFubm91bmNlZEF0TXMSGAoHcGFkZGluZxgFIAEoDFIHcGFkZGluZxIfCg'
+    'tvd25lcl9wcm9vZhgGIAEoDFIKb3duZXJQcm9vZg==');
 
 @$core.Deprecated('Use routingAckDescriptor instead')
 const RoutingAck$json = {
