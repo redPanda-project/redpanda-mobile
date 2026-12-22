@@ -106,12 +106,6 @@ void main() async {
         expect(messages.first.channelId, equals(sharedChannel.id));
         expect(bobOH.lastCursor, greaterThan(0));
 
-        // The AckFetch runs in the background and the client reports no event
-        // for its completion. This pause lets it reach the node before the
-        // fetch below; polling that fetch instead would ack the items itself
-        // and hide a missing AckFetch.
-        await Future.delayed(const Duration(milliseconds: 100));
-
         // The mailbox update for persistence was emitted.
         await waitFor(
           () =>
