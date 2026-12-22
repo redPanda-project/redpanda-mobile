@@ -187,8 +187,7 @@ class KemException implements Exception {
   String toString() => 'KemException: $message';
 }
 
-/// Key encapsulation (MS-CA spec §8). Interface only: no shipped algorithm
-/// implements it yet.
+/// Key encapsulation (MS-CA spec §8).
 ///
 /// **Errors.** Everything the peer determines ends as a [KemException], never
 /// as an [Error]: a public key of the wrong length, invalidly encoded, of
