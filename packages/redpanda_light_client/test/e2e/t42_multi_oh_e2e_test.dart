@@ -26,7 +26,7 @@ import 'test_helpers.dart';
 /// public testnet via REDPANDA_KNOWN_NODES). Bob's first mailbox lives on
 /// node A, his redundant one (via [RedPandaLightClient.ensureOhRedundancy]) on
 /// node B, the third of the k=3 set on node C; Alice's mailbox is on node C. Bob announces the whole set to Alice as an
-/// in-band `oh_update` JSON array. Node A is then stopped:
+/// in-band `oh_update` JSON array. Node A is then killed:
 ///
 ///  1. Alice already knows BOTH of Bob's mailboxes, so her next send deposits
 ///     into both in parallel — the copy for node B lands immediately.
@@ -37,7 +37,7 @@ import 'test_helpers.dart';
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
-  const portA = 20621; // Bob's first mailbox host — stopped mid-test
+  const portA = 20621; // Bob's first mailbox host — killed mid-test
   const portB = 20622; // Bob's redundant mailbox host — stays alive
   const portC = 20623; // Alice's mailbox host
   const nodeA = '127.0.0.1:$portA';
@@ -97,6 +97,14 @@ void main() async {
         );
 
     test('delivery over the second OH when the first OH host dies', () async {
+      // Bob's announce and Alice's sends reach a mailbox on another node,
+      // which the forwarding node has to look up in the DHT. A node asks only
+      // peers it has been linked to for 10 s (redpandaj `Peer.isIntegrated`);
+      // a lookup before that finds nothing and parks the deposit for 15 s. A
+      // time bound, because the node does not report when a link gets there.
+      await waitForNodeMesh([launcherA, launcherB, launcherC]);
+      final sinceMesh = Stopwatch()..start();
+
       await bob.connect();
       expect(await waitForEncryption(bob), isTrue);
       await alice.connect();
@@ -141,6 +149,11 @@ void main() async {
           .of<CounterpartOhUpdate>()
           .listen(counterpartOhMoves.add);
       addTearDown(counterpartOhSub.cancel);
+
+      final untilIntegrated = const Duration(seconds: 10) - sinceMesh.elapsed;
+      if (untilIntegrated > Duration.zero) {
+        await Future.delayed(untilIntegrated);
+      }
 
       // Bob tops up to the full k=3 target and announces the set. All three
       // nodes are seeded with each other, so Bob reaches every one of them
@@ -200,7 +213,9 @@ void main() async {
       expect(bobInbox.messages.map((m) => m.content), contains(before));
 
       // ── Node A dies (Bob's FIRST mailbox host). ──────────────────────
-      await launcherA.stop();
+      // Killed, so that its sockets close at once: an orderly stop leaves
+      // them open for a moment without answering on them.
+      await launcherA.kill();
       // Send only once both clients know the node is gone.
       await waitFor(
         () =>
@@ -208,7 +223,7 @@ void main() async {
             !bob.activePeerAddresses.contains(nodeA),
         interval: const Duration(milliseconds: 50),
         message: () =>
-            'the stopped node $nodeA is still an active peer of '
+            'the dead node $nodeA is still an active peer of '
             'alice=${alice.activePeerAddresses} bob=${bob.activePeerAddresses}',
       );
 

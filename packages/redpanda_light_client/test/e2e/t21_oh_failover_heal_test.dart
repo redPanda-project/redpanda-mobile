@@ -23,7 +23,7 @@ import 'test_helpers.dart';
 ///
 /// Topology: two local nodes seeded with each other (isolated from the
 /// public testnet via REDPANDA_KNOWN_NODES). Bob's mailbox lives on node A,
-/// Alice's on node B. Node A is then stopped:
+/// Alice's on node B. Node A is then killed:
 ///
 ///  1. Bob's fetches fail host-unreachable while node B stays verified —
 ///     after the threshold his client registers a REPLACEMENT mailbox on
@@ -171,13 +171,15 @@ void main() async {
           .listen(counterpartOhMoves.add);
       addTearDown(counterpartOhSub.cancel);
 
-      await launcherA.stop();
-      // Let Bob's connection to A actually die so fetches fail fast
+      // Killed, so that its sockets close at once: an orderly stop leaves
+      // them open for a moment without answering on them.
+      await launcherA.kill();
+      // Let Bob notice the dead connection first, so fetches fail fast
       // (host-not-connected) instead of first riding a 10 s timeout each.
       await waitFor(
         () => !bob.activePeerAddresses.contains(nodeA),
         interval: const Duration(milliseconds: 50),
-        description: 'Bob dropped the connection to the stopped node $nodeA',
+        description: 'Bob dropped the connection to the dead node $nodeA',
       );
 
       // Drive fetch cycles explicitly (the production poll does the same,
