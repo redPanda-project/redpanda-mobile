@@ -203,6 +203,132 @@ void main() {
     },
   );
 
+  /// A 1:1 channel that only exists in memory (the size checks run before
+  /// any channel is looked up).
+  Channel inMemoryChannel(int index) => Channel(
+    label: 'Contact $index',
+    channelSecret: List.filled(32, 100 + index),
+    encryptionKey: List.filled(32, 1),
+    authPublicKey: List.filled(32, 100 + index),
+  );
+
+  /// Creates a group with this device as admin and persists a member list
+  /// of [count] members (admin included), as the state update after earlier
+  /// rotations would. Returns the group id; the recorded calls are cleared.
+  Future<String> adminGroupWithMembers(int count) async {
+    final groupId = await service.createGroup('Runde', const []);
+    final admin = client.rotations.single.members.single;
+    await groups.applyStateUpdate(
+      GroupStateUpdate(
+        groupId: groupId,
+        label: 'Runde',
+        keyEpoch: count,
+        members: [
+          admin,
+          for (var i = 1; i < count; i++)
+            GroupMemberInfo(
+              memberIdHex: i.toRadixString(16).padLeft(2, '0') * 32,
+              displayName: 'Member $i',
+              ohId: List.filled(20, i),
+              ohEndpoint: 'localhost:${59600 + i}',
+              x25519PubHex: 'd' * 64,
+              role: GroupMemberInfo.roleMember,
+            ),
+        ],
+        cryptoStateJson: '{"v":1}',
+        pendingItems: const [],
+        pendingRotations: const {},
+      ),
+    );
+    expect(await groups.getMembers(groupId), hasLength(count));
+    client.rotations.clear();
+    client.registeredGroups.clear();
+    client.sentHandshakes.clear();
+    return groupId;
+  }
+
+  GroupHandshakeEvent joinAccept(String groupId) => GroupHandshakeEvent(
+    channelId: 'chan-newcomer',
+    isProposal: false,
+    groupIdHex: groupId,
+    memberIdHex: 'e' * 64,
+    x25519PubHex: 'f' * 64,
+    ohId: List.filled(20, 0xee),
+    ohEndpoint: 'localhost:59700',
+  );
+
+  test('createGroup admits at most maxNewGroupMembers members', () async {
+    await expectLater(
+      service.createGroup('Runde', [
+        for (var i = 0; i < maxNewGroupMembers; i++) inMemoryChannel(i),
+      ]),
+      throwsArgumentError,
+    );
+    expect(client.registeredGroups, isEmpty);
+    expect(client.rotations, isEmpty);
+    expect(client.sentHandshakes, isEmpty);
+
+    // Admin plus maxNewGroupMembers - 1 invitees is still accepted.
+    await service.createGroup('Runde', [
+      for (var i = 0; i < maxNewGroupMembers - 1; i++) inMemoryChannel(i),
+    ]);
+    expect(client.registeredGroups, hasLength(1));
+    expect(client.sentHandshakes, hasLength(maxNewGroupMembers - 1));
+  });
+
+  test('a JoinAccept is rejected once the group has maxNewGroupMembers '
+      'members', () async {
+    final groupId = await adminGroupWithMembers(maxNewGroupMembers);
+
+    client.stateController.add(joinAccept(groupId));
+    await pumpEventQueue();
+
+    expect(client.rotations, isEmpty);
+    expect(await groups.getMembers(groupId), hasLength(maxNewGroupMembers));
+  });
+
+  test('a JoinAccept that grows the group to maxNewGroupMembers members '
+      'rotates', () async {
+    final groupId = await adminGroupWithMembers(maxNewGroupMembers - 1);
+
+    client.stateController.add(joinAccept(groupId));
+    await pumpEventQueue();
+
+    expect(client.rotations, hasLength(1));
+    expect(client.rotations.single.members, hasLength(maxNewGroupMembers));
+    expect(
+      client.rotations.single.members.map((m) => m.memberIdHex),
+      contains('e' * 64),
+    );
+  });
+
+  test(
+    'a persisted group with maxGroupMembers members is restored, joins '
+    'stay closed and a removal hands the shrunken list to rotateGroupKey',
+    () async {
+      final groupId = await adminGroupWithMembers(maxGroupMembers);
+
+      await service.restorePersistedGroups();
+      final registration = client.registeredGroups
+          .where((r) => r.groupId == groupId)
+          .single;
+      expect(registration.members, hasLength(maxGroupMembers));
+
+      // Joins stay closed for it …
+      client.stateController.add(joinAccept(groupId));
+      await pumpEventQueue();
+      expect(client.rotations, isEmpty);
+
+      // … and removing a member asks the client to rotate with the shrunken
+      // list. This only checks the hand-over: in groups above about 12
+      // members the real rotation box for the remaining members no longer
+      // fits one cell (see group_rotation_size_test.dart in the light client).
+      await service.removeMember(groupId, '01' * 32);
+      expect(client.rotations, hasLength(1));
+      expect(client.rotations.single.members, hasLength(maxGroupMembers - 1));
+    },
+  );
+
   test('group state updates from the client are persisted wholesale', () async {
     final groupId = await service.createGroup('Runde', const []);
 

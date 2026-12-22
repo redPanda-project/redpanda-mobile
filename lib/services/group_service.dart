@@ -81,9 +81,10 @@ class GroupService {
   /// Creates a new group with this device as admin and sends an invite
   /// proposal over each of the given 1:1 channels. Returns the group id.
   Future<String> createGroup(String name, List<Channel> inviteChannels) async {
-    if (inviteChannels.length + 1 > maxGroupMembers) {
+    if (inviteChannels.length + 1 > maxNewGroupMembers) {
       throw ArgumentError(
-        'groups support at most $maxGroupMembers members (MS08, Decision 2)',
+        'new groups support at most $maxNewGroupMembers members (MS08, '
+        'Decision 2; a key rotation must fit one cell, T212)',
       );
     }
 
@@ -315,7 +316,11 @@ class GroupService {
       for (final member in members) GroupRepository.memberToInfo(member),
     ];
     if (infos.any((m) => m.memberIdHex == memberId)) return; // duplicate
-    if (infos.length + 1 > maxGroupMembers) {
+    // Admission uses the smaller limit: the rotation below carries the
+    // whole member list in one cell (T212). Larger existing groups are still
+    // restored and keep sending and receiving up to maxGroupMembers, but do
+    // not grow; their rotations fit one cell only up to about 11 members.
+    if (infos.length + 1 > maxNewGroupMembers) {
       debugPrint(
         'GroupService: rejecting join for ${event.groupIdHex} — group full',
       );
