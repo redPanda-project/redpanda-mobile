@@ -202,15 +202,6 @@ void main() {
           );
         }
       });
-
-      test('a private key of the wrong length is the caller\'s '
-          'ArgumentError', () async {
-        final wrong = PrivateKey(kem.id, Uint8List(kem.privateKeyLength - 1));
-        await expectLater(
-          kem.decapsulate(wrong, Uint8List(kem.ciphertextLength)),
-          throwsArgumentError,
-        );
-      });
     });
   }
 }

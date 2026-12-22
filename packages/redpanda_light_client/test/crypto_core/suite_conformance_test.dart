@@ -347,8 +347,9 @@ void main() {
 
     test('the sizes in the algorithm rows are the lengths the adapters '
         'declare', () {
-      final provider = StandardCryptoProvider();
-      for (final row in StandardSuites.algorithms) {
+      // The fake KEM row too: no KEM row ships yet.
+      final provider = FakeAlgorithmsProvider(StandardCryptoProvider());
+      for (final row in [...StandardSuites.algorithms, _fakeKemRow]) {
         final Map<String, Object> declared;
         switch (row.role) {
           case AlgorithmRole.dh:
@@ -386,15 +387,16 @@ void main() {
               'privateKey': kem.privateKeyLength,
               'ciphertext': kem.ciphertextLength,
               'sharedSecret': kem.sharedSecretLength,
+              'seed': kem.seedLength,
             };
           case AlgorithmRole.hash:
             declared = {'hash': provider.digest(row.id).length};
         }
-        // `seed` and `maxExpand` have no getter on the ports; the mirror
-        // test checks them against what the adapters do.
+        // `maxExpand` and, outside KEM, `seed` have no getter on the ports;
+        // the mirror test checks them against what the adapters do.
         final lengths = {...row.toJson()['lengths'] as Map<String, int>}
-          ..remove('seed')
           ..remove('maxExpand');
+        if (row.role != AlgorithmRole.kem) lengths.remove('seed');
         expect(lengths, declared, reason: row.name);
       }
     });
@@ -562,15 +564,15 @@ void main() {
         algorithms: [
           ...StandardSuites.algorithms,
           const AlgorithmRow(
-            id: StandardSuites.x25519Raw,
+            id: StandardSuites.hkdfSha256,
             name: 'x',
-            role: AlgorithmRole.aead,
+            role: AlgorithmRole.hash,
           ),
         ],
       );
       expect(
-        registry.link(const SuiteId(0x0100)).dh.id,
-        StandardSuites.x25519Raw,
+        registry.link(const SuiteId(0x0100)).kdf.id,
+        StandardSuites.hkdfSha256,
       );
     });
 
@@ -623,7 +625,7 @@ void main() {
 
     test('a key agreement role without a row of that role', () {
       // The KEM row is missing.
-      expect(() => buildFake([_fakeKemSuiteRow]), unknownId);
+      expect(() => buildFake([_fakeKemSuiteRow]), throwsArgumentError);
       // A KEM id named as a Diffie-Hellman.
       expect(
         () => buildFake(
@@ -639,15 +641,26 @@ void main() {
           ],
           extra: [_fakeKemRow],
         ),
-        unknownId,
+        throwsArgumentError,
       );
     });
 
-    test('a KEM or hash row without an adapter, even if no suite names '
-        'it', () {
+    test('a row without an adapter, even if no suite names it', () {
+      for (final role in AlgorithmRole.values) {
+        expect(
+          () => build(
+            algorithms: [
+              ...StandardSuites.algorithms,
+              AlgorithmRow(id: const AlgId(0xFF52), name: 'x', role: role),
+            ],
+          ),
+          throwsArgumentError,
+          reason: role.name,
+        );
+      }
       expect(
         () => build(algorithms: [...StandardSuites.algorithms, _fakeKemRow]),
-        unknownId,
+        throwsArgumentError,
       );
       expect(
         () => build(
@@ -661,7 +674,7 @@ void main() {
             ),
           ],
         ),
-        unknownId,
+        throwsArgumentError,
       );
     });
 
@@ -672,8 +685,25 @@ void main() {
       );
       expect(
         () => build(suites: [row(0x0402, Layer.link)]),
-        throwsA(anyOf(isArgumentError, isA<UnknownCryptoIdException>())),
+        throwsArgumentError,
       );
+    });
+
+    test('a signature set that is empty or names an algorithm twice', () {
+      for (final algorithms in [
+        <AlgId>[],
+        [StandardSuites.ed25519, StandardSuites.ed25519],
+      ]) {
+        expect(
+          () => build(
+            signatureSets: [
+              SignatureSetRow(name: 'S-T', algorithms: algorithms),
+            ],
+          ),
+          throwsArgumentError,
+          reason: '$algorithms',
+        );
+      }
     });
 
     test('an onion row without cell size', () {
@@ -693,15 +723,15 @@ void main() {
         'missing in the provider', () {
       expect(
         () => build(suites: [row(0x0102, Layer.link, aead: 0x0302)]),
-        unknownId,
+        throwsArgumentError,
       );
       expect(
         () => build(suites: [row(0x0102, Layer.link, keyAgreement: 0x0201)]),
-        unknownId,
+        throwsArgumentError,
       );
       expect(
         () => build(suites: [row(0x0102, Layer.link, kdf: 0x0301)]),
-        unknownId,
+        throwsArgumentError,
       );
       expect(
         () => build(
@@ -709,7 +739,7 @@ void main() {
             SignatureSetRow(name: 'S-X', algorithms: [AlgId(0x0181)]),
           ],
         ),
-        unknownId,
+        throwsArgumentError,
       );
       // The fake rows are consistent, but the standard provider has no
       // adapter for them: fails at construction, not at first use.
@@ -720,7 +750,7 @@ void main() {
           suites: [_fakeSuiteRow],
           signatureSets: StandardSuites.signatureSets,
         ),
-        unknownId,
+        throwsArgumentError,
       );
     });
   });
@@ -785,6 +815,25 @@ void main() {
       );
     });
 
+    test('linkWithKem answers every other id with the exception for '
+        'unknown ids', () {
+      expect(
+        registry.linkWithKem(fakeKemLinkSuiteId),
+        same(registry.link(fakeKemLinkSuiteId)),
+      );
+      for (final id in [
+        StandardSuites.linkP23, // known, but over a DiffieHellman
+        StandardSuites.onionC1, // another layer
+        const SuiteId(0x0102), // unknown
+      ]) {
+        expect(
+          () => registry.linkWithKem(id),
+          throwsA(isA<UnknownCryptoIdException>()),
+          reason: '$id',
+        );
+      }
+    });
+
     test('the conformance run covers the KEM suite 0xFF02', () async {
       final covered = await _conformanceRun(registry);
       expect(covered, contains(fakeKemLinkSuiteId));
@@ -801,11 +850,11 @@ void main() {
   kemContract(
     'fake KEM',
     () => fakes.kem(fakeKemId),
-    degeneratePublicKeys: {
-      'zero element': (valid) => Uint8List(valid.length),
+    invalidPublicKeys: {
       'above the modulus': (valid) =>
           Uint8List(valid.length)..fillRange(0, valid.length, 0xff),
     },
+    degeneratePublicKeys: {'zero element': (valid) => Uint8List(valid.length)},
     degenerateCiphertexts: {
       'zero element': (valid) => Uint8List(valid.length),
       'one': (valid) => Uint8List(valid.length)..last = 1,

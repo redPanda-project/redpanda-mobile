@@ -16,7 +16,7 @@
 ///    variables, typedefs) are not used outside `provider/` and the root.
 ///  * `StandardSuites` is used only in `suite/` and the root, and no id is
 ///    made from a literal outside `api/`, `suite/`, `provider/` and the
-///    root: no `AlgId(…)`/`SuiteId(…)`, no `AlgId.new`/`SuiteId.new`, no
+///    root: no `AlgId(…)`/`SuiteId(…)`, no tear-off of `new` or `fromWire`, no
 ///    `readFrom([…])` of a list literal or `fromWire(…)` of a number
 ///    literal (spec §8.2). That covers the plain
 ///    ways to name an algorithm constant. It is a text check, not a proof:
@@ -1657,6 +1657,11 @@ export 'registry_rows.dart';
         'final a = AlgId.readFrom(\n  <int>[1, 0x81],\n);',
         'final s = SuiteId.fromWire(0x0111);',
         'final a = AlgId . fromWire(\n  385,\n);',
+        'final s = SuiteId.fromWire((0x0111));',
+        'final s = SuiteId.fromWire(( (273)));',
+        'final s = (SuiteId.fromWire)(0x0111);',
+        'final ids = [0x0111].map(SuiteId.fromWire);',
+        'final f = AlgId . fromWire;\nfinal a = f(385);',
       ]) {
         expect(_kinds('$crypto/ratchet.dart', source), {
           Violation.registryAccess,
@@ -1677,6 +1682,7 @@ export 'registry_rows.dart';
         "bool isOld(AlgId id) => id.toString() == '0x0181';",
         'bool isOld(AlgId id) => id.toBytes()[1] == 0x81;',
         'final s = SuiteId.readFrom(someConstantBytes);',
+        'final s = SuiteId.fromWire(someConstantNumber);',
       ]) {
         expect(_kinds('$crypto/ratchet.dart', source), isEmpty, reason: source);
       }

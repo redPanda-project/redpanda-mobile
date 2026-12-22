@@ -404,14 +404,14 @@ enum Violation {
 
   /// `StandardSuites` is used outside `suite/` and the composition root, or
   /// an id is made from a literal outside `api/`, `suite/`, `provider/` and
-  /// the root: `AlgId(…)`/`SuiteId(…)`, the tear-offs `AlgId.new`/
-  /// `SuiteId.new`, `readFrom(` with a list literal, or `fromWire(` with a
-  /// number literal (MS-CA spec §8.2:
-  /// protocol code gets ids from codecs and suites from the registry).
+  /// the root: `AlgId(…)`/`SuiteId(…)`, the tear-offs of `new` and
+  /// `fromWire`, `readFrom(` with a list literal, or `fromWire(` with a number
+  /// literal (MS-CA spec §8.2: protocol code gets ids from codecs and suites
+  /// from the registry).
   ///
   /// This is a text check for the obvious forms, not a proof. It does not
-  /// see an id decoded from bytes that are constant elsewhere
-  /// (`SuiteId.readFrom(someConstList)`), nor a branch on an id's printed or
+  /// see an id decoded from bytes or a number that are constant elsewhere
+  /// (`SuiteId.readFrom(someConstList)`, `SuiteId.fromWire(someConst)`), nor a branch on an id's printed or
   /// encoded form (`id.toString() == '0x0181'`, `id.toBytes()[1] == 1`).
   /// Those need review.
   registryAccess,
@@ -530,9 +530,11 @@ final class CryptoImportRule {
     r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\(',
   );
 
-  /// `AlgId.new` / `SuiteId.new`: the constructor as a tear-off or call.
+  /// `AlgId.new` / `SuiteId.new`: the constructor as a tear-off or call. And
+  /// `fromWire` not followed by its argument list, so torn off.
   static final RegExp _idTearOff = RegExp(
-    r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\.\s*new(?![A-Za-z0-9_$])',
+    r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\.\s*'
+    r'(new(?![A-Za-z0-9_$])|fromWire(?![A-Za-z0-9_$])(?!\s*\())',
   );
 
   /// `AlgId.readFrom([…` / `SuiteId.readFrom(const <int>[…`: decoding a
@@ -542,9 +544,10 @@ final class CryptoImportRule {
     r'(?:const\s*)?(?:<[^<>]*>\s*)?\[',
   );
 
-  /// `AlgId.fromWire(0x0181)`: a number literal is a literal id.
+  /// `AlgId.fromWire(0x0181)` or `fromWire((0x0181))`: a number literal is a
+  /// literal id.
   static final RegExp _idFromLiteralNumber = RegExp(
-    r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\.\s*fromWire\s*\(\s*[0-9]',
+    r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\.\s*fromWire\s*\(\s*(?:\(\s*)*[0-9]',
   );
 
   /// The names of the classes, mixins, enums and extensions [source]
@@ -941,7 +944,10 @@ final class CryptoImportRule {
       final tearOff = _idTearOff.firstMatch(scanned.code);
       if (tearOff != null) {
         findings.add(
-          Finding(Violation.registryAccess, '${tearOff.group(1)}.new'),
+          Finding(
+            Violation.registryAccess,
+            '${tearOff.group(1)}.${tearOff.group(2)} tear-off',
+          ),
         );
       }
       final decoded = _idFromLiteralBytes.firstMatch(scanned.code);

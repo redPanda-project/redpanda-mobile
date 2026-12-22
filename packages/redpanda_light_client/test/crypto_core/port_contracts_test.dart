@@ -34,13 +34,14 @@ void main() {
   kemContract(
     'MlKem1024Adapter',
     () => MlKem1024Adapter(SecureRandomSource()),
-    degeneratePublicKeys: modulusViolations,
+    invalidPublicKeys: modulusViolations,
   );
 
   kemContract(
     'MlKem1024X25519Adapter',
     () => MlKem1024X25519Adapter(SecureRandomSource()),
-    degeneratePublicKeys: {...modulusViolations, ...smallOrderTails('ek_X')},
+    invalidPublicKeys: modulusViolations,
+    degeneratePublicKeys: smallOrderTails('ek_X'),
     degenerateCiphertexts: smallOrderTails('ct_X'),
   );
 
