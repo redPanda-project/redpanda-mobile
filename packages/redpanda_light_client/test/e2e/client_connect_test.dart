@@ -7,6 +7,7 @@ import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'redpanda_node_launcher.dart';
+import 'test_helpers.dart';
 
 void main() async {
   final jarAvailable = e2eJarAvailable();
@@ -62,18 +63,8 @@ void main() async {
         // Wait for status to be connected
         await statusExpectation;
 
-        // Poll for encryption to become active (up to 10 seconds)
-        bool encryptionActive = false;
-        for (int i = 0; i < 20; i++) {
-          await Future.delayed(const Duration(milliseconds: 500));
-          if (client.isEncryptionActive) {
-            encryptionActive = true;
-            break;
-          }
-        }
-
         expect(
-          encryptionActive,
+          await waitForEncryption(client, maxWaitMs: 10000),
           isTrue,
           reason: "Encryption should be active after handshake",
         );
