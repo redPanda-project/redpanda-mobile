@@ -5204,9 +5204,265 @@ class RedPandaLightClient implements RedPandaClient {
           );
         }
       }
+      for (final group in _groups.values.toList()) {
+        try {
+          await _sweepGroupMailbox(group);
+        } catch (e) {
+          RpLog.info(
+            'RedPandaLightClient: mailbox pass for group ${group.groupId} '
+            'failed: $e',
+          );
+        }
+      }
     } finally {
       _redundancySweepInProgress = false;
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Group mailboxes of the derived form (T234)
+  // ---------------------------------------------------------------------------
+
+  /// Longest pause between two sends of an unconfirmed mailbox announcement.
+  static const Duration maxAnnouncementPause = Duration(minutes: 30);
+
+  /// Behave like an app version that does not know group mailbox updates: it
+  /// ignores them and moves no group mailbox.
+  @visibleForTesting
+  bool ignoresGroupMailboxesForTesting = false;
+
+  /// One sweep for [group]: give it a derived mailbox if it has none
+  /// and tell the other members, admin or not.
+  Future<void> _sweepGroupMailbox(_GroupState group) async {
+    if (ignoresGroupMailboxesForTesting) return;
+    if (_ownGroupMailboxes(group).every(_isReplaceable)) {
+      // Without any mailbox: from the second sweep in a row on, like a
+      // channel (the first one normally comes from the app layer).
+      if (!_registeredOHs.any((oh) => oh.channelId == group.groupId) &&
+          _channelsWithoutMailbox.add(group.groupId)) {
+        return;
+      }
+      if (!await _registerGroupMailbox(group)) return;
+    }
+    _channelsWithoutMailbox.remove(group.groupId);
+    if (group.session.hasEpoch) await _announceGroupMailbox(group);
+  }
+
+  /// Registers a mailbox for [group], in the place of a replaceable one if
+  /// there is one; a refusing node is passed over for the next one.
+  Future<bool> _registerGroupMailbox(_GroupState group) async {
+    while (true) {
+      final replaceable = _registeredOHs
+          .where((oh) => oh.channelId == group.groupId && _isReplaceable(oh))
+          .toList();
+      final hosts = <String>{
+        for (final oh in replaceable) ..._hostAddresses(oh.serverEndpoint),
+      };
+      final skipped = {
+        ..._nodesRefusingSince(_lastRedundancySweep!),
+        ..._refusedInSweep,
+        for (final oh in replaceable) ?_hostNodeId(oh.serverEndpoint),
+      };
+      if (!_sendablePeers.any(
+        (p) =>
+            !hosts.contains(p.address) &&
+            _nodeIdOf(p) != null &&
+            !skipped.contains(p.discoveredNodeId),
+      )) {
+        return false;
+      }
+      try {
+        final registration = await registerOutboundHandle(
+          channelId: group.groupId,
+          excludeEndpoints: hosts,
+          excludeNodeIds: skipped,
+          diagPurpose: 'redundancy',
+          refusedNodes: _refusedInSweep,
+          replaces: replaceable.firstOrNull,
+          requireAnswer: replaceable.isNotEmpty,
+        );
+        if (!_registeredOHs.contains(registration)) return false;
+        if (registration.serverEndpoint != null) return true;
+        _registeredOHs.remove(registration);
+        return false;
+      } on RateLimitException {
+        continue;
+      } on RegistrationRejectedException catch (e) {
+        RpLog.info(
+          'RedPandaLightClient: mailbox for group ${group.groupId} refused: $e',
+        );
+      }
+    }
+  }
+
+  /// The derived mailboxes of [group].
+  List<OHRegistration> _ownGroupMailboxes(_GroupState group) {
+    return [
+      for (final oh in _registeredOHs)
+        if (oh.channelId == group.groupId &&
+            oh.isDerived &&
+            oh.serverEndpoint != null)
+          oh,
+    ];
+  }
+
+  /// The derived own mailbox the own member entry has to be moved to; null
+  /// while the entry already names one (or there is none to name).
+  OHRegistration? _unannouncedGroupMailbox(_GroupState group) {
+    final me = group.members
+        .where((m) => m.memberIdHex == group.myMemberIdHex)
+        .firstOrNull;
+    if (me == null) return null;
+    final own = _ownGroupMailboxes(group);
+    final named = own.any(
+      (oh) =>
+          me.ohId != null &&
+          _sameBytes(oh.ohId, me.ohId!) &&
+          oh.serverEndpoint == me.ohEndpoint,
+    );
+    return named ? null : own.firstOrNull;
+  }
+
+  static GroupMemberInfo _withMailbox(
+    GroupMemberInfo member,
+    List<int>? ohId,
+    String? ohEndpoint,
+  ) => GroupMemberInfo(
+    memberIdHex: member.memberIdHex,
+    displayName: member.displayName,
+    ohId: ohId,
+    ohEndpoint: ohEndpoint,
+    x25519PubHex: member.x25519PubHex,
+    role: member.role,
+  );
+
+  /// A new group message naming [mailbox] as the own one.
+  Future<Uint8List> _encryptMailboxUpdate(
+    _GroupState group,
+    OHRegistration mailbox,
+  ) async {
+    final message = ChannelMessage(
+      messageId: crypto.random.bytes(16),
+      timestampMs: DateTime.now().millisecondsSinceEpoch,
+      content: '',
+      groupControl: GroupControl.mailbox(
+        MemberMailboxUpdate(
+          ohId: mailbox.ohId,
+          ohEndpoint: mailbox.serverEndpoint!,
+        ),
+      ).encode(),
+    );
+    final payload = await group.session.encrypt(
+      message.encode(),
+      myMemberIdHex: group.myMemberIdHex,
+      mySignSeed: group.mySignSeed,
+    );
+    _emitGroupState(group);
+    return payload;
+  }
+
+  /// Tells every other member the own mailbox while the own entry in the
+  /// member list names another one, and switches the entry once each of them
+  /// has confirmed the deposit (R-ACK "stored"). Confirmations live in
+  /// memory; after a restart everyone is told again.
+  Future<void> _announceGroupMailbox(_GroupState group) async {
+    final mailbox = _unannouncedGroupMailbox(group);
+    if (mailbox == null) {
+      group.announcement = null;
+      return;
+    }
+    // One ciphertext per epoch and mailbox, re-sent as it is: the sender
+    // chain does not advance while a member stays unconfirmed, and a member
+    // that already has it drops the replay.
+    final key =
+        '${group.session.epoch}:${_hexEncode(mailbox.ohId)}:'
+        '${mailbox.serverEndpoint}';
+    var announcement = group.announcement;
+    if (announcement == null || announcement.key != key) {
+      announcement = _MailboxAnnouncement(
+        key,
+        await _encryptMailboxUpdate(group, mailbox),
+        mailbox.ohId,
+        mailbox.serverEndpoint!,
+      );
+      group.announcement = announcement;
+    }
+    final activePeer = _sendablePeers.firstOrNull;
+    if (activePeer == null) return;
+    // Sent again after 1, 2, 4 ... 30 minutes.
+    final now = _lastRedundancySweep!;
+    final due = announcement.nextSendAt;
+    // A due time further off than any pause stems from a clock set back.
+    if (due == null ||
+        !now.isBefore(due) ||
+        due.difference(now) > maxAnnouncementPause) {
+      announcement.nextSendAt = now.add(announcement.pause);
+      final doubled = announcement.pause * 2;
+      announcement.pause = doubled < maxAnnouncementPause
+          ? doubled
+          : maxAnnouncementPause;
+      for (final member in group.members) {
+        if (member.memberIdHex == group.myMemberIdHex ||
+            announcement.confirmedBy.contains(member.memberIdHex)) {
+          continue;
+        }
+        try {
+          await _sendToGroupMember(
+            group,
+            member,
+            announcement.payload,
+            activePeer,
+            messageIdHex: '$_mailboxAckPrefix${announcement.key}',
+            isRotation: true,
+          );
+        } catch (e) {
+          RpLog.info(
+            'RedPandaLightClient: mailbox update for member '
+            '${member.memberIdHex} not sent: $e',
+          );
+        }
+      }
+    }
+    _completeAnnouncement(group);
+  }
+
+  static const String _mailboxAckPrefix = 'mailbox:';
+
+  /// Answers the changed mailbox of [memberIdHex] with the own one, to that
+  /// member only: it may have missed the own announcement. A new message, as
+  /// an earlier one may be used up on that side.
+  Future<void> _replyGroupMailbox(_GroupState group, String memberIdHex) async {
+    final mailbox = _ownGroupMailboxes(group).firstOrNull;
+    if (mailbox == null) return;
+    final payload = await _encryptMailboxUpdate(group, mailbox);
+    final activePeer = _sendablePeers.firstOrNull;
+    final member = group.members
+        .where((m) => m.memberIdHex == memberIdHex)
+        .firstOrNull;
+    if (activePeer == null || member == null) return;
+    await _sendToGroupMember(group, member, payload, activePeer);
+  }
+
+  /// Switches the own member entry once every other member with a mailbox
+  /// has confirmed the announcement.
+  void _completeAnnouncement(_GroupState group) {
+    final announcement = group.announcement;
+    if (announcement == null) return;
+    final open = group.members.any(
+      (m) =>
+          m.memberIdHex != group.myMemberIdHex &&
+          m.ohId != null &&
+          !announcement.confirmedBy.contains(m.memberIdHex),
+    );
+    if (open) return;
+    group.members = [
+      for (final member in group.members)
+        member.memberIdHex == group.myMemberIdHex
+            ? _withMailbox(member, announcement.ohId, announcement.ohEndpoint)
+            : member,
+    ];
+    group.announcement = null;
+    _emitGroupState(group);
   }
 
   /// An expired derived mailbox is replaced once its host has not answered
@@ -6347,20 +6603,29 @@ class RedPandaLightClient implements RedPandaClient {
     _nodeScorer.recordSuccess(entry.hopNodeIdsHex, latencyMs);
     _emitNodeScores();
     // MS08: the R-ACK of a sealed rotation box confirms its deposit — clear
-    // the box from the pending store (Decision 10). Not a message status,
-    // so nothing is forwarded to the app's routing-ack stream.
+    // the box from the pending store (Decision 10). The R-ACK of a mailbox
+    // announcement (T234) counts for that announcement instead. Neither is a
+    // message status, so nothing is forwarded to the app's routing-ack stream.
     if (entry.isRotation) {
       final group = _groups[entry.channelId];
       final memberIdHex = entry.memberIdHex;
       if (group != null &&
           memberIdHex != null &&
-          ack.status == RoutingAck.statusStored &&
-          group.pendingRotations.remove(memberIdHex) != null) {
-        _emitGroupState(group);
-        RpLog.debug(
-          'RedPandaLightClient: rotation box for $memberIdHex confirmed '
-          'delivered (${latencyMs}ms)',
-        );
+          ack.status == RoutingAck.statusStored) {
+        if (entry.messageIdHex.startsWith(_mailboxAckPrefix)) {
+          final announcement = group.announcement;
+          if (announcement != null &&
+              entry.messageIdHex == '$_mailboxAckPrefix${announcement.key}') {
+            announcement.confirmedBy.add(memberIdHex);
+            _completeAnnouncement(group);
+          }
+        } else if (group.pendingRotations.remove(memberIdHex) != null) {
+          _emitGroupState(group);
+          RpLog.debug(
+            'RedPandaLightClient: rotation box for $memberIdHex confirmed '
+            'delivered (${latencyMs}ms)',
+          );
+        }
       }
       return null;
     }
@@ -6658,7 +6923,7 @@ class RedPandaLightClient implements RedPandaClient {
       throw StateError('member ${member.memberIdHex} has no group OH yet');
     }
 
-    final hops = _hopSelector.selectHops(
+    var hops = _hopSelector.selectHops(
       count: defaultHopCount,
       excludeAddresses: {
         submitVia.address,
@@ -6669,6 +6934,9 @@ class RedPandaLightClient implements RedPandaClient {
         ?_hostNodeId(member.ohEndpoint),
       },
     );
+    // T234: the member list carries no auth key, so every path to a member
+    // ends at the mailbox host while we are connected to it.
+    hops = _endAtHost(hops, member.ohEndpoint) ?? hops;
     if (hops.isNotEmpty) {
       if (payload.length > GarlicBuilder.maxPayloadLength(hops.length)) {
         // Re-sending the same content can never succeed (fixed 2048 bytes).
@@ -6735,6 +7003,16 @@ class RedPandaLightClient implements RedPandaClient {
         'the member list must include the admin itself',
       );
     }
+
+    // T234: an endpoint outside the bound of a mailbox update is left out,
+    // it would be copied into every box.
+    members = [
+      for (final member in members)
+        member.ohEndpoint == null ||
+                GroupControl.isValidEndpoint(member.ohEndpoint!)
+            ? member
+            : _withMailbox(member, member.ohId, null),
+    ];
 
     final newLabel = label ?? group.label;
     final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
@@ -7020,11 +7298,7 @@ class RedPandaLightClient implements RedPandaClient {
         return;
       }
       if (channelMessage.isGroupControl) {
-        _applyGroupControlMessage(
-          group,
-          result.senderMemberIdHex,
-          channelMessage.groupControl!,
-        );
+        _applyGroupControlMessage(group, result, channelMessage.groupControl!);
         _emitGroupState(group);
         return;
       }
@@ -7069,14 +7343,22 @@ class RedPandaLightClient implements RedPandaClient {
   /// pinned admin (Decision 9).
   void _applyGroupControlMessage(
     _GroupState group,
-    String senderMemberIdHex,
+    GroupDecryptResult envelope,
     Uint8List controlBytes,
   ) {
+    final senderMemberIdHex = envelope.senderMemberIdHex;
     final GroupControl control;
     try {
       control = GroupControl.decode(controlBytes);
     } on FormatException catch (e) {
       RpLog.info('RedPandaLightClient: dropping malformed group control: $e');
+      return;
+    }
+    final mailbox = control.mailboxUpdate;
+    if (mailbox != null) {
+      if (!ignoresGroupMailboxesForTesting) {
+        _applyMemberMailbox(group, envelope, mailbox);
+      }
       return;
     }
     final info = control.infoUpdate;
@@ -7099,6 +7381,44 @@ class RedPandaLightClient implements RedPandaClient {
       return;
     }
     group.label = info.name;
+  }
+
+  /// Replaces the mailbox of the authenticated sender of [update], and of
+  /// nobody else, and answers a changed one.
+  void _applyMemberMailbox(
+    _GroupState group,
+    GroupDecryptResult envelope,
+    MemberMailboxUpdate update,
+  ) {
+    final sender = envelope.senderMemberIdHex;
+    final index = group.members.indexWhere((m) => m.memberIdHex == sender);
+    if (index < 0 || sender == group.myMemberIdHex) {
+      RpLog.info(
+        'RedPandaLightClient: dropping the mailbox update of a non-member '
+        '$sender',
+      );
+      return;
+    }
+    // Deposits can overtake each other; the one sent last counts.
+    final last = group.appliedMailboxUpdates[sender];
+    if (last != null &&
+        (envelope.epoch < last.$1 ||
+            envelope.epoch == last.$1 && envelope.counter < last.$2)) {
+      return;
+    }
+    group.appliedMailboxUpdates[sender] = (envelope.epoch, envelope.counter);
+    final member = group.members[index];
+    final replaced = _withMailbox(member, update.ohId, update.ohEndpoint);
+    if (replaced == member) return;
+    group.members = List.of(group.members)..[index] = replaced;
+    unawaited(
+      _replyGroupMailbox(group, sender).catchError((Object e) {
+        RpLog.info(
+          'RedPandaLightClient: mailbox update for member $sender not '
+          'sent: $e',
+        );
+      }),
+    );
   }
 
   /// Verifies and applies a sealed rotation (envelope v6): unseal with the
@@ -7221,7 +7541,7 @@ class RedPandaLightClient implements RedPandaClient {
         if (channelMessage.isGroupControl) {
           _applyGroupControlMessage(
             group,
-            result.senderMemberIdHex,
+            result,
             channelMessage.groupControl!,
           );
           continue;
@@ -7860,6 +8180,14 @@ class _GroupState {
   /// Sealed rotation boxes not yet delivered, member id hex → payload.
   final Map<String, Uint8List> pendingRotations;
 
+  // T234, in memory.
+
+  /// Own mailbox announcement in progress.
+  _MailboxAnnouncement? announcement;
+
+  /// Epoch and counter of the last mailbox update applied, by member id hex.
+  final Map<String, (int, int)> appliedMailboxUpdates = {};
+
   _GroupState({
     required this.groupId,
     required this.label,
@@ -7872,6 +8200,22 @@ class _GroupState {
     required this.pendingItems,
     required this.pendingRotations,
   });
+}
+
+/// One encrypted mailbox announcement and who has confirmed it.
+class _MailboxAnnouncement {
+  _MailboxAnnouncement(this.key, this.payload, this.ohId, this.ohEndpoint);
+
+  /// Epoch, mailbox id and host it was encrypted for.
+  final String key;
+  final Uint8List payload;
+  final List<int> ohId;
+  final String ohEndpoint;
+  final Set<String> confirmedBy = {};
+
+  /// When it is sent again, and the pause after that.
+  DateTime? nextSendAt;
+  Duration pause = const Duration(minutes: 1);
 }
 
 /// A single counterpart OH mailbox in the deposit fan-out set (T42): the id a

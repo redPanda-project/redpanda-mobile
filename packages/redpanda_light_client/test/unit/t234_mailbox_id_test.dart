@@ -564,6 +564,26 @@ void main() {
       expect(net.dialled, isNot(contains('elsewhere:1')));
       expect(net.directory.knownAddresses, isNot(contains('elsewhere:1')));
     });
+
+    test('an expired own mailbox is renewed, not replaced', () async {
+      final net = await network(nodes: 3);
+      net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+      for (var i = 0; i < 3; i++) {
+        await net.client.restoreOutboundHandle(
+          await mailbox(
+            derived: true,
+            endpoint: 'node$i:5000',
+            lifetime: const Duration(hours: -1),
+          ),
+        );
+      }
+      await net.client.ensureOhRedundancy('chan');
+      expect(net.registrationCount, 0);
+
+      await net.client.checkAndRenewExpiringHandles();
+      expect(net.registrationCount, 3);
+      expect(net.client.registeredOutboundHandles, hasLength(3));
+    });
   });
 
   group('an expired derived mailbox', () {

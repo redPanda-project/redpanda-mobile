@@ -1,3 +1,4 @@
+import 'dart:io' show InternetAddress, InternetAddressType;
 import 'dart:typed_data';
 
 import 'package:hex/hex.dart';
@@ -39,8 +40,40 @@ class GroupControl {
   /// Set for a rename (broadcast as a regular group message, envelope v5).
   final GroupInfoUpdate? infoUpdate;
 
-  const GroupControl.rotation(KeyRotation this.keyRotation) : infoUpdate = null;
-  const GroupControl.info(GroupInfoUpdate this.infoUpdate) : keyRotation = null;
+  /// Set when a member's group mailbox changed (regular group message, v5).
+  final MemberMailboxUpdate? mailboxUpdate;
+
+  const GroupControl.rotation(KeyRotation this.keyRotation)
+    : infoUpdate = null,
+      mailboxUpdate = null;
+  const GroupControl.info(GroupInfoUpdate this.infoUpdate)
+    : keyRotation = null,
+      mailboxUpdate = null;
+  const GroupControl.mailbox(MemberMailboxUpdate this.mailboxUpdate)
+    : keyRotation = null,
+      infoUpdate = null;
+
+  /// The length of the longest `[IPv6]:port`.
+  static const int maxEndpointLength = 47;
+
+  static final RegExp _endpoint = RegExp(
+    r'^(?:\[([0-9a-fA-F:.]+)\]|[A-Za-z0-9._-]+):([0-9]{1,5})$',
+  );
+
+  /// Whether [endpoint] is `host:port` (an IPv6 host in brackets) of at most
+  /// [maxEndpointLength] characters with a port from 1 to 65535.
+  static bool isValidEndpoint(String endpoint) {
+    if (endpoint.length > maxEndpointLength) return false;
+    final match = _endpoint.firstMatch(endpoint);
+    if (match == null) return false;
+    final ipv6 = match.group(1);
+    if (ipv6 != null &&
+        InternetAddress.tryParse(ipv6)?.type != InternetAddressType.IPv6) {
+      return false;
+    }
+    final port = int.parse(match.group(2)!);
+    return port >= 1 && port <= 65535;
+  }
 
   Uint8List encode() {
     final pb = client_pb.GroupControl();
@@ -51,6 +84,8 @@ class GroupControl {
     // encoder dropped entirely (leaving no action set, so receivers reject
     // it). Setting the oneof would put `12 00` on the wire instead.
     if (info != null && info.name.isNotEmpty) pb.infoUpdate = info._toProto();
+    final mailbox = mailboxUpdate;
+    if (mailbox != null) pb.memberMailboxUpdate = mailbox._toProto();
     return pb.writeToBuffer();
   }
 
@@ -65,6 +100,10 @@ class GroupControl {
         return GroupControl.rotation(KeyRotation._fromProto(pb.keyRotation));
       case client_pb.GroupControl_Action.infoUpdate:
         return GroupControl.info(GroupInfoUpdate(name: pb.infoUpdate.name));
+      case client_pb.GroupControl_Action.memberMailboxUpdate:
+        return GroupControl.mailbox(
+          MemberMailboxUpdate._fromProto(pb.memberMailboxUpdate),
+        );
       case client_pb.GroupControl_Action.notSet:
         throw const FormatException('GroupControl: no action set');
     }
@@ -151,6 +190,31 @@ class KeyRotation {
       ohEndpoint: pb.hasOhEndpoint() ? pb.ohEndpoint : null,
       x25519PubHex: HEX.encode(pb.x25519Pub),
       role: pb.role,
+    );
+  }
+}
+
+/// The sender's new group mailbox; travels as a regular group message and
+/// changes the entry of its authenticated sender only.
+class MemberMailboxUpdate {
+  final List<int> ohId;
+  final String ohEndpoint;
+
+  const MemberMailboxUpdate({required this.ohId, required this.ohEndpoint});
+
+  client_pb.MemberMailboxUpdate _toProto() =>
+      client_pb.MemberMailboxUpdate(ohId: ohId, ohEndpoint: ohEndpoint);
+
+  factory MemberMailboxUpdate._fromProto(client_pb.MemberMailboxUpdate pb) {
+    if (pb.ohId.length != 20) {
+      throw const FormatException('MemberMailboxUpdate: malformed oh_id');
+    }
+    if (!GroupControl.isValidEndpoint(pb.ohEndpoint)) {
+      throw const FormatException('MemberMailboxUpdate: malformed oh_endpoint');
+    }
+    return MemberMailboxUpdate(
+      ohId: List<int>.of(pb.ohId),
+      ohEndpoint: pb.ohEndpoint,
     );
   }
 }

@@ -495,4 +495,58 @@ void main() {
       );
     });
   });
+
+  test('a group update moves the replayed registration along (T234)', () {
+    const before = GroupMemberInfo(
+      memberIdHex: 'bb',
+      displayName: 'Bob',
+      ohId: [1],
+      x25519PubHex: '',
+      role: 1,
+    );
+    const after = GroupMemberInfo(
+      memberIdHex: 'bb',
+      displayName: 'Bob',
+      ohId: [2],
+      x25519PubHex: '',
+      role: 1,
+    );
+    final replay = WorkerReplayState()
+      ..recordGroup(
+        CmdRegisterGroup(
+          const GroupRegistration(
+            groupId: 'g',
+            label: 'old',
+            isAdmin: true,
+            myMemberIdHex: 'aa',
+            mySignSeed: [3],
+            myX25519Priv: [4],
+            keyEpoch: 1,
+            members: [before],
+          ),
+        ),
+      )
+      ..apply(
+        const GroupStateUpdate(
+          groupId: 'g',
+          label: 'new',
+          keyEpoch: 2,
+          members: [after],
+          cryptoStateJson: '{}',
+          pendingItems: [],
+          pendingRotations: {},
+        ),
+      );
+
+    final group = replay
+        .replayCommands()
+        .whereType<CmdRegisterGroup>()
+        .single
+        .registration;
+    expect(group.members, [after]);
+    expect(group.keyEpoch, 2);
+    expect(group.cryptoStateJson, '{}');
+    expect(group.isAdmin, isTrue);
+    expect(group.mySignSeed, [3]);
+  });
 }

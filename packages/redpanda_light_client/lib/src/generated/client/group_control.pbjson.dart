@@ -57,6 +57,15 @@ const GroupControl$json = {
       '9': 0,
       '10': 'infoUpdate'
     },
+    {
+      '1': 'member_mailbox_update',
+      '3': 3,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.client.v1.MemberMailboxUpdate',
+      '9': 0,
+      '10': 'memberMailboxUpdate'
+    },
   ],
   '8': [
     {'1': 'action'},
@@ -67,8 +76,9 @@ const GroupControl$json = {
 final $typed_data.Uint8List groupControlDescriptor = $convert.base64Decode(
     'CgxHcm91cENvbnRyb2wSRwoMa2V5X3JvdGF0aW9uGAEgASgLMiIuaW0ucmVkcGFuZGEuY2xpZW'
     '50LnYxLktleVJvdGF0aW9uSABSC2tleVJvdGF0aW9uEkkKC2luZm9fdXBkYXRlGAIgASgLMiYu'
-    'aW0ucmVkcGFuZGEuY2xpZW50LnYxLkdyb3VwSW5mb1VwZGF0ZUgAUgppbmZvVXBkYXRlQggKBm'
-    'FjdGlvbg==');
+    'aW0ucmVkcGFuZGEuY2xpZW50LnYxLkdyb3VwSW5mb1VwZGF0ZUgAUgppbmZvVXBkYXRlEmAKFW'
+    '1lbWJlcl9tYWlsYm94X3VwZGF0ZRgDIAEoCzIqLmltLnJlZHBhbmRhLmNsaWVudC52MS5NZW1i'
+    'ZXJNYWlsYm94VXBkYXRlSABSE21lbWJlck1haWxib3hVcGRhdGVCCAoGYWN0aW9u');
 
 @$core.Deprecated('Use keyRotationDescriptor instead')
 const KeyRotation$json = {
@@ -94,6 +104,20 @@ final $typed_data.Uint8List keyRotationDescriptor = $convert.base64Decode(
     '9lcG9jaBgCIAEoDVIIa2V5RXBvY2gSPAoHbWVtYmVycxgDIAMoCzIiLmltLnJlZHBhbmRhLmNs'
     'aWVudC52MS5Hcm91cE1lbWJlclIHbWVtYmVycxIdCgpncm91cF9uYW1lGAQgASgJUglncm91cE'
     '5hbWU=');
+
+@$core.Deprecated('Use memberMailboxUpdateDescriptor instead')
+const MemberMailboxUpdate$json = {
+  '1': 'MemberMailboxUpdate',
+  '2': [
+    {'1': 'oh_id', '3': 1, '4': 1, '5': 12, '10': 'ohId'},
+    {'1': 'oh_endpoint', '3': 2, '4': 1, '5': 9, '10': 'ohEndpoint'},
+  ],
+};
+
+/// Descriptor for `MemberMailboxUpdate`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List memberMailboxUpdateDescriptor = $convert.base64Decode(
+    'ChNNZW1iZXJNYWlsYm94VXBkYXRlEhMKBW9oX2lkGAEgASgMUgRvaElkEh8KC29oX2VuZHBvaW'
+    '50GAIgASgJUgpvaEVuZHBvaW50');
 
 @$core.Deprecated('Use groupInfoUpdateDescriptor instead')
 const GroupInfoUpdate$json = {
