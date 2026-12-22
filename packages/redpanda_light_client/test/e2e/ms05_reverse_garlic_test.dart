@@ -30,8 +30,8 @@ import 'test_helpers.dart';
 /// message travels the reverse path toward Bob's mailbox in turn — the full
 /// two-way conversation of the acceptance criteria.
 ///
-/// Topology as in the MS04 E2E (T30): suite-private ports — an isolated
-/// entry node + three relays explicitly seeded with the entry address. No
+/// Topology as in the MS04 E2E (T30, T238): suite-private ports — an isolated
+/// entry node + three relays, all connected pairwise before the first send. No
 /// shared ports between suites, hence no topology lock.
 void main() async {
   final jarAvailable = e2eJarAvailable();
@@ -46,18 +46,22 @@ void main() async {
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
     setUp(() async {
-      // Entry node first, isolated (T29 'none'); the relays are seeded
-      // explicitly with the entry address (T30) — no dependency on the
+      // Entry node first, isolated (T29 'none'); every relay is seeded
+      // explicitly with the entry and the relays started before it (T30,
+      // T238), so all pairs connect at boot — and nothing depends on the
       // JAR's built-in 127.0.0.1:59558 seed, so a foreign node on that
       // port can no longer contaminate the topology.
-      for (final port in [entryPort, ...relayPorts]) {
+      final ports = [entryPort, ...relayPorts];
+      for (var i = 0; i < ports.length; i++) {
         final launcher = RedPandaNodeLauncher(
-          port: port,
-          seeds: [if (port != entryPort) entryAddress],
+          port: ports[i],
+          seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
         );
         launchers.add(launcher);
         await launcher.start();
       }
+      // Without a direct link to the next hop a relay can drop the packet.
+      await waitForNodeMesh(launchers);
 
       Future<Socket> entryOnly(String host, int port) {
         if ('$host:$port' != entryAddress) {
@@ -97,7 +101,6 @@ void main() async {
       try {
         await alice.disconnect();
         await bob.disconnect();
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
         for (final launcher in launchers) {
           await launcher.stop();
@@ -118,6 +121,7 @@ void main() async {
       // Alice registers her own OH too: her poll delivers the tagged reply and
       // her sends attach a Reverse Garlic Block pointing at this mailbox.
       await alice.registerOutboundHandle(channelId: channel.id);
+      final sinceRegistration = Stopwatch()..start();
 
       alice.addChannelKeys(
         channel.id,
@@ -140,8 +144,7 @@ void main() async {
         waitForRelayCandidates(alice, relayAddresses, who: 'Alice'),
         waitForRelayCandidates(bob, relayAddresses, who: 'Bob'),
       ]);
-      // Give the OH announces and the relay interconnections a moment.
-      await Future.delayed(const Duration(seconds: 5));
+      await waitForOhAnnounce(sinceRegistration);
 
       // Delivery is observed on the production path: both clients' poll loops
       // (Connection-Notify auto-fetch, T38) fetch, decrypt and — crucially for

@@ -36,9 +36,9 @@ import 'test_helpers.dart';
 /// logic and covered by the app unit tests — this suite wires the members
 /// directly at the LC API, which is exactly what the handshake produces.
 ///
-/// Same topology as the MS04–MS06 E2E (T30): suite-private ports — an
-/// isolated entry node + three relays explicitly seeded with the entry
-/// address. No shared ports between suites, hence no topology lock.
+/// Same topology as the MS04/MS05 E2E (T30, T238): suite-private ports — an
+/// isolated entry node + three relays, all connected pairwise before the
+/// clients start. No shared ports between suites, hence no topology lock.
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
@@ -51,14 +51,16 @@ void main() async {
     final launchers = <RedPandaNodeLauncher>[];
     final clients = <RedPandaLightClient>[];
     setUp(() async {
-      // Entry node first, isolated (T29 'none'); the relays are seeded
-      // explicitly with the entry address (T30) — no dependency on the
+      // Entry node first, isolated (T29 'none'); every relay is seeded
+      // explicitly with the entry and the relays started before it (T30,
+      // T238), so all pairs connect at boot — and nothing depends on the
       // JAR's built-in 127.0.0.1:59558 seed, so a foreign node on that
       // port can no longer contaminate the topology.
-      for (final port in [entryPort, ...relayPorts]) {
+      final ports = [entryPort, ...relayPorts];
+      for (var i = 0; i < ports.length; i++) {
         final launcher = RedPandaNodeLauncher(
-          port: port,
-          seeds: [if (port != entryPort) entryAddress],
+          port: ports[i],
+          seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
         );
         launchers.add(launcher);
         await launcher.start();
@@ -73,7 +75,6 @@ void main() async {
         for (final client in clients) {
           await client.disconnect();
         }
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
         clients.clear();
         for (final launcher in launchers) {
@@ -137,6 +138,7 @@ void main() async {
         'Bob': await bob.registerOutboundHandle(channelId: groupId),
         'Carol': await carol.registerOutboundHandle(channelId: groupId),
       };
+      final sinceRegistration = Stopwatch()..start();
 
       GroupMemberInfo member(String who, int role) => GroupMemberInfo(
         memberIdHex: memberIds[who]!,
@@ -183,7 +185,7 @@ void main() async {
       ]) {
         await waitForRelayCandidates(client, relayAddresses, who: who);
       }
-      await Future.delayed(const Duration(seconds: 5));
+      await waitForOhAnnounce(sinceRegistration);
 
       // Track epoch installs via the group state stream.
       final epochs = <String, int>{'Bob': 0, 'Carol': 0};
@@ -208,19 +210,23 @@ void main() async {
         String who,
         int epoch,
       ) async {
-        for (var i = 0; i < 30 && epochs[who]! < epoch; i++) {
-          if (epochs[who]! >= epoch) break;
+        const retryEvery = Duration(seconds: 6);
+        var nextRetry = retryEvery;
+        final waited = Stopwatch()..start();
+        while (epochs[who]! < epoch &&
+            waited.elapsed < const Duration(seconds: 60)) {
           // A box lost in the garlic network stays pending until its R-ACK
           // arrives; re-send it like the app's periodic retry does (Alice's
           // poll consumes the confirmations).
-          if (i > 0 && i % 3 == 0) {
+          if (waited.elapsed >= nextRetry) {
+            nextRetry += retryEvery;
             try {
               await alice.retryPendingRotations(groupId);
             } on GroupSendException catch (_) {
               // Still undeliverable — keep polling.
             }
           }
-          await Future.delayed(const Duration(seconds: 2));
+          await Future.delayed(const Duration(milliseconds: 100));
         }
         expect(
           epochs[who],
@@ -302,7 +308,7 @@ void main() async {
       while ((bobAcks.where((a) => !a.timedOut).isEmpty ||
               bobChannelAcks.isEmpty) &&
           DateTime.now().isBefore(ackDeadline)) {
-        await Future.delayed(const Duration(milliseconds: 500));
+        await Future.delayed(const Duration(milliseconds: 100));
       }
       final storedAcks = bobAcks.where(
         (a) =>
@@ -364,6 +370,8 @@ void main() async {
       // Carol was removed and still holds only epoch 1 — the secret is never
       // deposited to her and anything she polls stays undecryptable, so her
       // continuously-listening collector must never surface it.
+      // A fixed window on purpose: it shows that something does NOT happen,
+      // so there is no event to wait for.
       await Future.delayed(const Duration(seconds: 3));
       expect(
         carolInbox.messages.map((m) => m.content),
