@@ -6,6 +6,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' as c;
+import 'package:cryptography/dart.dart' as c;
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_x25519_adapter.dart';
@@ -129,14 +130,88 @@ void main() {
     expect(await decapsulation, sent.sharedSecret);
   });
 
-  test('a rejection by the library keeps its cause', () {
-    expect(
-      () => mlKem1024Decapsulate(
-        Uint8List(10),
-        Uint8List(mlKem1024CiphertextLength),
-      ),
-      throwsA(isA<KemException>().having((e) => e.cause, 'cause', isNotNull)),
+  group('a rejection by the library keeps its cause', () {
+    Matcher withCause() => throwsA(
+      isA<KemException>()
+          .having((e) => e.cause, 'cause', isNotNull)
+          .having((e) => '$e', 'toString', contains(', caused by ')),
     );
+
+    test('decapsulating', () {
+      expect(
+        () => mlKem1024Decapsulate(
+          Uint8List(10),
+          Uint8List(mlKem1024CiphertextLength),
+        ),
+        withCause(),
+      );
+    });
+
+    test('encapsulating', () {
+      expect(
+        () => mlKem1024Encapsulate(Uint8List(10), SeededRandomSource(9)),
+        withCause(),
+      );
+    });
+
+    test('X25519 of the hybrid', () async {
+      final pair = await MlKem1024X25519Adapter(
+        SeededRandomSource(9),
+      ).generateKeyPair();
+      // The adapter takes its X25519 from the library's factory when built.
+      final before = c.Cryptography.instance;
+      addTearDown(() => c.Cryptography.instance = before);
+      c.Cryptography.instance = _FailingX25519Cryptography();
+      final kem = MlKem1024X25519Adapter(SeededRandomSource(9));
+      await expectLater(kem.encapsulate(pair.publicKey), withCause());
+    });
+
+    test('toString does not print the value an error rejected', () {
+      final text = KemException(
+        'failed',
+        cause: ArgumentError.value([222, 173], 'key', 'bad key'),
+      ).toString();
+      expect(text, 'KemException: failed, caused by ArgumentError: bad key');
+    });
+  });
+
+  group('secret draws are zeroed after use', () {
+    void expectZeroed(List<Uint8List> draws) {
+      for (final draw in draws) {
+        expect(draw, List.filled(draw.length, 0), reason: '${draw.length} B');
+      }
+    }
+
+    test('the seed, m and sk_E of both adapters', () async {
+      for (final (create, keyDraws, encapsulationDraws) in [
+        (MlKem1024Adapter.new, 1, 1),
+        (MlKem1024X25519Adapter.new, 1, 2),
+      ]) {
+        final random = _KeepingRandomSource();
+        final Kem kem = create(random);
+        final pair = await kem.generateKeyPair();
+        expect(random.draws, hasLength(keyDraws));
+        expectZeroed(random.draws);
+        random.draws.clear();
+
+        await kem.encapsulate(pair.publicKey);
+        expect(random.draws, hasLength(encapsulationDraws));
+        expectZeroed(random.draws);
+      }
+    });
+
+    test('m of the hybrid, also when drawing sk_E throws', () async {
+      final pair = await MlKem1024X25519Adapter(
+        SeededRandomSource(10),
+      ).generateKeyPair();
+      final random = _KeepingRandomSource(limit: 1);
+      await expectLater(
+        MlKem1024X25519Adapter(random).encapsulate(pair.publicKey),
+        throwsStateError,
+      );
+      expect(random.draws, hasLength(1));
+      expectZeroed(random.draws);
+    });
   });
 
   group('hybrid: an all-zero X25519 output', () {
@@ -249,4 +324,35 @@ void main() {
 class _ShortRandomSource implements RandomSource {
   @override
   Uint8List bytes(int count) => Uint8List(count ~/ 2);
+}
+
+/// Keeps the very lists it hands out, to see what the caller leaves in them.
+/// Throws once [limit] draws have been taken.
+class _KeepingRandomSource implements RandomSource {
+  _KeepingRandomSource({this.limit = 100});
+
+  final int limit;
+  final List<Uint8List> draws = [];
+  final SeededRandomSource _inner = SeededRandomSource(11);
+
+  @override
+  Uint8List bytes(int count) {
+    if (draws.length == limit) throw StateError('no more randomness');
+    final out = _inner.bytes(count);
+    draws.add(out);
+    return out;
+  }
+}
+
+class _FailingX25519Cryptography extends c.DartCryptography {
+  @override
+  c.X25519 x25519() => _FailingX25519();
+}
+
+class _FailingX25519 extends c.DartX25519 {
+  @override
+  Future<c.SecretKey> sharedSecretKey({
+    required c.KeyPair keyPair,
+    required c.PublicKey remotePublicKey,
+  }) async => throw StateError('broken X25519');
 }

@@ -404,16 +404,20 @@ enum Violation {
 
   /// `StandardSuites` is used outside `suite/` and the composition root, or
   /// an id is made from a literal outside `api/`, `suite/`, `provider/` and
-  /// the root: `AlgId(…)`/`SuiteId(…)`, the tear-offs of `new` and
-  /// `fromWire`, `readFrom(` with a list literal, or `fromWire(` with a number
-  /// literal (MS-CA spec §8.2: protocol code gets ids from codecs and suites
+  /// the root: `AlgId(…)`/`SuiteId(…)`, the tear-offs of `new`, `fromWire`
+  /// and `readFrom`, `readFrom(` with a list literal, or `fromWire(` with a
+  /// number literal (MS-CA spec §8.2: protocol code gets ids from codecs and suites
   /// from the registry).
   ///
   /// This is a text check for the obvious forms, not a proof. It does not
   /// see an id decoded from bytes or a number that are constant elsewhere
-  /// (`SuiteId.readFrom(someConstList)`, `SuiteId.fromWire(someConst)`), nor a branch on an id's printed or
-  /// encoded form (`id.toString() == '0x0181'`, `id.toBytes()[1] == 1`).
-  /// Those need review.
+  /// (`SuiteId.readFrom(someConstList)`, `SuiteId.fromWire(someConst)`), a
+  /// literal wrapped in another expression
+  /// (`SuiteId.readFrom(Uint8List.fromList([1, 0x11]))`,
+  /// `SuiteId.fromWire(-(-0x0111))`, `SuiteId.fromWire(true ? 0x0111 : 0)`),
+  /// an alias of the id class (`typedef S = SuiteId;`), nor a branch on an
+  /// id's printed or encoded form (`id.toString() == '0x0181'`,
+  /// `id.toBytes()[1] == 1`). Those need review.
   registryAccess,
 }
 
@@ -531,17 +535,17 @@ final class CryptoImportRule {
   );
 
   /// `AlgId.new` / `SuiteId.new`: the constructor as a tear-off or call. And
-  /// `fromWire` not followed by its argument list, so torn off.
+  /// `fromWire` or `readFrom` not followed by its argument list, so torn off.
   static final RegExp _idTearOff = RegExp(
     r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\.\s*'
-    r'(new(?![A-Za-z0-9_$])|fromWire(?![A-Za-z0-9_$])(?!\s*\())',
+    r'(new(?![A-Za-z0-9_$])|(?:fromWire|readFrom)(?![A-Za-z0-9_$])(?!\s*\())',
   );
 
-  /// `AlgId.readFrom([…` / `SuiteId.readFrom(const <int>[…`: decoding a
+  /// `AlgId.readFrom([…` / `SuiteId.readFrom((const <int>[…`: decoding a
   /// list literal is a literal id.
   static final RegExp _idFromLiteralBytes = RegExp(
     r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\.\s*readFrom\s*\(\s*'
-    r'(?:const\s*)?(?:<[^<>]*>\s*)?\[',
+    r'(?:\(\s*)*(?:const\s*)?(?:<[^<>]*>\s*)?\[',
   );
 
   /// `AlgId.fromWire(0x0181)` or `fromWire((0x0181))`: a number literal is a
