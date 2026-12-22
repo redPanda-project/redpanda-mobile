@@ -325,19 +325,33 @@ void main() {
       expect(f.net.registrationCount, 1);
     });
 
-    test('an expired mailbox is renewed, not replaced', () async {
+    Future<(Fixture, OHRegistration)> expiredOn(String endpoint) async {
       final f = await Fixture.start(asAdmin: false);
       final expired = await derivedRegistration(
         channelId: groupId,
-        serverEndpoint: node,
+        serverEndpoint: endpoint,
         lifetime: const Duration(hours: -1),
       );
       await f.client.restoreOutboundHandle(expired);
       await f.sweep();
-      expect(f.net.registrationCount, 0);
+      return (f, expired);
+    }
 
-      await f.client.checkAndRenewExpiringHandles();
+    test('an expired mailbox on a live host is renewed, and none is '
+        'added', () async {
+      final (f, expired) = await expiredOn(node);
       expect(f.net.nodes.single.registrations.single.ohId, expired.ohId);
+      expect(f.own.ohId, expired.ohId);
+    });
+
+    test('an expired mailbox on a dead host is removed and replaced', () async {
+      final (f, expired) = await expiredOn('gone:1');
+      final derived = f.client.registeredOutboundHandles.where(
+        (oh) => oh.isDerived,
+      );
+      expect(derived.single.ohId, isNot(expired.ohId));
+      expect(derived.single.serverEndpoint, node);
+      expect(f.net.registrationCount, 1);
     });
 
     test('does not ask a refusing node again in the same pass when the clock '
