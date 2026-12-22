@@ -443,6 +443,7 @@ void main() {
     test('without a connection to the host asks for one and spends no announce '
         'budget', () async {
       final net = await network();
+      net.directory.updatePeer('elsewhere:1');
       net.client.addChannelKeys(
         'chan',
         channelKey,
@@ -460,6 +461,45 @@ void main() {
         () => net.dialled.contains('elsewhere:1'),
         description: 'a connection to the host is requested',
       );
+    });
+
+    test('does not dial a host the peer directory does not know', () async {
+      final net = await network();
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [
+          await counterpart(derived: false, endpoint: 'elsewhere:1'),
+        ],
+        isChannelCreator: true,
+      );
+      await net.client.restoreOutboundHandle(await mailbox(derived: true));
+      net.client.queueOwnOhAnnounceForTesting('chan');
+      await net.client.flushPendingOhAnnounceForTesting('chan');
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(net.dialled, isNot(contains('elsewhere:1')));
+      expect(net.directory.knownAddresses, isNot(contains('elsewhere:1')));
+    });
+
+    test('an expired own mailbox is renewed, not replaced', () async {
+      final net = await network(nodes: 3);
+      net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+      for (var i = 0; i < 3; i++) {
+        await net.client.restoreOutboundHandle(
+          await mailbox(
+            derived: true,
+            endpoint: 'node$i:5000',
+            lifetime: const Duration(hours: -1),
+          ),
+        );
+      }
+      await net.client.ensureOhRedundancy('chan');
+      expect(net.registrationCount, 0);
+
+      await net.client.checkAndRenewExpiringHandles();
+      expect(net.registrationCount, 3);
+      expect(net.client.registeredOutboundHandles, hasLength(3));
     });
   });
 

@@ -2,6 +2,7 @@ import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
+import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_mailbox_update.dart';
 import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
 import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
@@ -176,9 +177,29 @@ class WorkerReplayState {
         _rendezvousMergeState[channelId] = mergeStateJson;
       case NodeScoreUpdate(:final scores):
         _nodeScores = scores;
+      case GroupStateUpdate():
+        // Epoch, chains and member list (with the members' current
+        // mailboxes, T234) move on while the worker runs.
+        final old = _groups[update.groupId]?.registration;
+        if (old == null) return;
+        _groups[update.groupId] = CmdRegisterGroup(
+          GroupRegistration(
+            groupId: old.groupId,
+            label: update.label,
+            isAdmin: old.isAdmin,
+            myMemberIdHex: old.myMemberIdHex,
+            mySignSeed: old.mySignSeed,
+            myX25519Priv: old.myX25519Priv,
+            keyEpoch: update.keyEpoch,
+            members: update.members,
+            cryptoStateJson: update.cryptoStateJson,
+            pendingItems: update.pendingItems,
+            pendingRotations: update.pendingRotations,
+          ),
+        );
       default:
-        // Purely informational updates (fetch status, ACKs, group state,
-        // handshakes) do not change what a restarted worker needs.
+        // Purely informational updates (fetch status, ACKs, handshakes) do
+        // not change what a restarted worker needs.
         break;
     }
   }

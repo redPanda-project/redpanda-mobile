@@ -22,6 +22,8 @@ message GroupControl {
   oneof action {
     KeyRotation key_rotation = 1;    // travels sealed (envelope v6)
     GroupInfoUpdate info_update = 2; // travels as a group message (v5)
+    // travels as a group message (v5)
+    MemberMailboxUpdate member_mailbox_update = 3;
   }
 }
 
@@ -32,6 +34,13 @@ message KeyRotation {
   uint32 key_epoch = 2;              // >= 1
   repeated GroupMember members = 3;  // full replacement list
   string group_name = 4;
+}
+
+// The sender's group mailbox has changed (T234). Applies to the entry of the
+// authenticated sender only.
+message MemberMailboxUpdate {
+  bytes oh_id = 1;         // 20 B group-OH mailbox id
+  string oh_endpoint = 2;  // host:port of the OH host
 }
 
 // Rename broadcast (admin only).

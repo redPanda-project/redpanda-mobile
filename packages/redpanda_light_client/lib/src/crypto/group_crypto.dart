@@ -41,10 +41,14 @@ class GroupDecryptResult {
   /// The key epoch the message was encrypted under.
   final int epoch;
 
+  /// The sender's message counter within [epoch].
+  final int counter;
+
   const GroupDecryptResult({
     required this.plaintext,
     required this.senderMemberIdHex,
     required this.epoch,
+    required this.counter,
   });
 }
 
@@ -405,6 +409,7 @@ class GroupCryptoSession {
           plaintext: plaintext,
           senderMemberIdHex: memberIdHex,
           epoch: epoch,
+          counter: counter,
         );
       }
       if (counter < chain.next) {
@@ -446,6 +451,7 @@ class GroupCryptoSession {
         plaintext: plaintext,
         senderMemberIdHex: memberIdHex,
         epoch: epoch,
+        counter: counter,
       );
     });
   }

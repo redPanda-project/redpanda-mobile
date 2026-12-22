@@ -137,16 +137,24 @@ class GroupMember extends $pb.GeneratedMessage {
   void clearRole() => $_clearField(6);
 }
 
-enum GroupControl_Action { keyRotation, infoUpdate, notSet }
+enum GroupControl_Action {
+  keyRotation,
+  infoUpdate,
+  memberMailboxUpdate,
+  notSet
+}
 
 class GroupControl extends $pb.GeneratedMessage {
   factory GroupControl({
     KeyRotation? keyRotation,
     GroupInfoUpdate? infoUpdate,
+    MemberMailboxUpdate? memberMailboxUpdate,
   }) {
     final result = GroupControl._();
     if (keyRotation != null) result.keyRotation = keyRotation;
     if (infoUpdate != null) result.infoUpdate = infoUpdate;
+    if (memberMailboxUpdate != null)
+      result.memberMailboxUpdate = memberMailboxUpdate;
     return result;
   }
 
@@ -163,6 +171,7 @@ class GroupControl extends $pb.GeneratedMessage {
       _GroupControl_ActionByTag = {
     1: GroupControl_Action.keyRotation,
     2: GroupControl_Action.infoUpdate,
+    3: GroupControl_Action.memberMailboxUpdate,
     0: GroupControl_Action.notSet
   };
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(
@@ -170,11 +179,13 @@ class GroupControl extends $pb.GeneratedMessage {
       package: const $pb.PackageName(
           _omitMessageNames ? '' : 'im.redpanda.client.v1'),
       createEmptyInstance: GroupControl.$_createMessage)
-    ..oo(0, [1, 2])
+    ..oo(0, [1, 2, 3])
     ..aOM<KeyRotation>(1, _omitFieldNames ? '' : 'keyRotation',
         subBuilder: KeyRotation.$_createMessage)
     ..aOM<GroupInfoUpdate>(2, _omitFieldNames ? '' : 'infoUpdate',
         subBuilder: GroupInfoUpdate.$_createMessage)
+    ..aOM<MemberMailboxUpdate>(3, _omitFieldNames ? '' : 'memberMailboxUpdate',
+        subBuilder: MemberMailboxUpdate.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -201,10 +212,12 @@ class GroupControl extends $pb.GeneratedMessage {
 
   @$pb.TagNumber(1)
   @$pb.TagNumber(2)
+  @$pb.TagNumber(3)
   GroupControl_Action whichAction() =>
       _GroupControl_ActionByTag[$_whichOneof(0)]!;
   @$pb.TagNumber(1)
   @$pb.TagNumber(2)
+  @$pb.TagNumber(3)
   void clearAction() => $_clearField($_whichOneof(0));
 
   @$pb.TagNumber(1)
@@ -228,6 +241,18 @@ class GroupControl extends $pb.GeneratedMessage {
   void clearInfoUpdate() => $_clearField(2);
   @$pb.TagNumber(2)
   GroupInfoUpdate ensureInfoUpdate() => $_ensure(1);
+
+  /// travels as a group message (v5)
+  @$pb.TagNumber(3)
+  MemberMailboxUpdate get memberMailboxUpdate => $_getN(2);
+  @$pb.TagNumber(3)
+  set memberMailboxUpdate(MemberMailboxUpdate value) => $_setField(3, value);
+  @$pb.TagNumber(3)
+  $core.bool hasMemberMailboxUpdate() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearMemberMailboxUpdate() => $_clearField(3);
+  @$pb.TagNumber(3)
+  MemberMailboxUpdate ensureMemberMailboxUpdate() => $_ensure(2);
 }
 
 /// Distributes a new epoch secret plus the authoritative member list
@@ -320,6 +345,80 @@ class KeyRotation extends $pb.GeneratedMessage {
   $core.bool hasGroupName() => $_has(3);
   @$pb.TagNumber(4)
   void clearGroupName() => $_clearField(4);
+}
+
+/// The sender's group mailbox has changed (T234). Applies to the entry of the
+/// authenticated sender only.
+class MemberMailboxUpdate extends $pb.GeneratedMessage {
+  factory MemberMailboxUpdate({
+    $core.List<$core.int>? ohId,
+    $core.String? ohEndpoint,
+  }) {
+    final result = MemberMailboxUpdate._();
+    if (ohId != null) result.ohId = ohId;
+    if (ohEndpoint != null) result.ohEndpoint = ohEndpoint;
+    return result;
+  }
+
+  MemberMailboxUpdate._();
+
+  factory MemberMailboxUpdate.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      MemberMailboxUpdate()..mergeFromBuffer(data, registry);
+  factory MemberMailboxUpdate.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      MemberMailboxUpdate()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'MemberMailboxUpdate',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.client.v1'),
+      createEmptyInstance: MemberMailboxUpdate.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'ohId', $pb.PbFieldType.OY)
+    ..aOS(2, _omitFieldNames ? '' : 'ohEndpoint')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  MemberMailboxUpdate clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  MemberMailboxUpdate copyWith(void Function(MemberMailboxUpdate) updates) =>
+      super.copyWith((message) => updates(message as MemberMailboxUpdate))
+          as MemberMailboxUpdate;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core
+      .Deprecated('Use MemberMailboxUpdate() / MemberMailboxUpdate.new instead')
+  static MemberMailboxUpdate create() => MemberMailboxUpdate._();
+  static $pb.GeneratedMessage $_createMessage() => MemberMailboxUpdate._();
+  @$core.override
+  MemberMailboxUpdate createEmptyInstance() => MemberMailboxUpdate._();
+  @$core.pragma('dart2js:noInline')
+  static MemberMailboxUpdate getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<MemberMailboxUpdate>(
+          MemberMailboxUpdate.$_createMessage);
+  static MemberMailboxUpdate? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get ohId => $_getN(0);
+  @$pb.TagNumber(1)
+  set ohId($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasOhId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearOhId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.String get ohEndpoint => $_getSZ(1);
+  @$pb.TagNumber(2)
+  set ohEndpoint($core.String value) => $_setString(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasOhEndpoint() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearOhEndpoint() => $_clearField(2);
 }
 
 /// Rename broadcast (admin only).

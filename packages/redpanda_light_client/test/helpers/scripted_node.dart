@@ -184,9 +184,18 @@ class ScriptedNode implements Socket {
 /// A client connected to [nodes], with three further relay candidates that
 /// are known but never reachable.
 class ScriptedNetwork {
-  ScriptedNetwork._(this.client, this.nodes, this.relays, this.dialled);
+  ScriptedNetwork._(
+    this.client,
+    this.nodes,
+    this.relays,
+    this.dialled,
+    this.directory,
+  );
 
   final RedPandaLightClient client;
+
+  /// The client's peer directory.
+  final PeerRepository directory;
   final List<ScriptedNode> nodes;
   final List<TestHop> relays;
 
@@ -234,7 +243,7 @@ class ScriptedNetwork {
         throw const SocketException('unreachable in this test');
       },
     );
-    network = ScriptedNetwork._(client, nodes, relays, dialled);
+    network = ScriptedNetwork._(client, nodes, relays, dialled, repo);
     await client.connect();
     await waitFor(
       () => client.activePeerAddresses.length == nodeCount,
