@@ -1666,6 +1666,11 @@ export 'registry_rows.dart';
         'final s = (SuiteId.fromWire)(0x0111);',
         'final ids = [0x0111].map(SuiteId.fromWire);',
         'final f = AlgId . fromWire;\nfinal a = f(385);',
+        'final s = SuiteId.readFrom(([1, 0x11]));',
+        'final s = SuiteId.readFrom(( (const <int>[1, 0x11])));',
+        'final s = (SuiteId.readFrom)([1, 0x11]);',
+        'final ids = [\n  [1, 0x11],\n].map(SuiteId.readFrom);',
+        'final f = AlgId . readFrom;\nfinal a = f([1, 0x81]);',
       ]) {
         expect(_kinds('$crypto/ratchet.dart', source), {
           Violation.registryAccess,

@@ -102,6 +102,12 @@ class AeadAuthenticationException implements Exception {
 }
 
 /// Authenticated encryption with associated data.
+///
+/// Callers leave the arguments of [seal] and [open] unchanged until the
+/// future completes. A key or nonce of another length than [keyLength] or
+/// [nonceLength] is an error of the caller, not of the peer: an adapter
+/// answers with an [ArgumentError] through the future, except where it keeps
+/// the behaviour of protocol 23 (AES-256-GCM).
 abstract interface class Aead {
   AlgId get id;
 
@@ -129,6 +135,9 @@ abstract interface class Aead {
 }
 
 /// Extract-and-expand key derivation (RFC 5869 shape) plus the suite's hash.
+///
+/// Callers leave the arguments unchanged until the future completes: an
+/// adapter may read them after it has suspended.
 abstract interface class Kdf {
   AlgId get id;
 
@@ -186,8 +195,20 @@ class KemException implements Exception {
 
   KemException(this.message, {this.cause});
 
+  /// Names [cause] by its type and, for an argument or state error, its
+  /// message. Never the whole cause: an error may print the value it
+  /// rejected, and that value may be key material.
   @override
-  String toString() => 'KemException: $message';
+  String toString() {
+    final cause = this.cause;
+    if (cause == null) return 'KemException: $message';
+    final detail = switch (cause) {
+      ArgumentError(:final message?) => ': $message',
+      StateError(:final message) => ': $message',
+      _ => '',
+    };
+    return 'KemException: $message, caused by ${cause.runtimeType}$detail';
+  }
 }
 
 /// Key encapsulation (MS-CA spec §8).

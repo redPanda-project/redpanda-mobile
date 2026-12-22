@@ -792,6 +792,25 @@ void main() {
       );
     });
 
+    test('an AEAD or KDF that has an adapter but no algorithm row', () {
+      final withAdapters = FakeAlgorithmsProvider(provider);
+      for (final (suite, message) in [
+        (row(0x0102, Layer.link, aead: 0xFF31), 'is no aead algorithm row'),
+        (row(0x0102, Layer.link, kdf: 0xFF41), 'is no kdf algorithm row'),
+      ]) {
+        expect(
+          () => build(withProvider: withAdapters, suites: [suite]),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.message,
+              'message',
+              contains(message),
+            ),
+          ),
+        );
+      }
+    });
+
     test('a row naming an algorithm without a row, of another role, or '
         'missing in the provider', () {
       expect(
