@@ -3,10 +3,12 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart' as c;
 
 import '../api/api.dart';
+import 'ed25519_verification.dart';
 import 'key_checks.dart';
 
-/// Ed25519 (RFC 8032) over `package:cryptography`. The private key is the
-/// 32-byte seed; signatures are the raw 64 bytes.
+/// Ed25519 (RFC 8032). Keys and signing over `package:cryptography`, the
+/// signature check by [Ed25519Verification]. The private key is the 32-byte
+/// seed; signatures are the raw 64 bytes.
 final class Ed25519Adapter implements Signer, Verifier {
   Ed25519Adapter(this._random);
 
@@ -64,6 +66,7 @@ final class Ed25519Adapter implements Signer, Verifier {
     return Uint8List.fromList(signature.bytes);
   }
 
+  /// Decides by the same rule as the node, see [Ed25519Verification].
   @override
   Future<bool> verify(
     PublicKey publicKey,
@@ -76,16 +79,16 @@ final class Ed25519Adapter implements Signer, Verifier {
       return false;
     }
     try {
-      return await _ed25519.verify(
-        message,
-        signature: c.Signature(
-          signature,
-          publicKey: c.SimplePublicKey(
-            publicKey.bytes,
-            type: c.KeyPairType.ed25519,
-          ),
-        ),
+      // The three copies are taken before the first await.
+      return await Ed25519Verification.verify(
+        Uint8List.fromList(publicKey.bytes),
+        Uint8List.fromList(message),
+        Uint8List.fromList(signature),
       );
+    } on OutOfMemoryError {
+      rethrow;
+    } on StackOverflowError {
+      rethrow;
     } catch (_) {
       return false;
     }
