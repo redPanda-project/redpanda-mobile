@@ -21,7 +21,7 @@
 /// Not compared — the registry's own prose, listed in the `_ignored…`
 /// constants below. Every other key must be known here, so a new field is
 /// never ignored by accident. `phase` must be [_mirroredPhase] (the Dart rows are
-/// the phase 1 subset, the phase 2 rows are listed as not implemented),
+/// a subset of its rows, the rest are listed as not implemented),
 /// and `generatedFrom` must name the Java class the mirror follows.
 library;
 
@@ -41,9 +41,8 @@ import 'vectors/generated_vectors.dart';
 /// The `formatVersion` whose schema the key sets below describe.
 const _understoodFormatVersion = 2;
 
-/// The MS-CA phase whose registry this test knows. The Dart rows implement
-/// the phase 1 subset; the phase 2 rows are in the lists "not implemented in
-/// Dart yet" below.
+/// The MS-CA phase whose registry this test knows. The rows Dart does not
+/// implement are in the lists "not implemented in Dart yet" below.
 const _mirroredPhase = 2;
 
 /// The redpandaj class that generates the registry and that the Dart rows
@@ -100,11 +99,17 @@ const _lengthKeysByRole = {
   'HASH': {'hash'},
 };
 
-/// The roles with a port test below. KEM and HASH rows have a Dart port but
-/// no adapter registered under their ids: all of them are listed in
+/// The roles with a port test below. HASH rows have a Dart port but no
+/// adapter registered under their ids: all of them are listed in
 /// [_notImplementedAlgorithms]. A role gets a port test with its first
 /// implemented row.
-const _rolesWithPortTest = {'DH', 'SIG', 'AEAD', 'KDF'};
+const _rolesWithPortTest = {'DH', 'SIG', 'AEAD', 'KDF', 'KEM'};
+
+/// Adapters the provider resolves although the registry has no row for their
+/// (id, role). `0x0103` ML-KEM-1024 has an adapter in the Java provider too,
+/// and no row: the registry lists the hybrid KEM `0x0120` built on it. An
+/// entry is red once the registry gets the row, and once the adapter is gone.
+const _adaptersWithoutRegistryRow = {'0x0103 KEM'};
 
 // --- Registry content Dart does not implement yet -----------------------
 //
@@ -115,18 +120,6 @@ const _rolesWithPortTest = {'DH', 'SIG', 'AEAD', 'KDF'};
 
 /// Algorithm rows without a Dart adapter (T217 adds them).
 const List<Map<String, Object?>> _notImplementedAlgorithms = [
-  {
-    'id': '0x0120',
-    'name': 'RP-MLKEM1024-X25519 (named hybrid KEM, ML-KEM-1024 + raw X25519)',
-    'role': 'KEM',
-    'lengths': {
-      'publicKey': 1600,
-      'privateKey': 32,
-      'seed': 32,
-      'ciphertext': 1600,
-      'sharedSecret': 32,
-    },
-  },
   {
     'id': '0x0203',
     'name': 'ML-DSA-87 (FIPS 204)',
@@ -696,6 +689,19 @@ void _expectProbeTableCoversProvider(String portsSource) {
   );
 }
 
+/// The registry has no row for any entry of [adapters].
+void _expectNoRowFor(_Json registry, Set<String> adapters) {
+  expect(
+    {
+      for (final row in _rows(registry, 'algorithms')) _algorithmKey(row),
+    }.intersection(adapters),
+    isEmpty,
+    reason:
+        'the registry now has a row for an adapter listed as having none: '
+        'add the Dart row and remove the entry',
+  );
+}
+
 Uint8List _pattern(int length, int start) =>
     Uint8List.fromList(List<int>.generate(length, (i) => (start + i) & 0xff));
 
@@ -805,11 +811,14 @@ void main() {
     // The production provider has no enumeration API, so every u16 id is
     // probed in every lookup role: an id counts as resolvable when the lookup
     // returns instead of throwing UnknownCryptoIdException. The resolvable
-    // (id, role) pairs must be exactly the registry's algorithm rows, so an
-    // adapter wired into the provider without a registry row (or a row
-    // without an adapter) is red.
-    test('the provider resolves exactly the registry\'s (id, role) pairs, '
-        'probed over all 65536 ids per lookup', () {
+    // (id, role) pairs must be exactly the registry's algorithm rows plus
+    // [_adaptersWithoutRegistryRow], so an adapter wired into the provider
+    // without a registry row or an entry there (or a row or entry without an
+    // adapter) is red.
+    test('the provider resolves exactly the registry\'s (id, role) pairs '
+        'and the listed adapters without a row, probed over all 65536 ids '
+        'per lookup', () {
+      _expectNoRowFor(registry, _adaptersWithoutRegistryRow);
       final lookups = _providerLookups(provider);
       for (final MapEntry(key: name, value: lookup) in lookups.entries) {
         final resolvable = <String>{};
@@ -825,10 +834,63 @@ void main() {
         }
         expect(
           resolvable,
-          {for (final row in algorithmsOf(lookup.role)) row['id']},
+          {
+            for (final row in algorithmsOf(lookup.role)) row['id'],
+            for (final entry in _adaptersWithoutRegistryRow)
+              if (entry.endsWith(' ${lookup.role}')) entry.split(' ').first,
+          },
           reason:
               'provider.$name resolves these ids; the registry lists these '
               'ids with role ${lookup.role}',
+        );
+      }
+    });
+
+    test('a registry row for an adapter listed as having none is red', () {
+      final changed = _deepCopy(registry);
+      (changed['algorithms'] as List<dynamic>).add({
+        'id': '0x0103',
+        'name': 'ML-KEM-1024 (FIPS 203)',
+        'role': 'KEM',
+      });
+      expect(
+        () => _expectNoRowFor(changed, _adaptersWithoutRegistryRow),
+        throwsA(isA<TestFailure>()),
+      );
+    });
+
+    test('KEM: declared lengths, and real keys, ciphertext and '
+        'secret', () async {
+      for (final row in algorithmsOf('KEM')) {
+        final lengths = row['lengths'] as _Json;
+        final reason = 'algorithm ${row['id']}';
+        final kem = provider.kem(algId(row));
+        expect(lengths, {
+          'publicKey': kem.publicKeyLength,
+          'privateKey': kem.privateKeyLength,
+          'seed': kem.seedLength,
+          'ciphertext': kem.ciphertextLength,
+          'sharedSecret': kem.sharedSecretLength,
+        }, reason: reason);
+        final seed = lengths['seed'] as int;
+        final pair = await kem.deriveKeyPair(_pattern(seed, 1), '');
+        expect(pair.publicKey.bytes, hasLength(lengths['publicKey'] as int));
+        expect(pair.privateKey.bytes, hasLength(lengths['privateKey'] as int));
+        final sent = await kem.encapsulate(pair.publicKey);
+        expect(sent.ciphertext, hasLength(lengths['ciphertext'] as int));
+        final received = await kem.decapsulate(
+          pair.privateKey,
+          sent.ciphertext,
+        );
+        expect(received, hasLength(lengths['sharedSecret'] as int));
+        expect(received, sent.sharedSecret, reason: reason);
+        await expectLater(
+          kem.deriveKeyPair(_pattern(seed - 1, 1), ''),
+          argumentError,
+        );
+        await expectLater(
+          kem.deriveKeyPair(_pattern(seed + 1, 1), ''),
+          argumentError,
         );
       }
     });
@@ -1213,6 +1275,10 @@ void main() {
     );
     expectRed(
       'renamed not-implemented algorithm',
+      (c) => byId(c, 'algorithms', '0x0203')['name'] = 'ML-DSA-65 (FIPS 204)',
+    );
+    expectRed(
+      'renamed hybrid KEM',
       (c) => byId(c, 'algorithms', '0x0120')['name'] = 'RP-MLKEM768-X25519',
     );
     expectRed(

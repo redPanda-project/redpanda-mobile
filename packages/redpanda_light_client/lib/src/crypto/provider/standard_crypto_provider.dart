@@ -2,26 +2,32 @@ import '../api/api.dart';
 import 'aes256_gcm_adapter.dart';
 import 'ed25519_adapter.dart';
 import 'hkdf_sha256_adapter.dart';
+import 'ml_kem1024_adapter.dart';
+import 'ml_kem1024_x25519_adapter.dart';
 import 'secure_random_source.dart';
 import 'sha256_digest_adapter.dart';
 import 'x25519_raw_adapter.dart';
 
-/// The [CryptoProvider] over `package:cryptography` and `package:crypto`:
-/// one adapter instance per algorithm that runs today.
+/// The [CryptoProvider] over `package:cryptography`, `package:crypto` and
+/// `package:pqcrypto`: one adapter instance per algorithm.
 final class StandardCryptoProvider implements CryptoProvider {
-  /// [random] feeds key generation; defaults to the secure system source.
+  /// [random] feeds key generation and encapsulation; defaults to the secure system source.
   factory StandardCryptoProvider({RandomSource? random}) =>
       StandardCryptoProvider._(random ?? SecureRandomSource());
 
   StandardCryptoProvider._(this.random)
     : _x25519 = X25519RawAdapter(random),
-      _ed25519 = Ed25519Adapter(random);
+      _ed25519 = Ed25519Adapter(random),
+      _mlKem1024 = MlKem1024Adapter(random),
+      _mlKem1024X25519 = MlKem1024X25519Adapter(random);
 
   @override
   final RandomSource random;
 
   final X25519RawAdapter _x25519;
   final Ed25519Adapter _ed25519;
+  final MlKem1024Adapter _mlKem1024;
+  final MlKem1024X25519Adapter _mlKem1024X25519;
   final Aes256GcmAdapter _aes256Gcm = Aes256GcmAdapter();
   final HkdfSha256Adapter _hkdfSha256 = HkdfSha256Adapter();
   final Sha256DigestAdapter _sha256 = const Sha256DigestAdapter();
@@ -51,7 +57,11 @@ final class StandardCryptoProvider implements CryptoProvider {
       id == Sha256DigestAdapter.algId ? _sha256 : _unknown(id, 'hash');
 
   @override
-  Kem kem(AlgId id) => _unknown(id, 'KEM');
+  Kem kem(AlgId id) {
+    if (id == MlKem1024Adapter.algId) return _mlKem1024;
+    if (id == MlKem1024X25519Adapter.algId) return _mlKem1024X25519;
+    return _unknown(id, 'KEM');
+  }
 
   static Never _unknown(AlgId id, String role) =>
       throw UnknownCryptoIdException('no $role algorithm with id $id');

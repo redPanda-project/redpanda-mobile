@@ -3,7 +3,8 @@ import 'registry_rows.dart';
 
 /// Dart mirror of the registry in `redpandaj`
 /// (`im.redpanda.crypto.suite.StandardSuites`, MS-CA spec §2): pure data,
-/// only the rows that run today.
+/// only the rows Dart implements. A registered row need not be used on the
+/// wire yet.
 ///
 /// `test/crypto_core/registry_mirror_test.dart` compares these rows with the
 /// vendored `crypto-registry/crypto-registry.json` that `redpandaj`
@@ -13,6 +14,7 @@ import 'registry_rows.dart';
 /// §8.2); it gets suites from the registry and the composition root.
 abstract final class StandardSuites {
   // Algorithm ids (spec §2.2).
+  static const AlgId mlKem1024X25519 = AlgId(0x0120);
   static const AlgId x25519Raw = AlgId(0x0181);
   static const AlgId ed25519 = AlgId(0x0201);
   static const AlgId aes256Gcm = AlgId(0x0301);
@@ -35,6 +37,16 @@ abstract final class StandardSuites {
   static const String signatureSetC = 'S-C';
 
   static const List<AlgorithmRow> algorithms = [
+    AlgorithmRow(
+      id: mlKem1024X25519,
+      name: 'RP-MLKEM1024-X25519 (named hybrid KEM, ML-KEM-1024 + raw X25519)',
+      role: AlgorithmRole.kem,
+      publicKeyLength: 1600,
+      privateKeyLength: 32,
+      seedLength: 32,
+      ciphertextLength: 1600,
+      sharedSecretLength: 32,
+    ),
     AlgorithmRow(
       id: x25519Raw,
       name: 'X25519 Diffie-Hellman (raw, RFC 7748)',

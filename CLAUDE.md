@@ -53,7 +53,9 @@ touch it anyway (TD077/TD084).
 The cryptographic primitives of package and app sit behind ports, under
 `packages/redpanda_light_client/lib/src/crypto/`:
 `api/` (ports and value types, SDK imports only), `provider/` (the adapters
-over `package:cryptography` / `package:crypto`), `suite/` (suites per layer,
+over `package:cryptography` / `package:crypto` / `package:pqcrypto`; the
+`pqcrypto` version is pinned exactly and raised only after reading its diff;
+its own randomness is never used, adapters draw from `RandomSource`), `suite/` (suites per layer,
 registry mirror) and `crypto_root.dart` (composition root).
 
 - **Rule (enforced)**: crypto packages and the names declared in `provider/`

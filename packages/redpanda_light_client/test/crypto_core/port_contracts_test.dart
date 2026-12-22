@@ -2,9 +2,6 @@
 /// `lib/src/crypto/provider/`, with known-answer vectors from published
 /// sources (see `vectors/`).
 ///
-/// No shipped adapter implements `Kem` yet; its contract runs against the
-/// test fake in `suite_conformance_test.dart`.
-///
 /// The tests named "today's behaviour" pin what the adapters do at the edges
 /// (low-order X25519 peer keys, GCM nonce and key lengths). They are not a
 /// statement that this behaviour is desirable.
@@ -17,6 +14,8 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/provider/aes256_gcm_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/ed25519_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/hkdf_sha256_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_adapter.dart';
+import 'package:redpanda_light_client/src/crypto/provider/ml_kem1024_x25519_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/secure_random_source.dart';
 import 'package:redpanda_light_client/src/crypto/provider/sha256_digest_adapter.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
@@ -25,12 +24,27 @@ import 'package:test/test.dart';
 
 import '../golden/support/reference_crypto.dart' as ref;
 import 'port_contracts.dart';
+import 'support/degenerate_kem_keys.dart';
 import 'support/hex.dart';
 import 'support/test_random_sources.dart';
 import 'vectors/generated_vectors.dart';
 import 'vectors/published_vectors.dart';
 
 void main() {
+  kemContract(
+    'MlKem1024Adapter',
+    () => MlKem1024Adapter(SecureRandomSource()),
+    invalidPublicKeys: modulusViolations,
+  );
+
+  kemContract(
+    'MlKem1024X25519Adapter',
+    () => MlKem1024X25519Adapter(SecureRandomSource()),
+    invalidPublicKeys: modulusViolations,
+    degeneratePublicKeys: smallOrderTails('ek_X'),
+    degenerateCiphertexts: smallOrderTails('ct_X'),
+  );
+
   diffieHellmanContract(
     'X25519 raw',
     () => X25519RawAdapter(SecureRandomSource()),

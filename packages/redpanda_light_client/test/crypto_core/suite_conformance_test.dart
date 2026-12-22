@@ -308,7 +308,7 @@ void main() {
         'sizes': {'cellSize': 2048},
       });
       expect(StandardSuites.suites[0].toJson()['sizes'], isEmpty);
-      expect(StandardSuites.algorithms[0].toJson(), {
+      expect(StandardSuites.algorithms[1].toJson(), {
         'id': '0x0181',
         'name': 'X25519 Diffie-Hellman (raw, RFC 7748)',
         'role': 'DH',

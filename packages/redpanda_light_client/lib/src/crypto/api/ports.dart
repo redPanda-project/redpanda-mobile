@@ -181,14 +181,32 @@ final class Encapsulation {
 class KemException implements Exception {
   final String message;
 
-  KemException(this.message);
+  /// What the algorithm library threw, where the adapter caught it. It may
+  /// hold the rejected value (`ArgumentError.invalidValue`), so log this
+  /// exception and not [cause].
+  final Object? cause;
 
+  KemException(this.message, {this.cause});
+
+  /// Names [cause] by its type and, for an argument or state error, its
+  /// message where that is a text of the library. Never the whole cause or a
+  /// message of another type: an error may print the value it rejected, and
+  /// that value may be key material.
   @override
-  String toString() => 'KemException: $message';
+  String toString() {
+    final cause = this.cause;
+    if (cause == null) return 'KemException: $message';
+    final detail = switch (cause) {
+      // `ArgumentError.message` is dynamic: `ArgumentError(bytes)`.
+      ArgumentError(:final String message) => ': $message',
+      StateError(:final message) => ': $message',
+      _ => '',
+    };
+    return 'KemException: $message, caused by ${cause.runtimeType}$detail';
+  }
 }
 
-/// Key encapsulation (MS-CA spec §8). Interface only: no shipped algorithm
-/// implements it yet.
+/// Key encapsulation (MS-CA spec §8).
 ///
 /// **Errors.** Everything the peer determines ends as a [KemException], never
 /// as an [Error]: a public key of the wrong length, invalidly encoded, of
