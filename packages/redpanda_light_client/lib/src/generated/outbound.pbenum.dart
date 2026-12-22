@@ -31,6 +31,8 @@ class Status extends $pb.ProtobufEnum {
       Status._(7, _omitEnumNames ? '' : 'QUOTA_EXCEEDED');
   static const Status BAD_REQUEST =
       Status._(8, _omitEnumNames ? '' : 'BAD_REQUEST');
+  static const Status OH_ID_MISMATCH =
+      Status._(9, _omitEnumNames ? '' : 'OH_ID_MISMATCH');
 
   static const $core.List<Status> values = <Status>[
     STATUS_UNSPECIFIED,
@@ -42,10 +44,11 @@ class Status extends $pb.ProtobufEnum {
     RATE_LIMIT,
     QUOTA_EXCEEDED,
     BAD_REQUEST,
+    OH_ID_MISMATCH,
   ];
 
   static final $core.List<Status?> _byValue =
-      $pb.ProtobufEnum.$_initByValueList(values, 8);
+      $pb.ProtobufEnum.$_initByValueList(values, 9);
   static Status? valueOf($core.int value) =>
       value < 0 || value >= _byValue.length ? null : _byValue[value];
 
