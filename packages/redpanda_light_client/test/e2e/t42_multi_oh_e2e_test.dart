@@ -199,12 +199,6 @@ void main() async {
       }
       expect(bobInbox.messages.map((m) => m.content), contains(before));
 
-      // Bob's fetches and acks trailing the message above finish within
-      // milliseconds, and nothing reports when. A fetch in flight to a node
-      // that dies holds up all of Bob's later fetches for its full 10 s
-      // timeout, so give them a moment before stopping the node.
-      await Future.delayed(const Duration(milliseconds: 500));
-
       // ── Node A dies (Bob's FIRST mailbox host). ──────────────────────
       await launcherA.stop();
       // Send only once both clients know the node is gone.
