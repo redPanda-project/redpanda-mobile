@@ -166,8 +166,9 @@ dart format --output=none --set-exit-if-changed .
 # 1c) Static analysis
 flutter analyze
 
-# 1d) Unit tests (everything except the node-backed E2E suites)
-flutter test --exclude-tags e2e
+# 1d) Unit tests (everything except the node-backed E2E suites and the
+#     opt-in conversation lab, tag `lab`)
+flutter test --exclude-tags 'e2e || lab'
 
 # 1e) E2E suites — CI always runs these, serially; locally via --with-e2e
 flutter test --tags e2e --concurrency=1
@@ -286,7 +287,7 @@ Use this checklist to track progress:
 - [ ] Light Client: `flutter pub get`
 - [ ] Light Client: `dart format --output=none --set-exit-if-changed .`
 - [ ] Light Client: `flutter analyze`
-- [ ] Light Client: `flutter test --exclude-tags e2e`
+- [ ] Light Client: `flutter test --exclude-tags 'e2e || lab'`
 - [ ] Light Client: `flutter test --tags e2e --concurrency=1` (`--with-e2e`; required for lib/ or test/e2e changes)
 - [ ] App: `flutter pub get`
 - [ ] App: `dart format --output=none --set-exit-if-changed .`

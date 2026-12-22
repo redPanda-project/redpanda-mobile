@@ -66,15 +66,20 @@ void main() async {
     });
 
     tearDown(() async {
-      for (final client in clients) {
-        await client.disconnect();
+      // Stop the nodes in `finally`: if a disconnect throws, the started
+      // nodes would otherwise leak into the next test or suite.
+      try {
+        for (final client in clients) {
+          await client.disconnect();
+        }
+        await Future.delayed(const Duration(seconds: 1));
+      } finally {
+        clients.clear();
+        for (final launcher in launchers) {
+          await launcher.stop();
+        }
+        launchers.clear();
       }
-      clients.clear();
-      await Future.delayed(const Duration(seconds: 1));
-      for (final launcher in launchers) {
-        await launcher.stop();
-      }
-      launchers.clear();
     });
 
     Future<RedPandaLightClient> newClient() async {
