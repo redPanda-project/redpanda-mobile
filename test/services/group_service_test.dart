@@ -320,14 +320,32 @@ void main() {
       expect(client.rotations, isEmpty);
 
       // … and removing a member asks the client to rotate with the shrunken
-      // list. This only checks the hand-over: in groups above about 12
-      // members the real rotation box for the remaining members no longer
-      // fits one cell (see group_rotation_size_test.dart in the light client).
+      // list. This only checks the hand-over: in groups above about 15
+      // members the real client refuses the rotation (see
+      // group_rotation_size_test.dart in the light client).
       await service.removeMember(groupId, '01' * 32);
       expect(client.rotations, hasLength(1));
       expect(client.rotations.single.members, hasLength(maxGroupMembers - 1));
     },
   );
+
+  test('a removal the client refuses as too large leaves the database as it '
+      'was', () async {
+    final groupId = await adminGroupWithMembers(maxGroupMembers);
+    Future<List<Object>> stored() async => [
+      (await groups.getGroup(groupId))!,
+      ...await groups.getMembers(groupId),
+    ];
+    final before = await stored();
+    client.rotateError = GroupTooLargeException(maxGroupMembers - 1);
+
+    await expectLater(
+      service.removeMember(groupId, '01' * 32),
+      throwsA(isA<GroupTooLargeException>()),
+    );
+
+    expect(await stored(), before);
+  });
 
   test('group state updates from the client are persisted wholesale', () async {
     final groupId = await service.createGroup('Runde', const []);

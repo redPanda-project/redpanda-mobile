@@ -81,3 +81,15 @@ class UnknownCounterpartException implements Exception {
   @override
   String toString() => 'UnknownCounterpartException($channelId)';
 }
+
+/// A group key rotation does not fit one garlic packet (T236). Nothing was
+/// changed or sent; the group stays on its current key epoch.
+class GroupTooLargeException implements Exception {
+  /// Members in the list the rotation was to carry.
+  final int memberCount;
+
+  GroupTooLargeException(this.memberCount);
+
+  @override
+  String toString() => 'GroupTooLargeException($memberCount members)';
+}

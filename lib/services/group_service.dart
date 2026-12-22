@@ -319,7 +319,8 @@ class GroupService {
     // Admission uses the smaller limit: the rotation below carries the
     // whole member list in one cell (T212). Larger existing groups are still
     // restored and keep sending and receiving up to maxGroupMembers, but do
-    // not grow; their rotations fit one cell only up to about 11 members.
+    // not grow; their rotations fit one cell only up to about 14 members
+    // (T236).
     if (infos.length + 1 > maxNewGroupMembers) {
       debugPrint(
         'GroupService: rejecting join for ${event.groupIdHex} — group full',

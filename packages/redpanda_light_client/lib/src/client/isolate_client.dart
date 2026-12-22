@@ -456,8 +456,11 @@ class RedPandaIsolateClient implements RedPandaClient {
         } else {
           final failedMemberIds = event.failedMemberIds;
           final statusCode = event.statusCode;
+          final tooLarge = event.tooLargeMemberCount;
           completer.completeError(
-            failedMemberIds != null
+            tooLarge != null
+                ? GroupTooLargeException(tooLarge)
+                : failedMemberIds != null
                 ? GroupSendException(failedMemberIds, event.error)
                 : statusCode != null
                 ? DepositException(statusCode)
@@ -1219,6 +1222,14 @@ Future<void> _runGroupOp(
         requestId,
         error: e.toString(),
         statusCode: e.statusName,
+      ),
+    );
+  } on GroupTooLargeException catch (e) {
+    mainSendPort.send(
+      EventGroupOpDone(
+        requestId,
+        error: e.toString(),
+        tooLargeMemberCount: e.memberCount,
       ),
     );
   } catch (e) {

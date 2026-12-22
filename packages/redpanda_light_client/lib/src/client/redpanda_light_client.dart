@@ -7073,40 +7073,34 @@ class RedPandaLightClient implements RedPandaClient {
     final newLabel = label ?? group.label;
     final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
     final newEpoch = group.session.epoch + 1;
-    final control = GroupControl.rotation(
-      KeyRotation(
-        groupSecret: secret,
-        keyEpoch: newEpoch,
-        members: members,
-        groupName: newLabel,
-      ),
-    ).encode();
-    // Rotations are admin-signed: [4 control_len BE][control][sig 64] with
-    // sig = Ed25519(admin) over utf8(group_id) ‖ control. The sealed box
-    // alone does not authenticate the sender — any member knows every
-    // X25519 public key.
-    final signer = crypto.signatures.signer;
-    final signature = await signer.sign(
-      signer.privateKeyFromBytes(group.mySignSeed),
-      [...utf8.encode(groupId), ...control],
+    Future<Map<String, Uint8List>> sealFor(List<GroupMemberInfo> wire) =>
+        _sealRotation(
+          group,
+          KeyRotation(
+            groupSecret: secret,
+            keyEpoch: newEpoch,
+            members: wire,
+            groupName: newLabel,
+          ),
+        );
+    bool fits(Map<String, Uint8List> boxes) => boxes.values.every(
+      (box) => box.length <= GarlicBuilder.maxPayloadLength(defaultHopCount),
     );
-    final signed =
-        (BytesBuilder()
-              ..add(_uint32beBytes(control.length))
-              ..add(control)
-              ..add(signature))
-            .toBytes();
 
     // Seal one box per other member while the secret still exists — after
     // installEpoch it is gone and undelivered boxes could not be rebuilt.
-    final boxes = <String, Uint8List>{};
-    for (final member in members) {
-      if (member.memberIdHex == group.myMemberIdHex) continue;
-      boxes[member.memberIdHex] = await GroupCryptoSession.seal(
-        signed,
-        memberX25519Pub: _hexDecode(member.x25519PubHex),
-        groupId: groupId,
-      );
+    var boxes = await sealFor(members);
+    if (!fits(boxes)) {
+      // T236: without the endpoints a larger list fits; members announce
+      // their mailbox again. The admin's stays, nothing would announce it.
+      boxes = await sealFor([
+        for (final member in members)
+          member.memberIdHex == group.myMemberIdHex
+              ? member
+              : _withMailbox(member, member.ohId, null),
+      ]);
+      // Nothing has changed yet: the group stays on its epoch.
+      if (!fits(boxes)) throw GroupTooLargeException(members.length);
     }
 
     await group.session.installEpoch(newEpoch, secret, [
@@ -7120,6 +7114,41 @@ class RedPandaLightClient implements RedPandaClient {
     _emitGroupState(group);
 
     await _deliverPendingRotations(group);
+  }
+
+  /// The admin-signed [rotation] sealed for every other member it lists,
+  /// member id hex → box.
+  Future<Map<String, Uint8List>> _sealRotation(
+    _GroupState group,
+    KeyRotation rotation,
+  ) async {
+    final control = GroupControl.rotation(rotation).encode();
+    // Rotations are admin-signed: [4 control_len BE][control][sig 64] with
+    // sig = Ed25519(admin) over utf8(group_id) ‖ control. The sealed box
+    // alone does not authenticate the sender — any member knows every
+    // X25519 public key.
+    final signer = crypto.signatures.signer;
+    final signature = await signer.sign(
+      signer.privateKeyFromBytes(group.mySignSeed),
+      [...utf8.encode(group.groupId), ...control],
+    );
+    final signed =
+        (BytesBuilder()
+              ..add(_uint32beBytes(control.length))
+              ..add(control)
+              ..add(signature))
+            .toBytes();
+
+    final boxes = <String, Uint8List>{};
+    for (final member in rotation.members) {
+      if (member.memberIdHex == group.myMemberIdHex) continue;
+      boxes[member.memberIdHex] = await GroupCryptoSession.seal(
+        signed,
+        memberX25519Pub: _hexDecode(member.x25519PubHex),
+        groupId: group.groupId,
+      );
+    }
+    return boxes;
   }
 
   @override
@@ -7554,7 +7583,10 @@ class RedPandaLightClient implements RedPandaClient {
         );
         return;
       }
-      group.members = List.of(rotation.members);
+      group.members = [
+        for (final member in rotation.members)
+          _withKnownEndpoint(group, member),
+      ];
       if (rotation.groupName.isNotEmpty) {
         group.label = rotation.groupName;
       }
@@ -7569,6 +7601,26 @@ class RedPandaLightClient implements RedPandaClient {
     } on FormatException catch (e) {
       RpLog.info('RedPandaLightClient: dropping sealed control: $e');
     }
+  }
+
+  /// [incoming] from a rotation, which may leave endpoints out to fit (T236):
+  /// another member keeps the known endpoint of the same mailbox. The own
+  /// entry is taken as sent, so that the own mailbox is announced again.
+  GroupMemberInfo _withKnownEndpoint(
+    _GroupState group,
+    GroupMemberInfo incoming,
+  ) {
+    final ohId = incoming.ohId;
+    if (incoming.ohEndpoint != null ||
+        ohId == null ||
+        incoming.memberIdHex == group.myMemberIdHex) {
+      return incoming;
+    }
+    final known = group.members
+        .where((m) => m.memberIdHex == incoming.memberIdHex)
+        .firstOrNull;
+    if (known?.ohId == null || !_sameBytes(known!.ohId!, ohId)) return incoming;
+    return _withMailbox(incoming, ohId, known.ohEndpoint);
   }
 
   /// Retries the buffered unknown-epoch items after a rotation installed
