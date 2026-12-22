@@ -186,8 +186,20 @@ class KemException implements Exception {
 
   KemException(this.message, {this.cause});
 
+  /// Names [cause] by its type and, for an argument or state error, its
+  /// message. Never the whole cause: an error may print the value it
+  /// rejected, and that value may be key material.
   @override
-  String toString() => 'KemException: $message';
+  String toString() {
+    final cause = this.cause;
+    if (cause == null) return 'KemException: $message';
+    final detail = switch (cause) {
+      ArgumentError(:final message?) => ': $message',
+      StateError(:final message) => ': $message',
+      _ => '',
+    };
+    return 'KemException: $message, caused by ${cause.runtimeType}$detail';
+  }
 }
 
 /// Key encapsulation (MS-CA spec §8).
