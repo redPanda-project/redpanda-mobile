@@ -80,13 +80,12 @@ CryptoRoot layerRecordingRoot(LayerRecorder recorder, {RandomSource? random}) {
   final dhRow = standardRow(StandardSuites.x25519Raw);
   final aeadRow = standardRow(StandardSuites.aes256Gcm);
   final kdfRow = standardRow(StandardSuites.hkdfSha256);
-  return CryptoRoot.fromRegistry(
+  final root = CryptoRoot.fromRegistry(
     SuiteRegistry(
       provider: provider,
       algorithms: [
+        // No hash row: CryptoRoot asks the provider for its digest directly.
         standardRow(StandardSuites.ed25519),
-        // CryptoRoot asks the provider for the digest of this row.
-        kdfRow,
         for (final layer in Layer.values) ...[
           AlgorithmRow(
             id: _dhId(layer),
@@ -124,9 +123,13 @@ CryptoRoot layerRecordingRoot(LayerRecorder recorder, {RandomSource? random}) {
             cellSize: row.cellSize,
           ),
       ],
-      signatureSets: StandardSuites.signatureSets,
+      signatureSchemes: StandardSuites.signatureSchemes,
     ),
   );
+  // Wiring reads the signature lengths to compare both halves of a scheme.
+  // The record starts with the first use of the finished root.
+  recorder.clear();
+  return root;
 }
 
 final class _LayerRecordingProvider implements CryptoProvider {
@@ -151,7 +154,7 @@ final class _LayerRecordingProvider implements CryptoProvider {
         );
       }
     }
-    throw UnknownCryptoIdError('no per-layer DH for $id');
+    throw UnknownCryptoIdException('no per-layer DH for $id');
   }
 
   @override
@@ -164,7 +167,7 @@ final class _LayerRecordingProvider implements CryptoProvider {
         );
       }
     }
-    throw UnknownCryptoIdError('no per-layer AEAD for $id');
+    throw UnknownCryptoIdException('no per-layer AEAD for $id');
   }
 
   @override
@@ -177,7 +180,7 @@ final class _LayerRecordingProvider implements CryptoProvider {
         );
       }
     }
-    throw UnknownCryptoIdError('no per-layer KDF for $id');
+    throw UnknownCryptoIdException('no per-layer KDF for $id');
   }
 
   @override
@@ -192,6 +195,10 @@ final class _LayerRecordingProvider implements CryptoProvider {
 
   @override
   Digest digest(AlgId id) => _inner.digest(id);
+
+  // No layer has a KEM suite, so there is nothing to record.
+  @override
+  Kem kem(AlgId id) => _inner.kem(id);
 }
 
 final class _RecordingDh implements DiffieHellman {

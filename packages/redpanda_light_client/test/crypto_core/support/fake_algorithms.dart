@@ -11,12 +11,15 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as pc;
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
 
 /// Ids in the test-only range.
 const AlgId fakeDhId = AlgId(0xFF81);
 const AlgId fakeAeadId = AlgId(0xFF31);
 const AlgId fakeKdfId = AlgId(0xFF41);
+const AlgId fakeKemId = AlgId(0xFF91);
 const SuiteId fakeLinkSuiteId = SuiteId(0xFF01);
+const SuiteId fakeKemLinkSuiteId = SuiteId(0xFF02);
 
 Uint8List _encode(BigInt value, int length) {
   final out = Uint8List(length);
@@ -219,14 +222,120 @@ final class FakeKdf implements Kdf {
       Uint8List.fromList(pc.sha512.convert(data).bytes);
 }
 
+/// A KEM over the group of [FakeDiffieHellman]: the ciphertext is an
+/// ephemeral public key, the 24-byte secret is a hash of the DH result, the
+/// ciphertext and the recipient key (implicit rejection). Elements 0, 1,
+/// p − 1 and above are rejected.
+final class FakeKem implements Kem {
+  FakeKem(this._random) : _dh = FakeDiffieHellman(_random);
+
+  final RandomSource _random;
+  final FakeDiffieHellman _dh;
+
+  @override
+  AlgId get id => fakeKemId;
+
+  @override
+  int get publicKeyLength => 16;
+
+  @override
+  int get privateKeyLength => 16;
+
+  @override
+  int get seedLength => 16;
+
+  @override
+  int get ciphertextLength => 16;
+
+  @override
+  int get sharedSecretLength => 24;
+
+  Uint8List _element(List<int> bytes, String what) {
+    if (bytes.length != 16) throw KemException('$what length');
+    final value = _decode(bytes);
+    if (value <= BigInt.one || value >= FakeDiffieHellman._p - BigInt.one) {
+      throw KemException('degenerate $what');
+    }
+    return Uint8List.fromList(bytes);
+  }
+
+  @override
+  PublicKey publicKeyFromBytes(List<int> bytes) =>
+      PublicKey(id, _element(bytes, 'public key'));
+
+  @override
+  PrivateKey privateKeyFromBytes(List<int> bytes) {
+    if (bytes.length != privateKeyLength) throw ArgumentError('private key');
+    return PrivateKey(id, Uint8List.fromList(bytes));
+  }
+
+  @override
+  Future<CryptoKeyPair> generateKeyPair() =>
+      deriveKeyPair(_random.bytes(seedLength), '');
+
+  @override
+  Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label) async {
+    final pair = await _dh.deriveKeyPair(seed, label);
+    return CryptoKeyPair(
+      privateKey: PrivateKey(id, pair.privateKey.bytes),
+      publicKey: PublicKey(id, pair.publicKey.bytes),
+    );
+  }
+
+  Future<Uint8List> _secret(
+    List<int> privateKey,
+    List<int> peer,
+    List<int> ciphertext,
+    List<int> recipient,
+  ) async {
+    final shared = await _dh.agree(
+      PrivateKey(fakeDhId, Uint8List.fromList(privateKey)),
+      PublicKey(fakeDhId, Uint8List.fromList(peer)),
+    );
+    final digest = pc.sha256.convert([...shared, ...ciphertext, ...recipient]);
+    return Uint8List.fromList(digest.bytes.sublist(0, sharedSecretLength));
+  }
+
+  @override
+  Future<Encapsulation> encapsulate(PublicKey publicKey) async {
+    if (publicKey.alg != id) throw KemException('key of another algorithm');
+    final recipient = _element(publicKey.bytes, 'public key');
+    final ephemeral = await generateKeyPair();
+    final ciphertext = Uint8List.fromList(ephemeral.publicKey.bytes);
+    return Encapsulation(
+      ciphertext: ciphertext,
+      sharedSecret: await _secret(
+        ephemeral.privateKey.bytes,
+        recipient,
+        ciphertext,
+        recipient,
+      ),
+    );
+  }
+
+  @override
+  Future<Uint8List> decapsulate(
+    PrivateKey privateKey,
+    List<int> ciphertext,
+  ) async {
+    if (privateKey.alg != id) throw ArgumentError('key of another algorithm');
+    final peer = _element(ciphertext, 'ciphertext');
+    final own = await deriveKeyPair(privateKey.bytes, '');
+    return _secret(privateKey.bytes, peer, peer, own.publicKey.bytes);
+  }
+}
+
 /// A [CryptoProvider] that adds the fake algorithms to [_inner].
 final class FakeAlgorithmsProvider implements CryptoProvider {
-  FakeAlgorithmsProvider(this._inner) : _dh = FakeDiffieHellman(_inner.random);
+  FakeAlgorithmsProvider(this._inner)
+    : _dh = FakeDiffieHellman(_inner.random),
+      _kem = FakeKem(_inner.random);
 
   final CryptoProvider _inner;
   final FakeDiffieHellman _dh;
   final FakeAead _aead = FakeAead();
   final FakeKdf _kdf = FakeKdf();
+  final FakeKem _kem;
 
   @override
   RandomSource get random => _inner.random;
@@ -248,5 +357,72 @@ final class FakeAlgorithmsProvider implements CryptoProvider {
   Verifier verifier(AlgId id) => _inner.verifier(id);
 
   @override
-  Digest digest(AlgId id) => _inner.digest(id);
+  Digest digest(AlgId id) =>
+      // The fake KDF's id is a hash too, for a registry with both rows.
+      _inner.digest(id == fakeKdfId ? const AlgId(0x0501) : id);
+
+  @override
+  Kem kem(AlgId id) => id == fakeKemId ? _kem : _inner.kem(id);
+}
+
+/// A signature "algorithm" for tests of the signature sets, under any [id]:
+/// the signature is a digest over key and message, the public key equals the
+/// private key. No security whatsoever.
+final class FakeSigner implements Signer, Verifier {
+  FakeSigner(this.id);
+
+  @override
+  final AlgId id;
+
+  @override
+  int get publicKeyLength => 32;
+  @override
+  int get privateKeyLength => 32;
+  @override
+  int get signatureLength => 32;
+
+  @override
+  PublicKey publicKeyFromBytes(List<int> bytes) =>
+      PublicKey(id, Uint8List.fromList(bytes));
+
+  @override
+  PrivateKey privateKeyFromBytes(List<int> bytes) =>
+      PrivateKey(id, Uint8List.fromList(bytes));
+
+  @override
+  Future<CryptoKeyPair> generateKeyPair() =>
+      deriveKeyPair(List<int>.filled(32, id.toBytes()[1]), '');
+
+  @override
+  Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label) async =>
+      CryptoKeyPair(
+        privateKey: privateKeyFromBytes(seed),
+        publicKey: publicKeyFromBytes(seed),
+      );
+
+  Uint8List _signature(List<int> key, List<int> message) => Uint8List.fromList(
+    pc.sha256.convert([...id.toBytes(), ...key, ...message]).bytes,
+  );
+
+  @override
+  Future<Uint8List> sign(PrivateKey privateKey, List<int> message) async {
+    if (privateKey.alg != id) throw ArgumentError('key of another algorithm');
+    return _signature(privateKey.bytes, message);
+  }
+
+  @override
+  Future<bool> verify(
+    PublicKey publicKey,
+    List<int> message,
+    List<int> signature,
+  ) async {
+    return publicKey.alg == id &&
+        constantTimeEquals(_signature(publicKey.bytes, message), signature);
+  }
+}
+
+/// [FakeSigner] as the scheme of [id].
+SignatureScheme fakeSignatureScheme(AlgId id) {
+  final fake = FakeSigner(id);
+  return SignatureScheme(id: id, signer: fake, verifier: fake);
 }

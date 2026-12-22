@@ -3,6 +3,7 @@
 library;
 
 export 'registry_rows.dart';
+export 'signature_set.dart';
 export 'standard_suites.dart';
 export 'suite_registry.dart';
 export 'suites.dart';

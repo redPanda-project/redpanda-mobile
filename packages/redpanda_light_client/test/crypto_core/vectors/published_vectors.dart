@@ -242,3 +242,56 @@ const List<AeadVector> gcmSpecAes256Vectors = [
     tag: '76fc6ece0f4e1768cddf8853bb2d551b',
   ),
 ];
+
+/// SHA-512 examples: the FIPS 180 examples "abc" (one block) and the 896-bit
+/// two-block message, as reprinted in RFC 6234 §8.5 (TEST1, TEST2_2), and
+/// the digest of the empty message (NIST CAVP `SHA512ShortMsg.rsp`, Len = 0;
+/// cross-checked against Go's `crypto/sha512` test table).
+const List<HashVector> nistSha512Vectors = [
+  HashVector(
+    name: 'SHA-512("abc")',
+    message: 'abc',
+    digest:
+        'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a'
+        '2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f',
+  ),
+  HashVector(
+    name: 'SHA-512("")',
+    message: '',
+    digest:
+        'cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce'
+        '47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e',
+  ),
+  HashVector(
+    name: 'SHA-512(896-bit message)',
+    message:
+        'abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmno'
+        'ijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu',
+    digest:
+        '8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018'
+        '501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909',
+  ),
+];
+
+/// The AEAD_CHACHA20_POLY1305 example of RFC 8439 §2.8.2 ("Ladies and
+/// Gentlemen of the class of '99 ..."), as written out in hex in OpenSSL
+/// 3.3.0 `evpciph_chacha.txt`.
+const List<AeadVector> rfc8439ChaCha20Poly1305Vectors = [
+  AeadVector(
+    name: 'RFC 8439 §2.8.2',
+    key: '808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f',
+    nonce: '070000004041424344454647',
+    aad: '50515253c0c1c2c3c4c5c6c7',
+    plaintext:
+        '4c616469657320616e642047656e746c656d656e206f662074686520636c6173'
+        '73206f66202739393a204966204920636f756c64206f6666657220796f75206f'
+        '6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73'
+        '637265656e20776f756c642062652069742e',
+    ciphertext:
+        'd31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d6'
+        '3dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b36'
+        '92ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc'
+        '3ff4def08e4b7a9de576d26586cec64b6116',
+    tag: '1ae10b594f09e26a7e902ecbd0600691',
+  ),
+];

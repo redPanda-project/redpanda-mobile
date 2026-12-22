@@ -2,33 +2,52 @@ import 'package:meta/meta.dart';
 
 import '../api/api.dart';
 import 'registry_rows.dart';
+import 'signature_set.dart';
 import 'standard_suites.dart';
 import 'suites.dart';
 
-/// The suites and signature schemes of this build: registry rows resolved
+/// The suites, signature schemes and signature sets of this build: registry rows resolved
 /// against a [CryptoProvider] (MS-CA spec §8).
 ///
-/// Everything is resolved in the constructor, so a row that names an
-/// algorithm the provider lacks fails at start-up, not at first use.
+/// Every algorithm row, suite row and fixed purpose is resolved in the
+/// constructor, so one that names an algorithm the provider lacks fails at
+/// start-up, not at first use.
 final class SuiteRegistry {
-  /// Builds the registry from [suites], [algorithms] and [signatureSets].
+  /// Builds the registry from [suites], [algorithms], [signatureSchemes],
+  /// [signatureSets], [anchorSets] and [fixedPurpose].
   ///
-  /// Throws [UnknownCryptoIdError] when a row names an algorithm that has no
+  /// Algorithm rows are addressed by the pair (id, role), so one id may name
+  /// algorithms of different roles.
+  ///
+  /// A registry that cannot be built is a programming error: the constructor
+  /// throws [ArgumentError] when a row names an algorithm that has no
   /// algorithm row of the right role or that [provider] does not implement,
-  /// and [ArgumentError] for a duplicate id, a suite id whose high byte
-  /// contradicts its row's layer, an onion row without cell size, or a
-  /// test-only suite (`0xFF00`–`0xFFFF`): this constructor always rejects
-  /// those (spec §2.3).
+  /// for a duplicate (id, role) pair, suite id, scheme name or set name (one
+  /// name space for signature and anchor sets), a suite id whose
+  /// high byte contradicts its row's layer, a key agreement that is neither DH
+  /// nor KEM, a KEM on an onion or e2e row (only LINK suites take one), an
+  /// onion row without cell size, a signature scheme that is empty or names an
+  /// algorithm twice, a signature or anchor set that is empty or does not name
+  /// its algorithms once each in ascending id order, a fixed purpose whose algorithm has no hash row, or a
+  /// test-only suite (`0xFF00`–`0xFFFF`): this
+  /// constructor always rejects those (spec §2.3).
+  /// [UnknownCryptoIdException] is left to the lookups.
   SuiteRegistry({
     required CryptoProvider provider,
     required List<AlgorithmRow> algorithms,
     required List<SuiteRow> suites,
-    required List<SignatureSetRow> signatureSets,
+    required List<SignatureSchemeRow> signatureSchemes,
+    Map<String, List<AlgId>> signatureSets = const {},
+    Map<String, List<AlgId>> anchorSets = const {},
+    Map<FixedPurpose, AlgId> fixedPurpose = const {},
   }) : this._(
          provider: provider,
          algorithms: algorithms,
          suites: suites,
+         signatureSchemes: signatureSchemes,
          signatureSets: signatureSets,
+         anchorSets: anchorSets,
+         fixedPurpose: fixedPurpose,
          allowTestSuites: false,
        );
 
@@ -41,12 +60,18 @@ final class SuiteRegistry {
     required CryptoProvider provider,
     required List<AlgorithmRow> algorithms,
     required List<SuiteRow> suites,
-    required List<SignatureSetRow> signatureSets,
+    required List<SignatureSchemeRow> signatureSchemes,
+    Map<String, List<AlgId>> signatureSets = const {},
+    Map<String, List<AlgId>> anchorSets = const {},
+    Map<FixedPurpose, AlgId> fixedPurpose = const {},
   }) : this._(
          provider: provider,
          algorithms: algorithms,
          suites: suites,
+         signatureSchemes: signatureSchemes,
          signatureSets: signatureSets,
+         anchorSets: anchorSets,
+         fixedPurpose: fixedPurpose,
          allowTestSuites: true,
        );
 
@@ -54,35 +79,63 @@ final class SuiteRegistry {
     required this.provider,
     required List<AlgorithmRow> algorithms,
     required List<SuiteRow> suites,
-    required List<SignatureSetRow> signatureSets,
+    required List<SignatureSchemeRow> signatureSchemes,
+    required Map<String, List<AlgId>> signatureSets,
+    required Map<String, List<AlgId>> anchorSets,
+    required Map<FixedPurpose, AlgId> fixedPurpose,
     required bool allowTestSuites,
   }) : algorithmRows = List.unmodifiable(algorithms),
        suiteRows = List.unmodifiable(suites),
-       signatureSetRows = List.unmodifiable(signatureSets) {
-    final roles = <AlgId, AlgorithmRole>{};
-    for (final row in algorithms) {
-      if (roles.containsKey(row.id)) {
-        throw ArgumentError('duplicate algorithm row ${row.id}');
-      }
-      roles[row.id] = row.role;
-      if (row.role == AlgorithmRole.sig) {
-        _schemes[row.id] = SignatureScheme(
-          id: row.id,
-          signer: provider.signer(row.id),
-          verifier: provider.verifier(row.id),
+       signatureSchemeRows = List.unmodifiable(signatureSchemes) {
+    try {
+      _resolve(allowTestSuites, fixedPurpose);
+      _resolveSets(signatureSets, _signatureSets);
+      _resolveSets(anchorSets, _anchorSets);
+    } on UnknownCryptoIdException catch (e, stackTrace) {
+      // From the provider or a suite id without a layer: here it is the
+      // rows that are wrong, not an id the peer sent.
+      Error.throwWithStackTrace(ArgumentError(e.message), stackTrace);
+    }
+  }
+
+  void _resolve(bool allowTestSuites, Map<FixedPurpose, AlgId> fixedPurpose) {
+    final rows = <(AlgId, AlgorithmRole)>{};
+    for (final row in algorithmRows) {
+      if (!rows.add((row.id, row.role))) {
+        throw ArgumentError(
+          'duplicate ${row.role.name} algorithm row ${row.id}',
         );
+      }
+      // Every row, whether a suite names it or not.
+      switch (row.role) {
+        case AlgorithmRole.sig:
+          _schemes[row.id] = SignatureScheme(
+            id: row.id,
+            signer: provider.signer(row.id),
+            verifier: provider.verifier(row.id),
+          );
+        case AlgorithmRole.kem:
+          provider.kem(row.id);
+        case AlgorithmRole.hash:
+          provider.digest(row.id);
+        case AlgorithmRole.dh:
+          provider.diffieHellman(row.id);
+        case AlgorithmRole.aead:
+          provider.aead(row.id);
+        case AlgorithmRole.kdf:
+          provider.kdf(row.id);
       }
     }
 
     void requireRole(AlgId id, AlgorithmRole role, String where) {
-      if (roles[id] != role) {
-        throw UnknownCryptoIdError(
+      if (!rows.contains((id, role))) {
+        throw UnknownCryptoIdException(
           '$where names $id, which is no ${role.name} algorithm row',
         );
       }
     }
 
-    for (final row in suites) {
+    for (final row in suiteRows) {
       final where = 'suite ${row.id} (${row.name})';
       if (_layers.containsKey(row.id)) {
         throw ArgumentError('duplicate suite row ${row.id}');
@@ -94,13 +147,32 @@ final class SuiteRegistry {
       } else if (row.id.layer != row.layer) {
         throw ArgumentError('$where is not a ${row.layer.name} id');
       }
-      requireRole(row.keyAgreement, AlgorithmRole.dh, where);
+      final role = row.keyAgreementRole;
+      if (role != AlgorithmRole.dh && role != AlgorithmRole.kem) {
+        throw ArgumentError('$where: ${role.name} is no key agreement');
+      }
+      if (role == AlgorithmRole.kem && row.layer != Layer.link) {
+        throw ArgumentError(
+          '$where: only a LINK suite takes a KEM, '
+          'a ${row.layer.name} suite takes a DiffieHellman',
+        );
+      }
+      requireRole(row.keyAgreement, role, where);
       requireRole(row.aead, AlgorithmRole.aead, where);
       requireRole(row.kdf, AlgorithmRole.kdf, where);
-      final dh = provider.diffieHellman(row.keyAgreement);
       final aead = provider.aead(row.aead);
       final kdf = provider.kdf(row.kdf);
       _layers[row.id] = row.layer;
+      if (role == AlgorithmRole.kem) {
+        _link[row.id] = LinkSuite.overKem(
+          id: row.id,
+          kem: provider.kem(row.keyAgreement),
+          aead: aead,
+          kdf: kdf,
+        );
+        continue;
+      }
+      final dh = provider.diffieHellman(row.keyAgreement);
       switch (row.layer) {
         case Layer.link:
           _link[row.id] = LinkSuite(id: row.id, dh: dh, aead: aead, kdf: kdf);
@@ -121,18 +193,48 @@ final class SuiteRegistry {
       }
     }
 
-    for (final row in signatureSets) {
-      if (_signatureSets.containsKey(row.name)) {
-        throw ArgumentError('duplicate signature set ${row.name}');
+    for (final MapEntry(key: purpose, value: id) in fixedPurpose.entries) {
+      requireRole(id, AlgorithmRole.hash, 'fixed purpose ${purpose.name}');
+      _fixedPurpose[purpose] = provider.digest(id);
+    }
+
+    final schemeNames = <String>{};
+    for (final row in signatureSchemeRows) {
+      if (!schemeNames.add(row.name)) {
+        throw ArgumentError('duplicate signature scheme ${row.name}');
       }
-      _signatureSets[row.name] = List.unmodifiable([
-        for (final id in row.algorithms)
-          _schemes[id] ??
-              (throw UnknownCryptoIdError(
-                'signature set ${row.name} names $id, '
-                'which is no sig algorithm row',
-              )),
-      ]);
+      if (row.algorithms.isEmpty ||
+          row.algorithms.toSet().length != row.algorithms.length) {
+        throw ArgumentError(
+          'signature scheme ${row.name} needs at least one algorithm, '
+          'each named once',
+        );
+      }
+      for (final id in row.algorithms) {
+        requireRole(id, AlgorithmRole.sig, 'signature scheme ${row.name}');
+      }
+    }
+  }
+
+  void _resolveSets(
+    Map<String, List<AlgId>> rows,
+    Map<String, SignatureSet> into,
+  ) {
+    for (final MapEntry(key: name, value: algorithms) in rows.entries) {
+      if (_signatureSets.containsKey(name) || _anchorSets.containsKey(name)) {
+        throw ArgumentError('duplicate signature or anchor set $name');
+      }
+      into[name] = SignatureSet(
+        name: name,
+        members: [
+          for (final id in algorithms)
+            _schemes[id] ??
+                (throw UnknownCryptoIdException(
+                  'signature set $name names $id, '
+                  'which is no sig algorithm row',
+                )),
+        ],
+      );
     }
   }
 
@@ -141,10 +243,13 @@ final class SuiteRegistry {
     provider: provider,
     algorithms: StandardSuites.algorithms,
     suites: StandardSuites.suites,
+    signatureSchemes: StandardSuites.signatureSchemes,
     signatureSets: StandardSuites.signatureSets,
+    anchorSets: StandardSuites.anchorSets,
+    fixedPurpose: StandardSuites.fixedPurpose,
   );
 
-  /// The provider every suite and signature scheme of this registry was
+  /// The provider every suite, signature scheme and set of this registry was
   /// resolved against. Its [CryptoProvider.random] is the source their key
   /// generation draws from.
   final CryptoProvider provider;
@@ -153,16 +258,31 @@ final class SuiteRegistry {
   /// tests.
   final List<AlgorithmRow> algorithmRows;
   final List<SuiteRow> suiteRows;
-  final List<SignatureSetRow> signatureSetRows;
+  final List<SignatureSchemeRow> signatureSchemeRows;
 
   final Map<SuiteId, Layer> _layers = {};
   final Map<SuiteId, LinkSuite> _link = {};
   final Map<SuiteId, OnionSuite> _onion = {};
   final Map<SuiteId, E2eSuite> _e2e = {};
   final Map<AlgId, SignatureScheme> _schemes = {};
-  final Map<String, List<SignatureScheme>> _signatureSets = {};
+  final Map<String, SignatureSet> _signatureSets = {};
+  final Map<String, SignatureSet> _anchorSets = {};
+  final Map<FixedPurpose, Digest> _fixedPurpose = {};
 
+  /// The LINK suite [id], over a DiffieHellman or a KEM. For an id the peer
+  /// chose where a KEM is required, use [linkWithKem].
   LinkSuite link(SuiteId id) => _find(_link, id, 'LINK suite');
+
+  /// The LINK suite [id] if it has a KEM, the lookup for a suite id from the
+  /// peer in a KEM handshake: an unknown id and a LINK suite without a KEM
+  /// (L-P23) are both an [UnknownCryptoIdException].
+  LinkSuite linkWithKem(SuiteId id) {
+    final suite = link(id);
+    if (!suite.usesKem) {
+      throw UnknownCryptoIdException('LINK suite $id has no KEM');
+    }
+    return suite;
+  }
 
   OnionSuite onion(SuiteId id) => _find(_onion, id, 'ONION suite');
 
@@ -178,15 +298,27 @@ final class SuiteRegistry {
   SignatureScheme signatureScheme(AlgId id) =>
       _find(_schemes, id, 'signature algorithm');
 
-  /// The schemes of the signature set called [name] (for example `S-C`), in
-  /// registry order.
-  List<SignatureScheme> signatureSet(String name) =>
+  /// The signature set called [name] (for example `S-H`).
+  SignatureSet signatureSet(String name) =>
       _find(_signatureSets, name, 'signature set');
+
+  /// The anchor set called [name] (for example `anchor-node-v1`).
+  SignatureSet anchorSet(String name) => _find(_anchorSets, name, 'anchor set');
+
+  /// The names of [signatureSet], in registry order.
+  List<String> get signatureSetNames => _signatureSets.keys.toList();
+
+  /// The names of [anchorSet], in registry order.
+  List<String> get anchorSetNames => _anchorSets.keys.toList();
+
+  /// The hash of one fixed purpose.
+  Digest fixedPurposeDigest(FixedPurpose purpose) =>
+      _find(_fixedPurpose, purpose, 'fixed purpose');
 
   static V _find<K, V>(Map<K, V> map, K key, String what) {
     final value = map[key];
     if (value == null) {
-      throw UnknownCryptoIdError('no $what with id $key');
+      throw UnknownCryptoIdException('no $what with id $key');
     }
     return value;
   }

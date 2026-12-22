@@ -1,13 +1,25 @@
 import '../api/api.dart';
 
-/// What an algorithm does (MS-CA spec §1 "Role"). `hash` has no row of its
-/// own: the KDF row is also the suite's hash.
-enum AlgorithmRole { dh, sig, aead, kdf }
+/// What an algorithm does (MS-CA spec §1 "Role"). A `hash` row names a plain
+/// hash; the hash of a suite is that of its KDF row.
+enum AlgorithmRole { dh, sig, aead, kdf, kem, hash }
 
-/// How a signature set puts its signatures on the wire. `raw`: the one
+/// How a signature scheme puts its signature on the wire. `raw`: the one
 /// algorithm signs the message as given and the signature travels without
-/// framing (the composite encoding of MS-CA spec §2.4 is a later phase).
+/// framing. The composite signatures of the signature sets (MS-CA spec §2.4)
+/// are not rows of this kind, see `SignatureSet`.
 enum SignatureEncoding { raw }
+
+/// A use of a hash that no suite chooses (MS-CA spec §3.3, §8.2); the
+/// registry names one algorithm for each. The names are the keys of
+/// `values.fixedPurpose` in `crypto-registry.json`.
+enum FixedPurpose {
+  fingerprint,
+  proofOfWork,
+  negativeCache,
+  updateDigest,
+  nodeSeedExpansion,
+}
 
 /// An id as `crypto-registry.json` writes it: `0xNNNN`, four upper-case hex
 /// digits.
@@ -23,8 +35,11 @@ final class AlgorithmRow {
   final int? publicKeyLength;
   final int? privateKeyLength;
 
-  /// Length of the seed `deriveKeyPair` takes (dh and sig rows).
+  /// Length of the seed `deriveKeyPair` takes (dh, sig and kem rows).
   final int? seedLength;
+
+  /// Length of what `Kem.encapsulate` puts on the wire (kem rows).
+  final int? ciphertextLength;
   final int? sharedSecretLength;
   final int? signatureLength;
   final int? keyLength;
@@ -42,6 +57,7 @@ final class AlgorithmRow {
     this.publicKeyLength,
     this.privateKeyLength,
     this.seedLength,
+    this.ciphertextLength,
     this.sharedSecretLength,
     this.signatureLength,
     this.keyLength,
@@ -63,6 +79,7 @@ final class AlgorithmRow {
       'publicKey': ?publicKeyLength,
       'privateKey': ?privateKeyLength,
       'seed': ?seedLength,
+      'ciphertext': ?ciphertextLength,
       'sharedSecret': ?sharedSecretLength,
       'signature': ?signatureLength,
       'key': ?keyLength,
@@ -81,8 +98,14 @@ final class SuiteRow {
   final String name;
   final Layer layer;
 
-  /// The key agreement: one raw Diffie-Hellman (an [AlgorithmRole.dh] row).
+  /// The key agreement: one raw Diffie-Hellman or one KEM, as
+  /// [keyAgreementRole] says.
   final AlgId keyAgreement;
+
+  /// The role of the [keyAgreement] row: [AlgorithmRole.dh] or
+  /// [AlgorithmRole.kem]. [keyAgreement] alone does not tell, since an id may
+  /// name algorithms of different roles.
+  final AlgorithmRole keyAgreementRole;
   final AlgId aead;
   final AlgId kdf;
 
@@ -94,6 +117,7 @@ final class SuiteRow {
     required this.name,
     required this.layer,
     required this.keyAgreement,
+    this.keyAgreementRole = AlgorithmRole.dh,
     required this.aead,
     required this.kdf,
     this.cellSize,
@@ -105,7 +129,7 @@ final class SuiteRow {
     'name': name,
     'layer': layer.name.toUpperCase(),
     'keyAgreement': <String, Object>{
-      'role': AlgorithmRole.dh.name.toUpperCase(),
+      'role': keyAgreementRole.name.toUpperCase(),
       'algorithms': [_id(keyAgreement.toBytes())],
     },
     'aead': _id(aead.toBytes()),
@@ -114,14 +138,16 @@ final class SuiteRow {
   };
 }
 
-/// One signature set (MS-CA spec §2.3): the algorithms an identity signs
-/// with, always all of them.
-final class SignatureSetRow {
+/// One raw signature scheme of protocol 23 (`signatureSchemes` of the
+/// registry): the algorithm an identity signs with, over the message as given.
+/// Not one of the signature sets (`values.signatureSets`), which have the
+/// same names in part.
+final class SignatureSchemeRow {
   final String name;
   final List<AlgId> algorithms;
   final SignatureEncoding signatureEncoding;
 
-  const SignatureSetRow({
+  const SignatureSchemeRow({
     required this.name,
     required this.algorithms,
     this.signatureEncoding = SignatureEncoding.raw,

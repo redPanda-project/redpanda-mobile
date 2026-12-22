@@ -4,12 +4,11 @@ import 'package:crypto/crypto.dart' as pc;
 
 import '../api/api.dart';
 
-/// Synchronous SHA-256 over `package:crypto`. Registered under the id of
-/// HKDF-SHA-256, which is "also the suite's hash" (MS-CA spec §2.2).
+/// Synchronous SHA-256 over `package:crypto`.
 final class Sha256DigestAdapter implements Digest {
   const Sha256DigestAdapter();
 
-  static const AlgId algId = AlgId(0x0401);
+  static const AlgId algId = AlgId(0x0501);
 
   @override
   AlgId get id => algId;

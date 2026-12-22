@@ -3,7 +3,8 @@
 /// composite signatures — must pass the contract of its port unchanged.
 ///
 /// Each contract checks round trip, wrong key, tampering, declared lengths
-/// and the known-answer vectors handed in by the caller.
+/// and the known-answer vectors handed in by the caller. [kemContract] takes
+/// none: the KEM vectors are checked by test files of their own.
 library;
 
 import 'dart:typed_data';
@@ -154,7 +155,279 @@ void diffieHellmanContract(
   });
 }
 
+/// Turns a valid encoding into one the adapter must reject.
+typedef Degenerate = Uint8List Function(Uint8List valid);
+
+/// Contract of [Kem]. [degeneratePublicKeys] and [degenerateCiphertexts] are
+/// the encodings of the right length the algorithm must reject, each built
+/// from a valid one.
+///
+/// [invalidPublicKeys] are no encodings of a public key: already
+/// `publicKeyFromBytes` must reject them. [degeneratePublicKeys] may also be
+/// rejected only by `encapsulate`.
+void kemContract(
+  String name,
+  Kem Function() create, {
+  Map<String, Degenerate> invalidPublicKeys = const {},
+  Map<String, Degenerate> degeneratePublicKeys = const {},
+  Map<String, Degenerate> degenerateCiphertexts = const {},
+}) {
+  group('Kem contract: $name', () {
+    late Kem kem;
+    setUp(() => kem = create());
+
+    final kemError = throwsA(isA<KemException>());
+
+    /// First, middle and last byte.
+    List<int> positions(int length) => [0, length ~/ 2, length - 1];
+
+    /// Decapsulation of [ciphertext] never yields [secret].
+    Future<void> expectNotTheSecret(
+      PrivateKey privateKey,
+      List<int> ciphertext,
+      Uint8List secret,
+      String reason,
+    ) async {
+      try {
+        final other = await kem.decapsulate(privateKey, ciphertext);
+        expect(other, hasLength(kem.sharedSecretLength), reason: reason);
+        expect(other, isNot(secret), reason: reason);
+      } on KemException {
+        // Explicit rejection.
+      }
+    }
+
+    test('generated keys have the declared lengths and algorithm, and '
+        'differ', () async {
+      final a = await kem.generateKeyPair();
+      final b = await kem.generateKeyPair();
+      expect(a.publicKey.alg, kem.id);
+      expect(a.privateKey.alg, kem.id);
+      expect(a.publicKey.bytes, hasLength(kem.publicKeyLength));
+      expect(a.privateKey.bytes, hasLength(kem.privateKeyLength));
+      expect(a.publicKey.bytes, isNot(b.publicKey.bytes));
+      expect(a.privateKey.bytes, isNot(b.privateKey.bytes));
+    });
+
+    test('round trip through the encoded key and ciphertext', () async {
+      final pair = await kem.generateKeyPair();
+      final sent = await kem.encapsulate(
+        kem.publicKeyFromBytes(pair.publicKey.bytes),
+      );
+      expect(sent.ciphertext, hasLength(kem.ciphertextLength));
+      expect(sent.sharedSecret, hasLength(kem.sharedSecretLength));
+      expect(
+        await kem.decapsulate(
+          kem.privateKeyFromBytes(pair.privateKey.bytes),
+          Uint8List.fromList(sent.ciphertext),
+        ),
+        sent.sharedSecret,
+      );
+    });
+
+    test('every encapsulation is fresh', () async {
+      final pair = await kem.generateKeyPair();
+      final a = await kem.encapsulate(pair.publicKey);
+      final b = await kem.encapsulate(pair.publicKey);
+      expect(a.ciphertext, isNot(b.ciphertext));
+      expect(a.sharedSecret, isNot(b.sharedSecret));
+    });
+
+    test('wrong key: another private key does not get the secret', () async {
+      final pair = await kem.generateKeyPair();
+      final other = await kem.generateKeyPair();
+      final sent = await kem.encapsulate(pair.publicKey);
+      await expectNotTheSecret(
+        other.privateKey,
+        sent.ciphertext,
+        sent.sharedSecret,
+        'wrong key',
+      );
+    });
+
+    test('a modified ciphertext does not yield the secret', () async {
+      final pair = await kem.generateKeyPair();
+      final sent = await kem.encapsulate(pair.publicKey);
+      for (final index in positions(kem.ciphertextLength)) {
+        await expectNotTheSecret(
+          pair.privateKey,
+          flipBit(sent.ciphertext, index),
+          sent.sharedSecret,
+          'ciphertext byte $index',
+        );
+      }
+    });
+
+    test('a modified public key does not yield the recipient\'s '
+        'secret', () async {
+      final pair = await kem.generateKeyPair();
+      for (final index in positions(kem.publicKeyLength)) {
+        try {
+          final sent = await kem.encapsulate(
+            kem.publicKeyFromBytes(flipBit(pair.publicKey.bytes, index)),
+          );
+          await expectNotTheSecret(
+            pair.privateKey,
+            sent.ciphertext,
+            sent.sharedSecret,
+            'public key byte $index',
+          );
+        } on KemException {
+          // Rejected as an encoding.
+        }
+      }
+    });
+
+    test('deriveKeyPair with label "" is deterministic and uses the seed as '
+        'the private key', () async {
+      expect(kem.seedLength, kem.privateKeyLength);
+      final seed = _pattern(kem.seedLength, 1);
+      final first = await kem.deriveKeyPair(seed, '');
+      final second = await kem.deriveKeyPair(seed, '');
+      expect(first.privateKey.bytes, seed);
+      expect(first.publicKey.bytes, second.publicKey.bytes);
+      final other = await kem.deriveKeyPair(_pattern(kem.seedLength, 2), '');
+      expect(other.publicKey.bytes, isNot(first.publicKey.bytes));
+    });
+
+    test('own arguments of the wrong length or label are an '
+        'ArgumentError', () async {
+      final seed = _pattern(kem.seedLength, 1);
+      await expectLater(
+        () => kem.deriveKeyPair(seed, 'label'),
+        throwsArgumentError,
+      );
+      final pair = await kem.generateKeyPair();
+      final sent = await kem.encapsulate(pair.publicKey);
+      for (final delta in [-1, 1]) {
+        await expectLater(
+          () => kem.decapsulate(
+            PrivateKey(kem.id, _pattern(kem.privateKeyLength + delta)),
+            sent.ciphertext,
+          ),
+          throwsArgumentError,
+        );
+        await expectLater(
+          () => kem.deriveKeyPair(_pattern(kem.seedLength + delta), ''),
+          throwsArgumentError,
+        );
+        expect(
+          () => kem.privateKeyFromBytes(_pattern(kem.privateKeyLength + delta)),
+          throwsArgumentError,
+        );
+      }
+    });
+
+    test('a public key or ciphertext of the wrong length is a '
+        'KemException', () async {
+      final pair = await kem.generateKeyPair();
+      final sent = await kem.encapsulate(pair.publicKey);
+      for (final bytes in [
+        Uint8List(0),
+        pair.publicKey.bytes.sublist(0, kem.publicKeyLength - 1),
+        Uint8List.fromList([...pair.publicKey.bytes, 0]),
+      ]) {
+        expect(() => kem.publicKeyFromBytes(bytes), kemError);
+        // A handle built around the bytes does not get through either.
+        await expectLater(
+          () => kem.encapsulate(PublicKey(kem.id, bytes)),
+          kemError,
+        );
+      }
+      for (final bytes in [
+        Uint8List(0),
+        sent.ciphertext.sublist(0, kem.ciphertextLength - 1),
+        Uint8List.fromList([...sent.ciphertext, 0]),
+      ]) {
+        await expectLater(
+          () => kem.decapsulate(pair.privateKey, bytes),
+          kemError,
+        );
+      }
+    });
+
+    test('a key of another algorithm: public is a KemException, private an '
+        'ArgumentError', () async {
+      final pair = await kem.generateKeyPair();
+      final sent = await kem.encapsulate(pair.publicKey);
+      await expectLater(
+        () => kem.encapsulate(PublicKey(_foreignAlg, pair.publicKey.bytes)),
+        kemError,
+      );
+      await expectLater(
+        () => kem.decapsulate(
+          PrivateKey(_foreignAlg, pair.privateKey.bytes),
+          sent.ciphertext,
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('keys from bytes copy their input', () async {
+      final pair = await kem.generateKeyPair();
+      final publicBytes = Uint8List.fromList(pair.publicKey.bytes);
+      final privateBytes = Uint8List.fromList(pair.privateKey.bytes);
+      final publicKey = kem.publicKeyFromBytes(publicBytes);
+      final privateKey = kem.privateKeyFromBytes(privateBytes);
+      expect(publicKey.alg, kem.id);
+      expect(privateKey.alg, kem.id);
+      publicBytes[0] ^= 0xff;
+      privateBytes[0] ^= 0xff;
+      expect(publicKey.bytes, pair.publicKey.bytes);
+      expect(privateKey.bytes, pair.privateKey.bytes);
+    });
+
+    for (final MapEntry(key: label, value: invalid)
+        in invalidPublicKeys.entries) {
+      test('invalid public key encoding is rejected: $label', () async {
+        final pair = await kem.generateKeyPair();
+        final bytes = invalid(Uint8List.fromList(pair.publicKey.bytes));
+        expect(bytes, hasLength(kem.publicKeyLength));
+        expect(() => kem.publicKeyFromBytes(bytes), kemError);
+        await expectLater(
+          () => kem.encapsulate(PublicKey(kem.id, bytes)),
+          kemError,
+        );
+      });
+    }
+
+    for (final MapEntry(key: label, value: degenerate)
+        in degeneratePublicKeys.entries) {
+      test('degenerate public key is rejected: $label', () async {
+        final pair = await kem.generateKeyPair();
+        final bytes = degenerate(Uint8List.fromList(pair.publicKey.bytes));
+        expect(bytes, hasLength(kem.publicKeyLength));
+        await expectLater(
+          () async => kem.encapsulate(kem.publicKeyFromBytes(bytes)),
+          kemError,
+        );
+        await expectLater(
+          () => kem.encapsulate(PublicKey(kem.id, bytes)),
+          kemError,
+        );
+      });
+    }
+
+    for (final MapEntry(key: label, value: degenerate)
+        in degenerateCiphertexts.entries) {
+      test('degenerate ciphertext is rejected: $label', () async {
+        final pair = await kem.generateKeyPair();
+        final sent = await kem.encapsulate(pair.publicKey);
+        final bytes = degenerate(Uint8List.fromList(sent.ciphertext));
+        expect(bytes, hasLength(kem.ciphertextLength));
+        await expectLater(
+          () => kem.decapsulate(pair.privateKey, bytes),
+          kemError,
+        );
+      });
+    }
+  });
+}
+
 /// Contract of [Signer] and [Verifier] of one signature algorithm.
+///
+/// [tamperStride] spaces the flipped signature bytes: every byte by default,
+/// a sample for signatures of several kilobytes.
 ///
 /// The known-answer [vectors] require a deterministic signature algorithm.
 /// [verifyVectors] are published verification cases: the valid ones must
@@ -166,6 +439,7 @@ void signatureContract(
   ({Signer signer, Verifier verifier}) Function() create, {
   List<Ed25519Vector> vectors = const [],
   List<SignatureVerifyVector> verifyVectors = const [],
+  int tamperStride = 1,
 }) {
   group('Signer/Verifier contract: $name', () {
     late Signer signer;
@@ -255,7 +529,10 @@ void signatureContract(
     test('tampered signature fails', () async {
       final pair = await signer.generateKeyPair();
       final signature = await signer.sign(pair.privateKey, message);
-      for (var index = 0; index < signature.length; index++) {
+      for (final index in [
+        for (var i = 0; i < signature.length; i += tamperStride) i,
+        signature.length - 1,
+      ]) {
         expect(
           await verifier.verify(
             pair.publicKey,
@@ -390,11 +667,13 @@ void signatureContract(
   });
 }
 
-/// Contract of [Aead].
+/// Contract of [Aead]. [strictLengths] is false for an adapter that does not
+/// reject every key or nonce of another length than it declares.
 void aeadContract(
   String name,
   Aead Function() create, {
   List<AeadVector> vectors = const [],
+  bool strictLengths = true,
 }) {
   group('Aead contract: $name', () {
     late Aead aead;
@@ -439,6 +718,31 @@ void aeadContract(
     });
 
     Matcher throwsAuth() => throwsA(isA<AeadAuthenticationException>());
+
+    if (strictLengths) {
+      test('a key or nonce of another length is an '
+          'ArgumentError', () async {
+        final sealed = await aead.seal(key, nonce, plaintext, aad);
+        for (final (badKey, badNonce) in [
+          (Uint8List(aead.keyLength - 1), nonce),
+          (Uint8List(aead.keyLength + 1), nonce),
+          (key, Uint8List(aead.nonceLength - 1)),
+          (key, Uint8List(aead.nonceLength + 1)),
+        ]) {
+          final reason = 'key ${badKey.length} B, nonce ${badNonce.length} B';
+          await expectLater(
+            aead.seal(badKey, badNonce, plaintext, aad),
+            throwsArgumentError,
+            reason: reason,
+          );
+          await expectLater(
+            aead.open(badKey, badNonce, sealed, aad),
+            throwsArgumentError,
+            reason: reason,
+          );
+        }
+      });
+    }
 
     test('wrong key fails', () async {
       final sealed = await aead.seal(key, nonce, plaintext, aad);
