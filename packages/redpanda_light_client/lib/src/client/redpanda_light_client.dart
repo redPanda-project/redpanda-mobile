@@ -3899,7 +3899,15 @@ class RedPandaLightClient implements RedPandaClient {
         }
 
         if (responseBytes != null) {
-          final response = RegisterOhResponse.fromBuffer(responseBytes);
+          final RegisterOhResponse response;
+          try {
+            response = RegisterOhResponse.fromBuffer(responseBytes);
+          } catch (_) {
+            final id = activePeer.discoveredNodeId;
+            if (id != null) refusedNodes?.add(id);
+            diagResult = 'unreadable_answer';
+            throw RegistrationRejectedException('unreadable answer');
+          }
           _noteNodeAnswer(activePeer, response.status);
           if (response.status != Status.OK) {
             final id = activePeer.discoveredNodeId;
@@ -5216,7 +5224,8 @@ class RedPandaLightClient implements RedPandaClient {
   /// is connected ([_elapsed]).
   final Map<String, Duration> _silentSince = {};
 
-  /// Mailbox id (hex) → first refused renewal since it expired ([_elapsed]).
+  /// Mailbox id (hex) → first renewal sent since it expired that no OK has
+  /// followed yet, whether refused, unanswered or unreadable ([_elapsed]).
   final Map<String, Duration> _refusedSince = {};
 
   /// Hosts that left a renewal of the current sweep unanswered.
@@ -5667,6 +5676,10 @@ class RedPandaLightClient implements RedPandaClient {
       Uint8List.fromList(request.writeToBuffer()),
     );
 
+    final key = _hexEncode(oh.ohId);
+    // Until an OK, whatever comes instead.
+    if (wasExpired) _refusedSince.putIfAbsent(key, _elapsed);
+
     final List<int> responseBytes;
     try {
       responseBytes = await completer.future.timeout(
@@ -5682,11 +5695,7 @@ class RedPandaLightClient implements RedPandaClient {
 
     final response = RegisterOhResponse.fromBuffer(responseBytes);
     _noteNodeAnswer(activePeer, response.status);
-    final key = _hexEncode(oh.ohId);
     _silentSince.remove(key);
-    if (response.status != Status.OK && _isExpired(oh)) {
-      _refusedSince.putIfAbsent(key, _elapsed);
-    }
     if (response.status == Status.RATE_LIMIT) {
       // MS02b: max 5 registrations/min per connection. The renewal timer
       // fires every 5 minutes, so simply failing this cycle is backoff enough.
