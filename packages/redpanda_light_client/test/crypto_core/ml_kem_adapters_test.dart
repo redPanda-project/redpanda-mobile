@@ -173,6 +173,14 @@ void main() {
       ).toString();
       expect(text, 'KemException: failed, caused by ArgumentError: bad key');
     });
+
+    test('toString does not print an error message that is no text', () {
+      final text = KemException(
+        'failed',
+        cause: ArgumentError(Uint8List.fromList([222, 173])),
+      ).toString();
+      expect(text, 'KemException: failed, caused by ArgumentError');
+    });
   });
 
   group('secret draws are zeroed after use', () {
