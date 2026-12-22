@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -190,17 +191,99 @@ void main() {
       expect(net.registrationCount, 0);
     });
 
-    test('is removed once it has expired', () async {
+    /// An expired one on [endpoint], after a fetch and a sweep.
+    Future<(ScriptedNetwork, OHRegistration)> expiredOld(
+      String endpoint, {
+      Status status = Status.OK,
+    }) async {
       final net = await network();
+      net.nodes.single.fetchStatus = status;
       final old = await mailbox(
         derived: false,
         channelId: 'other',
+        endpoint: endpoint,
         lifetime: const Duration(seconds: -1),
       );
       await net.client.restoreOutboundHandle(old);
+      // Another node's statement about the clock.
+      await net.client.fetchMessages(
+        await mailbox(derived: true, channelId: 'x'),
+      );
+      await net.client.fetchMessages(old);
       await net.client.sweepOhRedundancy();
+      return (net, old);
+    }
+
+    Future<void> later(ScriptedNetwork net, Duration after) async {
+      net.clockOffset += after;
+      net.elapsedOffset += after;
+      await net.client.sweepOhRedundancy();
+    }
+
+    test('expired goes once its host was gone for a day', () async {
+      final (net, old) = await expiredOld('gone:1');
+      expect(holds(net.client, old), isTrue);
+      await later(net, const Duration(hours: 23));
+      expect(holds(net.client, old), isTrue);
+      await later(net, const Duration(hours: 2));
       expect(holds(net.client, old), isFalse);
+      expect(net.registrationCount, 0);
     });
+
+    test(
+      'expired stays while the clock is refused, gone host or not',
+      () async {
+        final (net, old) = await expiredOld(
+          'gone:1',
+          status: Status.INVALID_TIMESTAMP,
+        );
+        await later(net, const Duration(hours: 25));
+        expect(holds(net.client, old), isTrue);
+      },
+    );
+
+    test('expired by a clock that runs ahead stays, and is emptied once the '
+        'clock is right', () async {
+      final (net, old) = await expiredOld(
+        'node0:5000',
+        status: Status.INVALID_TIMESTAMP,
+      );
+      await later(net, const Duration(hours: 25));
+      expect(holds(net.client, old), isTrue);
+
+      net.nodes.single
+        ..fetchStatus = Status.OK
+        ..mailbox.add(MailItem()..receivedAtMs = fixnum.Int64(1));
+      await net.client.fetchMessages(old);
+      expect(net.nodes.single.mailbox, isEmpty);
+      expect(holds(net.client, old), isTrue);
+    });
+
+    for (final status in [Status.OK, Status.RATE_LIMIT]) {
+      test('expired stays while its host answers $status again after a '
+          'silence', () async {
+        final net = await network(nodes: 2);
+        final host = net.nodes.first..answersFetch = false;
+        final old = await mailbox(
+          derived: false,
+          channelId: 'other',
+          lifetime: const Duration(seconds: -1),
+        );
+        await net.client.restoreOutboundHandle(old);
+        await net.client.fetchMessages(old);
+        host
+          ..answersFetch = true
+          ..fetchStatus = status;
+        for (final after in [12, 13]) {
+          await net.client.fetchMessages(old);
+          net.clockOffset += Duration(hours: after);
+          net.elapsedOffset += Duration(hours: after);
+        }
+        await net.client.fetchMessages(old);
+        await net.client.sweepOhRedundancy();
+        expect(holds(net.client, old), isTrue);
+      });
+    }
 
     test('never triggers a failover, so it is not dropped with its '
         'content', () async {
@@ -507,9 +590,15 @@ void main() {
     Future<(ScriptedNetwork, List<OHRegistration>)> expired(
       List<String> endpoints, {
       int nodes = 3,
+      bool coupled = false,
     }) async {
       final net = await network(nodes: nodes);
-      net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: coupled ? [await counterpart(derived: true)] : null,
+        isChannelCreator: true,
+      );
       final handles = [
         for (final endpoint in endpoints)
           await mailbox(
@@ -536,6 +625,7 @@ void main() {
       net.clockOffset += after;
       net.elapsedOffset += after;
       await net.client.sweepOhRedundancy();
+      await pumpEventQueue();
     }
 
     const beyondGrace = Duration(minutes: 11);
@@ -675,8 +765,13 @@ void main() {
 
     test('a silent host is asked once per sweep, and its mailboxes move to '
         'other nodes', () async {
-      final (net, handles) = await expired(['node0:5000', 'node0:5000']);
-      final host = net.nodes.first..answersRegistration = false;
+      final (net, handles) = await expired([
+        'node0:5000',
+        'node0:5000',
+      ], nodes: 4);
+      final host = net.nodes.first
+        ..answersRegistration = false
+        ..answersFetch = false;
       await sweep(net);
       expect(host.registrations, hasLength(1));
       await sweep(net, after: beyondGrace);
@@ -686,8 +781,248 @@ void main() {
       }
       expect(
         net.client.registeredOutboundHandles.map((oh) => oh.serverEndpoint),
-        unorderedEquals(['node1:5000', 'node2:5000']),
+        unorderedEquals(['node1:5000', 'node2:5000', 'node3:5000']),
       );
+    });
+
+    for (final silent in [false, true]) {
+      test('on a dead host stays while every other node '
+          '${silent ? 'does not answer' : 'refuses the time'}', () async {
+        final (net, handles) = await expired(['gone:1'], nodes: 2);
+        for (final node in net.nodes) {
+          node.registerStatus = Status.INVALID_TIMESTAMP;
+        }
+        final removed = removals(net);
+        await sweep(net);
+        for (final node in net.nodes) {
+          node.answersRegistration = !silent;
+        }
+        await sweep(net, after: beyondGrace);
+
+        expect(removed, isEmpty);
+        expect(net.client.registeredOutboundHandles, [handles.single]);
+        // Each node was asked once.
+        expect(net.nodes.map((n) => n.registrations.length), [1, 1]);
+        for (final node in net.nodes) {
+          node
+            ..registerStatus = Status.OK
+            ..answersRegistration = true;
+        }
+        await sweep(net);
+        expect(removed, [HEX.encode(handles.single.ohId)]);
+        expect(net.client.registeredOutboundHandles, hasLength(2));
+      });
+    }
+
+    test(
+      'refused for an hour stays once the top-up used the free node',
+      () async {
+        final (net, handles) = await expired(['node0:5000'], nodes: 2);
+        net.nodes.first.registerStatus = Status.RATE_LIMIT;
+        net.nodes.last.registerStatus = Status.RATE_LIMIT;
+        final removed = removals(net);
+        await sweep(net);
+        net.nodes.last.registerStatus = Status.OK;
+        await sweep(net, after: const Duration(minutes: 59));
+        // The top-up took the free node meanwhile.
+        expect(removed, isEmpty);
+        expect(net.client.registeredOutboundHandles, hasLength(2));
+      },
+    );
+
+    test('refused for an hour gives way to one on a free node', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 2);
+      for (final node in net.nodes) {
+        node.registerStatus = Status.RATE_LIMIT;
+      }
+      final removed = removals(net);
+      await sweep(net);
+      await sweep(net, after: const Duration(minutes: 57));
+      net.nodes.last.registerStatus = Status.OK;
+      expect(removed, isEmpty);
+      await sweep(net, after: const Duration(minutes: 4));
+      await sweep(net);
+
+      expect(removed, [HEX.encode(handles.single.ohId)]);
+      expect(
+        net.client.registeredOutboundHandles.single.serverEndpoint,
+        'node1:5000',
+      );
+    });
+
+    test('refused for an hour stays when the others refuse too', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 2);
+      for (final node in net.nodes) {
+        node.registerStatus = Status.INVALID_TIMESTAMP;
+      }
+      await sweep(net);
+      await sweep(net, after: const Duration(minutes: 61));
+      expect(net.client.registeredOutboundHandles, [handles.single]);
+    });
+
+    test('whose host answers fetches but no renewal is replaced once, after an '
+        'hour', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 4);
+      final host = net.nodes.first..answersRegistration = false;
+      final others = net.nodes.skip(1);
+      int elsewhere() =>
+          others.fold(0, (sum, node) => sum + node.registrations.length);
+      final removed = removals(net);
+      for (final after in [2, 59]) {
+        await net.client.fetchMessages(handles.single);
+        await sweep(net, after: Duration(minutes: after));
+      }
+      expect(removed, isEmpty);
+      // The top-up to three, no replacement.
+      expect(elsewhere(), 2);
+
+      await net.client.fetchMessages(handles.single);
+      await sweep(net);
+      expect(removed, [HEX.encode(handles.single.ohId)]);
+      expect(elsewhere(), 3);
+      expect(net.client.registeredOutboundHandles, hasLength(3));
+      expect(host.fetches, isNotEmpty);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('is taken by the next node when the first one asked for its '
+        'replacement answers unreadably', () async {
+      final (net, handles) = await expired(['gone:1'], nodes: 2);
+      ScriptedNode? front;
+      for (final node in net.nodes) {
+        node.onRegistration = () {
+          front ??= node;
+          node.answersRegistration = node != front;
+          if (node == front) node.sendRegisterAnswer([0xff, 0xff, 0xff]);
+        };
+      }
+      final removed = removals(net);
+      await sweep(net);
+      await sweep(net, after: beyondGrace);
+      expect(removed, [HEX.encode(handles.single.ohId)]);
+      expect(net.nodes.map((n) => n.registrations.length), [1, 1]);
+      expect(
+        net.client.registeredOutboundHandles.single.serverEndpoint,
+        net.nodes.firstWhere((n) => n != front).endpoint,
+      );
+    });
+
+    test('that is renewed starts from the first item again', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 1);
+      handles.single.lastCursor = 2;
+      final cursors = <int>[];
+      net.client.stateUpdates.listen((u) {
+        if (u is OhMailboxUpdate) cursors.add(u.lastCursor);
+      });
+      await sweep(net);
+      expect(handles.single.lastCursor, 0);
+      expect(cursors, contains(0));
+    });
+
+    test('time without any other node does not count', () async {
+      final (net, handles) = await expired(['gone:1'], nodes: 1);
+      final node = net.nodes.single..answersRegistration = false;
+      await sweep(net);
+      node
+        ..reachable = false
+        ..destroy();
+      await waitFor(() => net.client.activePeerAddresses.isEmpty);
+      await sweep(net);
+      node
+        ..reachable = true
+        ..answersRegistration = true;
+      await waitFor(
+        () => net.client.activePeerAddresses.isNotEmpty,
+        timeout: const Duration(seconds: 60),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await sweep(net, after: const Duration(hours: 1));
+      expect(net.client.registeredOutboundHandles, contains(handles.single));
+    });
+
+    test('an unreadable answer does not end the sweep', () async {
+      final (net, handles) = await expired(['node0:5000'], nodes: 2);
+      final host = net.nodes.first;
+      host.onRegistration = () {
+        final broken =
+            HEX.encode(host.registrations.last.ohId) ==
+            HEX.encode(handles.single.ohId);
+        host.answersRegistration = !broken;
+        if (broken) host.sendRegisterAnswer([0xff, 0xff, 0xff]);
+      };
+      net.client.addChannelKeys('other', channelKey, isChannelCreator: true);
+      await sweep(net);
+      await sweep(net);
+      expect(
+        net.client.registeredOutboundHandles.where(
+          (oh) => oh.channelId == 'other',
+        ),
+        isNotEmpty,
+      );
+    });
+
+    test('a sweep made while the clock ran ahead does not hold up the '
+        'next ones', () async {
+      final net = await network();
+      net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
+      net.clockOffset = const Duration(days: 8);
+      await net.client.sweepOhRedundancy();
+      net.clockOffset = Duration.zero;
+      await net.client.sweepOhRedundancy();
+      expect(net.registrationCount, 1);
+    });
+
+    /// A sweep that is about to replace a mailbox of node0 on node1;
+    /// [meanwhile] runs before node1 answers.
+    Future<(ScriptedNetwork, OHRegistration, List<String>)> interrupted(
+      Future<void> Function(ScriptedNetwork net, OHRegistration oh) meanwhile, {
+      bool coupled = false,
+    }) async {
+      final (net, handles) = await expired(
+        ['node0:5000'],
+        nodes: 2,
+        coupled: coupled,
+      );
+      final host = net.nodes.first..registerStatus = Status.RATE_LIMIT;
+      final other = net.nodes.last..registerStatus = Status.RATE_LIMIT;
+      final removed = removals(net);
+      await sweep(net);
+      other
+        ..registerStatus = Status.OK
+        ..answersRegistration = false;
+      var asked = false;
+      other.onRegistration = () {
+        if (asked) return;
+        asked = true;
+        host.registerStatus = Status.OK;
+        final expiry = other.registrations.last.requestedExpiresAt;
+        meanwhile(
+          net,
+          handles.single,
+        ).then((_) => other.answerRegistration(Status.OK, expiresAtMs: expiry));
+      };
+      await sweep(net, after: const Duration(minutes: 61));
+      expect(asked, isTrue);
+      return (net, handles.single, removed);
+    }
+
+    test('renewed while its replacement is asked for stays alone', () async {
+      final (net, oh, removed) = await interrupted(
+        (net, oh) => net.client.renewOutboundHandle(oh),
+      );
+      expect(removed, isEmpty);
+      expect(net.client.registeredOutboundHandles, [oh]);
+    });
+
+    test('is left to a failover that started while its replacement was asked '
+        'for', () async {
+      final (net, oh, removed) = await interrupted((net, oh) async {
+        net.nodes.first.fetchStatus = Status.INVALID_SIGNATURE;
+        for (var i = 0; i < 3; i++) {
+          await net.client.fetchMessages(oh);
+        }
+      }, coupled: true);
+      expect(removed, isEmpty);
+      expect(net.client.registeredOutboundHandles, [oh]);
     });
   });
 

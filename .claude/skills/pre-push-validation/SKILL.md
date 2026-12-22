@@ -1,8 +1,9 @@
 ---
 name: Pre-Push Validation
 description: >
-  Mirrors the Flutter CI pipeline exactly. Run this before every push to
-  catch formatting, analysis, and test failures locally — avoiding red CI runs.
+  Mirrors the Flutter CI pipeline except for the E2E suites, which CI runs
+  before the merge. Run this before every push to catch formatting, analysis,
+  and unit-test failures locally — avoiding red CI runs.
   No push is allowed without a successful run.
 ---
 
@@ -10,11 +11,13 @@ description: >
 
 ## Purpose
 
-This skill reproduces every step of `.github/workflows/flutter_ci.yml`
-so failures are caught **before** pushing to GitHub.
+This skill reproduces the steps of `.github/workflows/flutter_ci.yml`
+so failures are caught **before** pushing to GitHub. The node-backed E2E suites
+are the exception: CI runs them on every PR into `main`, and they must be green
+there **before the merge**; locally they are optional (`--with-e2e`).
 
 > **Rule:** Always run this validation **before** pushing or committing
-> changes. Do not skip any step.
+> changes. Do not skip any step except 1e (E2E), which CI covers.
 
 ## When to Run
 
@@ -170,7 +173,8 @@ flutter analyze
 #     opt-in conversation lab, tag `lab`)
 flutter test --exclude-tags 'e2e || lab'
 
-# 1e) E2E suites — CI always runs these, serially; locally via --with-e2e
+# 1e) E2E suites — CI always runs these, serially, before the merge;
+#     optional locally via --with-e2e
 flutter test --tags e2e --concurrency=1
 ```
 
@@ -249,8 +253,10 @@ AND the `OK` line** — check both.
 Flags: `--with-e2e` also runs the node-backed E2E suites (`--tags e2e
 --concurrency=1`, like CI). CI **always** runs them; locally they are opt-in
 because they take ~20 min — so a default run ends with a `WARNING: E2E suites
-NOT run` line before the `OK`. **Pass `--with-e2e` before pushing anything that
-touches `packages/redpanda_light_client/lib` or `test/e2e`.** It needs Java 21
+NOT run` line before the `OK`. That is enough for a push. **Before merging a PR,
+Flutter CI including E2E must be green on its head commit**; GitHub does not
+enforce it. Pass `--with-e2e` when you want the answer sooner, e.g. while
+working on `test/e2e`, and always before a push that no PR run covers. It needs Java 21
 and a non-empty backend JAR at `references/redPandaj/target/redpanda.jar` or
 `redpandaj/target/redpanda.jar` (the script fails fast if either is missing,
 because the suites would otherwise *skip*, not fail); CI always downloads the
@@ -288,7 +294,6 @@ Use this checklist to track progress:
 - [ ] Light Client: `dart format --output=none --set-exit-if-changed .`
 - [ ] Light Client: `flutter analyze`
 - [ ] Light Client: `flutter test --exclude-tags 'e2e || lab'`
-- [ ] Light Client: `flutter test --tags e2e --concurrency=1` (`--with-e2e`; required for lib/ or test/e2e changes)
 - [ ] App: `flutter pub get`
 - [ ] App: `dart format --output=none --set-exit-if-changed .`
 - [ ] App: `dart run build_runner build --delete-conflicting-outputs`
@@ -296,3 +301,7 @@ Use this checklist to track progress:
 - [ ] App: `flutter test` (if test/ exists)
 
 **Only when all items are ✅ may you push.**
+
+Before the merge:
+
+- [ ] Flutter CI, including the E2E suites, is green on the PR's head commit
