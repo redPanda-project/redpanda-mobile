@@ -3,7 +3,7 @@
 #   (generated there from im.redpanda.crypto.suite.StandardSuites)
 # Sync: tool/sync_crypto_registry.sh   Verify: tool/sync_crypto_registry.sh --check
 # Mirror test: test/crypto_core/registry_mirror_test.dart
-# upstream-ref: ec311d9bb24e59d2525bb359b36c4c3cf69c9c1f
+# upstream-ref: main
 # upstream-commit: ec311d9bb24e59d2525bb359b36c4c3cf69c9c1f
 # upstream-branch: main
 #   (--check verifies that upstream-commit is a commit on this redpandaj branch;
