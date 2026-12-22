@@ -12,6 +12,8 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 /// until now existed only as a doc comment while `chat_screen.build`
 /// re-registered every channel on every rebuild with a SUBSET of the
 /// arguments (the H8 bug class).
+import '../helpers/derived_registration.dart';
+
 void main() {
   late RedPandaLightClient client;
 
@@ -229,12 +231,10 @@ void main() {
         expect(client.refreshRendezvousOwnOhs('chan'), isFalse);
 
         await client.restoreOutboundHandle(
-          OHRegistration(
-            ohId: ohId(4),
-            keypair: await OHKeypair.generate(),
-            expiresAtMs: DateTime.now().millisecondsSinceEpoch + 3600 * 1000,
+          await derivedRegistration(
             channelId: 'chan',
             serverEndpoint: 'host-a:59558',
+            lifetime: const Duration(hours: 1),
           ),
         );
 

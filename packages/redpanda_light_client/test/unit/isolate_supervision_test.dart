@@ -298,4 +298,51 @@ void main() {
       expect(restoreIndex, greaterThan(secondChannelIndex));
     },
   );
+
+  test('T234: the restore bracket keeps its place, also when it starts before '
+      'the worker is up, and a respawn during the restore leaves it '
+      'open', () async {
+    final client = RedPandaIsolateClient(
+      seeds: const [],
+      workerEntryPoint: crashableWorkerEntry,
+    );
+    addTearDown(client.dispose);
+    List<String> commands() => [
+      for (final line in capturedLogs)
+        if (line.contains('cmd:')) line.split('cmd:').last,
+    ];
+
+    client.beginStateRestore();
+    client.addChannelKeys(
+      'chan1',
+      List<int>.filled(32, 7),
+      isChannelCreator: true,
+    );
+    await waitForLogCount('cmd:CmdAddChannelKeys', 1);
+    expect(commands(), contains('CmdBeginStateRestore'));
+    expect(commands(), isNot(contains('CmdCompleteStateRestore')));
+
+    // Dies with the restore still open.
+    await client.disconnect();
+    await waitForLogCount('cmd:CmdAddChannelKeys', 2);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(commands(), isNot(contains('CmdCompleteStateRestore')));
+
+    client.completeStateRestore();
+    await waitForLogCount('cmd:CmdCompleteStateRestore', 1);
+
+    // A respawn after the restore brackets its replay.
+    capturedLogs.clear();
+    await client.disconnect();
+    await waitForLogCount('cmd:CmdCompleteStateRestore', 1);
+    final replayed = commands();
+    expect(
+      replayed.indexOf('CmdBeginStateRestore'),
+      lessThan(replayed.indexOf('CmdAddChannelKeys')),
+    );
+    expect(
+      replayed.indexOf('CmdAddChannelKeys'),
+      lessThan(replayed.indexOf('CmdCompleteStateRestore')),
+    );
+  });
 }

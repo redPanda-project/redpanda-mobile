@@ -25,6 +25,7 @@ class AckTagStore {
     int? sentAtMs,
     String? memberIdHex,
     bool isRotation = false,
+    String? targetOhIdHex,
   }) {
     _entries[tagHex] = AckTagEntry(
       channelId: channelId,
@@ -33,6 +34,7 @@ class AckTagStore {
       sentAtMs: sentAtMs ?? DateTime.now().millisecondsSinceEpoch,
       memberIdHex: memberIdHex,
       isRotation: isRotation,
+      targetOhIdHex: targetOhIdHex,
     );
   }
 
@@ -84,6 +86,9 @@ class AckTagEntry {
   /// as a message status update.
   final bool isRotation;
 
+  /// T234: the mailbox (hex) the message was deposited for, if recorded.
+  final String? targetOhIdHex;
+
   const AckTagEntry({
     required this.channelId,
     required this.messageIdHex,
@@ -91,5 +96,6 @@ class AckTagEntry {
     required this.sentAtMs,
     this.memberIdHex,
     this.isRotation = false,
+    this.targetOhIdHex,
   });
 }

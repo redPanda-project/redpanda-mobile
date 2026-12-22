@@ -167,6 +167,8 @@ class WorkerReplayState {
             lastCursor: h.lastCursor,
           );
         }
+      case OwnOhRemovedUpdate(:final ohId):
+        _handles.remove(HEX.encode(ohId));
       case RendezvousStateUpdate(:final channelId, :final mergeStateJson):
         // TD117: the newest snapshot wins wholesale — the worker merges
         // newest-wins per participant before publishing it, so the last one

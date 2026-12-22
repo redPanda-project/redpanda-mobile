@@ -182,9 +182,8 @@ const Map<String, Set<String>> testingLibraryExports = {
 /// name, randomness from `dart:ffi` or the platform, and what a package
 /// classified as non-crypto draws internally (`uuid`).
 const Map<String, int> directRandomUses = {
-  // Nonces of signed mailbox requests, the id of a new mailbox, message
-  // ids, jitter.
-  '$_pkg/client/redpanda_light_client.dart': 9,
+  // Nonces of signed mailbox requests, message ids, jitter.
+  '$_pkg/client/redpanda_light_client.dart': 8,
   // Jitter of the rendezvous timers (default of an injectable Random).
   '$_pkg/client/rendezvous_timing.dart': 1,
   // Hop shuffling; not even the secure generator.

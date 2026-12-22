@@ -62,3 +62,13 @@ class OwnOhSetUpdate extends StateUpdate {
 
   const OwnOhSetUpdate({required this.channelId, required this.handles});
 }
+
+/// One own mailbox was given up (it expired, or its host does not have it any
+/// more): the app layer deletes the persisted row. An [OwnOhSetUpdate] cannot
+/// say this when it was the channel's last mailbox.
+class OwnOhRemovedUpdate extends StateUpdate {
+  final List<int> ohId;
+  final String? channelId;
+
+  const OwnOhRemovedUpdate({required this.ohId, required this.channelId});
+}

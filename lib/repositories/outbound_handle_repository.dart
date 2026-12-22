@@ -46,6 +46,13 @@ class OutboundHandleRepository {
     )..where((t) => t.expiresAt.isBiggerThanValue(DateTime.now()))).get();
   }
 
+  /// Deletes the row of a mailbox the network layer gave up.
+  Future<void> delete(String ohIdHex) async {
+    await (_db.delete(
+      _db.outboundHandles,
+    )..where((t) => t.ohId.equals(ohIdHex))).go();
+  }
+
   /// Persists the latest acknowledged fetch cursor for [ohIdHex].
   Future<void> updateCursor(String ohIdHex, int lastCursor) async {
     await (_db.update(
@@ -138,7 +145,8 @@ class OutboundHandleRepository {
   }
 
   /// Returns our own OH descriptor for [conversationId], registering a new OH via
-  /// [client] if no valid one is persisted yet.
+  /// [client] if no valid one is persisted yet. A mailbox of an earlier app
+  /// version ([OHRegistration.isDerived] false) is never handed out.
   ///
   /// Returns null when registration is currently not possible (e.g. no
   /// connected Full Node) — callers should then fall back to a v1 QR code
@@ -147,15 +155,16 @@ class OutboundHandleRepository {
     RedPandaClient client,
     String conversationId,
   ) async {
-    final existing = await getByConversationId(conversationId);
-    if (existing != null && existing.expiresAt.isAfter(DateTime.now())) {
-      final keypair = await OHKeypair.fromPrivateKeyBytes(
-        Uint8List.fromList(existing.keypairBytes),
-      );
+    final valid = await getAllByConversationId(conversationId)
+      ..removeWhere((row) => !row.expiresAt.isAfter(DateTime.now()))
+      ..sort((a, b) => b.expiresAt.compareTo(a.expiresAt));
+    for (final row in valid) {
+      final existing = await toRegistration(row);
+      if (!existing.isDerived) continue;
       return OHDescriptor(
-        serverEndpoint: existing.serverEndpoint,
-        handleId: HEX.decode(existing.ohId),
-        authPublicKey: keypair.publicKeyBytes,
+        serverEndpoint: row.serverEndpoint,
+        handleId: existing.ohId,
+        authPublicKey: existing.keypair.publicKeyBytes,
       );
     }
 

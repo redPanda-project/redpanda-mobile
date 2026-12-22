@@ -61,6 +61,9 @@ class RedPandaIsolateClient implements RedPandaClient {
   bool _connectRequested = false;
   bool _lifecyclePaused = false;
 
+  /// The app is between [beginStateRestore] and [completeStateRestore].
+  bool _restorePending = false;
+
   // Identity for CmdInit; resolved once on the main isolate so a respawned
   // worker keeps the same node identity instead of generating a fresh one.
   NodeId? _initNodeId;
@@ -94,6 +97,8 @@ class RedPandaIsolateClient implements RedPandaClient {
     CmdLifecyclePause,
     CmdLifecycleResume,
     CmdSetDiagnostics,
+    CmdBeginStateRestore,
+    CmdCompleteStateRestore,
   };
 
   /// Worker entry point override — exists only so tests can inject a fake
@@ -337,9 +342,12 @@ class RedPandaIsolateClient implements RedPandaClient {
   /// keys (with the latest ratchet/garlic state), OH registrations, groups,
   /// node scores and the connect/lifecycle flags.
   void _replayState(SendPort port) {
+    // T234: the worker maintains no mailbox before everything has arrived.
+    port.send(CmdBeginStateRestore());
     for (final cmd in _replay.replayCommands()) {
       port.send(cmd);
     }
+    if (!_restorePending) port.send(CmdCompleteStateRestore());
     if (_connectRequested) {
       port.send(CmdConnect());
     }
@@ -401,8 +409,13 @@ class RedPandaIsolateClient implements RedPandaClient {
     } else if (event is EventOhRegisterFailed) {
       final completer = _pendingOhRegistrations.remove(event.requestId);
       if (completer != null && !completer.isCompleted) {
+        final rejected = event.rejectedStatus;
         completer.completeError(
-          event.rateLimited ? RateLimitException() : StateError(event.error),
+          event.rateLimited
+              ? RateLimitException()
+              : rejected != null
+              ? RegistrationRejectedException(rejected)
+              : StateError(event.error),
         );
       }
     } else if (event is EventMessageSent) {
@@ -661,6 +674,18 @@ class RedPandaIsolateClient implements RedPandaClient {
   }
 
   @override
+  void beginStateRestore() {
+    _restorePending = true;
+    _send(CmdBeginStateRestore());
+  }
+
+  @override
+  void completeStateRestore() {
+    _restorePending = false;
+    _send(CmdCompleteStateRestore());
+  }
+
+  @override
   Stream<StateUpdate> get stateUpdates => _stateController.stream;
 
   @override
@@ -874,6 +899,10 @@ void _runWorker(SendPort mainSendPort) {
 
   RedPandaLightClient? client;
 
+  // T234: handle restores await their key; "restore complete" must not
+  // overtake them.
+  var restoring = Future<void>.value();
+
   receivePort.listen((message) async {
     // T180: handled before the init check — the switch arrives ahead of
     // CmdInit on a (re)spawn.
@@ -1007,6 +1036,14 @@ void _runWorker(SendPort mainSendPort) {
               rateLimited: true,
             ),
           );
+        } on RegistrationRejectedException catch (e) {
+          mainSendPort.send(
+            EventOhRegisterFailed(
+              message.requestId,
+              e.toString(),
+              rejectedStatus: e.statusName,
+            ),
+          );
         } catch (e) {
           mainSendPort.send(
             EventOhRegisterFailed(message.requestId, e.toString()),
@@ -1109,18 +1146,31 @@ void _runWorker(SendPort mainSendPort) {
           () => client!.sendGroupInfoUpdate(message.groupId, message.label),
         );
       } else if (message is CmdRestoreOutboundHandle) {
-        await client!.restoreOutboundHandle(
-          OHRegistration(
-            ohId: message.ohId,
-            keypair: await OHKeypair.fromPrivateKeyBytes(
-              Uint8List.fromList(message.privateKeyBytes),
+        final restore = () async {
+          await client!.restoreOutboundHandle(
+            OHRegistration(
+              ohId: message.ohId,
+              keypair: await OHKeypair.fromPrivateKeyBytes(
+                Uint8List.fromList(message.privateKeyBytes),
+              ),
+              expiresAtMs: message.expiresAtMs,
+              channelId: message.channelId,
+              serverEndpoint: message.serverEndpoint,
+              lastCursor: message.lastCursor,
             ),
-            expiresAtMs: message.expiresAtMs,
-            channelId: message.channelId,
-            serverEndpoint: message.serverEndpoint,
-            lastCursor: message.lastCursor,
-          ),
-        );
+          );
+        }();
+        final earlier = restoring;
+        restoring = () async {
+          await earlier;
+          await restore.catchError((Object _) {}); // reported below
+        }();
+        await restore;
+      } else if (message is CmdBeginStateRestore) {
+        client!.beginStateRestore();
+      } else if (message is CmdCompleteStateRestore) {
+        await restoring;
+        client!.completeStateRestore();
       }
     } catch (e, stack) {
       RpLog.debug('RedPandaWorker: Error handling command $message: $e');

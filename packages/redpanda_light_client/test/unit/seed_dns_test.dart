@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
+import '../helpers/derived_registration.dart';
 import '../helpers/wait_for.dart';
 
 /// Socket that never answers: the dial is registered, the handshake never
@@ -270,12 +271,7 @@ void main() {
       () => client!.activePeerAddresses.contains(hostSeed),
       description: 'hostname peer verified',
     );
-    final oh = OHRegistration(
-      ohId: List.generate(20, (i) => i),
-      keypair: await OHKeypair.generate(),
-      expiresAtMs: DateTime.now()
-          .add(const Duration(days: 7))
-          .millisecondsSinceEpoch,
+    final oh = await derivedRegistration(
       channelId: 'alias-channel',
       serverEndpoint: ipSeed,
     );

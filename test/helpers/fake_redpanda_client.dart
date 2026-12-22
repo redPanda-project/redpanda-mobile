@@ -99,8 +99,18 @@ class FakeRedPandaClient implements RedPandaClient {
     return messageId ?? 'fake-${sentMessages.length}';
   }
 
+  /// The restore calls in order, to check that the bracket encloses them.
+  final List<String> restoreSteps = [];
+
+  @override
+  void beginStateRestore() => restoreSteps.add('begin');
+
+  @override
+  void completeStateRestore() => restoreSteps.add('complete');
+
   @override
   Future<void> restoreOutboundHandle(OHRegistration registration) async {
+    restoreSteps.add('handle');
     restoredHandles.add(registration);
   }
 
@@ -118,6 +128,7 @@ class FakeRedPandaClient implements RedPandaClient {
     Map<String, int>? sessionTags,
     String? pendingRgbHex,
   }) {
+    restoreSteps.add('channel');
     channelKeys[channelId] = encryptionKey;
     channelCreatorRoles[channelId] = isChannelCreator;
     channelRegistrations.add((

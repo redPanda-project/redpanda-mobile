@@ -1,0 +1,346 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:fixnum/fixnum.dart' as fixnum;
+import 'package:hex/hex.dart';
+import 'package:test/test.dart';
+
+import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
+import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
+import 'package:redpanda_light_client/src/models/key_pair.dart';
+import 'package:redpanda_light_client/src/models/node_id.dart';
+import 'package:redpanda_light_client/src/peer_repository.dart';
+
+import 'garlic_test_utils.dart';
+import 'wait_for.dart';
+
+/// A scripted full node with its own identity: it announces a public key, so
+/// the client knows its node id and can use it as a garlic hop. The exchange
+/// stays plaintext (`ActivePeer.plaintextTransportForTesting`).
+class ScriptedNode implements Socket {
+  ScriptedNode._(this.endpoint, this.hop, this._export);
+
+  static Future<ScriptedNode> create(String address, int seed) async {
+    final keys = await TestHopKeys.generate();
+    final export = Uint8List.fromList([
+      ...List<int>.generate(32, (i) => i + seed),
+      ...keys.publicKey,
+    ]);
+    final nodeId = NodeId.fromPublicKeyBytes(export);
+    return ScriptedNode._(
+      address,
+      TestHop(Uint8List.fromList(HEX.decode(nodeId.toHex())), keys),
+      export,
+    );
+  }
+
+  final String endpoint;
+  final TestHop hop;
+  final Uint8List _export;
+
+  /// Status of the answers to register (150) and fetch (152).
+  Status registerStatus = Status.OK;
+
+  /// False: registrations are received and never answered.
+  bool answersRegistration = true;
+
+  /// False: fetches are received and never answered.
+  bool answersFetch = true;
+
+  /// False: no new connection is accepted.
+  bool reachable = true;
+
+  /// Sends a register answer with [protobuf] as its body.
+  void sendRegisterAnswer(List<int> protobuf) => _sendFrame(151, protobuf);
+
+  /// Runs when a registration arrives, before it is answered.
+  void Function()? onRegistration;
+
+  /// Sends a register answer of its own accord, e.g. a late one.
+  void answerRegistration(Status status, {fixnum.Int64? expiresAtMs}) =>
+      _sendFrame(
+        151,
+        (RegisterOhResponse()
+              ..status = status
+              ..expiresAtMs = expiresAtMs ?? fixnum.Int64.ZERO)
+            .writeToBuffer(),
+      );
+  Status fetchStatus = Status.OK;
+
+  /// Delivered with the next fetch.
+  final List<MailItem> mailbox = [];
+
+  final List<RegisterOhRequest> registrations = [];
+  final List<FetchRequest> fetches = [];
+
+  /// Flaschenpost v2 packets (142).
+  final List<Uint8List> garlic = [];
+
+  var _incoming = StreamController<Uint8List>();
+  final List<int> _buffer = [];
+  bool _helloAnswered = false;
+
+  static const _framed = {8, 120, 121, 122, 130, 141, 142, 150, 152, 156, 159};
+
+  /// Accepts a new connection after the last one was dropped ([destroy]).
+  void _accept() {
+    if (!_incoming.isClosed) return;
+    _incoming = StreamController<Uint8List>();
+    _buffer.clear();
+    _helloAnswered = false;
+  }
+
+  void _send(List<int> data) {
+    if (!_incoming.isClosed) _incoming.add(Uint8List.fromList(data));
+  }
+
+  void _sendFrame(int command, List<int> protobuf) {
+    final length = ByteData(4)..setInt32(0, protobuf.length);
+    _send([command, ...length.buffer.asUint8List(), ...protobuf]);
+  }
+
+  @override
+  void add(List<int> data) {
+    _buffer.addAll(data);
+    if (!_helloAnswered) {
+      if (_buffer.length < 30) return;
+      _buffer.removeRange(0, 30);
+      _helloAnswered = true;
+      _send([...'k3gV'.codeUnits, 22, 0, ...Uint8List(24)]);
+    }
+    while (_buffer.isNotEmpty) {
+      final command = _buffer.first;
+      if (command == 1) {
+        _buffer.removeAt(0);
+        _send([2, ..._export]);
+      } else if (command == 3) {
+        if (_buffer.length < 33) return;
+        _buffer.removeRange(0, 33);
+      } else if (_framed.contains(command)) {
+        if (_buffer.length < 5) return;
+        final length = ByteData.sublistView(
+          Uint8List.fromList(_buffer.sublist(1, 5)),
+        ).getInt32(0);
+        if (_buffer.length < 5 + length) return;
+        final payload = Uint8List.fromList(_buffer.sublist(5, 5 + length));
+        _buffer.removeRange(0, 5 + length);
+        _handle(command, payload);
+      } else {
+        _buffer.removeAt(0);
+      }
+    }
+  }
+
+  void _handle(int command, Uint8List payload) {
+    switch (command) {
+      case 142:
+        garlic.add(payload);
+      case 150:
+        final request = RegisterOhRequest.fromBuffer(payload);
+        registrations.add(request);
+        onRegistration?.call();
+        if (!answersRegistration) return;
+        answerRegistration(
+          registerStatus,
+          expiresAtMs: request.requestedExpiresAt,
+        );
+      case 152:
+        fetches.add(FetchRequest.fromBuffer(payload));
+        if (!answersFetch) return;
+        final response = FetchResponse()
+          ..status = fetchStatus
+          ..nextCursor = fixnum.Int64.ZERO;
+        if (fetchStatus == Status.OK) {
+          response.items.addAll(mailbox);
+          mailbox.clear();
+        }
+        _sendFrame(153, response.writeToBuffer());
+      case 156:
+        _sendFrame(
+          157,
+          (AckFetchResponse()..status = Status.OK).writeToBuffer(),
+        );
+      case 159:
+        _sendFrame(
+          160,
+          (SubscribeResponse()..status = Status.OK).writeToBuffer(),
+        );
+    }
+  }
+
+  @override
+  StreamSubscription<Uint8List> listen(
+    void Function(Uint8List event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => _incoming.stream.listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+
+  @override
+  Future<void> get done => Completer<void>().future;
+
+  @override
+  bool setOption(SocketOption option, bool enabled) => true;
+
+  @override
+  void destroy() => _incoming.close();
+
+  @override
+  Future<void> close() async => _incoming.close();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A client connected to [nodes], with three further relay candidates that
+/// are known but never reachable.
+class ScriptedNetwork {
+  ScriptedNetwork._(
+    this.client,
+    this.nodes,
+    this.relays,
+    this.dialled,
+    this.directory,
+  );
+
+  final RedPandaLightClient client;
+
+  /// The client's peer directory.
+  final PeerRepository directory;
+  final List<ScriptedNode> nodes;
+  final List<TestHop> relays;
+
+  /// Every address the client tried to dial.
+  final List<String> dialled;
+
+  /// Added to the client clock.
+  Duration clockOffset = Duration.zero;
+
+  /// Added to the client's monotonic clock.
+  Duration elapsedOffset = Duration.zero;
+
+  static Future<ScriptedNetwork> start({int nodeCount = 1}) async {
+    final nodes = [
+      for (var i = 0; i < nodeCount; i++)
+        await ScriptedNode.create('node$i:5000', 10 + i),
+    ];
+    final repo = InMemoryPeerRepository();
+    final relays = <TestHop>[];
+    for (var i = 0; i < 3; i++) {
+      final hop = await TestHop.generate(i + 1);
+      relays.add(hop);
+      repo.updatePeer(
+        '10.7.0.$i:5000',
+        nodeId: HEX.encode(hop.nodeId),
+        encryptionPublicKey: HEX.encode(hop.keys.publicKey),
+      );
+    }
+    final keys = await KeyPair.generate();
+    final dialled = <String>[];
+    final watch = Stopwatch()..start();
+    late final ScriptedNetwork network;
+    final client = RedPandaLightClient(
+      selfNodeId: NodeId.fromPublicKey(keys),
+      selfKeys: keys,
+      seeds: [for (final node in nodes) node.endpoint],
+      peerRepository: repo,
+      now: () => DateTime.now().add(network.clockOffset),
+      elapsed: () => watch.elapsed + network.elapsedOffset,
+      socketFactory: (host, port) async {
+        dialled.add('$host:$port');
+        for (final node in nodes) {
+          if (node.endpoint == '$host:$port' && node.reachable) {
+            return node.._accept();
+          }
+        }
+        throw const SocketException('unreachable in this test');
+      },
+    );
+    network = ScriptedNetwork._(client, nodes, relays, dialled, repo);
+    await client.connect();
+    await waitFor(
+      () => client.activePeerAddresses.length == nodeCount,
+      timeout: const Duration(seconds: 15),
+      description: 'all scripted nodes connected',
+    );
+    // The public keys arrive right after the magic.
+    await Future.delayed(const Duration(milliseconds: 200));
+    return network;
+  }
+
+  int get registrationCount =>
+      nodes.fold(0, (sum, node) => sum + node.registrations.length);
+
+  /// Every garlic packet sent so far, peeled to its delivery.
+  Future<List<PeeledPacket>> peeled() async {
+    final keyring = [...relays, for (final node in nodes) node.hop];
+    return [
+      for (final node in nodes)
+        for (final packet in List.of(node.garlic)) await peel(packet, keyring),
+    ];
+  }
+}
+
+/// The delivery inside a garlic packet: its command, target mailbox, the hops
+/// it travelled, the ack tag it asks for and the deposited payload.
+class PeeledPacket {
+  PeeledPacket(this.cmd, this.ohId, this.route, this.ackTag, this.payload);
+
+  final int cmd;
+  final Uint8List ohId;
+
+  /// Node ids (hex) of the hops, in order.
+  final List<String> route;
+  final Uint8List? ackTag;
+  final Uint8List payload;
+}
+
+Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
+  final route = <String>[];
+  while (true) {
+    final parsed = ParsedPacket.parse(packet);
+    final hop = keyring.firstWhere(
+      (h) => HEX.encode(h.nodeId) == HEX.encode(parsed.nextHop),
+      orElse: () => fail('next hop outside the keyring'),
+    );
+    route.add(HEX.encode(hop.nodeId));
+    final plain = await parsed.decryptLayer(hop.keys.privateKey);
+    final cmd = plain[0];
+    if (cmd == GarlicBuilder.cmdForward) {
+      packet = GarlicBuilder.buildPacket(
+        plain.sublist(1, 21),
+        plain.sublist(21),
+      );
+      continue;
+    }
+    if (cmd == GarlicBuilder.cmdRecordLookup ||
+        cmd == GarlicBuilder.cmdRecordStore) {
+      return PeeledPacket(cmd, Uint8List(0), route, null, Uint8List(0));
+    }
+    final ohId = Uint8List.fromList(plain.sublist(1, 21));
+    Uint8List? ackTag;
+    var offset = 21;
+    if (cmd == GarlicBuilder.cmdDeliverTagged) {
+      offset = 37;
+    } else if (cmd == GarlicBuilder.cmdDeliverAcked) {
+      final at = 22 + plain[21];
+      ackTag = Uint8List.fromList(plain.sublist(at + 20, at + 36));
+      offset = at + 37 + plain[at + 36] * 52;
+    }
+    final length = ByteData.sublistView(plain).getUint32(offset);
+    return PeeledPacket(
+      cmd,
+      ohId,
+      route,
+      ackTag,
+      Uint8List.fromList(plain.sublist(offset + 4, offset + 4 + length)),
+    );
+  }
+}

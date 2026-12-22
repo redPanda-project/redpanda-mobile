@@ -157,6 +157,8 @@ class MessageSyncService {
         await handleNodeScores(update.scores);
       case OwnOhSetUpdate():
         await handleOhRegistrationUpdate(update);
+      case OwnOhRemovedUpdate():
+        await _outboundHandles.delete(HEX.encode(update.ohId));
       case CounterpartOhUpdate():
         try {
           await handleCounterpartOhUpdate(update);
@@ -312,22 +314,39 @@ class MessageSyncService {
   /// client so polling resumes from the persisted cursor after a restart.
   ///
   /// One of the two callers of [_registerChannel] — see [registerChannel].
+  ///
+  /// T234: the client adds and moves no mailbox between the two restore
+  /// calls, and everything is read before the first channel is handed over,
+  /// so that channels and mailboxes arrive without a pause in between.
   Future<void> restorePersistedState() async {
-    final channels = await _db.select(_db.channels).get();
-    final allTags = await _db.select(_db.sessionTags).get();
-    for (final channel in channels) {
-      _registerChannel(channel, {
-        for (final tag in allTags)
-          if (tag.conversationId == channel.conversationId)
-            tag.tag: tag.createdAt.millisecondsSinceEpoch,
-      });
-    }
+    _client.beginStateRestore();
+    try {
+      final channels = await _db.select(_db.channels).get();
+      final allTags = await _db.select(_db.sessionTags).get();
+      final registrations = <OHRegistration>[];
+      for (final handle in await _outboundHandles.getAllValid()) {
+        try {
+          registrations.add(await _outboundHandles.toRegistration(handle));
+        } catch (e) {
+          debugPrint('Skipping an unreadable mailbox row: $e');
+        }
+      }
 
-    final handles = await _outboundHandles.getAllValid();
-    for (final handle in handles) {
-      await _client.restoreOutboundHandle(
-        await _outboundHandles.toRegistration(handle),
-      );
+      for (final channel in channels) {
+        _registerChannel(channel, {
+          for (final tag in allTags)
+            if (tag.conversationId == channel.conversationId)
+              tag.tag: tag.createdAt.millisecondsSinceEpoch,
+        });
+      }
+      // All started before the first is awaited: they keep their order and
+      // none waits for another.
+      await Future.wait([
+        for (final registration in registrations)
+          _client.restoreOutboundHandle(registration),
+      ]);
+    } finally {
+      _client.completeStateRestore();
     }
 
     // MS06: feed persisted node scores back into the hop selection.
@@ -376,6 +395,9 @@ class MessageSyncService {
   /// registers a channel with fewer arguments is a bug, not an optimization.
   void _registerChannel(ChannelRow channel, Map<String, int> sessionTags) {
     _registeredChannelIds.add(channel.conversationId);
+    // T234: with the auth key also for rows that only have the single-target
+    // columns; it tells the client which form the mailbox has.
+    final counterparts = knownCounterpartMailboxes(channel);
     _client.addChannelKeys(
       channel.conversationId,
       HEX.decode(channel.encryptionKey),
@@ -389,7 +411,7 @@ class MessageSyncService {
       counterpartOhEndpoint: channel.counterpartOhEndpoint,
       // T42: restore the full persisted counterpart OH set so the deposit fan-out
       // survives a restart (the partner only re-announces on change).
-      counterpartOhSet: decodeCounterpartOhSet(channel.counterpartOhSet),
+      counterpartOhSet: counterparts.isEmpty ? null : counterparts,
       // The creator is the device holding the channel auth private key;
       // a device that joined via QR code holds only the public key.
       isChannelCreator: channel.authPrivateKey != null,

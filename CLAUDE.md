@@ -88,8 +88,8 @@ registry mirror) and `crypto_root.dart` (composition root).
     `dart:ffi` or the platform, and crypto inside packages classified
     non-crypto (`uuid`). A local path package classified non-crypto is not
     scanned either (today the only path dependency is the light client,
-    which is). The client (nonces of signed mailbox requests, the id
-    of a new mailbox, some message ids), `client/rendezvous_timing.dart`
+    which is). The client (nonces of signed mailbox requests, some
+    message ids), `client/rendezvous_timing.dart`
     (timer jitter, `Random.secure()` as the default of an injectable
     `Random`), `garlic/hop_selector.dart` (hop choice, a non-secure
     `Random()`) and `lib/services/field_diagnostics.dart` (boot id) still

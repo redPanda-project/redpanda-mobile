@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:fixnum/fixnum.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/crypto/oh_id.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
@@ -248,10 +249,12 @@ void main() {
       );
       expect(node.failure, isNull);
 
-      // A restored mailbox with a FIXED key and id.
+      // A restored mailbox with a FIXED key and the id derived from it (only
+      // such a mailbox is renewed).
       final keypair = await OHKeypair.fromPrivateKeyBytes(seed);
+      final restoredId = OhId.derive(keypair.publicKeyBytes);
       final restored = OHRegistration(
-        ohId: ohId,
+        ohId: restoredId,
         keypair: keypair,
         expiresAtMs: expiresAt,
         lastCursor: 41,
@@ -278,7 +281,7 @@ void main() {
       await client.disconnect();
 
       Uint8List seedOf(List<int> requestOhId) {
-        if (hex(requestOhId) == hex(ohId)) return seed;
+        if (hex(requestOhId) == hex(restoredId)) return seed;
         expect(hex(requestOhId), hex(created.ohId), reason: 'unknown mailbox');
         return created.keypair.privateKeyBytes;
       }
@@ -383,7 +386,7 @@ void main() {
       final firstFetch = FetchRequest.fromBuffer(
         node.clientCommands.firstWhere((c) => c.command == cmdFetch).payload,
       );
-      expect(hex(firstFetch.ohId), hex(ohId));
+      expect(hex(firstFetch.ohId), hex(restoredId));
       expect(firstFetch.cursor.toInt(), 41);
     });
   });
