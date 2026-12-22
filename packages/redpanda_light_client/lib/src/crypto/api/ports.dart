@@ -82,7 +82,9 @@ abstract interface class Verifier {
 
   /// True iff [signature] is a valid signature of [message] under
   /// [publicKey]. Returns `false` for any malformed input (wrong lengths,
-  /// key of another algorithm) instead of throwing.
+  /// key of another algorithm) instead of throwing. A `false` can also stem
+  /// from a shortage of resources inside an algorithm: do not record it as
+  /// lasting proof that a signature is invalid.
   Future<bool> verify(
     PublicKey publicKey,
     List<int> message,

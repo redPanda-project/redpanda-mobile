@@ -116,8 +116,10 @@ final class SlhDsaSha2256sAdapter implements Signer, Verifier {
         pq.SlhDsaParams.sha2256s,
       );
     } on OutOfMemoryError {
-      // These two say nothing about the signature: `false` would turn a
-      // shortage of this process into a verdict on the peer's bytes.
+      // Passed on if they get this far. The library catches
+      // within the verification and answers `false` itself, so a `false` can
+      // also stem from a shortage of resources: do not record it as lasting
+      // proof of an invalid signature.
       rethrow;
     } on StackOverflowError {
       rethrow;

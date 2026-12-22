@@ -110,8 +110,10 @@ final class MlDsa87Adapter implements Signer, Verifier {
         pq.DilithiumParams.mlDsa87,
       );
     } on OutOfMemoryError {
-      // These two say nothing about the signature: `false` would turn a
-      // shortage of this process into a verdict on the peer's bytes.
+      // Passed on if they get this far. The library catches while unpacking
+      // and answers `false` itself, so a `false` can also stem from a shortage
+      // of resources: do not record it as lasting proof of an invalid
+      // signature.
       rethrow;
     } on StackOverflowError {
       rethrow;
