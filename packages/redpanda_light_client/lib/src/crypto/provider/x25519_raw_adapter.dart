@@ -47,10 +47,12 @@ final class X25519RawAdapter implements DiffieHellman {
   @override
   Future<CryptoKeyPair> deriveKeyPair(List<int> seed, String label) async {
     checkDeriveArguments(seed, label, _keyLength, 'X25519 private key');
-    final keyPair = await _x25519.newKeyPairFromSeed(seed);
+    // Copied before the first await: a caller may reuse its buffer.
+    final ownSeed = Uint8List.fromList(seed);
+    final keyPair = await _x25519.newKeyPairFromSeed(ownSeed);
     final publicKey = await keyPair.extractPublicKey();
     return CryptoKeyPair(
-      privateKey: PrivateKey(algId, Uint8List.fromList(seed)),
+      privateKey: PrivateKey(algId, ownSeed),
       publicKey: PublicKey(algId, Uint8List.fromList(publicKey.bytes)),
     );
   }
