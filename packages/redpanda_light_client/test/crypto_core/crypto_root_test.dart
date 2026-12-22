@@ -7,6 +7,7 @@ import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/provider/secure_random_source.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
+import 'package:redpanda_light_client/src/crypto/suite/standard_suites.dart';
 import 'package:redpanda_light_client/src/crypto/suite/suite_registry.dart';
 import 'package:test/test.dart';
 
@@ -179,6 +180,38 @@ void main() {
     },
   );
 
+  test('CryptoRoot.fromRegistry: a registry or provider that lacks what the '
+      'root wires is an ArgumentError', () {
+    final provider = StandardCryptoProvider();
+    final withoutLinkSuite = SuiteRegistry(
+      provider: provider,
+      algorithms: StandardSuites.algorithms,
+      suites: [
+        for (final row in StandardSuites.suites)
+          if (row.id != StandardSuites.linkP23) row,
+      ],
+      signatureSets: StandardSuites.signatureSets,
+    );
+    final withoutDigest = SuiteRegistry.standard(
+      _NoDigestProvider(provider, StandardSuites.hkdfSha256),
+    );
+    for (final (registry, id) in [
+      (withoutLinkSuite, StandardSuites.linkP23.toString()),
+      (withoutDigest, StandardSuites.hkdfSha256.toString()),
+    ]) {
+      expect(
+        () => CryptoRoot.fromRegistry(registry),
+        throwsA(
+          isA<ArgumentError>().having(
+            (e) => e.message,
+            'message',
+            contains(id),
+          ),
+        ),
+      );
+    }
+  });
+
   // Review findings 2-2 / 6-4: the production path takes nothing from the
   // caller.
   test('the lazy production root draws from the secure system source', () {
@@ -246,4 +279,38 @@ final class _AliasingRandomSource implements RandomSource {
   Uint8List bytes(int count) => last = Uint8List.fromList(
     List<int>.generate(count, (i) => (_next++ * 31 + i) & 0xff),
   );
+}
+
+/// [_inner] without the digest registered under [_missing].
+final class _NoDigestProvider implements CryptoProvider {
+  _NoDigestProvider(this._inner, this._missing);
+
+  final CryptoProvider _inner;
+  final AlgId _missing;
+
+  @override
+  Digest digest(AlgId id) => id == _missing
+      ? throw UnknownCryptoIdException('no hash $id')
+      : _inner.digest(id);
+
+  @override
+  RandomSource get random => _inner.random;
+
+  @override
+  DiffieHellman diffieHellman(AlgId id) => _inner.diffieHellman(id);
+
+  @override
+  Signer signer(AlgId id) => _inner.signer(id);
+
+  @override
+  Verifier verifier(AlgId id) => _inner.verifier(id);
+
+  @override
+  Aead aead(AlgId id) => _inner.aead(id);
+
+  @override
+  Kdf kdf(AlgId id) => _inner.kdf(id);
+
+  @override
+  Kem kem(AlgId id) => _inner.kem(id);
 }
