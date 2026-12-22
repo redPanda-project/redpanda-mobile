@@ -27,6 +27,14 @@ export 'outbound.pbenum.dart';
 ///   v1 (legacy):   signature = DER ECDSA (brainpool) over [CMD_BYTE | fields | timestamp | nonce]
 ///                  oh_auth_public_key = 65-byte brainpool key — deprecated; still accepted during
 ///                  the transition phase and removed once protocol-v22 support is dropped
+///
+/// T234: the mailbox id is derived from the auth key,
+///   oh_id = SHA-256("redpanda.oh.v1" | oh_auth_public_key)[0..20]
+/// The owner also signs, with the same key, which node hosts the mailbox and until when:
+///   owner_signature = Ed25519 over [0x02 | "redpanda.oh.owner.v1" | oh_id(20) | node_id(20) |
+///                     expires_at_ms(8, big endian)]
+/// node_id is the 20-byte id of the node the request is sent to, expires_at_ms equals
+/// requested_expires_at.
 class RegisterOhRequest extends $pb.GeneratedMessage {
   factory RegisterOhRequest({
     $core.List<$core.int>? ohId,
@@ -35,6 +43,7 @@ class RegisterOhRequest extends $pb.GeneratedMessage {
     $fixnum.Int64? timestampMs,
     $core.List<$core.int>? nonce,
     $core.List<$core.int>? signature,
+    $core.List<$core.int>? ownerSignature,
   }) {
     final result = RegisterOhRequest._();
     if (ohId != null) result.ohId = ohId;
@@ -44,6 +53,7 @@ class RegisterOhRequest extends $pb.GeneratedMessage {
     if (timestampMs != null) result.timestampMs = timestampMs;
     if (nonce != null) result.nonce = nonce;
     if (signature != null) result.signature = signature;
+    if (ownerSignature != null) result.ownerSignature = ownerSignature;
     return result;
   }
 
@@ -71,6 +81,8 @@ class RegisterOhRequest extends $pb.GeneratedMessage {
         5, _omitFieldNames ? '' : 'nonce', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         6, _omitFieldNames ? '' : 'signature', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        7, _omitFieldNames ? '' : 'ownerSignature', $pb.PbFieldType.OY)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -148,6 +160,15 @@ class RegisterOhRequest extends $pb.GeneratedMessage {
   $core.bool hasSignature() => $_has(5);
   @$pb.TagNumber(6)
   void clearSignature() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $core.List<$core.int> get ownerSignature => $_getN(6);
+  @$pb.TagNumber(7)
+  set ownerSignature($core.List<$core.int> value) => $_setBytes(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasOwnerSignature() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearOwnerSignature() => $_clearField(7);
 }
 
 class RegisterOhResponse extends $pb.GeneratedMessage {
@@ -833,6 +854,12 @@ class FlaschenpostPutResponse extends $pb.GeneratedMessage {
 /// keypair deterministically derived from the oh_id (domain tag "redpanda.oh.announce.v1"), so
 /// anyone who knows the oh_id can compute the lookup key — and only they can. The serialized
 /// record is padded to a fixed size so record size does not reveal which OH is announced.
+///
+/// T234: owner_proof lets a resolver that knows the oh_id verify record -> auth key -> oh_id:
+///   owner_proof = nonce(12) | AES-256-GCM(K, nonce, oh_auth_public_key(32) | expires_at_ms(8) |
+///                 owner_signature(64))       K = SHA-256("redpanda.oh.owner.proof.v1" | oh_id)
+/// no associated data, the 16-byte tag at the end. owner_signature covers the oh_id, this node_id
+/// and expires_at_ms (see RegisterOhRequest).
 class OhNodeRecord extends $pb.GeneratedMessage {
   factory OhNodeRecord({
     $core.List<$core.int>? ohIdHash,
@@ -840,6 +867,7 @@ class OhNodeRecord extends $pb.GeneratedMessage {
     $core.String? endpoint,
     $fixnum.Int64? announcedAtMs,
     $core.List<$core.int>? padding,
+    $core.List<$core.int>? ownerProof,
   }) {
     final result = OhNodeRecord._();
     if (ohIdHash != null) result.ohIdHash = ohIdHash;
@@ -847,6 +875,7 @@ class OhNodeRecord extends $pb.GeneratedMessage {
     if (endpoint != null) result.endpoint = endpoint;
     if (announcedAtMs != null) result.announcedAtMs = announcedAtMs;
     if (padding != null) result.padding = padding;
+    if (ownerProof != null) result.ownerProof = ownerProof;
     return result;
   }
 
@@ -872,6 +901,8 @@ class OhNodeRecord extends $pb.GeneratedMessage {
     ..aInt64(4, _omitFieldNames ? '' : 'announcedAtMs')
     ..a<$core.List<$core.int>>(
         5, _omitFieldNames ? '' : 'padding', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        6, _omitFieldNames ? '' : 'ownerProof', $pb.PbFieldType.OY)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -940,6 +971,15 @@ class OhNodeRecord extends $pb.GeneratedMessage {
   $core.bool hasPadding() => $_has(4);
   @$pb.TagNumber(5)
   void clearPadding() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.List<$core.int> get ownerProof => $_getN(5);
+  @$pb.TagNumber(6)
+  set ownerProof($core.List<$core.int> value) => $_setBytes(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasOwnerProof() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearOwnerProof() => $_clearField(6);
 }
 
 /// MS06: R-ACK (routing acknowledgment) payload. Generated by the node that makes the final

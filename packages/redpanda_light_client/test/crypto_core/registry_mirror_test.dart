@@ -11,9 +11,17 @@
 /// only one side has, and any key or format version this test does not know
 /// (so that an upstream schema extension cannot pass unnoticed).
 ///
+/// Every row and value of the registry is either implemented in Dart (the
+/// rows of `StandardSuites`, compared and, for the algorithms, exercised
+/// through the ports) or listed below as "not implemented in Dart yet" with
+/// its complete expected content, so a changed number there is red as well.
+/// A registry row in neither place is red. Nothing is skipped silently: when
+/// Dart implements a row, it moves from the list to `StandardSuites`.
+///
 /// Not compared — the registry's own prose, listed in the `_ignored…`
 /// constants below. Every other key must be known here, so a new field is
-/// never ignored by accident. `phase` must be 1: this is the phase 1 mirror,
+/// never ignored by accident. `phase` must be [_mirroredPhase] (the Dart rows are
+/// the phase 1 subset, the phase 2 rows are listed as not implemented),
 /// and `generatedFrom` must name the Java class the mirror follows.
 library;
 
@@ -31,10 +39,12 @@ import 'support/hex.dart';
 import 'vectors/generated_vectors.dart';
 
 /// The `formatVersion` whose schema the key sets below describe.
-const _understoodFormatVersion = 1;
+const _understoodFormatVersion = 2;
 
-/// The MS-CA phase whose registry the Dart rows mirror.
-const _mirroredPhase = 1;
+/// The MS-CA phase whose registry this test knows. The Dart rows implement
+/// the phase 1 subset; the phase 2 rows are in the lists "not implemented in
+/// Dart yet" below.
+const _mirroredPhase = 2;
 
 /// The redpandaj class that generates the registry and that the Dart rows
 /// mirror (`generatedFrom`).
@@ -49,6 +59,14 @@ const _topLevelKeys = {
   'algorithms',
   'suites',
   'signatureSchemes',
+  'values',
+};
+const _valuesKeys = {
+  'limits',
+  'lifetimes',
+  'signatureSets',
+  'anchorSets',
+  'fixedPurpose',
 };
 const _testOnlyKeys = {'first', 'last'};
 const _algorithmKeys = {'id', 'name', 'role', 'lengths'};
@@ -78,7 +96,181 @@ const _lengthKeysByRole = {
   'SIG': {'publicKey', 'privateKey', 'seed', 'signature'},
   'AEAD': {'key', 'nonce', 'tag'},
   'KDF': {'hash', 'maxExpand'},
+  'KEM': {'publicKey', 'privateKey', 'seed', 'ciphertext', 'sharedSecret'},
+  'HASH': {'hash'},
 };
+
+/// The registry roles Dart has a port for. KEM and HASH rows exist in the
+/// registry (format 2) but have no Dart port yet: all of them are listed in
+/// [_notImplementedAlgorithms].
+const _rolesWithDartPort = {'DH', 'SIG', 'AEAD', 'KDF'};
+
+// --- Registry content Dart does not implement yet -----------------------
+//
+// Each entry is the complete expected row (prose left out), compared exactly
+// with the registry row of the same address. Removing an entry without
+// implementing the row in `StandardSuites` is red, and so is a row in the
+// registry that is in neither place.
+
+/// Algorithm rows without a Dart adapter (T217 adds them).
+const List<Map<String, Object?>> _notImplementedAlgorithms = [
+  {
+    'id': '0x0120',
+    'name': 'RP-MLKEM1024-X25519 (named hybrid KEM, ML-KEM-1024 + raw X25519)',
+    'role': 'KEM',
+    'lengths': {
+      'publicKey': 1600,
+      'privateKey': 32,
+      'seed': 32,
+      'ciphertext': 1600,
+      'sharedSecret': 32,
+    },
+  },
+  {
+    'id': '0x0203',
+    'name': 'ML-DSA-87 (FIPS 204)',
+    'role': 'SIG',
+    'lengths': {
+      'publicKey': 2592,
+      'privateKey': 32,
+      'seed': 32,
+      'signature': 4627,
+    },
+  },
+  {
+    'id': '0x0210',
+    'name': 'SLH-DSA-SHA2-256s (FIPS 205)',
+    'role': 'SIG',
+    'lengths': {
+      'publicKey': 64,
+      'privateKey': 96,
+      'seed': 96,
+      'signature': 29792,
+    },
+  },
+  {
+    'id': '0x0302',
+    'name': 'ChaCha20-Poly1305 (RFC 8439)',
+    'role': 'AEAD',
+    'lengths': {'key': 32, 'nonce': 12, 'tag': 16},
+  },
+  {
+    'id': '0x0402',
+    'name': 'HKDF-SHA-512 (RFC 5869; SHA-512 is the suite\'s hash)',
+    'role': 'KDF',
+    'lengths': {'hash': 64, 'maxExpand': 16320},
+  },
+  {
+    'id': '0x0501',
+    'name': 'SHA-256 (FIPS 180-4)',
+    'role': 'HASH',
+    'lengths': {'hash': 32},
+  },
+  {
+    'id': '0x0502',
+    'name': 'SHA-512 (FIPS 180-4)',
+    'role': 'HASH',
+    'lengths': {'hash': 64},
+  },
+];
+
+/// Suite rows without a Dart implementation: registered upstream, unused on
+/// the wire until protocol 24.
+const List<Map<String, Object?>> _notImplementedSuites = [
+  {
+    'id': '0x0111',
+    'name': 'L-H1',
+    'layer': 'LINK',
+    'keyAgreement': {
+      'role': 'KEM',
+      'algorithms': ['0x0120'],
+    },
+    'aead': '0x0301',
+    'kdf': '0x0402',
+    'sizes': <String, Object?>{},
+  },
+  {
+    'id': '0x0112',
+    'name': 'L-H2',
+    'layer': 'LINK',
+    'keyAgreement': {
+      'role': 'KEM',
+      'algorithms': ['0x0120'],
+    },
+    'aead': '0x0302',
+    'kdf': '0x0402',
+    'sizes': <String, Object?>{},
+  },
+  {
+    'id': '0x0202',
+    'name': 'O-C2',
+    'layer': 'ONION',
+    'keyAgreement': {
+      'role': 'DH',
+      'algorithms': ['0x0181'],
+    },
+    'aead': '0x0302',
+    'kdf': '0x0402',
+    'sizes': {'cellSize': 2048},
+  },
+];
+
+/// The registry order of all rows, implemented or not. The whole table's
+/// order counts, so a reordering upstream is red.
+const _algorithmOrder = [
+  '0x0120 KEM',
+  '0x0181 DH',
+  '0x0201 SIG',
+  '0x0203 SIG',
+  '0x0210 SIG',
+  '0x0301 AEAD',
+  '0x0302 AEAD',
+  '0x0401 KDF',
+  '0x0402 KDF',
+  '0x0501 HASH',
+  '0x0502 HASH',
+];
+const _suiteOrder = [
+  '0x0100',
+  '0x0111',
+  '0x0112',
+  '0x0201',
+  '0x0202',
+  '0x0301',
+];
+
+/// Signature scheme rows without a Dart implementation (none).
+const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
+
+/// The `values` section (format 2): limits, lifetimes, signature sets with
+/// the `rp-sig-v1` encoding, anchor sets and fixed-purpose algorithms.
+/// Dart implements none of it yet (the `S-C` of `signatureSets` is not the
+/// raw signature scheme `S-C`), so every key is listed here and compared
+/// exactly. What is compared are the set members, limits and algorithm ids.
+/// The `rp-sig-v1` encoding itself is described only in the registry's
+/// `notes`, which this test ignores: it is NOT pinned here. The shared
+/// cross-language vectors must cover that format when Dart implements it.
+const Map<String, Object?> _notImplementedValues = {
+  'limits': <String, Object?>{},
+  'lifetimes': <String, Object?>{},
+  'signatureSets': {
+    'S-C': ['0x0201'],
+    'S-H': ['0x0201', '0x0203'],
+  },
+  'anchorSets': {
+    'anchor-node-v1': ['0x0201', '0x0203', '0x0210'],
+  },
+  'fixedPurpose': {
+    'fingerprint': '0x0501',
+    'proofOfWork': '0x0501',
+    'negativeCache': '0x0501',
+    'updateDigest': '0x0502',
+    'nodeSeedExpansion': '0x0501',
+  },
+};
+
+/// The `values` Dart implements (none yet).
+const Map<String, Object?> _dartValues = <String, Object?>{};
 
 // Descriptive text that is NOT compared — exactly the fields the registry's
 // own note names as prose: top-level `notes`, `suites[].purpose` and
@@ -163,31 +355,106 @@ Map<String, Object?> _without(Map<String, Object?> row, Set<String> ignored) =>
 /// The address of an algorithm row: its (id, role) pair.
 String _algorithmKey(Map<String, Object?> row) => '${row['id']} ${row['role']}';
 
-/// Row by row: the same identifiers in the same order, then every compared
-/// field. [identifier] names a row.
+/// Row by row. Every registry row is either a Dart row ([dart]) or listed
+/// as not implemented in Dart ([notInDart], complete expected content); both
+/// lists together must name exactly the registry's rows, no row twice, and
+/// the Dart rows must appear in the registry in the order Dart lists them.
+/// Then every compared field of every row is checked. [identifier] names a
+/// row.
 void _expectSameRows(
   String what,
   Object? Function(Map<String, Object?> row) identifier,
   List<Map<String, Object?>> dart,
+  List<Map<String, Object?>> notInDart,
   List<_Json> json,
-  Set<String> ignored,
-) {
+  Set<String> ignored, {
+  List<Object?>? order,
+}) {
+  final dartIds = [for (final row in dart) identifier(row)];
+  final notInDartIds = [for (final row in notInDart) identifier(row)];
+  final jsonIds = [for (final row in json) identifier(row)];
   expect(
-    [for (final row in json) identifier(row)],
-    [for (final row in dart) identifier(row)],
+    {...dartIds, ...notInDartIds},
+    hasLength(dartIds.length + notInDartIds.length),
+    reason:
+        '$what: a row is both implemented in Dart and listed as not '
+        'implemented, or listed twice',
+  );
+  expect(
+    {...jsonIds},
+    hasLength(jsonIds.length),
+    reason: '$what: crypto-registry.json lists a row twice',
+  );
+  expect(
+    jsonIds.toSet(),
+    {...dartIds, ...notInDartIds},
+    reason:
+        '$what: crypto-registry.json (actual) has rows that are neither '
+        'Dart rows nor listed as not implemented in Dart in '
+        'registry_mirror_test.dart, or the Dart side has rows the registry '
+        'lacks (expected = Dart rows + the not-implemented list)',
+  );
+  expect(
+    [
+      for (final id in jsonIds)
+        if (dartIds.contains(id)) id,
+    ],
+    dartIds,
     reason:
         '$what: crypto-registry.json (actual) and the Dart StandardSuites '
-        '(expected) do not list the same rows in the same order',
+        '(expected) do not list the Dart rows in the same order',
   );
-  for (var i = 0; i < dart.length; i++) {
+  expect(
+    jsonIds,
+    order ?? [...dartIds, ...notInDartIds],
+    reason:
+        '$what: crypto-registry.json (actual) lists the rows in another '
+        'order than the expected registry order (expected) — the order of '
+        'the whole table counts',
+  );
+  final expectedById = {
+    for (final row in [...dart, ...notInDart]) identifier(row): row,
+  };
+  for (final row in json) {
+    final id = identifier(row);
     expect(
-      _without(json[i], ignored),
-      _without(dart[i], ignored),
+      _without(row, ignored),
+      _without(expectedById[id]!, ignored),
       reason:
-          '$what ${identifier(dart[i])}: crypto-registry.json (actual) '
-          'differs from the Dart row (expected)',
+          '$what $id: crypto-registry.json (actual) differs from the '
+          '${dartIds.contains(id) ? 'Dart row' : 'not-implemented list'} '
+          '(expected)',
     );
   }
+}
+
+/// The `values` section: every key is either a Dart value ([dartValues]) or
+/// listed in [notInDart]; compared exactly, deeply.
+void _expectSameValues(
+  _Json registry,
+  Map<String, Object?> dartValues,
+  Map<String, Object?> notInDart,
+) {
+  final values = registry['values'];
+  expect(
+    values,
+    isA<Map<String, dynamic>>(),
+    reason: 'crypto-registry.json has no values section (format 2)',
+  );
+  final json = values as _Json;
+  _expectKeys(json, _valuesKeys, 'values');
+  expect(
+    dartValues.keys.toSet().intersection(notInDart.keys.toSet()),
+    isEmpty,
+    reason: 'a value is both implemented in Dart and listed as not implemented',
+  );
+  expect(
+    json,
+    {...dartValues, ...notInDart},
+    reason:
+        'crypto-registry.json values (actual) differ from the Dart values '
+        'plus the not-implemented list (expected) in registry_mirror_test.dart',
+  );
 }
 
 /// Everything that needs no port call: schema, rows, ids and the test-only
@@ -197,6 +464,15 @@ void _checkMirror(
   List<AlgorithmRow> algorithms = StandardSuites.algorithms,
   List<SuiteRow> suites = StandardSuites.suites,
   List<SignatureSetRow> signatureSets = StandardSuites.signatureSets,
+  List<Map<String, Object?>> notImplementedAlgorithms =
+      _notImplementedAlgorithms,
+  List<Map<String, Object?>> notImplementedSuites = _notImplementedSuites,
+  List<Map<String, Object?>> notImplementedSignatureSchemes =
+      _notImplementedSignatureSchemes,
+  Map<String, Object?> dartValues = _dartValues,
+  Map<String, Object?> notImplementedValues = _notImplementedValues,
+  List<String> algorithmOrder = _algorithmOrder,
+  List<String> suiteOrder = _suiteOrder,
 }) {
   // --- schema ---------------------------------------------------------
   expect(
@@ -302,23 +578,29 @@ void _checkMirror(
     'algorithm',
     _algorithmKey,
     [for (final row in algorithms) row.toJson()],
+    notImplementedAlgorithms,
     jsonAlgorithms,
     _ignoredAlgorithmKeys,
+    order: algorithmOrder,
   );
   _expectSameRows(
     'suite',
     (row) => row['id'],
     [for (final row in suites) row.toJson()],
+    notImplementedSuites,
     jsonSuites,
     _ignoredSuiteKeys,
+    order: suiteOrder,
   );
   _expectSameRows(
     'signature scheme',
     (row) => row['name'],
     [for (final row in signatureSets) row.toJson()],
+    notImplementedSignatureSchemes,
     jsonSchemes,
     _ignoredSignatureSchemeKeys,
   );
+  _expectSameValues(registry, dartValues, notImplementedValues);
 
   // --- test-only range = SuiteId.isTestOnly -----------------------------
   final testOnly = registry['testOnlySuiteIds'] as _Json;
@@ -423,9 +705,17 @@ void main() {
   final argumentError = throwsA(isA<ArgumentError>());
 
   AlgId algId(_Json row) => AlgId(_id(row['id'], 'algorithm'));
+  final implementedAlgorithms = {
+    for (final row in StandardSuites.algorithms) _algorithmKey(row.toJson()),
+  };
+  // The registry rows of [role] that Dart implements (and exercises through
+  // the ports below); the others are in [_notImplementedAlgorithms], which
+  // the row comparison pins.
   List<_Json> algorithmsOf(String role) => [
     for (final row in _rows(registry, 'algorithms'))
-      if (row['role'] == role) row,
+      if (row['role'] == role &&
+          implementedAlgorithms.contains(_algorithmKey(row)))
+        row,
   ];
 
   group('vendored crypto-registry.json', () {
@@ -471,11 +761,26 @@ void main() {
   });
 
   group('crypto-registry.json = what the Dart ports really do', () {
-    test('every role of the registry is covered by a port test below', () {
-      expect(
-        {for (final row in _rows(registry, 'algorithms')) row['role']},
-        {'DH', 'SIG', 'AEAD', 'KDF'},
-      );
+    test('every role of the registry is covered by a port test below, or '
+        'has no Dart port and only not-implemented rows', () {
+      final roles = {
+        for (final row in _rows(registry, 'algorithms')) row['role'],
+      };
+      expect(roles, {..._rolesWithDartPort, 'KEM', 'HASH'});
+      // Dart knows exactly the roles with a port; a new Dart role (T217: KEM)
+      // must be added to the port tests and to _rolesWithDartPort.
+      expect({
+        for (final role in AlgorithmRole.values) role.name.toUpperCase(),
+      }, _rolesWithDartPort);
+      for (final row in _rows(registry, 'algorithms')) {
+        if (!_rolesWithDartPort.contains(row['role'])) {
+          expect(
+            implementedAlgorithms.contains(_algorithmKey(row)),
+            isFalse,
+            reason: '${_algorithmKey(row)} has no Dart port role',
+          );
+        }
+      }
     });
 
     test('the probe table lists every lookup of CryptoProvider', () {
@@ -644,7 +949,13 @@ void main() {
     test('suites: the registry resolves every id to ports with the listed '
         'algorithms and sizes, and ships nothing else', () {
       final suites = SuiteRegistry.standard(provider);
-      final jsonSuites = _rows(registry, 'suites');
+      final implementedSuites = {
+        for (final row in StandardSuites.suites) row.toJson()['id'],
+      };
+      final jsonSuites = [
+        for (final row in _rows(registry, 'suites'))
+          if (implementedSuites.contains(row['id'])) row,
+      ];
       for (final row in jsonSuites) {
         final id = SuiteId(_id(row['id'], 'suite'));
         final sizes = row['sizes'] as _Json;
@@ -764,9 +1075,15 @@ void main() {
     _Json row(_Json copy, String list, int index) =>
         (copy[list] as List<dynamic>)[index] as _Json;
 
-    expectRed('formatVersion 2', (c) => c['formatVersion'] = 2);
-    test('phase 2 fails and asks for a mirror update', () {
-      final copy = _deepCopy(registry)..['phase'] = 2;
+    _Json byId(_Json copy, String list, String id) => [
+      for (final row in _rows(copy, list))
+        if (row['id'] == id) row,
+    ].single;
+
+    expectRed('formatVersion 1', (c) => c['formatVersion'] = 1);
+    expectRed('formatVersion 3', (c) => c['formatVersion'] = 3);
+    test('phase 3 fails and asks for a mirror update', () {
+      final copy = _deepCopy(registry)..['phase'] = 3;
       expect(
         () => _checkMirror(copy),
         throwsA(
@@ -780,13 +1097,16 @@ void main() {
     });
     expectRed('unknown top-level key', (c) => c['policies'] = <dynamic>[]);
     expectRed('missing top-level key', (c) => c.remove('notes'));
+    expectRed('missing values section', (c) => c.remove('values'));
     expectRed(
       'unknown key in an algorithm',
       (c) => row(c, 'algorithms', 0)['security'] = 128,
     );
     expectRed(
       'unknown length',
-      (c) => (row(c, 'algorithms', 0)['lengths'] as _Json)['ciphertext'] = 32,
+      (c) =>
+          (byId(c, 'algorithms', '0x0181')['lengths'] as _Json)['ciphertext'] =
+              32,
     );
     expectRed(
       'unknown key in a suite',
@@ -802,9 +1122,17 @@ void main() {
     );
     expectRed(
       'changed length',
-      (c) => (row(c, 'algorithms', 2)['lengths'] as _Json)['nonce'] = 24,
+      (c) =>
+          (byId(c, 'algorithms', '0x0301')['lengths'] as _Json)['nonce'] = 24,
     );
-    expectRed('changed role', (c) => row(c, 'algorithms', 0)['role'] = 'KEM');
+    expectRed(
+      'changed role',
+      (c) => byId(c, 'algorithms', '0x0181')['role'] = 'KEM',
+    );
+    expectRed(
+      'unknown role',
+      (c) => byId(c, 'algorithms', '0x0181')['role'] = 'MAC',
+    );
     expectRed(
       'removed algorithm',
       (c) => (c['algorithms'] as List<dynamic>).removeAt(1),
@@ -836,10 +1164,13 @@ void main() {
       'changed key agreement role',
       (c) => (row(c, 'suites', 0)['keyAgreement'] as _Json)['role'] = 'KEM',
     );
-    expectRed('changed aead', (c) => row(c, 'suites', 2)['aead'] = '0x0401');
+    expectRed(
+      'changed aead',
+      (c) => byId(c, 'suites', '0x0301')['aead'] = '0x0401',
+    );
     expectRed(
       'changed cellSize',
-      (c) => (row(c, 'suites', 1)['sizes'] as _Json)['cellSize'] = 1024,
+      (c) => (byId(c, 'suites', '0x0201')['sizes'] as _Json)['cellSize'] = 1024,
     );
     expectRed(
       'cellSize on a non-onion suite',
@@ -867,13 +1198,174 @@ void main() {
     // Same lengths, other algorithm: only the name tells them apart.
     expectRed(
       'AES-256-GCM id renamed to ChaCha20-Poly1305',
-      (c) => row(c, 'algorithms', 2)['name'] = 'ChaCha20-Poly1305',
+      (c) => byId(c, 'algorithms', '0x0301')['name'] = 'ChaCha20-Poly1305',
     );
     expectRed(
       'HKDF-SHA-256 id renamed to HKDF-BLAKE2s-256',
-      (c) => row(c, 'algorithms', 3)['name'] = 'HKDF-BLAKE2s-256',
+      (c) => byId(c, 'algorithms', '0x0401')['name'] = 'HKDF-BLAKE2s-256',
     );
     expectRed('changed generatedFrom', (c) => c['generatedFrom'] = 'x');
+
+    // Rows and values that Dart does not implement yet are pinned as
+    // strictly as the implemented ones.
+    expectRed(
+      'changed length of a not-implemented algorithm',
+      (c) =>
+          (byId(c, 'algorithms', '0x0203')['lengths'] as _Json)['signature'] =
+              4628,
+    );
+    expectRed(
+      'renamed not-implemented algorithm',
+      (c) => byId(c, 'algorithms', '0x0120')['name'] = 'RP-MLKEM768-X25519',
+    );
+    expectRed(
+      'new algorithm row',
+      (c) => (c['algorithms'] as List<dynamic>).add({
+        'id': '0x0211',
+        'name': 'SLH-DSA-SHAKE-256s (FIPS 205)',
+        'role': 'SIG',
+        'lengths': {
+          'publicKey': 64,
+          'privateKey': 96,
+          'seed': 96,
+          'signature': 29792,
+        },
+      }),
+    );
+    expectRed(
+      'removed not-implemented algorithm',
+      (c) => (c['algorithms'] as List<dynamic>).removeWhere(
+        (r) => (r as _Json)['id'] == '0x0502',
+      ),
+    );
+    expectRed(
+      'changed cellSize of a not-implemented suite',
+      (c) => (byId(c, 'suites', '0x0202')['sizes'] as _Json)['cellSize'] = 4096,
+    );
+    expectRed(
+      'changed aead of a not-implemented suite',
+      (c) => byId(c, 'suites', '0x0111')['aead'] = '0x0302',
+    );
+    expectRed(
+      'new suite row',
+      (c) => (c['suites'] as List<dynamic>).add(
+        _deepCopy(byId(c, 'suites', '0x0111'))
+          ..['id'] = '0x0113'
+          ..['name'] = 'L-H3',
+      ),
+    );
+    expectRed(
+      'removed not-implemented suite',
+      (c) => (c['suites'] as List<dynamic>).removeWhere(
+        (r) => (r as _Json)['id'] == '0x0112',
+      ),
+    );
+    _Json values(_Json c) => c['values'] as _Json;
+    expectRed(
+      'changed fixed-purpose algorithm',
+      (c) => (values(c)['fixedPurpose'] as _Json)['updateDigest'] = '0x0501',
+    );
+    expectRed(
+      'new key in a values section',
+      (c) => (values(c)['fixedPurpose'] as _Json)['pairing'] = '0x0501',
+    );
+    expectRed(
+      'unknown values key',
+      (c) => values(c)['quotas'] = <String, Object?>{},
+    );
+    expectRed('removed values key', (c) => values(c).remove('limits'));
+    expectRed(
+      'new limit',
+      (c) => (values(c)['limits'] as _Json)['maxBundleBytes'] = 65536,
+    );
+    expectRed(
+      'new anchor set member',
+      (c) =>
+          ((values(c)['anchorSets'] as _Json)['anchor-node-v1']
+                  as List<dynamic>)
+              .add('0x0211'),
+    );
+    expectRed(
+      'removed signature set',
+      (c) => (values(c)['signatureSets'] as _Json).remove('S-H'),
+    );
+    expectRed('values is not an object', (c) => c['values'] = <dynamic>[]);
+
+    // The lists in this file are part of the comparison: dropping an entry
+    // (or listing a row Dart also implements) is red.
+    expectRed('two not-implemented suites swapped (L-H1, L-H2)', (c) {
+      final list = c['suites'] as List<dynamic>;
+      final a = list.indexWhere((r) => (r as _Json)['id'] == '0x0111');
+      final b = list.indexWhere((r) => (r as _Json)['id'] == '0x0112');
+      final tmp = list[a];
+      list[a] = list[b];
+      list[b] = tmp;
+    });
+    expectRed('two not-implemented algorithms swapped (ML-DSA, SLH-DSA)', (c) {
+      final list = c['algorithms'] as List<dynamic>;
+      final a = list.indexWhere((r) => (r as _Json)['id'] == '0x0203');
+      final b = list.indexWhere((r) => (r as _Json)['id'] == '0x0210');
+      final tmp = list[a];
+      list[a] = list[b];
+      list[b] = tmp;
+    });
+
+    test('an entry taken out of a not-implemented list is red', () {
+      final red = throwsA(isA<TestFailure>());
+      expect(
+        () => _checkMirror(
+          registry,
+          notImplementedAlgorithms: _notImplementedAlgorithms.sublist(1),
+        ),
+        red,
+      );
+      expect(
+        () => _checkMirror(
+          registry,
+          notImplementedSuites: _notImplementedSuites.sublist(1),
+        ),
+        red,
+      );
+      expect(
+        () => _checkMirror(
+          registry,
+          notImplementedValues: {
+            for (final entry in _notImplementedValues.entries)
+              if (entry.key != 'anchorSets') entry.key: entry.value,
+          },
+        ),
+        red,
+      );
+    });
+
+    test('a row listed as not implemented and implemented is red', () {
+      expect(
+        () => _checkMirror(
+          registry,
+          notImplementedAlgorithms: [
+            ..._notImplementedAlgorithms,
+            StandardSuites.algorithms.first.toJson(),
+          ],
+        ),
+        throwsA(isA<TestFailure>()),
+      );
+    });
+
+    test('a not-implemented entry the registry lacks is red', () {
+      expect(
+        () => _checkMirror(
+          registry,
+          notImplementedSignatureSchemes: [
+            {
+              'name': 'S-H',
+              'algorithms': ['0x0201', '0x0203'],
+              'signatureEncoding': 'composite',
+            },
+          ],
+        ),
+        throwsA(isA<TestFailure>()),
+      );
+    });
 
     test('changed descriptive text is NOT a divergence', () {
       final copy = _deepCopy(registry);
@@ -903,6 +1395,7 @@ void main() {
       _checkMirror(
         withAlgorithm(sameIdOtherRole),
         algorithms: [...StandardSuites.algorithms, sameIdOtherRole],
+        algorithmOrder: [..._algorithmOrder, '0x0181 AEAD'],
       );
     });
 
