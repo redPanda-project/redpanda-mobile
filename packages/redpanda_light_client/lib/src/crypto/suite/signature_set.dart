@@ -100,6 +100,9 @@ final class SignatureSet {
   /// the public keys (a missing, additional or wrong-algorithm key included).
   /// The context is the caller's fixed domain separation: one over
   /// [maxContextLength] is an [ArgumentError].
+  ///
+  /// As for [Verifier.verify], `false` is not a lasting proof that the block
+  /// is invalid.
   Future<bool> verify(
     Map<AlgId, PublicKey> publicKeys,
     List<int> context,
