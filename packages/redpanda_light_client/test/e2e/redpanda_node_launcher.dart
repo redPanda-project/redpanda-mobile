@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/wait_for.dart';
@@ -240,6 +241,60 @@ class RedPandaNodeLauncher {
   /// [stop] that keeps the data and the next [start].
   String? jar;
 
+  // Class data sharing (AppCDS): see [_cdsArgs].
+  static final Future<String> _jvmVersion = Process.run('java', [
+    '-version',
+  ]).then((r) => '${r.stderr}');
+  String? _cdsArchive;
+  File? _cdsDump;
+
+  /// JVM options that let test nodes share pre-parsed classes (AppCDS), which
+  /// roughly halves their start time. It only speeds up class loading; without
+  /// a usable archive the JVM starts as usual, just slower.
+  ///
+  /// The archive lives in the system temp dir, named after the JAR (path,
+  /// size, modification time) and the JVM, because a JVM silently ignores an
+  /// archive of another one. While there is none, a node dumps to a file of
+  /// its own when it exits and [stop] renames it into place, so nodes and test
+  /// runs side by side never read a half-written archive.
+  Future<List<String>> _cdsArgs(String jarPath) async {
+    final jarStat = File(jarPath).statSync();
+    final key =
+        '$jarPath|${jarStat.size}|'
+        '${jarStat.modified.millisecondsSinceEpoch}|${await _jvmVersion}';
+    final archive = p.join(
+      Directory.systemTemp.path,
+      'redpanda_cds_${sha256.convert(utf8.encode(key))}.jsa',
+    );
+    _cdsArchive = archive;
+    _cdsDump = null;
+    // Only errors: a stale or damaged archive is no problem of the test.
+    const quiet = '-Xlog:cds*=off';
+    if (File(archive).existsSync()) {
+      return [quiet, '-XX:SharedArchiveFile=$archive'];
+    }
+    _cdsDump = File('$archive.$pid-$port.tmp');
+    return [quiet, '-XX:ArchiveClassesAtExit=${_cdsDump!.path}'];
+  }
+
+  /// Moves the archive this node dumped into place; [exitCode] tells whether
+  /// the JVM lived to finish writing it (normal exit or SIGTERM).
+  void _publishCdsDump(int exitCode) {
+    final dump = _cdsDump;
+    _cdsDump = null;
+    if (dump == null) return;
+    try {
+      if (!dump.existsSync()) return;
+      if (exitCode == 0 || exitCode == 143) {
+        dump.renameSync(_cdsArchive!);
+      } else {
+        dump.deleteSync();
+      }
+    } on FileSystemException catch (e) {
+      print('Failed to store the class data archive: $e');
+    }
+  }
+
   /// Throws [ArgumentError] when [port] is not in [minNodePort]–
   /// [maxNodePort] — checked before anything is created on disk.
   RedPandaNodeLauncher({required int port, this.seeds = const [], this.jar})
@@ -339,6 +394,7 @@ class RedPandaNodeLauncher {
       // C1 only: this changes when and how far the JIT compiles, not what the
       // node does. A test node lives for seconds and never repays C2.
       '-XX:TieredStopAtLevel=1',
+      ...await _cdsArgs(jarPath),
       '-jar',
       jarPath,
       // '--headless', // Not supported yet based on App.java source, but "headless" is default behavior essentially (console only)
@@ -454,13 +510,17 @@ class RedPandaNodeLauncher {
       // a node running that holds a port or keeps the runner alive.
       process.kill();
       try {
-        await process.exitCode.timeout(const Duration(seconds: 5));
+        _publishCdsDump(
+          await process.exitCode.timeout(const Duration(seconds: 5)),
+        );
       } on TimeoutException {
         process.kill(ProcessSignal.sigkill);
         // Reap the exit so the OS pipes are fully released before we return.
-        await process.exitCode
-            .timeout(const Duration(seconds: 5))
-            .catchError((_) => -1);
+        _publishCdsDump(
+          await process.exitCode
+              .timeout(const Duration(seconds: 5))
+              .catchError((_) => -1),
+        );
       }
     }
     // Cancel AFTER the process exited so the final output is drained and the
