@@ -14,6 +14,7 @@ import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/wait_for.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
 
@@ -52,8 +53,7 @@ void main() async {
     setUp(() async {
       launcherA = RedPandaNodeLauncher(port: portA, seeds: [nodeB]);
       launcherB = RedPandaNodeLauncher(port: portB, seeds: [nodeA]);
-      await launcherA.start();
-      await launcherB.start();
+      await startNodes([launcherA, launcherB]);
 
       // Garlic hops are disabled for both clients: after node A dies it is
       // guaranteed to be among the hop candidates, and a garlic one-shot
@@ -82,14 +82,20 @@ void main() async {
       try {
         await alice.disconnect();
         await bob.disconnect();
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
-        await launcherA.stop();
-        await launcherB.stop();
+        await stopNodes([launcherA, launcherB]);
       }
     });
 
     test('channel heals itself when the mailbox host node dies', () async {
+      // Alice's first send goes through node B, which has to look up Bob's
+      // mailbox host in the DHT. A node asks only peers it has been linked to
+      // for 10 s (redpandaj `Peer.isIntegrated`); a lookup before that finds
+      // nothing and parks the deposit for 15 s. A time bound, because the
+      // node does not report when a link gets there.
+      await waitForNodeMesh([launcherA, launcherB]);
+      final sinceMesh = Stopwatch()..start();
+
       await bob.connect();
       expect(await waitForEncryption(bob), isTrue);
       await alice.connect();
@@ -121,16 +127,20 @@ void main() async {
       // Bob additionally connects to node B — the reachable alternative his
       // failover will use.
       await bob.addPeer(nodeB);
-      final altDeadline = DateTime.now().add(const Duration(seconds: 60));
-      while (!bob.activePeerAddresses.contains(nodeB)) {
-        if (DateTime.now().isAfter(altDeadline)) {
-          fail('Bob never connected to the alternative node $nodeB');
-        }
-        await Future.delayed(const Duration(milliseconds: 500));
-      }
+      await waitFor(
+        () => bob.activePeerAddresses.contains(nodeB),
+        timeout: const Duration(seconds: 60),
+        interval: const Duration(milliseconds: 50),
+        description: 'Bob connected to the alternative node $nodeB',
+      );
 
       final bobInbox = DeliveryCollector(bob);
       addTearDown(bobInbox.cancel);
+
+      final untilIntegrated = const Duration(seconds: 10) - sinceMesh.elapsed;
+      if (untilIntegrated > Duration.zero) {
+        await Future.delayed(untilIntegrated);
+      }
 
       // Sanity: the channel works while node A is alive.
       const before = 'before failover';
@@ -164,7 +174,11 @@ void main() async {
       await launcherA.stop();
       // Let Bob's connection to A actually die so fetches fail fast
       // (host-not-connected) instead of first riding a 10 s timeout each.
-      await Future.delayed(const Duration(seconds: 3));
+      await waitFor(
+        () => !bob.activePeerAddresses.contains(nodeA),
+        interval: const Duration(milliseconds: 50),
+        description: 'Bob dropped the connection to the stopped node $nodeA',
+      );
 
       // Drive fetch cycles explicitly (the production poll does the same,
       // just on its 5–30 s cadence — the E2E should not wait minutes).
@@ -174,7 +188,7 @@ void main() async {
           fail('Bob never failed over to the alternative node');
         }
         await bob.fetchMessages(bobOH);
-        await Future.delayed(const Duration(seconds: 1));
+        await Future.delayed(const Duration(milliseconds: 100));
       }
 
       final replacement = replacements.first;
@@ -186,13 +200,12 @@ void main() async {
       expect(replacement.channelId, channel.id);
 
       // Alice learns the new mailbox in-band over her healthy mailbox.
-      final moveDeadline = DateTime.now().add(const Duration(seconds: 90));
-      while (counterpartOhMoves.isEmpty) {
-        if (DateTime.now().isAfter(moveDeadline)) {
-          fail('Alice never received the in-band oh_update');
-        }
-        await Future.delayed(const Duration(milliseconds: 500));
-      }
+      await waitFor(
+        () => counterpartOhMoves.isNotEmpty,
+        timeout: const Duration(seconds: 90),
+        interval: const Duration(milliseconds: 100),
+        description: 'Alice received the in-band oh_update',
+      );
       expect(counterpartOhMoves.first.channelId, channel.id);
       expect(
         counterpartOhMoves.first.descriptors.any(
