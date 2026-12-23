@@ -491,16 +491,19 @@ class GroupService {
       }
       if (last != null && !last.installed) {
         // Waited once. Unless the database has one of the unsure lists by
-        // now, the last certain one holds; else the database tells from here
-        // on. The unsure ones stay, they may still be stored later.
+        // now, the last certain one holds. Without one, the database tells
+        // for now, and the notes stay until a list has been stored: it may
+        // still arrive later.
         final certain = _installed[groupId];
         final stored = {for (final row in rows) row.memberId};
         final tookPlace =
             _unsure[groupId]?.any((ids) => setEquals(ids, stored)) ?? false;
         if (!tookPlace && certain != null) return certain;
-        _rotated.remove(groupId);
-        _installed.remove(groupId);
-        _unsure.remove(groupId);
+        if (tookPlace) {
+          _rotated.remove(groupId);
+          _installed.remove(groupId);
+          _unsure.remove(groupId);
+        }
       } else if (last != null && !matches) {
         return last.members;
       }

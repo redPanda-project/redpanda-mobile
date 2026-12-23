@@ -617,6 +617,35 @@ void main() {
       expect(await storedIds(groupId), {me, 'y', 'w'});
     });
 
+    test('a removal with unknown outcome holds through an early duplicate '
+        'accept on a fresh start', () async {
+      final (groupId, me) = await threeWithLateStorage();
+      // A fresh service knows no certain list yet, as after an app start.
+      await service.stop();
+      service = GroupService(
+        storing,
+        groups,
+        OutboundHandleRepository(db),
+        storeWait: const Duration(milliseconds: 100),
+      )..start();
+      storing.holdStore = Completer<void>();
+      storing.failAfter = TimeoutException('lost');
+
+      await expectLater(
+        service.removeMember(groupId, 'x' * 64),
+        throwsA(isA<TimeoutException>()),
+      );
+      // The duplicate waits for the late state in vain and gives up.
+      storing.stateController.add(accept(groupId, 'y'));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      storing.stateController.add(accept(groupId, 'w'));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      storing.holdStore!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+
+      expect(await storedIds(groupId), {me, 'y', 'w'});
+    });
+
     test('an accept with unknown outcome holds when stored late', () async {
       final (groupId, me) = await threeWithLateStorage();
       storing.failAfter = TimeoutException('lost');
@@ -882,6 +911,9 @@ class _StoringClient extends FakeRedPandaClient {
   /// Thrown by the next rotation, which still takes place.
   Object? failAfter;
   Duration storeDelay = Duration.zero;
+
+  /// When set, the state of a rotation is published once this completes.
+  Completer<void>? holdStore;
   int _epoch = 0;
 
   @override
@@ -905,7 +937,10 @@ class _StoringClient extends FakeRedPandaClient {
       pendingItems: const [],
       pendingRotations: const {},
     );
-    if (storeDelay == Duration.zero) {
+    final hold = holdStore;
+    if (hold != null) {
+      unawaited(hold.future.then((_) => stateController.add(update)));
+    } else if (storeDelay == Duration.zero) {
       stateController.add(update);
     } else {
       Timer(storeDelay, () => stateController.add(update));
