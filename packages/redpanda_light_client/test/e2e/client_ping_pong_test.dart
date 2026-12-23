@@ -5,7 +5,9 @@ import 'package:test/test.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/models/connection_status.dart';
 import 'redpanda_node_launcher.dart';
+import 'test_helpers.dart';
 
 void main() async {
   final jarAvailable = e2eJarAvailable();
@@ -38,28 +40,49 @@ void main() async {
     });
 
     test('Client exchanges PING/PONG over encrypted channel', () async {
-      // Capture stdout to verify PING/PONG logs
-      // Note: In a real unit test we might want to mock the logger or expose a stream.
-      // For this E2E, we assume if the connection holds and encryption is active, PINGs are flowing.
-      // But we can also check if the client stays connected for > 5 seconds, as the server usually pings every few seconds.
+      // Every status change from here on; the seeded current value is skipped.
+      final statuses = <ConnectionStatus>[];
+      final statusSubscription = client.connectionStatus
+          .skip(1)
+          .listen(statuses.add);
+      addTearDown(statusSubscription.cancel);
 
+      final sinceConnect = Stopwatch()..start();
       await client.connect();
 
-      // Wait for handshake
-      await Future.delayed(const Duration(seconds: 4));
       expect(
-        client.isEncryptionActive,
+        await waitForEncryption(client, maxWaitMs: 4000),
         isTrue,
         reason: "Encryption should be active",
       );
 
-      // Wait for PING/PONG exchange (Server pings shortly after handshake)
-      await Future.delayed(const Duration(seconds: 4));
+      // Fixed window on purpose: it shows a non-event, namely that the
+      // connection is not dropped while PINGs flow. It covers two connection
+      // checks of the client (every 3 s) and the first maintenance round of
+      // the node, which comes a few seconds after its start.
+      await Future.delayed(const Duration(seconds: 8) - sinceConnect.elapsed);
 
+      // The client has answered a PING: the node sends its first one as part
+      // of the handshake (its periodic PING is not checked here).
       expect(
         client.isPongSent,
         isTrue,
         reason: "Client should have responded to PING with PONG",
+      );
+      // The node has answered the client's PINGs. The successes of a peer are
+      // its handshake plus one per measured PONG.
+      final node = client.getDebugPeerStats().singleWhere(
+        (p) => p.address == '127.0.0.1:$nodePort',
+      );
+      expect(
+        node.successCount,
+        greaterThanOrEqualTo(3),
+        reason: "The node should have answered two PINGs of the client",
+      );
+      expect(
+        statuses,
+        isNot(contains(ConnectionStatus.disconnected)),
+        reason: "The connection should survive the PING/PONG exchange",
       );
     }, skip: jarAvailable ? null : 'RedPanda JAR not found');
   });

@@ -324,7 +324,8 @@ class MessageSyncService {
       final channels = await _db.select(_db.channels).get();
       final allTags = await _db.select(_db.sessionTags).get();
       final registrations = <OHRegistration>[];
-      for (final handle in await _outboundHandles.getAllValid()) {
+      for (final handle
+          in await _outboundHandles.getValidAndRecentlyExpired()) {
         try {
           registrations.add(await _outboundHandles.toRegistration(handle));
         } catch (e) {
