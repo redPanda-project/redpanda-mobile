@@ -58,13 +58,14 @@ void main() async {
       // port can no longer contaminate the topology.
       final ports = [entryPort, ...relayPorts];
       for (var i = 0; i < ports.length; i++) {
-        final launcher = RedPandaNodeLauncher(
-          port: ports[i],
-          seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
+        launchers.add(
+          RedPandaNodeLauncher(
+            port: ports[i],
+            seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
+          ),
         );
-        launchers.add(launcher);
-        await launcher.start();
       }
+      await startNodes(launchers);
       await waitForNodeMesh(launchers);
     });
 
@@ -77,9 +78,7 @@ void main() async {
         }
       } finally {
         clients.clear();
-        for (final launcher in launchers) {
-          await launcher.stop();
-        }
+        await stopNodes(launchers);
         launchers.clear();
       }
     });
@@ -304,32 +303,34 @@ void main() async {
 
       // ── Step 3: Bob's per-member feedback arrives in his mailbox; his
       // poll fetches and correlates the R-ACKs and Channel-ACKs. ─────────
-      final ackDeadline = DateTime.now().add(const Duration(seconds: 40));
-      while ((bobAcks.where((a) => !a.timedOut).isEmpty ||
-              bobChannelAcks.isEmpty) &&
-          DateTime.now().isBefore(ackDeadline)) {
-        await Future.delayed(const Duration(milliseconds: 100));
-      }
-      final storedAcks = bobAcks.where(
+      Iterable<RoutingAckUpdate> storedAcks() => bobAcks.where(
         (a) =>
             !a.timedOut &&
             a.messageIdHex == helloId &&
             a.status == RoutingAck.statusStored,
       );
+      Iterable<ChannelAckUpdate> memberChannelAcks() => bobChannelAcks.where(
+        (a) => a.messageIdHex == helloId && a.memberIdHex != null,
+      );
+      // Wait for exactly what the expectations below ask for.
+      final ackDeadline = DateTime.now().add(const Duration(seconds: 40));
+      while ((!storedAcks().any((a) => a.memberIdHex != null) ||
+              memberChannelAcks().isEmpty) &&
+          DateTime.now().isBefore(ackDeadline)) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
       expect(
-        storedAcks,
+        storedAcks(),
         isNotEmpty,
         reason: 'Bob must receive at least one per-member R-ACK',
       );
       expect(
-        storedAcks.map((a) => a.memberIdHex).whereType<String>(),
+        storedAcks().map((a) => a.memberIdHex).whereType<String>(),
         isNotEmpty,
         reason: 'group R-ACKs carry the targeted member id',
       );
       expect(
-        bobChannelAcks.where(
-          (a) => a.messageIdHex == helloId && a.memberIdHex != null,
-        ),
+        memberChannelAcks(),
         isNotEmpty,
         reason: 'receivers auto-send v5 Channel-ACKs with their member id',
       );
