@@ -296,6 +296,30 @@ void main() {
       expect(withoutGone, greaterThan(0));
     });
 
+    // Three own hosts and three other connected relays, one of which (6)
+    // does not forward.
+    test('a connection does not count after a failed round until the next '
+        'successful one', () {
+      addConnected(6);
+      for (var run = 0; run < 20; run++) {
+        final scorer = NodeScorer();
+        for (var i = 0; i < 20; i++) {
+          scorer.recordSuccess([for (var n = 1; n <= 6; n++) id(n)], 10);
+        }
+        final soft = excluding(nodeIds: {1, 2, 3}, scorer: scorer);
+        var delivered = false;
+        for (var attempt = 0; attempt < 12 && !delivered; attempt++) {
+          final path = pick(soft);
+          delivered = !path.contains(6);
+          if (!delivered) scorer.recordFailure([for (final n in path) id(n)]);
+        }
+        expect(delivered, isTrue);
+
+        scorer.recordSuccess([id(4), id(5), id(6)], 10);
+        expect(pick(soft), {4, 5, 6});
+      }
+    });
+
     // Submit node and partner host aside: three live candidates, two of them
     // own hosts, and three old directory entries (7 to 9).
     test('old directory entries leave the first attempt unchanged', () {
@@ -330,13 +354,49 @@ void main() {
     });
 
     test('are skipped while enough others remain', () {
+      addPeer(repo, '10.0.0.6:5000', 6);
       fails(1);
       fails(2);
       // Failing, but connected before.
       fails(3);
       repo.updatePeer('10.0.0.3:5000', isSuccess: true);
-      for (var run = 0; run < 20; run++) {
-        expect(pick(), {3, 4, 5});
+      final seen = <int>{};
+      for (var run = 0; run < 60; run++) {
+        seen.addAll(pick());
+      }
+      expect(seen, {3, 4, 5, 6});
+    });
+
+    // 1 and 2 work, 3 worked before, 4 delivers but we cannot dial it.
+    test('stay eligible when only failing or avoided nodes would make up '
+        'the path', () {
+      for (var avoided = 0; avoided < 2; avoided++) {
+        final scorer = NodeScorer();
+        final repo = InMemoryPeerRepository();
+        for (var i = 1; i <= 4; i++) {
+          addPeer(repo, '10.0.0.$i:5000', i);
+        }
+        repo.updatePeer('10.0.0.3:5000', isSuccess: true);
+        failing.clear();
+        fails(4);
+        if (avoided == 0) {
+          fails(3);
+        } else {
+          final gone = HEX.encode(List<int>.filled(20, 3));
+          for (var i = 0; i < 3; i++) {
+            scorer.recordFailure([gone]);
+          }
+        }
+        final selector = HopSelector(
+          repo,
+          dialFailing: judge,
+          nodeScorer: scorer,
+        );
+        var used = 0;
+        for (var run = 0; run < 60; run++) {
+          if (selector.selectHops().any((hop) => hop.nodeId[0] == 4)) used++;
+        }
+        expect(used, greaterThan(0));
       }
     });
 

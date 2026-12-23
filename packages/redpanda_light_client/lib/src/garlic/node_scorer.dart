@@ -11,6 +11,9 @@ class NodeScorer {
   /// Last round trip of each node with no failed one since. In memory only:
   /// restored scores say nothing about the present.
   final Map<String, DateTime> _lastDelivery = {};
+
+  /// Nodes of a failed round trip with no successful one since.
+  final Set<String> _failed = {};
   final DateTime Function() _now;
 
   NodeScorer({DateTime Function()? now}) : _now = now ?? DateTime.now;
@@ -32,6 +35,7 @@ class NodeScorer {
       final score = _scores[nodeId] ?? NodeScore.empty(nodeId);
       _scores[nodeId] = score.withSuccess(latencyMs, now);
       _lastDelivery[nodeId] = _now();
+      _failed.remove(nodeId);
     }
   }
 
@@ -43,6 +47,7 @@ class NodeScorer {
       final score = _scores[nodeId] ?? NodeScore.empty(nodeId);
       _scores[nodeId] = score.withFailure(now);
       _lastDelivery.remove(nodeId);
+      _failed.add(nodeId);
     }
   }
 
@@ -61,6 +66,10 @@ class NodeScorer {
     final last = _lastDelivery[nodeIdHex];
     return last != null && _now().difference(last) < recentDelivery;
   }
+
+  /// True when [nodeIdHex] was part of a failed R-ACK round trip and of no
+  /// successful one since.
+  bool failedSinceSuccess(String nodeIdHex) => _failed.contains(nodeIdHex);
 
   /// True when [nodeIdHex] has enough data and falls below [avoidThreshold].
   bool shouldAvoid(String nodeIdHex) {

@@ -207,12 +207,15 @@ class _RenameGroupDialogState extends State<_RenameGroupDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final nameError = GroupService.nameError(_controller.text.trim());
     return AlertDialog(
       title: const Text('Rename group'),
       content: TextField(
         controller: _controller,
         autofocus: true,
         maxLength: GroupService.maxNameLength,
+        decoration: InputDecoration(errorText: nameError, errorMaxLines: 2),
+        onChanged: (_) => setState(() {}),
       ),
       actions: [
         TextButton(
@@ -220,7 +223,9 @@ class _RenameGroupDialogState extends State<_RenameGroupDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          onPressed: nameError != null
+              ? null
+              : () => Navigator.pop(context, _controller.text.trim()),
           child: const Text('Rename'),
         ),
       ],

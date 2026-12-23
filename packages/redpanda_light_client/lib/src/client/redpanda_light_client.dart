@@ -1945,11 +1945,11 @@ class RedPandaLightClient implements RedPandaClient {
   /// Interval for the renewal check timer.
   static const Duration renewalCheckInterval = Duration(minutes: 5);
 
-  /// The responses each connection still owes us: FlaschenpostPutResponse
-  /// (158), RegisterOhResponse (151), SubscribeResponse (160), FetchResponse
-  /// (153) and AckFetchResponse (157) carry no request id. A node answers in
-  /// request order on one connection, so they are matched FIFO per connection;
-  /// nothing orders two connections. The queues go with their connection.
+  /// The responses each connection still owes us: RegisterOhResponse (151),
+  /// SubscribeResponse (160), FetchResponse (153) and AckFetchResponse (157)
+  /// carry no request id. A node answers in request order on one connection,
+  /// so they are matched FIFO per connection; nothing orders two connections.
+  /// The queues go with their connection.
   final Map<ActivePeer, _PeerResponses> _responses = {};
 
   _PeerResponses _responsesOf(ActivePeer peer) => peer.isDisconnected

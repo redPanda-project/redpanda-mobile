@@ -195,8 +195,8 @@ const int maxGroupMembers = 20;
 /// `group_rotation_size_test.dart`: display names of 16 ASCII characters,
 /// a group name of 16 characters, IPv4 OH endpoints of at most 21
 /// characters and a two-byte key epoch. Display names (the labels of the
-/// 1:1 chats) and the group name have no length limit; longer names, or
-/// non-ASCII ones, enlarge the box.
+/// 1:1 chats) have no length limit, and the app limits a group name to 128
+/// UTF-8 bytes; longer names, or non-ASCII ones, enlarge the box.
 const int maxNewGroupMembers = 9;
 
 /// Thrown when a group fan-out could not reach every member (Frontend MS08).
