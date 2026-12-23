@@ -237,6 +237,9 @@ class FakeRedPandaClient implements RedPandaClient {
   /// When set, [sendGroupMessage] throws this error instead of succeeding.
   Object? groupSendError;
 
+  /// When set, [sendGroupHandshake] throws this error instead of succeeding.
+  Object? handshakeError;
+
   /// When set, [rotateGroupKey] throws this error instead of succeeding.
   Object? rotateError;
 
@@ -280,6 +283,8 @@ class FakeRedPandaClient implements RedPandaClient {
 
   @override
   Future<void> sendGroupHandshake(String channelId, List<int> handshake) async {
+    final error = handshakeError;
+    if (error != null) throw error;
     sentHandshakes.add((channelId: channelId, handshake: handshake));
   }
 

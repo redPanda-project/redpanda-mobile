@@ -50,6 +50,10 @@ class ScriptedNode implements Socket {
   final TestHop hop;
   final Uint8List _export;
 
+  /// False: the node does not announce its public key, so the client knows
+  /// neither its node id nor a key to use it as a hop.
+  bool announcesKey = true;
+
   /// Status of the answers to register (150) and fetch (152).
   Status registerStatus = Status.OK;
 
@@ -106,6 +110,9 @@ class ScriptedNode implements Socket {
   /// Flaschenpost v2 packets (142).
   final List<Uint8List> garlic = [];
 
+  /// Direct deposits (141).
+  final List<Uint8List> directPuts = [];
+
   var _incoming = StreamController<Uint8List>();
   final List<int> _buffer = [];
   bool _helloAnswered = false;
@@ -143,7 +150,7 @@ class ScriptedNode implements Socket {
       final command = _buffer.first;
       if (command == 1) {
         _buffer.removeAt(0);
-        _send([2, ..._export]);
+        if (announcesKey) _send([2, ..._export]);
       } else if (command == 3) {
         if (_buffer.length < 33) return;
         _buffer.removeRange(0, 33);
@@ -179,6 +186,8 @@ class ScriptedNode implements Socket {
       return;
     }
     switch (command) {
+      case 141:
+        directPuts.add(payload);
       case 142:
         garlic.add(payload);
       case 150:
@@ -244,8 +253,8 @@ class ScriptedNode implements Socket {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// A client connected to [nodes], with three further relay candidates that
-/// are known but never reachable.
+/// A client connected to [nodes], with further relay candidates (three by
+/// default) that are known but never reachable.
 class ScriptedNetwork {
   ScriptedNetwork._(
     this.client,
@@ -274,17 +283,21 @@ class ScriptedNetwork {
   static Future<ScriptedNetwork> start({
     int nodeCount = 1,
     Duration fetchResponseTimeout = const Duration(seconds: 10),
+    // Relay candidates in the peer directory.
+    int relayCount = 3,
+    bool announcesKey = true,
     // Fewer than [nodeCount] beyond the client's connection limit.
     int? connected,
     Future<List<InternetAddress>> Function(String host)? lookup,
   }) async {
     final nodes = [
       for (var i = 0; i < nodeCount; i++)
-        await ScriptedNode.create('node$i:5000', 10 + i),
+        await ScriptedNode.create('node$i:5000', 10 + i)
+          ..announcesKey = announcesKey,
     ];
     final repo = InMemoryPeerRepository();
     final relays = <TestHop>[];
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < relayCount; i++) {
       final hop = await TestHop.generate(i + 1);
       relays.add(hop);
       repo.updatePeer(
@@ -344,7 +357,14 @@ class ScriptedNetwork {
 /// The delivery inside a garlic packet: its command, target mailbox, the hops
 /// it travelled, the ack tag it asks for and the deposited payload.
 class PeeledPacket {
-  PeeledPacket(this.cmd, this.ohId, this.route, this.ackTag, this.payload);
+  PeeledPacket(
+    this.cmd,
+    this.ohId,
+    this.route,
+    this.ackTag,
+    this.payload, {
+    this.returnRoute = const [],
+  });
 
   final int cmd;
   final Uint8List ohId;
@@ -353,6 +373,9 @@ class PeeledPacket {
   final List<String> route;
   final Uint8List? ackTag;
   final Uint8List payload;
+
+  /// Node ids (hex) of the hops of the return path, in order.
+  final List<String> returnRoute;
 }
 
 Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
@@ -379,12 +402,17 @@ Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
     }
     final ohId = Uint8List.fromList(plain.sublist(1, 21));
     Uint8List? ackTag;
+    final returnRoute = <String>[];
     var offset = 21;
     if (cmd == GarlicBuilder.cmdDeliverTagged) {
       offset = 37;
     } else if (cmd == GarlicBuilder.cmdDeliverAcked) {
       final at = 22 + plain[21];
       ackTag = Uint8List.fromList(plain.sublist(at + 20, at + 36));
+      for (var i = 0; i < plain[at + 36]; i++) {
+        final start = at + 37 + i * 52;
+        returnRoute.add(HEX.encode(plain.sublist(start, start + 20)));
+      }
       offset = at + 37 + plain[at + 36] * 52;
     }
     final length = ByteData.sublistView(plain).getUint32(offset);
@@ -394,6 +422,7 @@ Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
       route,
       ackTag,
       Uint8List.fromList(plain.sublist(offset + 4, offset + 4 + length)),
+      returnRoute: returnRoute,
     );
   }
 }

@@ -15,6 +15,7 @@ import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
+import 'package:redpanda_light_client/src/client/failed_dials.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
@@ -49,7 +50,6 @@ import 'package:redpanda_light_client/src/garlic/return_path.dart';
 import 'package:redpanda_light_client/src/garlic/rgb_builder.dart';
 import 'package:redpanda_light_client/src/streams/seeded_stream.dart';
 import 'package:redpanda_light_client/src/garlic/session_tag_store.dart';
-import 'package:redpanda_light_client/src/generated/commands.pb.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart'
     hide RoutingAck;
 import 'package:redpanda_light_client/src/models/connection_status.dart';
@@ -74,7 +74,6 @@ class RedPandaLightClient implements RedPandaClient {
   // Wire command bytes this class sends or matches responses by. Mirrors of
   // redpandaj `im.redpanda.core.Command`; checked against the wire registry by
   // test/unit/command_bytes_test.dart (TD091).
-  static const int _cmdFlaschenpostPut = 141;
   static const int _cmdFlaschenpostV2 = 142;
   static const int _cmdOutboundRegisterOhReq = 150;
   static const int _cmdOutboundRegisterOhRes = 151;
@@ -82,7 +81,6 @@ class RedPandaLightClient implements RedPandaClient {
   static const int _cmdOutboundFetchRes = 153;
   static const int _cmdOutboundAckFetchReq = 156;
   static const int _cmdOutboundAckFetchRes = 157;
-  static const int _cmdFlaschenpostPutRes = 158;
   static const int _cmdOutboundSubscribeReq = 159;
   static const int _cmdOutboundSubscribeRes = 160;
   static const int _cmdOutboundNotify = 161;
@@ -210,10 +208,6 @@ class RedPandaLightClient implements RedPandaClient {
   bool get isEncryptionActive => _peers.values.any((p) => p.isEncryptionActive);
   bool get isPongSent => _peers.values.any((p) => p.isPongSent);
 
-  /// How long sendMessage waits for the deposit response (command 158)
-  /// before falling back to fire-and-forget semantics. Overridable for tests.
-  final Duration depositResponseTimeout;
-
   /// How long fetchMessages waits for the fetch response (command 153).
   /// Overridable for tests.
   final Duration fetchResponseTimeout;
@@ -319,7 +313,8 @@ class RedPandaLightClient implements RedPandaClient {
   final Map<String, DateTime> _recordLookupTagCreatedAt = {};
 
   /// R-ACK-based node reliability (MS06); feeds the hop selector.
-  final NodeScorer _nodeScorer = NodeScorer();
+  late final NodeScorer _nodeScorer = NodeScorer(now: _now);
+  late final FailedDials _failedDials = FailedDials(_now);
 
   /// No R-ACK within this window counts as a routing failure (MS06). Three
   /// polling cycles: the R-ACK has to travel its return path and wait for
@@ -340,7 +335,6 @@ class RedPandaLightClient implements RedPandaClient {
     SocketFactory? socketFactory,
     // Injectable repository for testing? For now we create it.
     PeerRepository? peerRepository,
-    this.depositResponseTimeout = const Duration(seconds: 10),
     this.fetchResponseTimeout = const Duration(seconds: 10),
     // T160: hold/pairing-lookup timing (tests pass short durations).
     RendezvousTiming? rendezvousTiming,
@@ -372,6 +366,11 @@ class RedPandaLightClient implements RedPandaClient {
       _peerRepository,
       candidateFilter: hopCandidateFilter,
       nodeScorer: _nodeScorer,
+      softExclude: _ownMailboxHosts,
+      dialFailing: _failedDials.failing,
+      connectedNodeIds: () => {
+        for (final peer in _sendablePeers) ?peer.discoveredNodeId,
+      },
     );
     _rgbBuilder = RgbBuilder(_hopSelector);
     _peerRepository.load().then((_) {
@@ -799,6 +798,7 @@ class RedPandaLightClient implements RedPandaClient {
             continue;
           }
 
+          var established = false;
           late final ActivePeer peer;
           peer = ActivePeer(
             address: address,
@@ -811,7 +811,11 @@ class RedPandaLightClient implements RedPandaClient {
               // mailbox host that (re)connects while other peers stay up
               // needs its own re-subscribe (T163).
               final wasConnected = _currentStatus == ConnectionStatus.connected;
-              if (status == ConnectionStatus.connected) _diagConnUp(peer);
+              if (status == ConnectionStatus.connected) {
+                established = true;
+                _failedDials.connected(address);
+                _diagConnUp(peer);
+              }
               _updateStatus(status);
               if (status == ConnectionStatus.connected) {
                 if (wasConnected) _onPeerConnected(address);
@@ -838,6 +842,7 @@ class RedPandaLightClient implements RedPandaClient {
                 _intentionalDisconnects.remove(address);
                 _handleBackoff(address); // Still backoff to ensure we rotate
               } else {
+                if (!established) _noteFailedDial(address);
                 _recordConnectionFailure(address);
               }
             },
@@ -895,6 +900,7 @@ class RedPandaLightClient implements RedPandaClient {
           // reached _peers, so its onDisconnect will never fire and only the
           // backoff armed here keeps the next check from redialling it on the
           // very next 3 s tick.
+          _noteFailedDial(address);
           _recordConnectionFailure(address);
         } finally {
           // Released in the same synchronous step that inserted into [_peers]
@@ -1069,6 +1075,22 @@ class RedPandaLightClient implements RedPandaClient {
     final next = _nextRetryTime[address];
     return next != null && _now().isBefore(next);
   }
+
+  /// Counts a dial that never connected, but only while another connection is
+  /// usable: otherwise the cause is likely on our side.
+  void _noteFailedDial(String address) {
+    if (_sendablePeers.any((p) => p.address != address)) {
+      _failedDials.failed(address);
+    }
+  }
+
+  /// The relay scores, to seed round trips (tests).
+  @visibleForTesting
+  NodeScorer get nodeScorerForTesting => _nodeScorer;
+
+  /// [FailedDials.failing] of [address] (tests).
+  @visibleForTesting
+  bool? dialFailingForTesting(String address) => _failedDials.failing(address);
 
   /// Records a lost/failed connection to [address]: arms the retry backoff
   /// AND scores the failure against the peer, in that order and in ONE
@@ -1502,6 +1524,15 @@ class RedPandaLightClient implements RedPandaClient {
   String? _hostNodeId(String? endpoint) =>
       endpoint == null ? null : _livePeerFor(endpoint)?.discoveredNodeId;
 
+  /// The nodes hosting an own mailbox, which relay only if too few others do
+  /// (see [HopSelector.softExclude]).
+  ({Set<String> addresses, Set<String> nodeIds}) _ownMailboxHosts() => (
+    addresses: {
+      for (final oh in _registeredOHs) ..._hostAddresses(oh.serverEndpoint),
+    },
+    nodeIds: {for (final oh in _registeredOHs) ?_hostNodeId(oh.serverEndpoint)},
+  );
+
   /// T162: the node hosting our own mailbox [ownOh] as the closing hop of a
   /// path that ends in that mailbox (our RGBs and R-ACK return paths).
   ///
@@ -1920,11 +1951,11 @@ class RedPandaLightClient implements RedPandaClient {
   /// Interval for the renewal check timer.
   static const Duration renewalCheckInterval = Duration(minutes: 5);
 
-  /// The responses each connection still owes us: FlaschenpostPutResponse
-  /// (158), RegisterOhResponse (151), SubscribeResponse (160), FetchResponse
-  /// (153) and AckFetchResponse (157) carry no request id. A node answers in
-  /// request order on one connection, so they are matched FIFO per connection;
-  /// nothing orders two connections. The queues go with their connection.
+  /// The responses each connection still owes us: RegisterOhResponse (151),
+  /// SubscribeResponse (160), FetchResponse (153) and AckFetchResponse (157)
+  /// carry no request id. A node answers in request order on one connection,
+  /// so they are matched FIFO per connection; nothing orders two connections.
+  /// The queues go with their connection.
   final Map<ActivePeer, _PeerResponses> _responses = {};
 
   _PeerResponses _responsesOf(ActivePeer peer) => peer.isDisconnected
@@ -1945,10 +1976,6 @@ class RedPandaLightClient implements RedPandaClient {
   }
 
   void _handleCommandResponse(ActivePeer peer, int command, List<int> payload) {
-    if (command == _cmdFlaschenpostPutRes) {
-      _responses[peer]?.puts.handle(payload);
-      return;
-    }
     if (command == _cmdOutboundRegisterOhRes) {
       _responses[peer]?.registers.handle(payload);
       return;
@@ -7070,7 +7097,14 @@ class RedPandaLightClient implements RedPandaClient {
         'groups support at most $maxGroupMembers members (MS08, Decision 2)',
       );
     }
-    if (_groups.containsKey(registration.groupId)) return;
+    // A group that never got a key and comes with another identity is a new
+    // join and replaces the earlier one.
+    final known = _groups[registration.groupId];
+    if (known != null &&
+        (known.session.hasEpoch ||
+            known.myMemberIdHex == registration.myMemberIdHex)) {
+      return;
+    }
 
     GroupCryptoSession session;
     final stateJson = registration.cryptoStateJson;
@@ -7183,7 +7217,8 @@ class RedPandaLightClient implements RedPandaClient {
   /// Delivers [payload] to every other member's group OH (Decision 7:
   /// forward garlic per recipient; with [messageIdHex] an R-ACK is
   /// requested per delivery). Throws [GroupSendException] listing the
-  /// members that could not be reached.
+  /// members that could not be reached, or [DepositException] (badRequest)
+  /// when the payload is too large for every one of them.
   Future<void> _fanOutToGroup(
     _GroupState group,
     Uint8List payload, {
@@ -7195,6 +7230,9 @@ class RedPandaLightClient implements RedPandaClient {
     }
 
     final failed = <String>[];
+    var sent = 0;
+    var tooLargeCount = 0;
+    DepositException? tooLarge;
     for (final member in group.members) {
       if (member.memberIdHex == group.myMemberIdHex) continue;
       try {
@@ -7205,22 +7243,31 @@ class RedPandaLightClient implements RedPandaClient {
           activePeer,
           messageIdHex: messageIdHex,
         );
+        sent++;
       } catch (e) {
         RpLog.info(
           'RedPandaLightClient: group send to member '
           '${member.memberIdHex} failed: $e',
         );
+        if (e is DepositException && e.isBadRequest) {
+          tooLarge = e;
+          tooLargeCount++;
+        }
         failed.add(member.memberIdHex);
       }
+    }
+    if (sent == 0 && tooLarge != null && tooLargeCount == failed.length) {
+      throw tooLarge;
     }
     if (failed.isNotEmpty) {
       throw GroupSendException(failed);
     }
   }
 
-  /// Sends [payload] to one member's group OH: multi-hop garlic when relay
-  /// hops are available (with an optional R-ACK request correlated to the
-  /// member), otherwise a direct fire-and-forget deposit.
+  /// Sends [payload] to one member's group OH over garlic, on the same route
+  /// as a direct chat ([_garlicRoute]), with an optional R-ACK request
+  /// correlated to the member. Throws [DepositException] when no route can
+  /// be built or the payload exceeds the garlic budget.
   /// Returns true when the delivery requested an R-ACK.
   Future<bool> _sendToGroupMember(
     _GroupState group,
@@ -7235,57 +7282,41 @@ class RedPandaLightClient implements RedPandaClient {
       throw StateError('member ${member.memberIdHex} has no group OH yet');
     }
 
-    var hops = _hopSelector.selectHops(
-      count: defaultHopCount,
-      excludeAddresses: {
-        submitVia.address,
-        ..._hostAddresses(member.ohEndpoint),
-      },
-      excludeNodeIds: {
-        ?submitVia.discoveredNodeId,
-        ?_hostNodeId(member.ohEndpoint),
-      },
-    );
     // T234: the member list carries no auth key, so every path to a member
     // ends at the mailbox host while we are connected to it.
-    hops = _endAtHost(hops, member.ohEndpoint) ?? hops;
-    if (hops.isNotEmpty) {
-      if (payload.length > GarlicBuilder.maxPayloadLength(hops.length)) {
-        // Re-sending the same content can never succeed (fixed 2048 bytes).
-        throw DepositException(DepositStatus.badRequest);
-      }
-      final returnPath = messageIdHex != null
-          ? _buildReturnPath(
-              group.groupId,
-              submitVia,
-              messageIdHex: messageIdHex,
-              forwardHops: hops,
-              payloadLength: payload.length,
-              tagged: false,
-              memberIdHex: member.memberIdHex,
-              isRotation: isRotation,
-            )
-          : null;
-      final packet = await GarlicBuilder.build(
-        hops: hops,
-        ohId: ohId,
-        payload: payload,
-        returnPath: returnPath,
-      );
-      submitVia.sendCommand(_cmdFlaschenpostV2, packet);
-      return returnPath != null;
-    }
-
-    // Direct fallback, fire-and-forget (mirrors the channel-ACK fallback):
-    // a lost deposit surfaces as a missing R-ACK and is re-sent.
-    final flaschenpost = FlaschenpostPut()
-      ..content = payload
-      ..ohId = ohId;
-    submitVia.sendCommand(
-      _cmdFlaschenpostPut,
-      Uint8List.fromList(flaschenpost.writeToBuffer()),
+    final route = _garlicRoute(
+      submitVia,
+      ohEndpoint: member.ohEndpoint,
+      endAtHost: true,
     );
-    return false;
+    if (route == null) {
+      throw DepositException('no garlic route to member ${member.memberIdHex}');
+    }
+    final hops = route.hops;
+    if (payload.length > GarlicBuilder.maxPayloadLength(hops.length)) {
+      // Re-sending the same content can never succeed (fixed 2048 bytes).
+      throw DepositException(DepositStatus.badRequest);
+    }
+    final returnPath = messageIdHex != null
+        ? _buildReturnPath(
+            group.groupId,
+            submitVia,
+            messageIdHex: messageIdHex,
+            forwardHops: hops,
+            payloadLength: payload.length,
+            tagged: false,
+            memberIdHex: member.memberIdHex,
+            isRotation: isRotation,
+          )
+        : null;
+    final packet = await GarlicBuilder.build(
+      hops: hops,
+      ohId: ohId,
+      payload: payload,
+      returnPath: returnPath,
+    );
+    submitVia.sendCommand(_cmdFlaschenpostV2, packet);
+    return returnPath != null;
   }
 
   @override
@@ -7548,49 +7579,29 @@ class RedPandaLightClient implements RedPandaClient {
       groupHandshake: Uint8List.fromList(handshake),
     );
     final session = await sessionFuture;
+
+    // Route and size are checked first: a send that cannot go out takes no
+    // ratchet step.
+    final route = _garlicRoute(
+      activePeer,
+      ohEndpoint: _channelCounterpartOhEndpoints[channelId],
+      endAtHost: _primaryEndsAtHost(channelId),
+    );
+    if (route == null) {
+      throw DepositException('no garlic route for channel $channelId');
+    }
+    final length = MessageCryptoV4.minPayloadLength + message.encode().length;
+    if (length > GarlicBuilder.maxPayloadLength(route.hops.length)) {
+      throw DepositException(DepositStatus.badRequest);
+    }
     final payload = await session.encrypt(message, channelId);
     _emitRatchetState(channelId, session);
-
-    var hops = _selectGarlicHops(channelId, activePeer);
-    if (_primaryEndsAtHost(channelId)) {
-      hops =
-          _endAtHost(hops, _channelCounterpartOhEndpoints[channelId]) ?? hops;
-    }
-    if (hops.isNotEmpty &&
-        payload.length <= GarlicBuilder.maxPayloadLength(hops.length)) {
-      final packet = await GarlicBuilder.build(
-        hops: hops,
-        ohId: counterpartOhId,
-        payload: payload,
-      );
-      activePeer.sendCommand(_cmdFlaschenpostV2, packet);
-      return;
-    }
-
-    // Direct fallback with want_response for a definite result — the app
-    // layer retries the handshake on failure.
-    final flaschenpost = FlaschenpostPut()
-      ..content = payload
-      ..ohId = counterpartOhId
-      ..wantResponse = true;
-    final responses = _responsesOf(activePeer).puts;
-    final completer = responses.register();
-    activePeer.sendCommand(
-      _cmdFlaschenpostPut,
-      Uint8List.fromList(flaschenpost.writeToBuffer()),
+    final packet = await GarlicBuilder.build(
+      hops: route.hops,
+      ohId: counterpartOhId,
+      payload: payload,
     );
-    final List<int> responseBytes;
-    try {
-      responseBytes = await completer.future.timeout(depositResponseTimeout);
-    } on TimeoutException {
-      responses.abandon(completer);
-      // Legacy nodes never answer — keep fire-and-forget semantics.
-      return;
-    }
-    final response = FlaschenpostPutResponse.fromBuffer(responseBytes);
-    if (response.status != Status.OK) {
-      throw DepositException(response.status.name);
-    }
+    activePeer.sendCommand(_cmdFlaschenpostV2, packet);
   }
 
   /// Broadcasts a rename to the group (admin only): a GroupControl info
@@ -8734,13 +8745,11 @@ class _PendingOhUpdate {
 /// The FIFO matchers of one connection.
 class _PeerResponses {
   _PeerResponses(Duration Function() elapsed)
-    : puts = _ResponseQueue(elapsed),
-      registers = _ResponseQueue(elapsed),
+    : registers = _ResponseQueue(elapsed),
       subscribes = _ResponseQueue(elapsed),
       fetches = _ResponseQueue(elapsed),
       acks = _ResponseQueue(elapsed);
 
-  final _ResponseQueue puts;
   final _ResponseQueue registers;
   final _ResponseQueue subscribes;
   final _ResponseQueue fetches;
@@ -8748,7 +8757,6 @@ class _PeerResponses {
 
   /// The connection is gone, and with it every response it still owed.
   void close() {
-    puts.close();
     registers.close();
     subscribes.close();
     fetches.close();

@@ -36,10 +36,22 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
         for (final channel in channels)
           if (_selectedChannelIds.contains(channel.id)) channel,
       ];
+      final later = <String>[];
+      final never = <String>[];
       final groupId = await ref
           .read(groupServiceProvider)
-          .createGroup(name, selected);
+          .createGroup(
+            name,
+            selected,
+            onInviteNotSent: (channel, {required retried}) =>
+                (retried ? later : never).add(channel.label),
+          );
       if (!mounted) return;
+      if (later.isNotEmpty || never.isNotEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(_inviteNotice(later, never))));
+      }
       context.pushReplacement('/chat/$groupId');
     } catch (e) {
       if (!mounted) return;
@@ -50,9 +62,31 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
     }
   }
 
+  String _inviteNotice(List<String> later, List<String> never) {
+    final parts = ['Group created.'];
+    if (later.length == 1) {
+      parts.add(
+        'The invite to ${later.single} could not be sent yet; it is retried '
+        'while the app is open.',
+      );
+    } else if (later.isNotEmpty) {
+      parts.add(
+        'The invites to ${later.join(', ')} could not be sent yet; they are '
+        'retried while the app is open.',
+      );
+    }
+    if (never.isNotEmpty) {
+      parts.add(
+        'Too large to be sent, not retried: invite to ${never.join(', ')}.',
+      );
+    }
+    return parts.join(' ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final channelsAsync = ref.watch(channelsProvider);
+    final nameError = GroupService.nameError(_nameController.text.trim());
 
     return Scaffold(
       appBar: AppBar(title: const Text('New Group')),
@@ -69,7 +103,13 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                 padding: const EdgeInsets.all(16),
                 child: TextField(
                   controller: _nameController,
-                  decoration: const InputDecoration(labelText: 'Group name'),
+                  maxLength: GroupService.maxNameLength,
+                  decoration: InputDecoration(
+                    labelText: 'Group name',
+                    errorText: nameError,
+                    errorMaxLines: 2,
+                  ),
+                  onChanged: (_) => setState(() {}),
                 ),
               ),
               Padding(
@@ -125,7 +165,9 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                 child: SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: _creating ? null : () => _createGroup(channels),
+                    onPressed: _creating || nameError != null
+                        ? null
+                        : () => _createGroup(channels),
                     child: _creating
                         ? const SizedBox(
                             width: 20,

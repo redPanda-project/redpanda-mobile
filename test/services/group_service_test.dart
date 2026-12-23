@@ -99,6 +99,108 @@ void main() {
     expect(handshake.proposalAdminMemberIdHex, row.myMemberId);
   });
 
+  test('an invite that cannot be sent does not fail the creation and is '
+      'sent later', () async {
+    final channel = await insertCounterpartChannel('Bob');
+    client.handshakeError = StateError('no route');
+
+    final groupId = await service.createGroup('Runde', [channel]);
+    await service.retryUnsentInvites(); // still failing: kept
+    expect(client.sentHandshakes, isEmpty);
+
+    client.handshakeError = null;
+    await service.retryUnsentInvites();
+    await service.retryUnsentInvites();
+
+    expect(client.sentHandshakes, hasLength(1));
+    expect(client.sentHandshakes.single.channelId, channel.id);
+    expect(
+      GroupHandshake.decode(
+        client.sentHandshakes.single.handshake,
+      ).proposalGroupIdHex,
+      groupId,
+    );
+  });
+
+  test('an accept that cannot be sent keeps the invite, and accepting again '
+      'sends the same identity', () async {
+    await groups.insertInvite(
+      groupId: 'c' * 64,
+      groupName: 'Runde',
+      adminMemberId: 'b' * 64,
+      conversationId: 'chan-1',
+    );
+    client.handshakeError = StateError('no route');
+
+    await expectLater(service.acceptInvite('c' * 64), throwsStateError);
+    expect(await groups.getInvite('c' * 64), isNotNull);
+    final first = (await groups.getGroup('c' * 64))!;
+
+    client.handshakeError = null;
+    await service.acceptInvite('c' * 64);
+
+    final accept = GroupHandshake.decode(
+      client.sentHandshakes.single.handshake,
+    );
+    expect(accept.acceptMemberIdHex, first.myMemberId);
+    expect((await groups.getGroup('c' * 64))!.myX25519Priv, first.myX25519Priv);
+    expect(client.registeredGroups, hasLength(1));
+    expect(await groups.getMembers('c' * 64), hasLength(2));
+    expect(await groups.getInvite('c' * 64), isNull);
+  });
+
+  test(
+    'accepting again after an app restart sends the same identity',
+    () async {
+      await groups.insertInvite(
+        groupId: 'c' * 64,
+        groupName: 'Runde',
+        adminMemberId: 'b' * 64,
+        conversationId: 'chan-1',
+      );
+      client.handshakeError = StateError('no route');
+      await expectLater(service.acceptInvite('c' * 64), throwsStateError);
+      final first = (await groups.getGroup('c' * 64))!;
+
+      final restarted = FakeRedPandaClient()
+        ..ohRegistrationFactory = client.ohRegistrationFactory;
+      addTearDown(restarted.disconnect);
+      final again = GroupService(
+        restarted,
+        groups,
+        OutboundHandleRepository(db),
+      );
+      await again.restorePersistedGroups();
+      await again.acceptInvite('c' * 64);
+
+      final accept = GroupHandshake.decode(
+        restarted.sentHandshakes.single.handshake,
+      );
+      expect(accept.acceptMemberIdHex, first.myMemberId);
+      expect(restarted.registeredGroups, hasLength(1));
+      expect(await groups.getInvite('c' * 64), isNull);
+    },
+  );
+
+  test(
+    'dismissing an invite after a failed accept removes the group',
+    () async {
+      await groups.insertInvite(
+        groupId: 'c' * 64,
+        groupName: 'Runde',
+        adminMemberId: 'b' * 64,
+        conversationId: 'chan-1',
+      );
+      client.handshakeError = StateError('no route');
+      await expectLater(service.acceptInvite('c' * 64), throwsStateError);
+
+      await service.dismissInvite('c' * 64);
+
+      expect(await groups.getGroup('c' * 64), isNull);
+      expect(await groups.getInvite('c' * 64), isNull);
+    },
+  );
+
   test('a received proposal becomes a pending invite; accepting it answers '
       'with a JoinAccept and stores the group waiting for keys', () async {
     client.stateController.add(
@@ -525,6 +627,174 @@ void main() {
     expect(registration.keyEpoch, 3);
     expect(registration.cryptoStateJson, '{"v":1}');
     await sync.stop();
+  });
+
+  group('invites that do not go out', () {
+    test('are each named to the caller and all sent later', () async {
+      final bob = await insertCounterpartChannel('Bob');
+      final carol = inMemoryChannel(1);
+      client.handshakeError = StateError('no route');
+      final notSent = <(String, bool)>[];
+
+      await service.createGroup(
+        'Runde',
+        [bob, carol],
+        onInviteNotSent: (channel, {required retried}) =>
+            notSent.add((channel.id, retried)),
+      );
+      expect(notSent, [(bob.id, true), (carol.id, true)]);
+
+      client.handshakeError = null;
+      await service.retryUnsentInvites();
+      expect(client.sentHandshakes.map((h) => h.channelId), [bob.id, carol.id]);
+      expect(service.unsentInviteCount, 0);
+    });
+
+    test('are not retried when too large', () async {
+      client.handshakeError = DepositException(DepositStatus.badRequest);
+      final notSent = <bool>[];
+
+      await service.createGroup(
+        'Runde',
+        [inMemoryChannel(1)],
+        onInviteNotSent: (channel, {required retried}) => notSent.add(retried),
+      );
+
+      expect(notSent, [false]);
+      expect(service.unsentInviteCount, 0);
+    });
+
+    test('are sent again by the running timer', () async {
+      final timed = GroupService(
+        client,
+        groups,
+        OutboundHandleRepository(db),
+        retryInterval: const Duration(milliseconds: 20),
+      );
+      addTearDown(timed.stop);
+      client.handshakeError = StateError('no route');
+      await timed.createGroup('Runde', [inMemoryChannel(1)]);
+      client.handshakeError = null;
+
+      timed.start();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(client.sentHandshakes, hasLength(1));
+    });
+
+    test('are dropped with their group', () async {
+      client.handshakeError = StateError('no route');
+      final groupId = await service.createGroup('Runde', [inMemoryChannel(1)]);
+      expect(service.unsentInviteCount, 1);
+
+      await service.leaveGroup(groupId);
+      await service.retryUnsentInvites();
+
+      expect(service.unsentInviteCount, 0);
+    });
+  });
+
+  test('group names are limited to 64 characters', () async {
+    await expectLater(
+      service.createGroup('x' * 65, const []),
+      throwsArgumentError,
+    );
+    expect(client.registeredGroups, isEmpty);
+
+    final groupId = await service.createGroup('x' * 64, const []);
+    await expectLater(
+      service.renameGroup(groupId, 'y' * 65),
+      throwsArgumentError,
+    );
+    expect(client.sentInfoUpdates, isEmpty);
+  });
+
+  test('group names are limited to 128 bytes', () async {
+    // 33 emoji are 132 bytes, 32 are 128.
+    await expectLater(
+      service.createGroup('\u{1F600}' * 33, const []),
+      throwsArgumentError,
+    );
+    expect(client.registeredGroups, isEmpty);
+
+    final groupId = await service.createGroup('\u{1F600}' * 32, const []);
+    await expectLater(
+      service.renameGroup(groupId, '\u{6F22}' * 43),
+      throwsArgumentError,
+    );
+    expect(client.sentInfoUpdates, isEmpty);
+  });
+
+  Future<void> insertInvite() => groups.insertInvite(
+    groupId: 'c' * 64,
+    groupName: 'Runde',
+    adminMemberId: 'b' * 64,
+    conversationId: 'chan-1',
+  );
+
+  test('accepting again uses the mailbox that is valid now', () async {
+    await insertInvite();
+    client.handshakeError = StateError('no route');
+    await expectLater(service.acceptInvite('c' * 64), throwsStateError);
+
+    // The first mailbox is gone, the next registration gives another one.
+    await db.delete(db.outboundHandles).go();
+    client.ohRegistrationFactory = (channelId) async => OHRegistration(
+      ohId: List.filled(20, 8),
+      keypair: await OHKeypair.generate(),
+      expiresAtMs: DateTime.now()
+          .add(const Duration(days: 7))
+          .millisecondsSinceEpoch,
+      channelId: channelId,
+      serverEndpoint: 'localhost:59561',
+    );
+    client.handshakeError = null;
+    await service.acceptInvite('c' * 64);
+
+    final accept = GroupHandshake.decode(
+      client.sentHandshakes.single.handshake,
+    );
+    expect(accept.acceptOhEndpoint, 'localhost:59561');
+    final row = (await groups.getGroup('c' * 64))!;
+    final me = (await groups.getMembers(
+      'c' * 64,
+    )).singleWhere((m) => m.memberId == row.myMemberId);
+    expect(me.ohId, '08' * 20);
+    expect(me.ohEndpoint, 'localhost:59561');
+  });
+
+  test('a second accept while one is running is ignored', () async {
+    await insertInvite();
+
+    await Future.wait([
+      service.acceptInvite('c' * 64),
+      service.acceptInvite('c' * 64),
+    ]);
+
+    expect(client.sentHandshakes, hasLength(1));
+  });
+
+  test('dismissing an invite leaves an own or keyed group alone', () async {
+    final own = await service.createGroup('Runde', const []);
+    await service.dismissInvite(own);
+    expect(await groups.getGroup(own), isNotNull);
+
+    await insertInvite();
+    client.handshakeError = StateError('no route');
+    await expectLater(service.acceptInvite('c' * 64), throwsStateError);
+    await groups.applyStateUpdate(
+      GroupStateUpdate(
+        groupId: 'c' * 64,
+        label: 'Runde',
+        keyEpoch: 1,
+        members: const [],
+        cryptoStateJson: '{}',
+        pendingItems: const [],
+        pendingRotations: const {},
+      ),
+    );
+    await service.dismissInvite('c' * 64);
+    expect(await groups.getGroup('c' * 64), isNotNull);
   });
 }
 

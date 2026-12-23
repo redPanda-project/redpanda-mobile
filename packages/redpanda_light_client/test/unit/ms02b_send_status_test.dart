@@ -134,9 +134,7 @@ class ScriptedSocket implements Socket {
 }
 
 /// Client wired to a [ScriptedSocket]; waits until the peer is verified.
-Future<(RedPandaLightClient, ScriptedSocket)> connectedClient({
-  Duration depositResponseTimeout = const Duration(seconds: 10),
-}) async {
+Future<(RedPandaLightClient, ScriptedSocket)> connectedClient() async {
   final socket = ScriptedSocket();
   final keys = await KeyPair.generate();
   final client = RedPandaLightClient(
@@ -144,7 +142,6 @@ Future<(RedPandaLightClient, ScriptedSocket)> connectedClient({
     selfKeys: keys,
     seeds: ['scripted:1'],
     socketFactory: (h, p) async => socket,
-    depositResponseTimeout: depositResponseTimeout,
   );
   await client.connect();
   final deadline = DateTime.now().add(const Duration(seconds: 15));
@@ -237,14 +234,11 @@ void main() {
   });
 
   // NOTE (T45): the former "MS02b sendMessage: deposit response handling"
-  // group was removed with the direct-deposit send path — sendMessage now
-  // deposits ONLY over garlic (command 142), never a direct FlaschenpostPut
-  // with a synchronous FlaschenpostPutResponse. The FlaschenpostPut wire
-  // format and the command-158 response-queue plumbing still exist for the
-  // MS08 group send path and stay covered by the protobuf roundtrip group
-  // above, the "command 158 dispatch" group, and the group-chat tests.
-  // Garlic send semantics are covered by ms04_send_garlic_test.dart and
-  // t42_multi_oh_test.dart.
+  // group was removed with the direct-deposit send path — every deposit goes
+  // over garlic (command 142). The FlaschenpostPut wire format stays covered
+  // by the protobuf roundtrip group above and the "command 158 dispatch"
+  // group. Garlic send semantics are covered by ms04_send_garlic_test.dart,
+  // t42_multi_oh_test.dart and t213_group_routes_test.dart.
 
   group('MS02b registerOutboundHandle: RegisterOhResponse handling', () {
     test('RATE_LIMIT throws RateLimitException', () async {

@@ -8,6 +8,19 @@
 class NodeScorer {
   final Map<String, NodeScore> _scores = {};
 
+  /// Last round trip of each node with no failed one since. In memory only:
+  /// restored scores say nothing about the present.
+  final Map<String, DateTime> _lastDelivery = {};
+
+  /// Nodes of a failed round trip with no successful one since.
+  final Set<String> _failed = {};
+  final DateTime Function() _now;
+
+  NodeScorer({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  /// How long a round trip counts for [deliveredRecently].
+  static const Duration recentDelivery = Duration(hours: 1);
+
   /// Nodes below this delivery rate are avoided as hops when enough other
   /// candidates exist (master spec MS06, section 4).
   static const double avoidThreshold = 0.3;
@@ -21,6 +34,8 @@ class NodeScorer {
     for (final nodeId in hopNodeIdsHex) {
       final score = _scores[nodeId] ?? NodeScore.empty(nodeId);
       _scores[nodeId] = score.withSuccess(latencyMs, now);
+      _lastDelivery[nodeId] = _now();
+      _failed.remove(nodeId);
     }
   }
 
@@ -31,6 +46,8 @@ class NodeScorer {
     for (final nodeId in hopNodeIdsHex) {
       final score = _scores[nodeId] ?? NodeScore.empty(nodeId);
       _scores[nodeId] = score.withFailure(now);
+      _lastDelivery.remove(nodeId);
+      _failed.add(nodeId);
     }
   }
 
@@ -42,6 +59,17 @@ class NodeScorer {
     if (total == 0) return neutralScore;
     return score.successCount / total;
   }
+
+  /// True when [nodeIdHex] was part of an R-ACK round trip within
+  /// [recentDelivery] and of no failed one since.
+  bool deliveredRecently(String nodeIdHex) {
+    final last = _lastDelivery[nodeIdHex];
+    return last != null && _now().difference(last) < recentDelivery;
+  }
+
+  /// True when [nodeIdHex] was part of a failed R-ACK round trip and of no
+  /// successful one since.
+  bool failedSinceSuccess(String nodeIdHex) => _failed.contains(nodeIdHex);
 
   /// True when [nodeIdHex] has enough data and falls below [avoidThreshold].
   bool shouldAvoid(String nodeIdHex) {
