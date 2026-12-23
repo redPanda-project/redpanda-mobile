@@ -7609,6 +7609,7 @@ class RedPandaLightClient implements RedPandaClient {
     }
 
     group.label = label;
+    group.tooLargeToRotate = false; // a shorter name may make it fit
     final control = GroupControl.info(GroupInfoUpdate(name: label)).encode();
     final message = ChannelMessage(
       messageId: crypto.random.bytes(16),

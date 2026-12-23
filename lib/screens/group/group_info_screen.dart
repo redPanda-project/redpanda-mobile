@@ -153,8 +153,9 @@ class GroupInfoScreen extends ConsumerWidget {
                 leading: Icon(Icons.warning, color: Colors.orange),
                 title: Text(
                   'This group is too large for its last key change. Messages '
-                  'no longer reach the other members. Create a new group with '
-                  'up to $maxNewGroupMembers members.',
+                  'no longer reach the other members. Removing a member may '
+                  'help; otherwise create a new group with up to '
+                  '$maxNewGroupMembers members.',
                 ),
               ),
             const Divider(),

@@ -67,7 +67,8 @@ void main() {
 
   const notice =
       'This group is too large for its last key change. Messages no longer '
-      'reach the other members. Create a new group with up to 9 members.';
+      'reach the other members. Removing a member may help; otherwise create '
+      'a new group with up to 9 members.';
 
   testWidgets('a removal in a group that is too large says so and keeps the '
       'member', (tester) async {

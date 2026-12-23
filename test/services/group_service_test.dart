@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
@@ -365,7 +367,12 @@ void main() {
         groups,
         OutboxService(messages, storing, groups),
       )..start();
-      service = GroupService(storing, groups, handles)..start();
+      service = GroupService(
+        storing,
+        groups,
+        handles,
+        storeWait: const Duration(milliseconds: 100),
+      )..start();
     });
 
     tearDown(() async {
@@ -406,19 +413,79 @@ void main() {
       expect(await storedIds(groupId), {me, 'y', 'z'});
     });
 
-    test('a failed rotation does not hold up the next one', () async {
+    /// A group of this device and `x`, stored; later states arrive late.
+    Future<(String, String)> groupWithLateStorage() async {
       final groupId = await service.createGroup('Runde', const []);
       final me = (await groups.getGroup(groupId))!.myMemberId[0];
-      storing.failOnce = true;
+      storing.stateController.add(accept(groupId, 'x'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(await storedIds(groupId), {me, 'x'});
+      storing.storeDelay = const Duration(milliseconds: 600);
+      return (groupId, me);
+    }
+
+    test('two accepts keep both when storing takes long', () async {
+      final (groupId, me) = await groupWithLateStorage();
+
+      storing.stateController
+        ..add(accept(groupId, 'y'))
+        ..add(accept(groupId, 'z'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      expect(await storedIds(groupId), {me, 'x', 'y', 'z'});
+    });
+
+    test('a removal holds when storing takes long', () async {
+      final (groupId, me) = await groupWithLateStorage();
+
+      final removal = service.removeMember(groupId, 'x' * 64);
+      storing.stateController.add(accept(groupId, 'y'));
+      await removal;
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      expect(await storedIds(groupId), {me, 'y'});
+    });
+
+    test('a failed rotation does not hold up the next one', () async {
+      await service.stop();
+      service = GroupService(
+        storing,
+        groups,
+        OutboundHandleRepository(db),
+        storeWait: const Duration(minutes: 1),
+      )..start();
+      final groupId = await service.createGroup('Runde', const []);
+      final me = (await groups.getGroup(groupId))!.myMemberId[0];
+      storing.failWith = StateError('refused');
 
       storing.stateController
         ..add(accept(groupId, 'x'))
         ..add(accept(groupId, 'y'));
-      // The failed one is waited for in vain, then the next one runs.
-      await Future<void>.delayed(const Duration(seconds: 7));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
 
       expect(await storedIds(groupId), {me, 'y'});
     });
+
+    test(
+      'after a rotation with unknown outcome the stored list counts',
+      () async {
+        for (final error in [
+          TimeoutException('lost'),
+          WorkerRestartedError(),
+        ]) {
+          final groupId = await service.createGroup('Runde', const []);
+          final me = (await groups.getGroup(groupId))!.myMemberId[0];
+          storing.failWith = error;
+
+          storing.stateController
+            ..add(accept(groupId, 'x'))
+            ..add(accept(groupId, 'y'));
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+
+          expect(await storedIds(groupId), {me, 'y'}, reason: '$error');
+        }
+      },
+    );
   });
 
   test('group state updates from the client are persisted wholesale', () async {
@@ -463,7 +530,9 @@ void main() {
 
 /// Publishes the state of every rotation, as the real client does.
 class _StoringClient extends FakeRedPandaClient {
-  bool failOnce = false;
+  /// Thrown by the next rotation that adds someone.
+  Object? failWith;
+  Duration storeDelay = Duration.zero;
   int _epoch = 0;
 
   @override
@@ -472,21 +541,25 @@ class _StoringClient extends FakeRedPandaClient {
     required List<GroupMemberInfo> members,
     String? label,
   }) async {
-    if (failOnce && members.length > 1) {
-      failOnce = false;
-      throw StateError('refused');
+    final error = failWith;
+    if (error != null && members.length > 1) {
+      failWith = null;
+      throw error;
     }
     await super.rotateGroupKey(groupId, members: members, label: label);
-    stateController.add(
-      GroupStateUpdate(
-        groupId: groupId,
-        label: label ?? 'Runde',
-        keyEpoch: ++_epoch,
-        members: members,
-        cryptoStateJson: '{"v":1}',
-        pendingItems: const [],
-        pendingRotations: const {},
-      ),
+    final update = GroupStateUpdate(
+      groupId: groupId,
+      label: label ?? 'Runde',
+      keyEpoch: ++_epoch,
+      members: members,
+      cryptoStateJson: '{"v":1}',
+      pendingItems: const [],
+      pendingRotations: const {},
     );
+    if (storeDelay == Duration.zero) {
+      stateController.add(update);
+    } else {
+      Timer(storeDelay, () => stateController.add(update));
+    }
   }
 }

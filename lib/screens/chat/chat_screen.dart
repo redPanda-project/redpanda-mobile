@@ -385,7 +385,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 children: [
                   Text(group.label),
                   Text(
-                    group.keyEpoch == 0
+                    group.isAdmin && GroupRepository.isKeyChangeStuck(group)
+                        ? 'Others cannot read new messages, see group info'
+                        : group.keyEpoch == 0
                         ? 'Waiting for the group key…'
                         : '${groupMembers.length} members',
                     style: const TextStyle(

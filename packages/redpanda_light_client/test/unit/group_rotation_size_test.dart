@@ -743,6 +743,20 @@ void main() {
     expect(boxes.values.every(isOversizeRotationBox), isTrue);
   });
 
+  test('a renamed group tries the rotation again', () async {
+    final roster = await Roster.create(14);
+    final admin = await adminWithOversizeBoxes(roster);
+    await admin.client.sendGroupInfoUpdate(
+      groupId,
+      await nameFor(withoutEndpoints(roster.members), plainBudget + 1),
+    );
+    await admin.client.retryPendingRotations(groupId);
+
+    await admin.client.sendGroupInfoUpdate(groupId, groupName);
+    await admin.client.retryPendingRotations(groupId);
+    await waitFor(() => admin.states.last.keyEpoch == 2);
+  });
+
   test('a box is oversize from one byte above the packet budget', () {
     expect(isOversizeRotationBox(Uint8List(plainBudget)), isFalse);
     expect(isOversizeRotationBox(Uint8List(plainBudget + 1)), isTrue);

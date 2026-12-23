@@ -28,17 +28,26 @@ class GroupService {
   StreamSubscription<GroupHandshakeEvent>? _handshakeSub;
   Timer? _rotationRetryTimer;
 
-  /// Per group: the end of the queue of key rotations, and the member ids of
-  /// the last one until the next in line has seen them stored.
+  /// How long a member change waits for the previous list to be stored.
+  final Duration storeWait;
+
+  /// Per group: the end of the queue of key rotations, and the member list of
+  /// the last one. Not [installed] means it is unknown whether it took place.
   final Map<String, Future<void>> _turns = {};
-  final Map<String, Set<String>> _rotated = {};
+  final Map<String, ({List<GroupMemberInfo> members, bool installed})>
+  _rotated = {};
 
   /// How often undelivered sealed rotation boxes are retried. Decision 10
   /// relies on rotations arriving reliably — a member without its rotation
   /// is stuck buffering.
   static const Duration rotationRetryInterval = Duration(minutes: 1);
 
-  GroupService(this._client, this._groups, this._outboundHandles);
+  GroupService(
+    this._client,
+    this._groups,
+    this._outboundHandles, {
+    this.storeWait = const Duration(seconds: 5),
+  });
 
   void start() {
     _handshakeSub ??= _client.stateUpdates.of<GroupHandshakeEvent>().listen(
@@ -257,10 +266,10 @@ class GroupService {
     if (group == null || !group.isAdmin) {
       throw StateError('only the group admin can remove members');
     }
-    final members = await _groups.getMembers(groupId);
+    final members = await _currentMembers(groupId);
     final remaining = [
       for (final member in members)
-        if (member.memberId != memberId) GroupRepository.memberToInfo(member),
+        if (member.memberIdHex != memberId) member,
     ];
     if (remaining.length == members.length) return; // not a member
     await _rotate(groupId, remaining);
@@ -268,33 +277,56 @@ class GroupService {
 
   /// Runs [change] after the earlier ones of [groupId], failed or not.
   Future<void> _inTurn(String groupId, Future<void> Function() change) {
-    final result = (_turns[groupId] ?? Future<void>.value()).then((_) async {
-      await _awaitStored(groupId);
-      await change();
-    });
+    final result = (_turns[groupId] ?? Future<void>.value()).then(
+      (_) => change(),
+    );
     _turns[groupId] = result.catchError((Object _) {});
     return result;
   }
 
   Future<void> _rotate(String groupId, List<GroupMemberInfo> members) async {
-    _rotated[groupId] = {for (final member in members) member.memberIdHex};
+    void remember({required bool installed}) =>
+        _rotated[groupId] = (members: members, installed: installed);
     try {
       await _client.rotateGroupKey(groupId, members: members);
-    } on GroupTooLargeException {
-      _rotated.remove(groupId); // nothing changed
+      remember(installed: true);
+    } on GroupSendException {
+      remember(installed: true); // only the delivery is incomplete
+      rethrow;
+    } on TimeoutException {
+      remember(installed: false);
+      rethrow;
+    } on WorkerRestartedError {
+      remember(installed: false);
       rethrow;
     }
   }
 
-  /// A rotation reaches the database through its state update, after
-  /// [_rotate] has returned. Waits for that, a few seconds at most.
-  Future<void> _awaitStored(String groupId) async {
-    final expected = _rotated.remove(groupId);
-    if (expected == null) return;
-    for (var i = 0; i < 100; i++) {
-      final members = await _groups.getMembers(groupId);
-      if (setEquals({for (final m in members) m.memberId}, expected)) return;
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+  /// The member list to base the next change on. A rotation reaches the
+  /// database through its state update, after [_rotate] has returned: waits
+  /// up to [storeWait] for that, then takes the list of the rotation.
+  Future<List<GroupMemberInfo>> _currentMembers(String groupId) async {
+    final last = _rotated[groupId];
+    final expected = last == null
+        ? null
+        : {for (final member in last.members) member.memberIdHex};
+    const step = Duration(milliseconds: 50);
+    for (var waited = Duration.zero; ; waited += step) {
+      final rows = await _groups.getMembers(groupId);
+      final matches =
+          expected == null ||
+          setEquals({for (final row in rows) row.memberId}, expected);
+      if (!matches && waited < storeWait) {
+        await Future<void>.delayed(step);
+        continue;
+      }
+      if (last != null && !last.installed) {
+        // Waited once; from here on the database tells.
+        _rotated.remove(groupId);
+      } else if (last != null && !matches) {
+        return last.members;
+      }
+      return [for (final row in rows) GroupRepository.memberToInfo(row)];
     }
   }
 
@@ -362,10 +394,7 @@ class GroupService {
     final ohId = event.ohId;
     if (memberId == null || x25519Pub == null || ohId == null) return;
 
-    final members = await _groups.getMembers(event.groupIdHex);
-    final infos = [
-      for (final member in members) GroupRepository.memberToInfo(member),
-    ];
+    final infos = [...await _currentMembers(event.groupIdHex)];
     if (infos.any((m) => m.memberIdHex == memberId)) return; // duplicate
     // Admission uses the smaller limit: the rotation below carries the
     // whole member list in one cell (T212). Larger existing groups are still
