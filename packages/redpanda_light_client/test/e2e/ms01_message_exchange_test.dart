@@ -58,7 +58,6 @@ void main() async {
       try {
         await alice.disconnect();
         await bob.disconnect();
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
         await launcher.stop();
       }

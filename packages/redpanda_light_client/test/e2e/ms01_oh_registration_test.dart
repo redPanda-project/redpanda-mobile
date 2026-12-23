@@ -40,7 +40,6 @@ void main() async {
       // assigned, disconnect throws and the started node would leak.
       try {
         await client.disconnect();
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
         await launcher.stop();
       }
@@ -49,16 +48,11 @@ void main() async {
     test('Client connects, registers OH, and fetches messages', () async {
       await client.connect();
 
-      // Wait for encryption to be established
-      bool encryptionActive = false;
-      for (int i = 0; i < 20; i++) {
-        await Future.delayed(const Duration(milliseconds: 500));
-        if (client.isEncryptionActive) {
-          encryptionActive = true;
-          break;
-        }
-      }
-      expect(encryptionActive, isTrue, reason: 'Encryption should be active');
+      expect(
+        await waitForEncryption(client, maxWaitMs: 10000),
+        isTrue,
+        reason: 'Encryption should be active',
+      );
 
       // Register outbound handle
       final oh = await client.registerOutboundHandle();
@@ -119,7 +113,11 @@ void main() async {
 
     test('Client registers OH and keypair can sign and verify', () async {
       await client.connect();
-      await Future.delayed(const Duration(seconds: 4));
+      expect(
+        await waitForEncryption(client, maxWaitMs: 10000),
+        isTrue,
+        reason: 'Encryption should be active before registering',
+      );
 
       final oh = await client.registerOutboundHandle();
 
