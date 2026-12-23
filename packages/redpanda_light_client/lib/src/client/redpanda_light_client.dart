@@ -4559,10 +4559,12 @@ class RedPandaLightClient implements RedPandaClient {
         var nodeIds = {...refusing, ...occupied};
         if (!hasCandidate(addresses, nodeIds)) {
           final waited = _failoversPutOff[channelId] ?? 0;
-          // A free node that just did not answer is away while redialed.
+          // A free node that refused or did not answer lately counts even
+          // while it is away, e.g. being redialed.
+          final pausing = refusing.difference(occupied)
+            ..remove(_hostNodeId(oldOh.serverEndpoint));
           if (waited < _maxFailoversPutOff &&
-              (hasCandidate(addresses, occupied) ||
-                  refusedNodes.any((id) => !occupied.contains(id)))) {
+              (hasCandidate(addresses, occupied) || pausing.isNotEmpty)) {
             _failoversPutOff[channelId] = waited + 1;
             putOff = true;
             break;
