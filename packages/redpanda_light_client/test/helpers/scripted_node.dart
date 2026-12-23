@@ -59,6 +59,9 @@ class ScriptedNode implements Socket {
   /// False: fetches are received and never answered.
   bool answersFetch = true;
 
+  /// If set, decides per fetch instead of [answersFetch].
+  bool Function(FetchRequest request)? answersFetchIf;
+
   /// Requests with these commands (150, 152, 156) go to [held] instead of
   /// being answered.
   final Set<int> hold = {};
@@ -69,6 +72,10 @@ class ScriptedNode implements Socket {
 
   /// Sends a fetch answer of its own accord on the current connection.
   void sendFetchAnswer(List<int> protobuf) => _sendFrame(153, protobuf);
+
+  /// Sends a Notify (161) for the mailbox [ohId].
+  void sendNotify(List<int> ohId) =>
+      _sendFrame(161, (Notify()..ohId = ohId).writeToBuffer());
 
   /// False: no new connection is accepted.
   bool reachable = true;
@@ -184,8 +191,9 @@ class ScriptedNode implements Socket {
           expiresAtMs: request.requestedExpiresAt,
         );
       case 152:
-        fetches.add(FetchRequest.fromBuffer(payload));
-        if (!answersFetch) return;
+        final fetch = FetchRequest.fromBuffer(payload);
+        fetches.add(fetch);
+        if (!(answersFetchIf?.call(fetch) ?? answersFetch)) return;
         final response = FetchResponse()
           ..status = fetchStatus
           ..nextCursor = fixnum.Int64.ZERO;
@@ -266,6 +274,9 @@ class ScriptedNetwork {
   static Future<ScriptedNetwork> start({
     int nodeCount = 1,
     Duration fetchResponseTimeout = const Duration(seconds: 10),
+    // Fewer than [nodeCount] beyond the client's connection limit.
+    int? connected,
+    Future<List<InternetAddress>> Function(String host)? lookup,
   }) async {
     final nodes = [
       for (var i = 0; i < nodeCount; i++)
@@ -292,6 +303,7 @@ class ScriptedNetwork {
       seeds: [for (final node in nodes) node.endpoint],
       peerRepository: repo,
       fetchResponseTimeout: fetchResponseTimeout,
+      lookup: lookup,
       now: () => DateTime.now().add(network.clockOffset),
       elapsed: () => watch.elapsed + network.elapsedOffset,
       socketFactory: (host, port) async {
@@ -307,7 +319,7 @@ class ScriptedNetwork {
     network = ScriptedNetwork._(client, nodes, relays, dialled, repo);
     await client.connect();
     await waitFor(
-      () => client.activePeerAddresses.length == nodeCount,
+      () => client.activePeerAddresses.length == (connected ?? nodeCount),
       timeout: const Duration(seconds: 15),
       description: 'all scripted nodes connected',
     );
