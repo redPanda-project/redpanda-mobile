@@ -7262,6 +7262,9 @@ class RedPandaLightClient implements RedPandaClient {
         );
     bool fits(Map<String, Uint8List> boxes, int budget) =>
         boxes.values.every((box) => box.length <= budget);
+    // Seal one box per other member while the secret still exists — after
+    // installEpoch it is gone and undelivered boxes could not be rebuilt.
+    var boxes = await sealFor(members);
     final plainBudget = GarlicBuilder.maxPayloadLength(defaultHopCount);
     // The budget [_buildReturnPath] applies, without the closing host.
     final ackedBudget = GarlicBuilder.maxAckedPayloadLength(
@@ -7269,10 +7272,6 @@ class RedPandaLightClient implements RedPandaClient {
       tagged: false,
       returnHopCount: defaultHopCount,
     );
-
-    // Seal one box per other member while the secret still exists — after
-    // installEpoch it is gone and undelivered boxes could not be rebuilt.
-    var boxes = await sealFor(members);
     if (!fits(boxes, ackedBudget)) {
       // T236: without the endpoints a larger list fits; members announce
       // their mailbox again. The admin's stays, nothing would announce it.
