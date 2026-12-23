@@ -1,11 +1,10 @@
-// Overlapping fetches (T212): every fetch response (153) is matched to its
-// request through one per-command response slot, so a client instance runs
-// its `fetchMessages` calls one after the other. Overlapping calls — for the
-// same or for different mailboxes — each get their own response as long as
-// every response arrives within its timeout, none of them waits out the
-// response timeout, and the time a call spends queued behind another one
-// does not count against its own response timeout. A response that arrives
-// only after its call timed out is not covered here.
+// Overlapping fetches (T212): a client instance runs its `fetchMessages`
+// calls one after the other. Overlapping calls — for the same or for different
+// mailboxes — each get their own response as long as every response arrives
+// within its timeout, none of them waits out the response timeout, and the time
+// a call spends queued behind another one does not count against its own
+// response timeout. After a timeout nothing more is sent on that connection
+// (see t233_fetch_correlation_test.dart).
 //
 // Drives the real fetch path against the scripted node of the T20 loopback
 // suite (plaintext transport).
@@ -49,8 +48,7 @@ class _Mailbox {
 /// Scripted node: answers each fetch (152) for a mailbox with that
 /// mailbox's queued items (once), after [_answerDelay]. Mailboxes listed in
 /// [silent] get no answer; mailboxes listed in [garbage] get an undecodable
-/// response body. Records the mailbox, the cursor and the arrival time of
-/// every fetch request.
+/// response body. Records the mailbox and the cursor of every fetch request.
 class _Node {
   _Node(this.socket) {
     socket.onCommandFrame = _handle;
@@ -58,12 +56,11 @@ class _Node {
 
   final ScriptedSocket socket;
   final items = <String, List<MailItem>>{};
+  Duration answerDelay = _answerDelay;
   final silent = <String>{};
   final garbage = <String>{};
   final fetchedOhs = <String>[];
   final fetchedCursors = <int>[];
-  final fetchedAt = <Duration>[];
-  final _clock = Stopwatch()..start();
 
   void _handle(int command, Uint8List payload) {
     if (command == 152) {
@@ -71,7 +68,6 @@ class _Node {
       final key = _key(request.ohId);
       fetchedOhs.add(key);
       fetchedCursors.add(request.cursor.toInt());
-      fetchedAt.add(_clock.elapsed);
       if (silent.contains(key)) return;
       final batch = items.remove(key) ?? <MailItem>[];
       final body = garbage.contains(key)
@@ -83,7 +79,7 @@ class _Node {
                   )
                   ..items.addAll(batch))
                 .writeToBuffer();
-      Future<void>.delayed(_answerDelay, () => socket.replyCommand(153, body));
+      Future<void>.delayed(answerDelay, () => socket.replyCommand(153, body));
     } else if (command == 156) {
       socket.replyCommand(
         157,
@@ -232,8 +228,31 @@ void main() {
     expect(a.oh.lastCursor, 1);
   });
 
-  test('a fetch queued behind one that times out still gets its full response '
+  test('a fetch queued behind a slow one still gets its full response '
       'window', () async {
+    final (client, node) = await _connectedClient();
+    final a = await _mailbox(client, 'chan-a', 10);
+    final b = await _mailbox(client, 'chan-b', 40);
+    // Both answers together take longer than one timeout.
+    node.answerDelay = _fetchTimeout * 0.7;
+    await _queue(node, a, 'A message');
+    await _queue(node, b, 'B message');
+    final failures = _failures(client);
+
+    final results = await Future.wait([
+      client.fetchMessages(a.oh),
+      client.fetchMessages(b.oh),
+    ]);
+
+    expect(results.expand((r) => r).map((m) => m.content), [
+      'A message',
+      'B message',
+    ]);
+    expect(failures, isEmpty);
+  });
+
+  test('a fetch queued behind one that times out is not sent on the dropped '
+      'connection', () async {
     final (client, node) = await _connectedClient();
     final a = await _mailbox(client, 'chan-a', 10);
     final b = await _mailbox(client, 'chan-b', 40);
@@ -247,15 +266,10 @@ void main() {
     ]);
 
     expect(results[0], isEmpty);
-    expect(results[1].map((m) => m.content), ['B message']);
-    expect(failures, ['chan-a: timeout']);
-    // B's request goes out only once A has timed out (the timeout starts
-    // when A's request is sent; the margin covers delivery jitter).
-    expect(node.fetchedOhs, [_key(a.oh.ohId), _key(b.oh.ohId)]);
-    expect(
-      node.fetchedAt[1] - node.fetchedAt[0],
-      greaterThanOrEqualTo(_fetchTimeout - const Duration(milliseconds: 100)),
-    );
+    expect(results[1], isEmpty);
+    await pumpEventQueue();
+    expect(failures, ['chan-a: timeout', 'chan-b: no active peer']);
+    expect(node.fetchedOhs, [_key(a.oh.ohId)]);
   });
 
   test('a fetch that fails reports the error to its own caller and does not '

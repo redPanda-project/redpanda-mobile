@@ -13,9 +13,9 @@ import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
-/// T33 force-reconnect unit tests: consecutive fetch timeouts on the same
-/// connection are the signature of a half-open socket — the client must tear
-/// the connection down and redial instead of burning further timeout cycles.
+/// T33 force-reconnect unit tests: a fetch that times out drops the
+/// connection (half-open socket, or an answer still to come on it) and
+/// redials at once.
 ///
 /// A scripted in-memory Socket plays the node; `answersFetch` controls
 /// whether a fetch (152) gets its response (153) or times out. The exchange
@@ -184,16 +184,21 @@ void main() {
   late List<ScriptedSocket> sockets;
   late RedPandaLightClient client;
 
+  /// Added to the client's monotonic clock.
+  var elapsedOffset = Duration.zero;
+
   /// Client whose socket factory hands out a FRESH scripted socket per dial
   /// (a reconnect must get a new connection, like a real redial would).
   Future<void> connectClient({required bool answersFetch}) async {
     sockets = [];
     final keys = await KeyPair.generate();
+    final watch = Stopwatch()..start();
     client = RedPandaLightClient(
       selfNodeId: NodeId.fromPublicKey(keys),
       selfKeys: keys,
       seeds: [liveEndpoint],
       fetchResponseTimeout: const Duration(milliseconds: 300),
+      elapsed: () => watch.elapsed + elapsedOffset,
       socketFactory: (h, p) async {
         final socket = ScriptedSocket(answersFetch: answersFetch);
         sockets.add(socket);
@@ -207,57 +212,43 @@ void main() {
     );
   }
 
-  test(
-    'two consecutive fetch timeouts drop the connection and redial',
-    () async {
-      await connectClient(answersFetch: false);
-      addTearDown(() => client.disconnect());
-      final oh = await hostRegistration();
-      await client.restoreOutboundHandle(oh);
-
-      expect(await client.fetchMessages(oh), isEmpty); // timeout 1
-      expect(
-        sockets.first.destroyed,
-        isFalse,
-        reason: 'a single timeout must NOT drop the connection',
-      );
-
-      expect(await client.fetchMessages(oh), isEmpty); // timeout 2
-      expect(
-        sockets.first.destroyed,
-        isTrue,
-        reason: 'the second consecutive timeout must drop the connection',
-      );
-      await pumpUntil(
-        () => sockets.length >= 2,
-        reason: 'no redial after dropping the half-open connection',
-      );
-      await pumpUntil(
-        () => client.activePeerAddresses.isNotEmpty,
-        reason: 'redialed connection never became handshake-verified',
-      );
-    },
-  );
-
-  test('a fetch response in between resets the timeout counter', () async {
-    await connectClient(answersFetch: false);
+  Future<OHRegistration> restored() async {
     addTearDown(() => client.disconnect());
     final oh = await hostRegistration();
     await client.restoreOutboundHandle(oh);
+    return oh;
+  }
 
-    expect(await client.fetchMessages(oh), isEmpty); // timeout 1
-
-    sockets.first.answersFetch = true;
-    await client.fetchMessages(oh); // success — resets the counter
-
-    sockets.first.answersFetch = false;
-    expect(await client.fetchMessages(oh), isEmpty); // timeout 1 again
-
-    expect(
-      sockets.first.destroyed,
-      isFalse,
-      reason: 'non-consecutive timeouts must not drop the connection',
+  Future<void> redialed(int count) async {
+    await pumpUntil(() => sockets.length == count, reason: 'no redial');
+    await pumpUntil(
+      () => client.activePeerAddresses.isNotEmpty,
+      reason: 'redialed connection never became handshake-verified',
     );
-    expect(sockets, hasLength(1));
+  }
+
+  test('a fetch timeout drops the connection and redials at once', () async {
+    await connectClient(answersFetch: false);
+    final oh = await restored();
+
+    expect(await client.fetchMessages(oh), isEmpty);
+    expect(sockets.first.destroyed, isTrue);
+    final watch = Stopwatch()..start();
+    await redialed(2);
+    expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+  });
+
+  test('further timeouts redial at once as well', () async {
+    await connectClient(answersFetch: false);
+    final oh = await restored();
+
+    for (var dials = 2; dials <= 4; dials++) {
+      // Past the pause after a second unanswered fetch.
+      elapsedOffset += const Duration(seconds: 20);
+      await client.fetchMessages(oh);
+      final watch = Stopwatch()..start();
+      await redialed(dials);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    }
   });
 }
