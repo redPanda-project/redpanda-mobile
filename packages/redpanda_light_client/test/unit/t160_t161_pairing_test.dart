@@ -257,7 +257,8 @@ class Submitted {
   final int command;
   final Uint8List inner;
   final String exitNodeIdHex;
-  Submitted(this.command, this.inner, this.exitNodeIdHex);
+  final int hopCount;
+  Submitted(this.command, this.inner, this.exitNodeIdHex, this.hopCount);
 
   bool get isStore => command == GarlicBuilder.cmdRecordStore;
   bool get isLookup => command == GarlicBuilder.cmdRecordLookup;
@@ -299,7 +300,14 @@ Future<List<Submitted>> peelAll(ScriptedNode node, List<TestHop> relays) async {
   final out = <Submitted>[];
   for (final packet in List.of(node.garlic)) {
     final peeled = await peelGarlicToExit(packet, relays);
-    out.add(Submitted(peeled.inner[0], peeled.inner, peeled.exitNodeIdHex));
+    out.add(
+      Submitted(
+        peeled.inner[0],
+        peeled.inner,
+        peeled.exitNodeIdHex,
+        peeled.hopCount,
+      ),
+    );
   }
   return out;
 }
@@ -615,8 +623,8 @@ void main() {
       },
     );
 
-    test('T239: a repeated lookup also keeps off the node asked for '
-        'yesterday\'s record', () async {
+    test('T239: a repeated lookup ends at another node than the one before '
+        'and than yesterday\'s, over as many hops as the first', () async {
       // Three relays: a repeat has one node left that is neither. Several
       // rounds, since the choice of a route is random.
       for (var round = 0; round < 5; round++) {
@@ -644,6 +652,9 @@ void main() {
           (s) => s.isLookup && s.lookupKeyHex != today.first.lookupKeyHex,
         );
         expect(today, hasLength(3));
+        expect([for (final s in today) s.hopCount], [3, 3, 3]);
+        expect(today[1].exitNodeIdHex, isNot(today[0].exitNodeIdHex));
+        expect(today[2].exitNodeIdHex, isNot(today[1].exitNodeIdHex));
         expect(today[1].exitNodeIdHex, isNot(yesterday.exitNodeIdHex));
         expect(today[2].exitNodeIdHex, isNot(yesterday.exitNodeIdHex));
         await client.disconnect();

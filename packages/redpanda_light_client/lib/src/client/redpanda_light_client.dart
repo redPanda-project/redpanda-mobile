@@ -3894,7 +3894,6 @@ class RedPandaLightClient implements RedPandaClient {
     // T160/P6: a node to keep off this route entirely (yesterday's rendezvous
     // lookup avoids the node that executed today's).
     String? avoidExitNodeId,
-    String? alsoAvoidNodeId,
   }) {
     final ohEndpoint = _channelCounterpartOhEndpoints[channelId];
     return _hopSelector.selectHops(
@@ -3906,7 +3905,6 @@ class RedPandaLightClient implements RedPandaClient {
         ?submitVia.discoveredNodeId,
         ?_hostNodeId(ohEndpoint),
         ?avoidExitNodeId,
-        ?alsoAvoidNodeId,
       },
     );
   }
@@ -5111,23 +5109,32 @@ class RedPandaLightClient implements RedPandaClient {
     // Dart Ed25519/X25519 keygen on the single-threaded network isolate, and
     // recovery is triggered on every send failure — doing that keygen when we
     // could never send would stall the isolate (fetch/register timeouts).
-    // T239: a repeated lookup of today's key keeps off the node asked for
-    // yesterday's too, as long as that leaves a path.
-    final yesterdayExit = day == 0 && avoidExitNodeId != null
-        ? _lastYesterdayExit[channelId]
-        : null;
+    // T239: a repeated lookup of today's key only ends elsewhere: not at the
+    // node asked last and, if possible, not at the one asked for yesterday's.
+    // The rest of its route is free, so it keeps the usual length.
+    final repeated = day == 0 && avoidExitNodeId != null;
     var hops = _selectGarlicHops(
       channelId,
       submitVia,
-      avoidExitNodeId: avoidExitNodeId,
-      alsoAvoidNodeId: yesterdayExit,
+      avoidExitNodeId: repeated ? null : avoidExitNodeId,
     );
-    if (hops.isEmpty && yesterdayExit != null) {
-      hops = _selectGarlicHops(
-        channelId,
-        submitVia,
-        avoidExitNodeId: avoidExitNodeId,
-      );
+    if (repeated) {
+      final yesterdayExit = _lastYesterdayExit[channelId];
+      for (final avoid in [
+        {avoidExitNodeId, ?yesterdayExit},
+        {avoidExitNodeId},
+      ]) {
+        final end = hops.lastIndexWhere(
+          (hop) => !avoid.contains(_hexEncode(hop.nodeId)),
+        );
+        if (end < 0) continue;
+        hops = [
+          for (var i = 0; i < hops.length; i++)
+            if (i != end) hops[i],
+          hops[end],
+        ];
+        break;
+      }
     }
     if (hops.isEmpty && avoidExitNodeId != null) {
       // Review 2/Q1: in a small network today's executing node may be the
