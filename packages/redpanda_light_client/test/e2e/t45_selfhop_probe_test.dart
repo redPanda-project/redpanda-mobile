@@ -66,7 +66,6 @@ void main() async {
       try {
         await alice.disconnect();
         await bob.disconnect();
-        await Future.delayed(const Duration(seconds: 1));
       } finally {
         await node.stop();
       }
@@ -95,8 +94,6 @@ void main() async {
           channel.encryptionKey,
           isChannelCreator: false,
         );
-
-        await Future.delayed(const Duration(seconds: 2));
 
         const content = 'self-hop hello';
         String? messageId;
