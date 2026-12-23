@@ -59,6 +59,9 @@ class GroupService {
   final Map<String, ({List<GroupMemberInfo> members, bool installed})>
   _rotated = {};
 
+  /// Per group: the member list of the last rotation that did take place.
+  final Map<String, List<GroupMemberInfo>> _installed = {};
+
   /// How often undelivered sealed rotation boxes are retried. Decision 10
   /// relies on rotations arriving reliably — a member without its rotation
   /// is stuck buffering.
@@ -440,8 +443,11 @@ class GroupService {
   }
 
   Future<void> _rotate(String groupId, List<GroupMemberInfo> members) async {
-    void remember({required bool installed}) =>
-        _rotated[groupId] = (members: members, installed: installed);
+    void remember({required bool installed}) {
+      _rotated[groupId] = (members: members, installed: installed);
+      if (installed) _installed[groupId] = members;
+    }
+
     try {
       await _client.rotateGroupKey(groupId, members: members);
       remember(installed: true);
@@ -476,8 +482,15 @@ class GroupService {
         continue;
       }
       if (last != null && !last.installed) {
-        // Waited once; from here on the database tells.
+        // Waited once. Unless the database has the list by now, the last
+        // certain one holds; else the database tells from here on.
+        final certain = _installed[groupId];
+        if (!matches && certain != null) {
+          _rotated[groupId] = (members: certain, installed: true);
+          return certain;
+        }
         _rotated.remove(groupId);
+        _installed.remove(groupId);
       } else if (last != null && !matches) {
         return last.members;
       }

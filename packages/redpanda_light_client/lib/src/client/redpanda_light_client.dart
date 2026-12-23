@@ -5792,6 +5792,8 @@ class RedPandaLightClient implements RedPandaClient {
   void _completeAnnouncement(_GroupState group) {
     final announcement = group.announcement;
     if (announcement == null) return;
+    // A rotation since then has sent the old entry again.
+    if (!announcement.key.startsWith('${group.session.epoch}:')) return;
     final open = group.members.any(
       (m) =>
           m.memberIdHex != group.myMemberIdHex &&

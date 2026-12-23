@@ -233,6 +233,9 @@ void main() {
   testWidgets('the header tells the admin of a group with a stuck key change', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await db
         .into(db.groupChannels)
         .insert(
@@ -251,10 +254,7 @@ void main() {
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('Others cannot read new messages, see group info'),
-      findsOneWidget,
-    );
+    expect(find.text('Key not sent, see group info'), findsOneWidget);
 
     await unmount(tester);
   });

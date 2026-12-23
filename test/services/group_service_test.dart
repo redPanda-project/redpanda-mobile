@@ -568,6 +568,20 @@ void main() {
       expect(await storedIds(groupId), {me, 'y'});
     });
 
+    test('a rotation with unknown outcome brings back no older list', () async {
+      final (groupId, me) = await groupWithLateStorage();
+
+      storing.stateController.add(accept(groupId, 'y'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      storing.failWith = WorkerRestartedError();
+      storing.stateController
+        ..add(accept(groupId, 'z'))
+        ..add(accept(groupId, 'w'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      expect(await storedIds(groupId), {me, 'x', 'y', 'w'});
+    });
+
     test(
       'after a rotation with unknown outcome the stored list counts',
       () async {

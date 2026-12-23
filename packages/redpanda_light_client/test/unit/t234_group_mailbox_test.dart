@@ -591,6 +591,32 @@ void main() {
     });
   });
 
+  for (final asAdmin in [false, true]) {
+    test('a confirmation from before ${asAdmin ? 'an own' : 'a received'} '
+        'rotation does not switch the own entry', () async {
+      final f = await Fixture.start(asAdmin: asAdmin);
+      await f.sweep();
+      final sent = await f.notices();
+      final stays = asAdmin ? f.bob : f.admin;
+      PeeledPacket to(Member member) =>
+          sent.firstWhere((p) => HEX.encode(p.ohId) == HEX.encode(member.ohId));
+      await f.confirm(to(f.carol));
+
+      // Carol is removed, the own entry goes out as it was.
+      final list = [f.admin.info(0), f.bob.info(1)];
+      if (asAdmin) {
+        await f.client.rotateGroupKey(groupId, members: list);
+      } else {
+        await f.deliver(await f.rotation(2, list));
+      }
+      await f.confirm(to(stays));
+      expect(f.entry(f.me).ohId, f.me.ohId);
+
+      await f.sweep();
+      expect(await f.notices(), hasLength(sent.length + 1));
+    });
+  }
+
   group('a receiver', () {
     test('replaces the mailbox of the sender only and answers a changed one '
         'once, to that member', () async {
@@ -730,6 +756,20 @@ void main() {
         (await f.boxes()).map((p) => HEX.encode(p.ohId)),
         contains(HEX.encode(fill(9))),
       );
+    });
+
+    test('announces the own mailbox again if the last confirmation arrives '
+        'while sealing', () async {
+      final f = await Fixture.start(asAdmin: true);
+      await f.sweep();
+      final sent = await f.notices();
+      await f.confirm(sent.first);
+      f.client.rotationSealedForTesting = () => f.confirm(sent.last);
+      await f.client.rotateGroupKey(groupId, members: f.members);
+      expect(f.entry(f.me).ohId, f.me.ohId);
+
+      await f.sweep();
+      expect(await f.notices(), hasLength(sent.length + 2));
     });
 
     test('leaves an over-long endpoint out', () async {
