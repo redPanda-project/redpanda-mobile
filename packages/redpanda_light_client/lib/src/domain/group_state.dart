@@ -183,7 +183,8 @@ class GroupHandshakeEvent extends StateUpdate {
 /// 10-character names and IPv4 endpoints a list of up to 12 members fits,
 /// up to 14 with the endpoints left out (T236), i.e. removals in groups of
 /// up to 15. A larger one throws [GroupTooLargeException] and changes
-/// nothing. New members are admitted only up to [maxNewGroupMembers].
+/// nothing. The endpoints are also left out when only the shorter list can
+/// ask for a delivery confirmation. New members are admitted only up to [maxNewGroupMembers].
 const int maxGroupMembers = 20;
 
 /// Admission limit for new groups and joins (T212), checked by

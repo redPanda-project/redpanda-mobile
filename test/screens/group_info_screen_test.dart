@@ -64,8 +64,10 @@ void main() {
 
     expect(
       find.text(
-        'This group has 16 members; its key can no longer be changed. '
-        'Nobody was removed. Create a new group with up to 9 members.',
+        'Could not remove Bob: this group is too large (16 members). '
+        'Nothing was changed; the group keeps working, and Bob stays a '
+        'member and can still read new messages. To continue without them, '
+        'create a new group with up to 9 members.',
       ),
       findsOneWidget,
     );

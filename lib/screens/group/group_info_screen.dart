@@ -67,9 +67,11 @@ class GroupInfoScreen extends ConsumerWidget {
         SnackBar(
           duration: const Duration(seconds: 10),
           content: Text(
-            'This group has $memberCount members; its key can no longer be '
-            'changed. Nobody was removed. Create a new group with up to '
-            '$maxNewGroupMembers members.',
+            'Could not remove $displayName: this group is too large '
+            '($memberCount members). Nothing was changed; the group keeps '
+            'working, and $displayName stays a member and can still read new '
+            'messages. To continue without them, create a new group with up '
+            'to $maxNewGroupMembers members.',
           ),
         ),
       );

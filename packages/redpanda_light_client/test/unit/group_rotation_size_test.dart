@@ -12,8 +12,9 @@
 // send.
 //
 // A rotation that does not fit is sealed again without the members'
-// endpoints, and refused if that does not fit either (T236). Those tests run
-// the client against a scripted node.
+// endpoints, and refused if that does not fit either (T236). The endpoints
+// are also left out when only that way the box can ask for a delivery
+// confirmation. Those tests run the client against a scripted node.
 
 import 'dart:io';
 import 'dart:typed_data';
@@ -32,13 +33,16 @@ import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
-import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
+import 'package:redpanda_light_client/src/generated/outbound.pb.dart'
+    hide RoutingAck;
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
+import '../helpers/derived_registration.dart';
 import '../helpers/scripted_node.dart';
 import '../helpers/wait_for.dart';
 
@@ -213,6 +217,8 @@ class Device {
     List<int>? secret,
     List<GroupMemberInfo>? members,
     Map<String, List<int>> pendingRotations = const {},
+    // False: no own mailbox, so no delivery confirmation can be asked for.
+    bool mailbox = true,
   }) async {
     final net = await ScriptedNetwork.start();
     addTearDown(net.client.disconnect);
@@ -234,7 +240,7 @@ class Device {
     net.client.stateUpdates.listen((u) {
       if (u is GroupStateUpdate) device.states.add(u);
     });
-    await net.client.restoreOutboundHandle(device.own);
+    if (mailbox) await net.client.restoreOutboundHandle(device.own);
     net.client.registerGroup(
       GroupRegistration(
         groupId: groupId,
@@ -267,16 +273,55 @@ class Device {
   final List<String> incoming = [];
 
   /// Puts [payload] into the own mailbox and fetches it.
-  Future<void> deliver(List<int> payload) async {
-    net.nodes.single.mailbox.add(
-      MailItem()
-        ..payload = payload
-        ..receivedAtMs = fixnum.Int64(DateTime.now().millisecondsSinceEpoch),
-    );
+  Future<void> deliver(List<int> payload, {List<int>? sessionTag}) async {
+    final item = MailItem()
+      ..payload = payload
+      ..receivedAtMs = fixnum.Int64(DateTime.now().millisecondsSinceEpoch);
+    if (sessionTag != null) item.sessionTag = sessionTag;
+    net.nodes.single.mailbox.add(item);
     incoming.addAll((await client.fetchMessages(own)).map((m) => m.content));
     await waitFor(() => net.nodes.single.mailbox.isEmpty);
     await Future<void>.delayed(const Duration(milliseconds: 200));
   }
+}
+
+/// [members] without endpoints, except the admin's.
+List<GroupMemberInfo> withoutEndpoints(List<GroupMemberInfo> members) => [
+  for (final m in members)
+    GroupMemberInfo(
+      memberIdHex: m.memberIdHex,
+      displayName: m.displayName,
+      ohId: m.ohId,
+      ohEndpoint: m.role == GroupMemberInfo.roleAdmin ? m.ohEndpoint : null,
+      x25519PubHex: m.x25519PubHex,
+      role: m.role,
+    ),
+];
+
+/// A group name with which the box of a rotation carrying [wire] takes
+/// exactly [length] bytes.
+Future<String> nameFor(List<GroupMemberInfo> wire, int length) async {
+  final x25519 = await crypto.e2e.dh.generateKeyPair();
+  final sealing = (await GroupCryptoSession.seal(
+    Uint8List(0),
+    memberX25519Pub: x25519.publicKey.bytes,
+    groupId: groupId,
+  )).length;
+  for (var n = 0; n < length; n++) {
+    final name = 'x' * n;
+    final control = GroupControl.rotation(
+      KeyRotation(
+        groupSecret: Uint8List(32),
+        keyEpoch: 2,
+        members: wire,
+        groupName: name,
+      ),
+    ).encode();
+    final box =
+        sealing + 4 + control.length + crypto.signatures.signatureLength;
+    if (box == length) return name;
+  }
+  throw StateError('no group name gives a box of $length bytes');
 }
 
 /// The member list in the box sealed for member [i].
@@ -487,6 +532,283 @@ void main() {
       );
     },
   );
+
+  final plainBudget = GarlicBuilder.maxPayloadLength(hops);
+  final ackedBudget = GarlicBuilder.maxAckedPayloadLength(
+    hops,
+    tagged: false,
+    returnHopCount: hops,
+  );
+
+  Future<Device> adminOf(Roster roster, {bool mailbox = true}) => Device.start(
+    roster,
+    0,
+    epoch: 1,
+    secret: crypto.random.bytes(32),
+    mailbox: mailbox,
+  );
+
+  /// Rotates a group of [count] members under a name that gives the box of
+  /// the full (or the shorter) list [length] bytes, and returns the box sent
+  /// to member 1 and the list in it.
+  Future<(PeeledPacket, List<GroupMemberInfo>)> rotatedAt(
+    int count,
+    int length, {
+    required bool shorter,
+  }) async {
+    final roster = await Roster.create(count);
+    final admin = await adminOf(roster);
+    await admin.client.rotateGroupKey(
+      groupId,
+      members: roster.members,
+      label: await nameFor(
+        shorter ? withoutEndpoints(roster.members) : roster.members,
+        length,
+      ),
+    );
+    final box = (await admin.deposits(
+      GroupCryptoSession.versionSealedControl,
+    )).firstWhere((p) => HEX.encode(p.ohId) == HEX.encode(roster.ohId(1)));
+    return (box, await listIn(roster, 1, box.payload));
+  }
+
+  test('a box of exactly the packet budget goes out', () async {
+    final (box, wire) = await rotatedAt(14, plainBudget, shorter: true);
+    expect(box.payload, hasLength(plainBudget));
+    expect(wire[1].ohEndpoint, isNull);
+  });
+
+  test('one byte above the packet budget is refused', () async {
+    final roster = await Roster.create(14);
+    final admin = await adminOf(roster);
+    await expectLater(
+      admin.client.rotateGroupKey(
+        groupId,
+        members: roster.members,
+        label: await nameFor(withoutEndpoints(roster.members), plainBudget + 1),
+      ),
+      throwsA(isA<GroupTooLargeException>()),
+    );
+    expect(await admin.net.peeled(), isEmpty);
+  });
+
+  test('14 members get their boxes, 15 are refused', () async {
+    final fourteen = await Roster.create(14);
+    final admin = await adminOf(fourteen);
+    await admin.client.rotateGroupKey(groupId, members: fourteen.members);
+    expect(
+      await admin.deposits(GroupCryptoSession.versionSealedControl),
+      hasLength(13),
+    );
+
+    final fifteen = await Roster.create(15);
+    final other = await adminOf(fifteen);
+    await expectLater(
+      other.client.rotateGroupKey(groupId, members: fifteen.members),
+      throwsA(isA<GroupTooLargeException>()),
+    );
+  });
+
+  test('a full box within the confirmed budget keeps the endpoints', () async {
+    final (box, wire) = await rotatedAt(10, ackedBudget, shorter: false);
+    expect(box.payload, hasLength(ackedBudget));
+    expect(box.ackTag, isNotNull);
+    expect(wire[1].ohEndpoint, realisticEndpoint);
+  });
+
+  test('one byte above it the endpoints are left out', () async {
+    final (box, wire) = await rotatedAt(10, ackedBudget + 1, shorter: false);
+    expect(box.ackTag, isNotNull);
+    expect(wire[1].ohEndpoint, isNull);
+  });
+
+  test('a shorter box of exactly the confirmed budget is used', () async {
+    final (box, wire) = await rotatedAt(13, ackedBudget, shorter: true);
+    expect(box.payload, hasLength(ackedBudget));
+    expect(box.ackTag, isNotNull);
+    expect(wire[1].ohEndpoint, isNull);
+  });
+
+  test('the full box stays when neither can be confirmed', () async {
+    final (box, wire) = await rotatedAt(9, ackedBudget + 1, shorter: true);
+    expect(box.ackTag, isNull);
+    expect(box.payload.length, greaterThan(ackedBudget + 1));
+    expect(wire[1].ohEndpoint, realisticEndpoint);
+  });
+
+  test('a box sent without a confirmation request is submitted three '
+      'times', () async {
+    final roster = await Roster.create(3);
+    final admin = await adminOf(roster, mailbox: false);
+    Future<int> sent() async =>
+        (await admin.deposits(GroupCryptoSession.versionSealedControl)).length;
+
+    await admin.client.rotateGroupKey(groupId, members: roster.members);
+    expect(await sent(), 2);
+    await admin.client.retryPendingRotations(groupId);
+    expect(admin.states.last.pendingRotations, hasLength(2));
+    await admin.client.retryPendingRotations(groupId);
+    expect(await sent(), 6);
+    expect(admin.states.last.pendingRotations, isEmpty);
+    await admin.client.retryPendingRotations(groupId);
+    expect(await sent(), 6);
+
+    // New boxes are counted anew.
+    await admin.client.rotateGroupKey(groupId, members: roster.members);
+    await admin.client.retryPendingRotations(groupId);
+    expect(admin.states.last.pendingRotations, hasLength(2));
+  });
+
+  test('a delivery confirmation counts for the epoch of its box', () async {
+    final roster = await Roster.create(3);
+    final admin = await adminOf(roster);
+    await admin.client.rotateGroupKey(groupId, members: roster.members);
+    await admin.client.rotateGroupKey(groupId, members: roster.members);
+    final boxes = [
+      for (final p in await admin.deposits(
+        GroupCryptoSession.versionSealedControl,
+      ))
+        if (HEX.encode(p.ohId) == HEX.encode(roster.ohId(1))) p,
+    ];
+    expect(boxes, hasLength(2));
+    Future<void> confirm(PeeledPacket box) => admin.deliver(
+      const RoutingAck(timestampMs: 1, status: 0).encode(),
+      sessionTag: box.ackTag!,
+    );
+
+    await confirm(boxes.first);
+    expect(admin.states.last.pendingRotations, hasLength(2));
+    await confirm(boxes.last);
+    expect(admin.states.last.pendingRotations.keys, [roster.id(2)]);
+  });
+
+  test('of two rotations at once one is installed', () async {
+    final roster = await Roster.create(3);
+    final admin = await adminOf(roster);
+    Future<Object?> rotate(String label) => admin.client
+        .rotateGroupKey(groupId, members: roster.members, label: label)
+        .then<Object?>((_) => null, onError: (Object e) => e);
+
+    final outcomes = await Future.wait([rotate('one'), rotate('two')]);
+    expect(outcomes.whereType<StateError>(), hasLength(1));
+    expect(outcomes.where((o) => o == null), hasLength(1));
+    expect(admin.states.map((s) => s.label).toSet(), hasLength(1));
+    expect(admin.states.last.keyEpoch, 2);
+    expect(
+      await admin.deposits(GroupCryptoSession.versionSealedControl),
+      hasLength(2),
+    );
+  });
+
+  Future<Device> adminWithOversizeBoxes(Roster roster) => Device.start(
+    roster,
+    0,
+    epoch: 1,
+    secret: crypto.random.bytes(32),
+    pendingRotations: {
+      for (var i = 1; i < roster.sign.length; i++)
+        roster.id(i): Uint8List(plainBudget + 1),
+    },
+  );
+
+  test('a pending box above the packet budget is sealed anew', () async {
+    final roster = await Roster.create(13);
+    final admin = await adminWithOversizeBoxes(roster);
+    await admin.client.retryPendingRotations(groupId);
+    expect(admin.states.last.keyEpoch, 2);
+    final sent = await admin.deposits(GroupCryptoSession.versionSealedControl);
+    expect(sent, hasLength(12));
+    expect(
+      (await listIn(roster, 1, await boxFor(admin, roster, 1)))[1].ohId,
+      roster.ohId(1),
+    );
+  });
+
+  test('pending boxes of a group too large to rotate are dropped', () async {
+    final roster = await Roster.create(16);
+    final admin = await adminWithOversizeBoxes(roster);
+    await expectLater(
+      admin.client.retryPendingRotations(groupId),
+      throwsA(isA<GroupTooLargeException>()),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(admin.states.last.pendingRotations, isEmpty);
+    expect(admin.states.last.keyEpoch, 1);
+    await admin.client.retryPendingRotations(groupId);
+    expect(await admin.net.peeled(), isEmpty);
+  });
+
+  test('an endpoint known for another mailbox is not carried over', () async {
+    final roster = await Roster.create(13);
+    final secret = crypto.random.bytes(32);
+    final admin = await Device.start(roster, 0, epoch: 1, secret: secret);
+    await admin.client.rotateGroupKey(groupId, members: roster.members);
+    final box = await boxFor(admin, roster, 1);
+
+    final known = roster.members;
+    known[2] = GroupMemberInfo(
+      memberIdHex: roster.id(2),
+      displayName: known[2].displayName,
+      ohId: List.filled(20, 99),
+      ohEndpoint: realisticEndpoint,
+      x25519PubHex: known[2].x25519PubHex,
+      role: known[2].role,
+    );
+    final member = await Device.start(
+      roster,
+      1,
+      epoch: 1,
+      secret: secret,
+      members: known,
+    );
+    await member.deliver(box);
+    final entry = member.states.last.members[2];
+    expect(entry.ohId, roster.ohId(2));
+    expect(entry.ohEndpoint, isNull);
+  });
+
+  test('the mailbox the own entry names is the one announced', () async {
+    final roster = await Roster.create(3);
+    final secret = crypto.random.bytes(32);
+    final first = await derivedRegistration(
+      channelId: groupId,
+      serverEndpoint: node,
+    );
+    final named = await derivedRegistration(
+      channelId: groupId,
+      serverEndpoint: node,
+    );
+    final members = roster.members;
+    members[1] = GroupMemberInfo(
+      memberIdHex: roster.id(1),
+      displayName: members[1].displayName,
+      ohId: named.ohId,
+      x25519PubHex: members[1].x25519PubHex,
+      role: members[1].role,
+    );
+    final member = await Device.start(
+      roster,
+      1,
+      epoch: 1,
+      secret: secret,
+      members: members,
+      mailbox: false,
+    );
+    await member.client.restoreOutboundHandle(first);
+    await member.client.restoreOutboundHandle(named);
+    member.client.ignoresGroupMailboxesForTesting = false;
+    member.net.clockOffset += const Duration(minutes: 2);
+    await member.client.sweepOhRedundancy();
+
+    final notice = (await member.deposits(
+      GroupCryptoSession.versionGroupMessage,
+    )).first;
+    final read = await (await roster.session(secret)).decrypt(notice.payload);
+    final update = GroupControl.decode(
+      ChannelMessage.decode(read.plaintext).groupControl!,
+    ).mailboxUpdate!;
+    expect(update.ohId, named.ohId);
+  });
 
   test('a rotation for maxNewGroupMembers members fits one cell with an '
       'R-ACK request over the host-closed return path', () async {
