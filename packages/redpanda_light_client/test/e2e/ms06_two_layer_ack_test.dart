@@ -61,13 +61,14 @@ void main() async {
       // JAR's built-in 127.0.0.1:59558 seed, so a foreign node on that
       // port can no longer contaminate the topology.
       for (final port in [entryPort, ...relayPorts]) {
-        final launcher = RedPandaNodeLauncher(
-          port: port,
-          seeds: [if (port != entryPort) entryAddress],
+        launchers.add(
+          RedPandaNodeLauncher(
+            port: port,
+            seeds: [if (port != entryPort) entryAddress],
+          ),
         );
-        launchers.add(launcher);
-        await launcher.start();
       }
+      await startNodes(launchers);
 
       Future<Socket> entryOnly(String host, int port) {
         if ('$host:$port' != entryAddress) {
@@ -105,9 +106,7 @@ void main() async {
         await alice.disconnect();
         await bob.disconnect();
       } finally {
-        for (final launcher in launchers) {
-          await launcher.stop();
-        }
+        await stopNodes(launchers);
         launchers.clear();
       }
     });

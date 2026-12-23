@@ -57,18 +57,19 @@ void main() async {
     late RedPandaLightClient bob;
 
     setUp(() async {
-      // Entry node first, isolated (T29 'none'); every relay is seeded with
-      // the entry and the relays started before it (T30, T238), so all pairs
-      // connect at boot.
+      // Entry node first, isolated (T29 'none'), then the relays at once.
+      // Every relay is seeded with the entry and the relays listed before it
+      // (T30, T238), so all pairs dial at boot.
       final ports = [entryPort, ...relayPorts];
       for (var i = 0; i < ports.length; i++) {
-        final launcher = RedPandaNodeLauncher(
-          port: ports[i],
-          seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
+        launchers.add(
+          RedPandaNodeLauncher(
+            port: ports[i],
+            seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
+          ),
         );
-        launchers.add(launcher);
-        await launcher.start();
       }
+      await startNodes(launchers);
 
       Future<Socket> entryOnly(String host, int port) {
         if ('$host:$port' != entryAddress) {
@@ -107,9 +108,7 @@ void main() async {
         await alice.disconnect();
         await bob.disconnect();
       } finally {
-        for (final launcher in launchers) {
-          await launcher.stop();
-        }
+        await stopNodes(launchers);
         launchers.clear();
       }
     });

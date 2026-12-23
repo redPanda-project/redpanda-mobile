@@ -46,20 +46,21 @@ void main() async {
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
     setUp(() async {
-      // Entry node first, isolated (T29 'none'); every relay is seeded
-      // explicitly with the entry and the relays started before it (T30,
-      // T238), so all pairs connect at boot — and nothing depends on the
+      // Entry node first, isolated (T29 'none'), then the relays at once.
+      // Every relay is seeded explicitly with the entry and the relays listed
+      // before it (T30, T238), so all pairs dial at boot — and nothing depends on the
       // JAR's built-in 127.0.0.1:59558 seed, so a foreign node on that
       // port can no longer contaminate the topology.
       final ports = [entryPort, ...relayPorts];
       for (var i = 0; i < ports.length; i++) {
-        final launcher = RedPandaNodeLauncher(
-          port: ports[i],
-          seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
+        launchers.add(
+          RedPandaNodeLauncher(
+            port: ports[i],
+            seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
+          ),
         );
-        launchers.add(launcher);
-        await launcher.start();
       }
+      await startNodes(launchers);
       // Without a direct link to the next hop a relay can drop the packet.
       await waitForNodeMesh(launchers);
 
@@ -102,9 +103,7 @@ void main() async {
         await alice.disconnect();
         await bob.disconnect();
       } finally {
-        for (final launcher in launchers) {
-          await launcher.stop();
-        }
+        await stopNodes(launchers);
         launchers.clear();
       }
     });
