@@ -3832,7 +3832,13 @@ class RedPandaLightClient implements RedPandaClient {
       returnHops,
       ownOh,
       exit: _hexEncode(forwardHops.last.nodeId),
-      depositor: _hostNodeId(targetHost),
+      // Without a connection to the host, what the peer list says about its
+      // address: good enough for keeping a node off the first place.
+      depositor:
+          _hostNodeId(targetHost) ??
+          (targetHost == null
+              ? null
+              : _peerRepository.getPeer(targetHost)?.nodeId),
     );
 
     final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);

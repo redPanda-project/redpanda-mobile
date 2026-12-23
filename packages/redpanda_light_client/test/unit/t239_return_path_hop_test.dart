@@ -141,4 +141,27 @@ void main() {
     final (sent, _) = await send();
     expect(sent.returnRoute, isEmpty);
   });
+
+  test('delivery: a host known only from the peer list does not start the '
+      'return path', () async {
+    final net = await network(relays: 2);
+    await ownMailbox(net);
+    net.client.addChannelKeys(
+      'chan',
+      key,
+      counterpartOhId: List<int>.generate(20, (i) => 100 + i),
+      counterpartOhEndpoint: '10.7.0.1:5000', // the second relay
+      isChannelCreator: true,
+    );
+    await net.client.sendMessage('chan', 'hello');
+    PeeledPacket? sent;
+    await until(() async {
+      sent = (await net.peeled())
+          .where((p) => p.cmd == GarlicBuilder.cmdDeliverAcked)
+          .firstOrNull;
+      return sent != null;
+    }, 'an acked delivery');
+    expect(sent!.route, [HEX.encode(net.relays[0].nodeId)]);
+    expect(sent!.returnRoute, [HEX.encode(net.nodes[0].hop.nodeId)]);
+  });
 }
