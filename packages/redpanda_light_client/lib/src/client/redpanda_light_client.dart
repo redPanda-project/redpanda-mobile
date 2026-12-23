@@ -4809,8 +4809,10 @@ class RedPandaLightClient implements RedPandaClient {
   /// T160: read-before-write. Sends today's lookup first and holds the
   /// publish until a record found under today's key has been merged (see
   /// [_PrePublishHold] for why nothing else releases it) — at most
-  /// [RendezvousTiming.prePublishHoldMax]: a counterpart that is offline or
-  /// whose store was lost must not keep this side out of the DHT. The held
+  /// [RendezvousTiming.prePublishHoldMax], three times that when the lookup
+  /// got no answer at all and is asked again (T239): a counterpart that is
+  /// offline or whose store was lost must not keep this side out of the DHT.
+  /// The held
   /// publish writes the MERGED record. If no lookup could be sent (no relay
   /// hops, no own mailbox) nothing is written; the republish sweep retries,
   /// with the read first.
