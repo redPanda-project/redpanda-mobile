@@ -55,7 +55,7 @@ class GroupService {
   final Duration storeWait;
 
   /// Groups whose last rotation was not stored in time, with the epoch the
-  /// database had before it. The periodic pass takes care of them.
+  /// database had when the wait ran out. The periodic pass takes care of them.
   final Map<String, int> _undelivered = {};
 
   /// Per group: the end of the queue of key rotations, and the member list of
@@ -516,7 +516,7 @@ class GroupService {
       if (waited >= storeWait) {
         // Late, or the write failed: the client emits the state again, and
         // the periodic pass delivers once it is stored.
-        _undelivered.putIfAbsent(groupId, () => before);
+        _undelivered[groupId] = row.keyEpoch;
         await _client.retryPendingRotations(groupId, storedEpoch: row.keyEpoch);
         return;
       }

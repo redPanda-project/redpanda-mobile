@@ -457,6 +457,17 @@ void main() {
   });
 
   group('a rotation is sent once the database has it', () {
+    setUp(() async {
+      // Roomy, so that a busy machine does not outrun the timings below.
+      await service.stop();
+      service = GroupService(
+        client,
+        groups,
+        OutboundHandleRepository(db),
+        storeWait: const Duration(milliseconds: 500),
+      )..start();
+    });
+
     const doubled =
         '0101010101010101010101010101010101010101010101010101010101'
         '010101';
@@ -541,6 +552,25 @@ void main() {
       // Delivered: nothing more happens for the group.
       await service.retryPendingRotations();
       expect(client.retriedEpochs, [3, 3, 4]);
+    });
+
+    test('a rotation stored late without boxes does not hide the next one '
+        'that was lost', () async {
+      final groupId = await adminGroupWithMembers(3);
+      await service.removeMember(groupId, '01' * 32); // not stored in time
+      // Stored late, and without boxes: only the admin side changed.
+      await store(groupId, 4, await without(groupId, '01' * 32));
+
+      client.stateController.add(joinAccept(groupId)); // its state is lost
+      while (client.retriedEpochs.length < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      client.retriedEpochs.clear();
+
+      // Still lost: the group stays on the list.
+      await service.retryPendingRotations();
+      await service.retryPendingRotations();
+      expect(client.retriedEpochs, [4, 4]);
     });
 
     test('the state of an earlier rotation does not let a later one go out '
