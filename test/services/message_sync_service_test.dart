@@ -75,6 +75,45 @@ void main() {
         );
   }
 
+  test('rows loaded while the clock runs ahead survive an update of the own '
+      'set', () async {
+    // To a clock that runs ahead the mailbox has expired.
+    Future<OHRegistration> mailbox(Duration lifetime) async {
+      final keypair = await OHKeypair.generate();
+      return OHRegistration(
+        ohId: OhId.derive(keypair.publicKeyBytes),
+        keypair: keypair,
+        expiresAtMs: DateTime.now().add(lifetime).millisecondsSinceEpoch,
+        channelId: 'channel-1',
+        serverEndpoint: 'localhost:59558',
+      );
+    }
+
+    final old = await mailbox(const Duration(days: -1));
+    await ohRepo.save(old);
+    service.start();
+    await service.restorePersistedState();
+
+    // The network layer publishes its whole own set, with a new mailbox.
+    client.stateController.add(
+      OwnOhSetUpdate(
+        channelId: 'channel-1',
+        handles: [
+          ...client.restoredHandles,
+          await mailbox(const Duration(days: 7)),
+        ],
+      ),
+    );
+    await pumpEventQueue();
+
+    final rows = await ohRepo.getAllByConversationId('channel-1');
+    expect(rows, hasLength(2));
+    expect(
+      rows.singleWhere((r) => r.ohId == HEX.encode(old.ohId)).keypairBytes,
+      old.keypair.privateKeyBytes,
+    );
+  });
+
   group('handleIncomingMessage', () {
     test('persists a fetched message into its channel', () async {
       await insertChannel('channel-1');
@@ -237,7 +276,7 @@ void main() {
       expect(client.restoredPendingRgbs, isNot(contains('channel-2')));
     });
 
-    test('skips expired OHs', () async {
+    test('skips OHs that expired over a week ago', () async {
       await db
           .into(db.outboundHandles)
           .insert(
@@ -245,7 +284,7 @@ void main() {
               ohId: ohIdHex,
               keypairBytes: (await OHKeypair.generate()).privateKeyBytes,
               serverEndpoint: 'localhost:59558',
-              expiresAt: DateTime.now().subtract(const Duration(days: 1)),
+              expiresAt: DateTime.now().subtract(const Duration(days: 8)),
             ),
           );
 
