@@ -160,9 +160,16 @@ void main() async {
       expect(bobInbox.messages.map((m) => m.content), contains(before));
 
       // ── Node A dies. ─────────────────────────────────────────────────
+      // Bob may hold a mailbox on node B already, and Alice may hear of it
+      // only now. The replacement is the handle that is new from here on.
+      final earlier = {
+        for (final oh in bob.registeredOutboundHandles) oh.ohId.join(','),
+      };
       final replacements = <OHRegistration>[];
       final replacementSub = bob.stateUpdates.of<OwnOhSetUpdate>().listen(
-        (u) => replacements.addAll(u.handles),
+        (u) => replacements.addAll(
+          u.handles.where((oh) => !earlier.contains(oh.ohId.join(','))),
+        ),
       );
       addTearDown(replacementSub.cancel);
       final counterpartOhMoves = <CounterpartOhUpdate>[];
@@ -202,18 +209,19 @@ void main() async {
       expect(replacement.channelId, channel.id);
 
       // Alice learns the new mailbox in-band over her healthy mailbox.
+      bool carriesReplacement(CounterpartOhUpdate update) =>
+          update.channelId == channel.id &&
+          update.descriptors.any(
+            (d) =>
+                d.serverEndpoint == nodeB &&
+                d.handleId.join(',') == replacement.ohId.join(','),
+          );
       await waitFor(
-        () => counterpartOhMoves.isNotEmpty,
+        () => counterpartOhMoves.any(carriesReplacement),
         timeout: const Duration(seconds: 90),
         interval: const Duration(milliseconds: 100),
-        description: 'Alice received the in-band oh_update',
-      );
-      expect(counterpartOhMoves.first.channelId, channel.id);
-      expect(
-        counterpartOhMoves.first.descriptors.any(
-          (d) => d.serverEndpoint == nodeB,
-        ),
-        isTrue,
+        description:
+            'Alice received the in-band oh_update with the replacement',
       );
 
       // Alice's next send reaches Bob via his NEW mailbox on node B.
