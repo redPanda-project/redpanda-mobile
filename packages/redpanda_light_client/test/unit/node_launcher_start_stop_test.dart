@@ -48,28 +48,28 @@ bool _hasJava() {
 }
 
 void main() {
-  test(
-    'startNodes starts the entry node alone, then the rest at once',
-    () async {
-      final log = <String>[];
-      final nodes = [
-        for (final n in ['a', 'b', 'c']) _FakeNode(n, log),
-      ];
-      final done = startNodes(nodes);
-      await _settle();
-      expect(log, ['start a']);
+  test('startNodes starts one node after the other, in list order', () async {
+    final log = <String>[];
+    final nodes = [
+      for (final n in ['a', 'b', 'c']) _FakeNode(n, log),
+    ];
+    final done = startNodes(nodes);
+    await _settle();
+    expect(log, ['start a']);
 
-      nodes[0].started.complete();
-      await _settle();
-      expect(log, ['start a', 'ready a', 'start b', 'start c']);
+    nodes[0].started.complete();
+    await _settle();
+    expect(log, ['start a', 'ready a', 'start b']);
 
-      nodes[1].started.complete();
-      nodes[2].started.complete();
-      await done;
-    },
-  );
+    nodes[1].started.complete();
+    await _settle();
+    expect(log, ['start a', 'ready a', 'start b', 'ready b', 'start c']);
 
-  test('a failed start stops every node, after all starts settled', () async {
+    nodes[2].started.complete();
+    await done;
+  });
+
+  test('a failed start stops every node and starts no further one', () async {
     final log = <String>[];
     final nodes = [
       _FakeNode('a', log),
@@ -77,35 +77,18 @@ void main() {
       _FakeNode('c', log),
     ];
     for (final node in nodes) {
+      node.started.complete();
       node.stopped.complete();
     }
-    Object? error;
-    final done = startNodes(nodes).catchError((Object e) {
-      error = e;
-    });
-    nodes[0].started.complete();
-    nodes[1].started.complete();
-    await _settle();
-    expect(log.where((l) => l.startsWith('stop')), isEmpty);
-
-    nodes[2].started.complete();
-    await done;
-    expect(error, isA<StateError>());
-    expect(log.sublist(log.length - 3), ['stop a', 'stop b', 'stop c']);
-  });
-
-  test('a failed entry start starts no other node', () async {
-    final log = <String>[];
-    final nodes = [
-      _FakeNode('a', log, startError: StateError('a is broken')),
-      _FakeNode('b', log),
-    ];
-    for (final node in nodes) {
-      node.stopped.complete();
-    }
-    nodes[0].started.complete();
     await expectLater(startNodes(nodes), throwsStateError);
-    expect(log, ['start a', 'stop a', 'stop b']);
+    expect(log, [
+      'start a',
+      'ready a',
+      'start b',
+      'stop a',
+      'stop b',
+      'stop c',
+    ]);
   });
 
   test(

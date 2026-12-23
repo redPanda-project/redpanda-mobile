@@ -184,16 +184,21 @@ void main() {
   late List<ScriptedSocket> sockets;
   late RedPandaLightClient client;
 
+  /// Added to the client's monotonic clock.
+  var elapsedOffset = Duration.zero;
+
   /// Client whose socket factory hands out a FRESH scripted socket per dial
   /// (a reconnect must get a new connection, like a real redial would).
   Future<void> connectClient({required bool answersFetch}) async {
     sockets = [];
     final keys = await KeyPair.generate();
+    final watch = Stopwatch()..start();
     client = RedPandaLightClient(
       selfNodeId: NodeId.fromPublicKey(keys),
       selfKeys: keys,
       seeds: [liveEndpoint],
       fetchResponseTimeout: const Duration(milliseconds: 300),
+      elapsed: () => watch.elapsed + elapsedOffset,
       socketFactory: (h, p) async {
         final socket = ScriptedSocket(answersFetch: answersFetch);
         sockets.add(socket);
@@ -238,6 +243,8 @@ void main() {
     final oh = await restored();
 
     for (var dials = 2; dials <= 4; dials++) {
+      // Past the pause after a second unanswered fetch.
+      elapsedOffset += const Duration(seconds: 20);
       await client.fetchMessages(oh);
       final watch = Stopwatch()..start();
       await redialed(dials);

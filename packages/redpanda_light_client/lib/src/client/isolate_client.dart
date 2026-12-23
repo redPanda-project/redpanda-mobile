@@ -27,6 +27,12 @@ import 'package:redpanda_light_client/src/models/peer_stats_snapshot.dart';
 import 'package:redpanda_light_client/src/logging/logger.dart';
 import 'package:redpanda_light_client/src/streams/seeded_stream.dart';
 
+/// A request lost with the network worker: it is unknown whether the worker
+/// carried it out.
+class WorkerRestartedError extends StateError {
+  WorkerRestartedError() : super('network worker restarted; request lost');
+}
+
 /// A facade that implements [RedPandaClient] but proxies all operations
 /// to a background [Isolate] to prevent UI jank.
 class RedPandaIsolateClient implements RedPandaClient {
@@ -297,7 +303,7 @@ class RedPandaIsolateClient implements RedPandaClient {
   /// Fails every request still waiting on the dead worker so callers (UI,
   /// retry queue) get an error now instead of hanging into their timeout.
   void _failPendingRequests() {
-    StateError error() => StateError('network worker restarted; request lost');
+    StateError error() => WorkerRestartedError();
     for (final completer in _pendingSends.values) {
       if (!completer.isCompleted) completer.completeError(error());
     }
@@ -456,8 +462,11 @@ class RedPandaIsolateClient implements RedPandaClient {
         } else {
           final failedMemberIds = event.failedMemberIds;
           final statusCode = event.statusCode;
+          final tooLarge = event.tooLargeMemberCount;
           completer.completeError(
-            failedMemberIds != null
+            tooLarge != null
+                ? GroupTooLargeException(tooLarge)
+                : failedMemberIds != null
                 ? GroupSendException(failedMemberIds, event.error)
                 : statusCode != null
                 ? DepositException(statusCode)
@@ -1219,6 +1228,14 @@ Future<void> _runGroupOp(
         requestId,
         error: e.toString(),
         statusCode: e.statusName,
+      ),
+    );
+  } on GroupTooLargeException catch (e) {
+    mainSendPort.send(
+      EventGroupOpDone(
+        requestId,
+        error: e.toString(),
+        tooLargeMemberCount: e.memberCount,
       ),
     );
   } catch (e) {

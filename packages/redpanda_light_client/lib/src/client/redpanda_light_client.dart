@@ -62,6 +62,12 @@ import 'package:redpanda_light_client/src/models/peer_stats_snapshot.dart';
 
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
+/// Whether a sealed rotation [box] is too large for one packet. One that
+/// stays pending marks a group too large for its last key change (T236).
+bool isOversizeRotationBox(List<int> box) =>
+    box.length >
+    GarlicBuilder.maxPayloadLength(RedPandaLightClient.defaultHopCount);
+
 /// The implementation of the RedPanda Light Client.
 /// Manages network connections, encryption, and routing.
 class RedPandaLightClient implements RedPandaClient {
@@ -4647,10 +4653,12 @@ class RedPandaLightClient implements RedPandaClient {
         var nodeIds = {...refusing, ...occupied};
         if (!hasCandidate(addresses, nodeIds)) {
           final waited = _failoversPutOff[channelId] ?? 0;
-          // A free node that just did not answer is away while redialed.
+          // A free node that refused or did not answer lately counts even
+          // while it is away, e.g. being redialed.
+          final pausing = refusing.difference(occupied)
+            ..remove(_hostNodeId(oldOh.serverEndpoint));
           if (waited < _maxFailoversPutOff &&
-              (hasCandidate(addresses, occupied) ||
-                  refusedNodes.any((id) => !occupied.contains(id)))) {
+              (hasCandidate(addresses, occupied) || pausing.isNotEmpty)) {
             _failoversPutOff[channelId] = waited + 1;
             putOff = true;
             break;
@@ -5627,7 +5635,23 @@ class RedPandaLightClient implements RedPandaClient {
           _sameBytes(oh.ohId, me.ohId!) &&
           oh.serverEndpoint == me.ohEndpoint,
     );
-    return named ? null : own.firstOrNull;
+    return named ? null : _preferredGroupMailbox(group);
+  }
+
+  /// The derived mailbox to tell others about: the one the own member entry
+  /// names while it is still valid, else the first one.
+  OHRegistration? _preferredGroupMailbox(_GroupState group) {
+    final me = group.members
+        .where((m) => m.memberIdHex == group.myMemberIdHex)
+        .firstOrNull;
+    final own = _ownGroupMailboxes(group);
+    final named = own.where(
+      (oh) =>
+          me?.ohId != null &&
+          _sameBytes(oh.ohId, me!.ohId!) &&
+          !_isReplaceable(oh),
+    );
+    return named.firstOrNull ?? own.firstOrNull;
   }
 
   static GroupMemberInfo _withMailbox(
@@ -5735,11 +5759,17 @@ class RedPandaLightClient implements RedPandaClient {
 
   static const String _mailboxAckPrefix = 'mailbox:';
 
+  /// The R-ACK of a rotation box names the epoch the box was sealed for.
+  static const String _rotationAckPrefix = 'rotation:';
+
+  /// Submissions of a rotation box that cannot ask for an R-ACK.
+  static const int maxUnconfirmedRotationSends = 3;
+
   /// Answers the changed mailbox of [memberIdHex] with the own one, to that
   /// member only: it may have missed the own announcement. A new message, as
   /// an earlier one may be used up on that side.
   Future<void> _replyGroupMailbox(_GroupState group, String memberIdHex) async {
-    final mailbox = _ownGroupMailboxes(group).firstOrNull;
+    final mailbox = _preferredGroupMailbox(group);
     if (mailbox == null) return;
     final payload = await _encryptMailboxUpdate(group, mailbox);
     final activePeer = _sendablePeers.firstOrNull;
@@ -6446,10 +6476,12 @@ class RedPandaLightClient implements RedPandaClient {
     if (pausedHost != null && pausedHost.isPaused(_elapsed())) {
       // A skipped fetch counts towards the failover once per unanswered
       // fetch of the host, but it never gives a mailbox up: the count that
-      // would is taken only from asking that mailbox itself.
+      // would is taken only from asking that mailbox itself. A mailbox that
+      // reached the count stays skipped once it was asked itself.
       final counts = state.countedFetch != pausedHost.latest;
       final failures = _fetchFailureCounts[_hexEncode(oh.ohId)] ?? 0;
       if (!counts ||
+          (failures >= failoverFetchFailureThreshold && state.count > 0) ||
           failures < failoverFetchFailureThreshold - 1 ||
           !_canFailOver(oh)) {
         _emitFetchStatus(oh, false, 'host node not answering');
@@ -6493,7 +6525,8 @@ class RedPandaLightClient implements RedPandaClient {
         state.batch = limit > reducedFetchBatchLimit
             ? reducedFetchBatchLimit
             : 1;
-        if (state.count == 0) {
+        // A node that was silent before says nothing about the size.
+        if (state.count == 0 && !_hostFetches.containsKey(hostKey)) {
           state.ceiling = limit;
           state.ceilingUntil = _elapsed() + _MailboxFetches.ceilingLifetime;
         }
@@ -6508,6 +6541,10 @@ class RedPandaLightClient implements RedPandaClient {
               ? _Unanswered.hostPauseCap
               : _Unanswered.mailboxPauseCap,
         );
+        // A short first pause, so that a node has some time to come back.
+        if (state.count == 2) {
+          state.pauseFor(_elapsed(), _MailboxFetches.secondTimeoutPause);
+        }
         // Asked again soon after the reconnect, unless that has to wait.
         if (!state.isPaused(_elapsed()) && !host.isPaused(_elapsed())) {
           state.awaitsHost = true;
@@ -7021,7 +7058,9 @@ class RedPandaLightClient implements RedPandaClient {
             announcement.confirmedBy.add(memberIdHex);
             _completeAnnouncement(group);
           }
-        } else if (group.pendingRotations.remove(memberIdHex) != null) {
+        } else if (entry.messageIdHex ==
+                '$_rotationAckPrefix${group.session.epoch}' &&
+            group.pendingRotations.remove(memberIdHex) != null) {
           _emitGroupState(group);
           RpLog.debug(
             'RedPandaLightClient: rotation box for $memberIdHex confirmed '
@@ -7424,45 +7463,54 @@ class RedPandaLightClient implements RedPandaClient {
     final newLabel = label ?? group.label;
     final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
     final newEpoch = group.session.epoch + 1;
-    final control = GroupControl.rotation(
-      KeyRotation(
-        groupSecret: secret,
-        keyEpoch: newEpoch,
-        members: members,
-        groupName: newLabel,
-      ),
-    ).encode();
-    // Rotations are admin-signed: [4 control_len BE][control][sig 64] with
-    // sig = Ed25519(admin) over utf8(group_id) ‖ control. The sealed box
-    // alone does not authenticate the sender — any member knows every
-    // X25519 public key.
-    final signer = crypto.signatures.signer;
-    final signature = await signer.sign(
-      signer.privateKeyFromBytes(group.mySignSeed),
-      [...utf8.encode(groupId), ...control],
-    );
-    final signed =
-        (BytesBuilder()
-              ..add(_uint32beBytes(control.length))
-              ..add(control)
-              ..add(signature))
-            .toBytes();
-
+    Future<Map<String, Uint8List>> sealFor(List<GroupMemberInfo> wire) =>
+        _sealRotation(
+          group,
+          KeyRotation(
+            groupSecret: secret,
+            keyEpoch: newEpoch,
+            members: wire,
+            groupName: newLabel,
+          ),
+        );
+    bool fits(Map<String, Uint8List> boxes, int budget) =>
+        boxes.values.every((box) => box.length <= budget);
     // Seal one box per other member while the secret still exists — after
     // installEpoch it is gone and undelivered boxes could not be rebuilt.
-    final boxes = <String, Uint8List>{};
-    for (final member in members) {
-      if (member.memberIdHex == group.myMemberIdHex) continue;
-      boxes[member.memberIdHex] = await GroupCryptoSession.seal(
-        signed,
-        memberX25519Pub: _hexDecode(member.x25519PubHex),
-        groupId: groupId,
-      );
+    var boxes = await sealFor(members);
+    final plainBudget = GarlicBuilder.maxPayloadLength(defaultHopCount);
+    // The budget [_buildReturnPath] applies, without the closing host.
+    final ackedBudget = GarlicBuilder.maxAckedPayloadLength(
+      defaultHopCount,
+      tagged: false,
+      returnHopCount: defaultHopCount,
+    );
+    if (!fits(boxes, ackedBudget)) {
+      // T236: without the endpoints a larger list fits; members announce
+      // their mailbox again. The admin's stays, nothing would announce it.
+      final shorter = await sealFor([
+        for (final member in members)
+          member.memberIdHex == group.myMemberIdHex
+              ? member
+              : _withMailbox(member, member.ohId, null),
+      ]);
+      // The full list stays if only the plain budget holds either of them.
+      if (fits(shorter, ackedBudget) || !fits(boxes, plainBudget)) {
+        boxes = shorter;
+      }
+      // Nothing has changed yet: the group stays on its epoch.
+      if (!fits(boxes, plainBudget)) {
+        throw GroupTooLargeException(members.length);
+      }
     }
 
-    await group.session.installEpoch(newEpoch, secret, [
+    final installed = await group.session.installEpoch(newEpoch, secret, [
       for (final member in members) member.memberIdHex,
     ]);
+    if (!installed) {
+      // Another rotation took this epoch while this one was sealed.
+      throw StateError('rotateGroupKey: epoch $newEpoch is already installed');
+    }
     group.members = List.of(members);
     group.label = newLabel;
     group.pendingRotations
@@ -7473,6 +7521,41 @@ class RedPandaLightClient implements RedPandaClient {
     await _deliverPendingRotations(group);
   }
 
+  /// The admin-signed [rotation] sealed for every other member it lists,
+  /// member id hex → box.
+  Future<Map<String, Uint8List>> _sealRotation(
+    _GroupState group,
+    KeyRotation rotation,
+  ) async {
+    final control = GroupControl.rotation(rotation).encode();
+    // Rotations are admin-signed: [4 control_len BE][control][sig 64] with
+    // sig = Ed25519(admin) over utf8(group_id) ‖ control. The sealed box
+    // alone does not authenticate the sender — any member knows every
+    // X25519 public key.
+    final signer = crypto.signatures.signer;
+    final signature = await signer.sign(
+      signer.privateKeyFromBytes(group.mySignSeed),
+      [...utf8.encode(group.groupId), ...control],
+    );
+    final signed =
+        (BytesBuilder()
+              ..add(_uint32beBytes(control.length))
+              ..add(control)
+              ..add(signature))
+            .toBytes();
+
+    final boxes = <String, Uint8List>{};
+    for (final member in rotation.members) {
+      if (member.memberIdHex == group.myMemberIdHex) continue;
+      boxes[member.memberIdHex] = await GroupCryptoSession.seal(
+        signed,
+        memberX25519Pub: _hexDecode(member.x25519PubHex),
+        groupId: group.groupId,
+      );
+    }
+    return boxes;
+  }
+
   @override
   Future<void> retryPendingRotations(String groupId) async {
     final group = _groups[groupId];
@@ -7481,15 +7564,31 @@ class RedPandaLightClient implements RedPandaClient {
         'retryPendingRotations: group $groupId is not registered',
       );
     }
+    if (group.pendingRotations.values.any(isOversizeRotationBox)) {
+      // T236: such a box cannot be sent, so rotate anew. In a group too large
+      // for that the boxes stay stored as the mark of it.
+      if (group.tooLargeToRotate) return;
+      try {
+        await rotateGroupKey(groupId, members: group.members);
+      } on GroupTooLargeException {
+        group.tooLargeToRotate = true;
+        RpLog.info(
+          'RedPandaLightClient: group $groupId is too large for a key '
+          'rotation, its boxes stay pending',
+        );
+      }
+      return;
+    }
     await _deliverPendingRotations(group);
   }
 
   /// Delivers the pending sealed rotation boxes of [group] with an R-ACK
   /// request per box: a box stays pending until its R-ACK confirms the
   /// deposit (Decision 10 — a member without its rotation is stuck
-  /// buffering, so submission alone must not count as delivered). Only
-  /// when no R-ACK could be requested (no own OH / no return hops) does a
-  /// submission remove the box — better than re-sending forever. Throws
+  /// buffering, so submission alone must not count as delivered). A box
+  /// submitted without an R-ACK request (no own OH / no return hops / above
+  /// the acked budget) is dropped after [maxUnconfirmedRotationSends]
+  /// submissions, counted in memory. Throws
   /// [GroupSendException] when boxes could not even be submitted (retry
   /// via [retryPendingRotations]; the app also retries periodically).
   Future<void> _deliverPendingRotations(_GroupState group) async {
@@ -7514,19 +7613,26 @@ class RedPandaLightClient implements RedPandaClient {
         changed = true;
         continue;
       }
+      final box = group.pendingRotations[memberIdHex];
+      if (box == null) continue; // confirmed in the meantime
       try {
         final acked = await _sendToGroupMember(
           group,
           member,
-          group.pendingRotations[memberIdHex]!,
+          box,
           activePeer,
-          messageIdHex: 'rotation',
+          messageIdHex: '$_rotationAckPrefix${group.session.epoch}',
           isRotation: true,
         );
         if (!acked) {
-          // No R-ACK to wait for — treat the submission as delivered.
-          group.pendingRotations.remove(memberIdHex);
-          changed = true;
+          // No R-ACK to wait for: a limited number of submissions.
+          final sends = (group.unconfirmedSends[box] ?? 0) + 1;
+          group.unconfirmedSends[box] = sends;
+          if (sends >= maxUnconfirmedRotationSends &&
+              identical(group.pendingRotations[memberIdHex], box)) {
+            group.pendingRotations.remove(memberIdHex);
+            changed = true;
+          }
         }
       } catch (e) {
         RpLog.info(
@@ -7617,6 +7723,7 @@ class RedPandaLightClient implements RedPandaClient {
     }
 
     group.label = label;
+    group.tooLargeToRotate = false; // a shorter name may make it fit
     final control = GroupControl.info(GroupInfoUpdate(name: label)).encode();
     final message = ChannelMessage(
       messageId: crypto.random.bytes(16),
@@ -7885,7 +7992,10 @@ class RedPandaLightClient implements RedPandaClient {
         );
         return;
       }
-      group.members = List.of(rotation.members);
+      group.members = [
+        for (final member in rotation.members)
+          _withKnownEndpoint(group, member),
+      ];
       if (rotation.groupName.isNotEmpty) {
         group.label = rotation.groupName;
       }
@@ -7900,6 +8010,26 @@ class RedPandaLightClient implements RedPandaClient {
     } on FormatException catch (e) {
       RpLog.info('RedPandaLightClient: dropping sealed control: $e');
     }
+  }
+
+  /// [incoming] from a rotation, which may leave endpoints out to fit (T236):
+  /// another member keeps the known endpoint of the same mailbox. The own
+  /// entry is taken as sent, so that the own mailbox is announced again.
+  GroupMemberInfo _withKnownEndpoint(
+    _GroupState group,
+    GroupMemberInfo incoming,
+  ) {
+    final ohId = incoming.ohId;
+    if (incoming.ohEndpoint != null ||
+        ohId == null ||
+        incoming.memberIdHex == group.myMemberIdHex) {
+      return incoming;
+    }
+    final known = group.members
+        .where((m) => m.memberIdHex == incoming.memberIdHex)
+        .firstOrNull;
+    if (known?.ohId == null || !_sameBytes(known!.ohId!, ohId)) return incoming;
+    return _withMailbox(incoming, ohId, known.ohEndpoint);
   }
 
   /// Retries the buffered unknown-epoch items after a rotation installed
@@ -8584,6 +8714,12 @@ class _GroupState {
   /// Sealed rotation boxes not yet delivered, member id hex → payload.
   final Map<String, Uint8List> pendingRotations;
 
+  /// Submissions without an R-ACK request, per box. In memory.
+  final Expando<int> unconfirmedSends = Expando();
+
+  /// A new rotation for oversize boxes was refused as too large. In memory.
+  bool tooLargeToRotate = false;
+
   // T234, in memory.
 
   /// Own mailbox announcement in progress.
@@ -8740,7 +8876,8 @@ class _PeerResponses {
 
 /// Unanswered fetches in a row, of one mailbox or of one node, and the pause
 /// in asking that follows from the [threshold]th on: 30 s, doubling up to the
-/// cap given. An answer ends both.
+/// cap given (a mailbox also pauses after the second, see
+/// [_MailboxFetches.secondTimeoutPause]). An answer ends both.
 class _Unanswered {
   static const int threshold = 3;
   static const Duration hostPauseCap = Duration(seconds: 60);
@@ -8758,6 +8895,8 @@ class _Unanswered {
         const Duration(seconds: 30) * (1 << min(count - threshold, 4));
     _until = now + (pause < cap ? pause : cap);
   }
+
+  void pauseFor(Duration now, Duration pause) => _until = now + pause;
 
   bool isPaused(Duration now) => now < _until;
 
@@ -8780,6 +8919,9 @@ class _MailboxFetches extends _Unanswered {
   int ceiling = 0;
   Duration ceilingUntil = Duration.zero;
   static const Duration ceilingLifetime = Duration(minutes: 10);
+
+  /// Pause after the second unanswered fetch in a row.
+  static const Duration secondTimeoutPause = Duration(seconds: 20);
 
   /// [_Unanswered.latest] of its node when a fetch last counted towards the
   /// failover.

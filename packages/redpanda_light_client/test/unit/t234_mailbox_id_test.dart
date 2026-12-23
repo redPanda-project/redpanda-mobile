@@ -1723,6 +1723,112 @@ void main() {
       expect(net.nodes.map((n) => n.registrations.length), [0, 2]);
     });
 
+    /// A further channel [id] with a mailbox on a host that is gone and two
+    /// on node0; returns the former.
+    Future<OHRegistration> furtherChannel(
+      ScriptedNetwork net,
+      String id,
+    ) async {
+      net.client.addChannelKeys(
+        id,
+        channelKey,
+        counterpartOhSet: [await counterpart(derived: true)],
+        isChannelCreator: true,
+      );
+      final all = [
+        for (final endpoint in ['gone:1', 'node0:5000', 'node0:5000'])
+          await mailbox(derived: true, channelId: id, endpoint: endpoint),
+      ];
+      for (final oh in all) {
+        await net.client.restoreOutboundHandle(oh);
+      }
+      return all.first;
+    }
+
+    test('of several channels wait for the free node that drops the '
+        'connection at a registration', () async {
+      final net = await network(nodes: 2);
+      final free = net.nodes.last;
+      var dropped = false;
+      free.onRegistration = () {
+        if (!dropped) free.destroy();
+        dropped = true;
+      };
+      final dead = [
+        for (var i = 0; i < 4; i++) await furtherChannel(net, 'chan$i'),
+      ];
+      for (var i = 0; i < 3; i++) {
+        for (final oh in dead) {
+          await net.client.fetchMessages(oh);
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(dead.where((oh) => holds(net.client, oh)), hasLength(4));
+
+      net.clockOffset += const Duration(minutes: 2);
+      await net.client.addPeer(free.endpoint);
+      await redialed(net);
+      await later(net, dead);
+      await waitFor(
+        () => !dead.any((oh) => holds(net.client, oh)),
+        description: 'moved',
+      );
+      expect(net.nodes.map((n) => n.registrations.length), [0, 5]);
+    });
+
+    test('is put off once by many failing fetches within a minute', () async {
+      final net = await network(nodes: 2);
+      net.nodes.last.registerStatus = Status.BAD_REQUEST;
+      final first = await furtherChannel(net, 'chan0');
+      final second = await furtherChannel(net, 'chan1');
+      await fetch(net, first, 3);
+      // The free node is pausing now, so it is not asked.
+      for (var i = 0; i < 12; i++) {
+        await net.client.fetchMessages(second);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(holds(net.client, second), isTrue);
+      expect(net.nodes.map((n) => n.registrations.length), [0, 1]);
+
+      // Four more put-offs are left.
+      for (var i = 0; i < 4; i++) {
+        await later(net, [second]);
+      }
+      expect(holds(net.client, second), isTrue);
+      await later(net, [second]);
+      await waitFor(() => !holds(net.client, second), description: 'moved');
+      expect(net.nodes.map((n) => n.registrations.length), [1, 6]);
+    });
+
+    test('waits for the free node again after a failover that moved the '
+        'mailbox', () async {
+      final net = await network(nodes: 3);
+      final all = await mailboxes(net, ['gone:1', 'node0:5000', 'node0:5000']);
+      final target = net.nodes[1];
+      target.registerStatus = Status.BAD_REQUEST;
+      net.nodes[2].registerStatus = Status.BAD_REQUEST;
+      await fetch(net, all.first, 3);
+      for (var i = 0; i < 4; i++) {
+        await later(net, [all.first]);
+      }
+      target.registerStatus = Status.OK;
+      await later(net, [all.first]);
+      await waitFor(() => !holds(net.client, all.first), description: 'moved');
+      expect(movedTo(net, all), target.endpoint);
+
+      final replacement = net.client.registeredOutboundHandles.singleWhere(
+        (oh) => !all.contains(oh),
+      );
+      target
+        ..reachable = false
+        ..destroy();
+      await waitFor(() => net.client.activePeerAddresses.length == 2);
+      net.clockOffset += const Duration(minutes: 2);
+      await fetch(net, replacement, 3);
+      expect(holds(net.client, replacement), isTrue);
+      expect(net.nodes.first.registrations, isEmpty);
+    });
+
     test('of more channels than the free node takes in a minute all end on '
         'it', () async {
       final net = await network(nodes: 2);
