@@ -7,7 +7,8 @@ class RendezvousTiming {
   /// The longest a publish is held while the lookup that must precede it is
   /// in flight. A found record answers in ~0.1 s on the testnet and ~2–3 s
   /// on the local 5-node lab (2026-11-22); "no record" only after the node's
-  /// DHT search times out (5–7 s). Past this, the side publishes anyway
+  /// DHT search times out (5–7 s). Past this, the side waits once more for
+  /// any answer, asks again if there is none, and then publishes anyway
   /// (counterpart offline, its store lost) — a late answer that teaches an
   /// entry the write lacked triggers a republish (read-repair, case B).
   final Duration prePublishHoldMax;

@@ -3888,6 +3888,7 @@ class RedPandaLightClient implements RedPandaClient {
     // T160/P6: a node to keep off this route entirely (yesterday's rendezvous
     // lookup avoids the node that executed today's).
     String? avoidExitNodeId,
+    String? alsoAvoidNodeId,
   }) {
     final ohEndpoint = _channelCounterpartOhEndpoints[channelId];
     return _hopSelector.selectHops(
@@ -3899,6 +3900,7 @@ class RedPandaLightClient implements RedPandaClient {
         ?submitVia.discoveredNodeId,
         ?_hostNodeId(ohEndpoint),
         ?avoidExitNodeId,
+        ?alsoAvoidNodeId,
       },
     );
   }
@@ -4845,13 +4847,12 @@ class RedPandaLightClient implements RedPandaClient {
   /// T160: read-before-write. Sends today's lookup first and holds the
   /// publish until a record found under today's key has been merged (see
   /// [_PrePublishHold] for why nothing else releases it) — at most
-  /// [RendezvousTiming.prePublishHoldMax], three times that when the lookup
+  /// [RendezvousTiming.prePublishHoldMax], four times that when the lookup
   /// got no answer at all and is asked again (T239): a counterpart that is
   /// offline or whose store was lost must not keep this side out of the DHT.
-  /// The held
-  /// publish writes the MERGED record. If no lookup could be sent (no relay
-  /// hops, no own mailbox) nothing is written; the republish sweep retries,
-  /// with the read first.
+  /// The held publish writes the MERGED record. If no lookup could be sent
+  /// (no relay hops, no own mailbox) nothing is written; the republish sweep
+  /// retries, with the read first.
   ///
   /// A joiner that does not know the counterpart's mailboxes yet also starts
   /// its pairing lookup sequence here (once per channel and worker), and its
@@ -4884,26 +4885,29 @@ class RedPandaLightClient implements RedPandaClient {
           'RedPandaLightClient: rendezvous publish for $channelId held until '
           'the lookup answers (max ${holdMax.inMilliseconds} ms)',
         );
-        Future<bool> answer() => hold.done.future
+        Future<bool> within(Completer<void> completer) => completer.future
             .then((_) => true)
             .timeout(holdMax, onTimeout: () => false);
-        var answered = await answer();
-        // T239: no answer at all for today's key, not even "no record" — ask
-        // again, on a route that avoids the node asked last, before writing.
-        for (var i = 0; i < 2 && !answered && !hold.heard; i++) {
-          final again = await _sendRendezvousLookup(
-            channelId,
-            force: true,
-            hold: hold,
-            avoidExitNodeId: _lastLookupExit[channelId],
-          );
-          if (again == 0) break;
-          answered = await answer();
+        if (!await within(hold.done)) {
+          // T239: "no record" usually arrives shortly after the first wait,
+          // so wait once more for any answer. Without one, ask again, on a
+          // route that avoids the node asked last, before writing.
+          var heard = await within(hold.any);
+          for (var i = 0; i < 2 && !heard; i++) {
+            final again = await _sendRendezvousLookup(
+              channelId,
+              force: true,
+              hold: hold,
+              avoidExitNodeId: _lastLookupExit[channelId],
+            );
+            if (again == 0) break;
+            heard = await within(hold.any);
+          }
         }
-        if (!answered) {
+        if (!hold.done.isCompleted) {
           RpLog.info(
-            'RedPandaLightClient: rendezvous lookup for $channelId found '
-            'no record within the hold — publishing the own '
+            'RedPandaLightClient: rendezvous lookup for $channelId brought '
+            'no record while the publish was held — publishing the own '
             'entry anyway (a late answer still merges and republishes)',
           );
         }
@@ -5035,6 +5039,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// The executing (last forward) node of each channel's latest today-key
   /// lookup — yesterday's lookup of the same round avoids it (P6).
   final Map<String, String> _lastLookupExit = {};
+
+  /// The executing node of each channel's latest yesterday-key lookup.
+  final Map<String, String> _lastYesterdayExit = {};
   final Map<String, Timer> _yesterdayLookupTimers = {};
 
   /// Sends ONE rendezvous lookup of [channelId] — today's key ([day] 0) or
@@ -5096,11 +5103,24 @@ class RedPandaLightClient implements RedPandaClient {
     // Dart Ed25519/X25519 keygen on the single-threaded network isolate, and
     // recovery is triggered on every send failure — doing that keygen when we
     // could never send would stall the isolate (fetch/register timeouts).
+    // T239: a repeated lookup of today's key keeps off the node asked for
+    // yesterday's too, as long as that leaves a path.
+    final yesterdayExit = day == 0 && avoidExitNodeId != null
+        ? _lastYesterdayExit[channelId]
+        : null;
     var hops = _selectGarlicHops(
       channelId,
       submitVia,
       avoidExitNodeId: avoidExitNodeId,
+      alsoAvoidNodeId: yesterdayExit,
     );
+    if (hops.isEmpty && yesterdayExit != null) {
+      hops = _selectGarlicHops(
+        channelId,
+        submitVia,
+        avoidExitNodeId: avoidExitNodeId,
+      );
+    }
     if (hops.isEmpty && avoidExitNodeId != null) {
       // Review 2/Q1: in a small network today's executing node may be the
       // only candidate. Losing yesterday's lookup (a creator offline across
@@ -5110,13 +5130,15 @@ class RedPandaLightClient implements RedPandaClient {
       hops = _selectGarlicHops(channelId, submitVia);
       if (hops.isNotEmpty) {
         RpLog.info(
-          'RedPandaLightClient: no route avoids the node of today\'s '
-          'rendezvous lookup — yesterday\'s lookup takes an ordinary route',
+          'RedPandaLightClient: no route avoids the node of the previous '
+          'rendezvous lookup — this one takes an ordinary route',
         );
       }
     }
     if (hops.isEmpty) return 0;
-    if (day == 0) _lastLookupExit[channelId] = _hexEncode(hops.last.nodeId);
+    (day == 0 ? _lastLookupExit : _lastYesterdayExit)[channelId] = _hexEncode(
+      hops.last.nodeId,
+    );
 
     // Commit to an attempt only now that we know it can actually be sent.
     _lastRecoveryAttempt[channelId] = nowThrottle;
@@ -8621,8 +8643,9 @@ class _CounterpartOh {
 /// T160: a rendezvous publish held until the lookup that must precede it has
 /// answered, correlated by the lookups' ack tags (registered before each
 /// packet leaves). Only a FOUND record for TODAY's key — the record the held
-/// write replaces — releases it; otherwise it runs until
-/// [RendezvousTiming.prePublishHoldMax]:
+/// write replaces — releases it ([done]). Otherwise the publish waits
+/// [RendezvousTiming.prePublishHoldMax], then up to as long again for any
+/// answer for today's key ([any]), and only without one asks again (T239):
 ///
 /// - a record found under yesterday's key is merged but is not what the
 ///   node keeps under today's key: releasing on it would write yesterday's
@@ -8634,9 +8657,12 @@ class _CounterpartOh {
 ///   parties' reads produce exactly such repeats. Releasing on it let the
 ///   joiner write itself alone over the creator's record (lab `r1-local-1`).
 ///   A genuine "no record" comes only after the node's DHT search times
-///   out (5–7 s), i.e. after the hold has ended anyway.
+///   out (5–7 s), usually after the first wait; it ends the later ones.
 class _PrePublishHold {
   final Completer<void> done = Completer<void>();
+
+  /// Completed by every answer to a decisive lookup, and with [done].
+  final Completer<void> any = Completer<void>();
   final Set<String> _decisive = {};
   final Set<String> _tracked = {};
 
@@ -8648,15 +8674,13 @@ class _PrePublishHold {
   /// Releases the hold without an answer (disconnect).
   void release() {
     if (!done.isCompleted) done.complete();
+    if (!any.isCompleted) any.complete();
   }
-
-  /// Whether a decisive lookup was answered at all, found or not.
-  bool heard = false;
 
   void answered(String? tagHex, {required bool found}) {
     if (tagHex == null || !_decisive.contains(tagHex)) return;
-    heard = true;
     if (found) release();
+    if (!any.isCompleted) any.complete();
   }
 
   bool _reasked = false;

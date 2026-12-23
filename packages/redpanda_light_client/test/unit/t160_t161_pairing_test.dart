@@ -21,6 +21,7 @@ import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/return_path.dart';
+import 'package:redpanda_light_client/src/logging/logger.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
@@ -613,6 +614,155 @@ void main() {
         expect(await askedBeforeWriting(node, relays), hasLength(1));
       },
     );
+
+    test('T239: a repeated lookup also keeps off the node asked for '
+        'yesterday\'s record', () async {
+      // Three relays: a repeat has one node left that is neither. Several
+      // rounds, since the choice of a route is random.
+      for (var round = 0; round < 5; round++) {
+        final (client, node, relays) = await connectedClient(
+          hopCount: 3,
+          timing: RendezvousTiming(
+            prePublishHoldMax: const Duration(milliseconds: 150),
+            pairingLookupDelays: const [],
+            yesterdayOffsetMin: const Duration(milliseconds: 20),
+            yesterdayOffsetMax: const Duration(milliseconds: 20),
+            random: Random(7),
+          ),
+        );
+        addTearDown(client.disconnect);
+        client.addChannelKeys(
+          chan,
+          channelKey,
+          channelSecret: channelSecret,
+          isChannelCreator: false,
+        );
+        await client.registerOutboundHandle(channelId: chan);
+
+        final today = await askedBeforeWriting(node, relays);
+        final yesterday = (await peelAll(node, relays)).firstWhere(
+          (s) => s.isLookup && s.lookupKeyHex != today.first.lookupKeyHex,
+        );
+        expect(today, hasLength(3));
+        expect(today[1].exitNodeIdHex, isNot(yesterday.exitNodeIdHex));
+        expect(today[2].exitNodeIdHex, isNot(yesterday.exitNodeIdHex));
+        await client.disconnect();
+      }
+    });
+
+    /// A joiner whose first lookup is out, with a hold long enough to place
+    /// an answer in a chosen wait.
+    const longHold = Duration(seconds: 2);
+    Future<(RedPandaLightClient, ScriptedNode, List<TestHop>, OHRegistration)>
+    heldJoiner() async {
+      final (client, node, relays) = await connectedClient(
+        timing: RendezvousTiming(
+          prePublishHoldMax: longHold,
+          pairingLookupDelays: const [],
+          yesterdayOffsetMin: const Duration(milliseconds: 40),
+          yesterdayOffsetMax: const Duration(milliseconds: 40),
+          random: Random(7),
+        ),
+      );
+      addTearDown(client.disconnect);
+      client.addChannelKeys(
+        chan,
+        channelKey,
+        channelSecret: channelSecret,
+        isChannelCreator: false,
+      );
+      final ownOh = await client.registerOutboundHandle(channelId: chan);
+      await pumpUntil(
+        () async => (await peelAll(node, relays)).any((s) => s.isLookup),
+      );
+      return (client, node, relays, ownOh);
+    }
+
+    Future<List<Submitted>> todayLookups(
+      ScriptedNode node,
+      List<TestHop> relays,
+    ) async {
+      final today = (await recordKeysHex())[0];
+      return (await peelAll(
+        node,
+        relays,
+      )).where((s) => s.isLookup && s.lookupKeyHex == today).toList();
+    }
+
+    test('T239: "no record" shortly after the first wait is followed by the '
+        'write, without asking again', () async {
+      final (client, node, relays, ownOh) = await heldJoiner();
+      final lookup = (await todayLookups(node, relays)).single;
+      await Future<void>.delayed(longHold + const Duration(milliseconds: 300));
+      expect((await peelAll(node, relays)).where((s) => s.isStore), isEmpty);
+      await deliver(
+        client,
+        node,
+        ownOh,
+        answerItem(lookup.lookupAckTag, noRecordAnswer),
+      );
+
+      // Well before the second wait would run out.
+      await pumpUntil(
+        () async => (await peelAll(node, relays)).any((s) => s.isStore),
+        timeout: const Duration(seconds: 1),
+      );
+      expect(await todayLookups(node, relays), hasLength(1));
+    });
+
+    test('T239: an answer to a repeated lookup ends the asking', () async {
+      final (client, node, relays, ownOh) = await heldJoiner();
+      await pumpUntil(
+        () async => (await todayLookups(node, relays)).length >= 2,
+      );
+      final repeated = (await todayLookups(node, relays)).last;
+      await deliver(
+        client,
+        node,
+        ownOh,
+        answerItem(repeated.lookupAckTag, noRecordAnswer),
+      );
+
+      expect(await askedBeforeWriting(node, relays), hasLength(2));
+    });
+
+    test('T239: after a disconnect during the hold nothing more is asked or '
+        'written', () async {
+      final logged = <String>[];
+      final sink = RpLog.sink;
+      RpLog.sink = (message, _) => logged.add(message);
+      addTearDown(() => RpLog.sink = sink);
+      final (client, node, relays, _) = await heldJoiner();
+      // Into the second wait.
+      await Future<void>.delayed(longHold + const Duration(milliseconds: 300));
+      final sent = node.garlic.length;
+      await client.disconnect();
+      await Future<void>.delayed(longHold * 2);
+
+      expect(node.garlic, hasLength(sent));
+      expect((await peelAll(node, relays)).where((s) => s.isStore), isEmpty);
+      expect(logged.where((l) => l.contains('publishing the own')), isEmpty);
+    });
+
+    test('T239: a publish triggered while asking again is part of the held '
+        'write: one store', () async {
+      final (client, node, relays, _) = await heldJoiner();
+      await pumpUntil(
+        () async => (await todayLookups(node, relays)).length >= 2,
+      );
+      // A further own mailbox changes the set and triggers a publish.
+      await client.registerOutboundHandle(channelId: chan);
+      await pumpUntil(
+        () async => (await peelAll(node, relays)).any((s) => s.isStore),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      final stores = (await peelAll(node, relays)).where((s) => s.isStore);
+      expect(stores, hasLength(1));
+      // No second read of its own: the first one and its two repeats.
+      expect(await todayLookups(node, relays), hasLength(3));
+      expect((await stores.single.storedEntries()).single.ohs, hasLength(2));
+    });
 
     test(
       'P3: a late answer with the creator\'s OLDER record after the '
