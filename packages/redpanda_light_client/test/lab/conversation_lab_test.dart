@@ -430,6 +430,7 @@ void main() {
       ? 'RedPanda JAR not found'
       : null;
 
+  const nodeWarmUp = Duration(seconds: 3);
   const basePort = 20700;
   final nodeAddresses = [
     for (var i = 0; i < nodeCount; i++) '127.0.0.1:${basePort + i}',
@@ -543,6 +544,12 @@ void main() {
           );
         }
         await Future.wait(launchers.map((l) => l.start()));
+        // A node uses a connection to another node for DHT searches and stores
+        // only once that connection is 10 s old (redpandaj
+        // Peer.isIntegrated()). The lab's budgets are about a running network,
+        // and the launcher itself used to pause 2 s after each start; this
+        // pause keeps that head start.
+        await Future<void>.delayed(nodeWarmUp);
         report['networkUpMs'] = clock.elapsedMilliseconds;
       }
 

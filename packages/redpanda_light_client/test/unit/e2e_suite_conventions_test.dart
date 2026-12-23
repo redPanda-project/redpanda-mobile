@@ -12,6 +12,9 @@ import 'package:test/test.dart';
 ///   goes back to a plain existence check skips silently in CI again, which is
 ///   how a green run with zero e2e coverage happened on 2026-08-09.
 ///
+/// The second test keeps every tagged suite in test/e2e, the only directory the
+/// e2e step loads.
+///
 /// This test is deliberately NOT tagged `e2e`: it needs no node and no JAR, so
 /// it runs in the fast unit step and catches the drift on the very first PR.
 void main() {
@@ -62,5 +65,36 @@ void main() {
             'the backend JAR any other way skips silently in CI (TD033)',
       );
     }
+  });
+
+  // CI and pre-push run the e2e step as `flutter test test/e2e --tags e2e`,
+  // so that no other test file is loaded there. A tagged test elsewhere would
+  // run nowhere: the unit step excludes the tag.
+  test('no test file outside test/e2e carries the e2e tag', () {
+    // An annotation, or a `tags:` argument of test() / group().
+    final tagged = RegExp(
+      '^\\s*@Tags\\([^)]*[\'"]e2e[\'"]|'
+      // A single tag, or one of a list or set.
+      '\\btags:\\s*(?:const\\s*)?(?:<String>\\s*)?(?:[\\[{][^\\]}]*)?[\'"]e2e[\'"]',
+      multiLine: true,
+    );
+    expect(tagged.hasMatch("@Tags(['e2e'])"), isTrue);
+    expect(tagged.hasMatch("  tags: 'e2e',"), isTrue);
+    expect(tagged.hasMatch("  tags: ['slow', 'e2e'],"), isTrue);
+    expect(tagged.hasMatch("  tags: const {'slow', 'e2e'},"), isTrue);
+    expect(tagged.hasMatch("  tags: 'lab', skip: 'e2e',"), isFalse);
+
+    final offenders = [
+      for (final file in Directory(
+        'test',
+      ).listSync(recursive: true).whereType<File>())
+        if (file.path.endsWith('_test.dart') &&
+            !file.path.startsWith('test/e2e/') &&
+            // This file names the tag in the samples above.
+            !file.path.endsWith('e2e_suite_conventions_test.dart') &&
+            tagged.hasMatch(file.readAsStringSync()))
+          file.path,
+    ];
+    expect(offenders, isEmpty, reason: 'e2e suites belong in test/e2e');
   });
 }
