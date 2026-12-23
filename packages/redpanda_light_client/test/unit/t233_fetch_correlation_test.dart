@@ -17,6 +17,7 @@ import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
+import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/oh_fetch_status.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
@@ -326,7 +327,8 @@ void main() {
         bool moved() =>
             !ohs.every(net.client.registeredOutboundHandles.contains);
         for (var i = 0; i < 4 && !moved(); i++) {
-          await pass(net, ohs, const Duration(seconds: 5));
+          // One mailbox alone pauses after its second unanswered fetch.
+          await pass(net, ohs, Duration(seconds: mailboxes == 1 ? 20 : 5));
         }
 
         await waitFor(moved, description: 'failover');
@@ -362,10 +364,159 @@ void main() {
         await pass(net, [oh], Duration.zero);
         await net.client.fetchMessages(a);
         await net.client.fetchMessages(a);
+        // Not asked before it is one short of moving and counts once more.
+        if (identical(oh, others.first)) expect(asked(), isFalse);
       }
 
       await waitFor(() => !holds(), description: 'failover');
       expect(asked(), isTrue);
+    });
+
+    for (final (silent, poll) in [(25, 5), (45, 30)]) {
+      test('one mailbox stays through $silent s of silence at a $poll s '
+          'poll', () async {
+        final net = await _network(nodes: 2, fetchTimeout: short);
+        final node = net.nodes.first;
+        await _partner(net);
+        final a = await _mailbox(node);
+        Duration now() => net.elapsedOffset;
+        node.answersFetchIf = (r) {
+          final answered = now() >= Duration(seconds: silent);
+          // An unanswered fetch takes the client's real 10 s.
+          if (!answered) net.elapsedOffset += const Duration(seconds: 10);
+          return answered;
+        };
+        await net.client.restoreOutboundHandle(a);
+
+        // Asked again after each reconnect, then at the poll times.
+        await pass(net, [a, a, a], Duration.zero);
+        for (var i = 0; i < 4; i++) {
+          net.elapsedOffset = Duration(
+            seconds: (now().inSeconds ~/ poll + 1) * poll,
+          );
+          await pass(net, [a], Duration.zero);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+
+        expect(net.client.registeredOutboundHandles, contains(a));
+        expect(net.nodes.last.registrations, isEmpty);
+      });
+    }
+
+    test('a failover that is refused does not add redials, and happens once '
+        'a node accepts', () async {
+      final net = await _network(nodes: 2, fetchTimeout: short);
+      final [node, other] = net.nodes;
+      node.answersFetch = false;
+      other.registerStatus = Status.RATE_LIMIT;
+      await _partner(net);
+      final ohs = [for (var i = 0; i < 4; i++) await _mailbox(node)];
+      for (final oh in ohs) {
+        await net.client.restoreOutboundHandle(oh);
+      }
+      bool moved() => !ohs.every(net.client.registeredOutboundHandles.contains);
+      Future<void> passes(int count) async {
+        for (var i = 0; i < count; i++) {
+          for (final oh in ohs) {
+            await pass(net, [oh], const Duration(seconds: 1));
+            // The pause after a refused failover is over before each fetch.
+            net.clockOffset += const Duration(seconds: 61);
+          }
+        }
+      }
+
+      // Five minutes until the counts are reached, then five more.
+      await passes(60);
+      final before = node.connections;
+      await passes(60);
+
+      expect(node.connections - before, inInclusiveRange(1, 8));
+      expect(other.registrations, isNotEmpty);
+      expect(moved(), isFalse);
+
+      other.registerStatus = Status.OK;
+      for (var i = 0; i < 40 && !moved(); i++) {
+        await passes(1);
+      }
+      await waitFor(moved, description: 'failover');
+    }, timeout: _longTimeout);
+
+    test('a group mailbox is skipped while its host pauses', () async {
+      final net = await _network(nodes: 2, fetchTimeout: short);
+      final node = net.nodes.first..answersFetch = false;
+      net.client.registerGroup(
+        GroupRegistration(
+          groupId: 'group',
+          label: 'group',
+          isAdmin: false,
+          myMemberIdHex: '00' * 32,
+          mySignSeed: List.filled(32, 1),
+          myX25519Priv: List.filled(32, 2),
+          keyEpoch: 0,
+          members: const [],
+        ),
+      );
+      final others = [
+        await _mailbox(node, channelId: 'x'),
+        await _mailbox(node, channelId: 'y'),
+      ];
+      await pass(net, [...others, others.first], Duration.zero);
+      final g = await _mailbox(node, channelId: 'group');
+      await net.client.restoreOutboundHandle(g);
+
+      await net.client.fetchMessages(g);
+      for (final oh in others) {
+        net.elapsedOffset += const Duration(seconds: 61);
+        await pass(net, [oh], Duration.zero);
+        await net.client.fetchMessages(g);
+        await net.client.fetchMessages(g);
+      }
+
+      expect(
+        node.fetches.where((r) => r.ohId.toString() == g.ohId.toString()),
+        isEmpty,
+      );
+    });
+
+    test('its own unanswered fetch is not counted again by a skip', () async {
+      final events = <DiagEvent>[];
+      RpDiag.sink = events.add;
+      RpDiag.setEnabled(true);
+      addTearDown(() {
+        RpDiag.setEnabled(false);
+        RpDiag.sink = null;
+      });
+      final net = await _network(nodes: 2, fetchTimeout: short);
+      final node = net.nodes.first..answersFetch = false;
+      await _partner(net);
+      final x = await _mailbox(node, channelId: 'x');
+      final a = await _mailbox(node);
+      await pass(net, [x, x, a], Duration.zero);
+
+      await net.client.fetchMessages(a);
+
+      expect(
+        events.where(
+          (e) =>
+              e.name == DiagEvt.ohUnreachable &&
+              e.attrs[DiagKey.channel] == _channel,
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('a silent node does not limit the batch size', () async {
+      final net = await _network(fetchTimeout: short);
+      final node = net.nodes.single..answersFetch = false;
+      final a = await _mailbox(node);
+      final b = await _mailbox(node);
+      await pass(net, [a, b], Duration.zero);
+      node.fetches.clear();
+      node.answersFetch = true;
+
+      await pass(net, [b, b, b, b, b], Duration.zero);
+
+      expect(node.fetches.map((r) => r.limit), [1, 2, 4, 8, 16]);
     });
 
     /// Four mailboxes on the first node for 200 s; [answers] says which of
@@ -443,7 +594,8 @@ void main() {
       final net = await _network(fetchTimeout: short);
       final node = net.nodes.single..answersFetch = false;
       final a = await _mailbox(node);
-      await pass(net, [a, a, a], Duration.zero);
+      await pass(net, [a, a], const Duration(seconds: 20));
+      await pass(net, [a], Duration.zero);
       await net.client.restoreOutboundHandle(a);
       // Past the first poll cycle, which finds the mailbox pausing.
       await Future<void>.delayed(const Duration(milliseconds: 2500));
@@ -480,6 +632,8 @@ void main() {
             await _connected(net);
           }
         }
+        // Past the pause after a second unanswered fetch.
+        net.elapsedOffset += const Duration(seconds: 20);
         first.fetches.clear();
         first.hold.add(152);
         other.hold.add(152);
@@ -676,6 +830,8 @@ void main() {
     await net.client.fetchMessages(b);
     node.answersFetch = false;
     await unanswered();
+    // Past the pause after the second unanswered fetch.
+    net.elapsedOffset += const Duration(seconds: 20);
     node.answersFetch = true;
     for (var i = 0; i < 7; i++) {
       await net.client.fetchMessages(a);
@@ -731,6 +887,8 @@ void main() {
     node.answersFetch = true;
     // Past the catch-up poll of the reconnect.
     await Future<void>.delayed(const Duration(seconds: 2));
+    // Past a pause, if the poll left a second fetch unanswered.
+    net.elapsedOffset += const Duration(seconds: 20);
     node.fetches.clear();
     node.hold.add(152);
 

@@ -6319,10 +6319,12 @@ class RedPandaLightClient implements RedPandaClient {
     if (pausedHost != null && pausedHost.isPaused(_elapsed())) {
       // A skipped fetch counts towards the failover once per unanswered
       // fetch of the host, but it never gives a mailbox up: the count that
-      // would is taken only from asking that mailbox itself.
+      // would is taken only from asking that mailbox itself. A mailbox that
+      // reached the count stays skipped once it was asked itself.
       final counts = state.countedFetch != pausedHost.latest;
       final failures = _fetchFailureCounts[_hexEncode(oh.ohId)] ?? 0;
       if (!counts ||
+          (failures >= failoverFetchFailureThreshold && state.count > 0) ||
           failures < failoverFetchFailureThreshold - 1 ||
           !_canFailOver(oh)) {
         _emitFetchStatus(oh, false, 'host node not answering');
@@ -6366,7 +6368,8 @@ class RedPandaLightClient implements RedPandaClient {
         state.batch = limit > reducedFetchBatchLimit
             ? reducedFetchBatchLimit
             : 1;
-        if (state.count == 0) {
+        // A node that was silent before says nothing about the size.
+        if (state.count == 0 && !_hostFetches.containsKey(hostKey)) {
           state.ceiling = limit;
           state.ceilingUntil = _elapsed() + _MailboxFetches.ceilingLifetime;
         }
@@ -6381,6 +6384,10 @@ class RedPandaLightClient implements RedPandaClient {
               ? _Unanswered.hostPauseCap
               : _Unanswered.mailboxPauseCap,
         );
+        // A short first pause, so that a node has some time to come back.
+        if (state.count == 2) {
+          state.pauseFor(_elapsed(), _MailboxFetches.secondTimeoutPause);
+        }
         // Asked again soon after the reconnect, unless that has to wait.
         if (!state.isPaused(_elapsed()) && !host.isPaused(_elapsed())) {
           state.awaitsHost = true;
@@ -8624,7 +8631,8 @@ class _PeerResponses {
 
 /// Unanswered fetches in a row, of one mailbox or of one node, and the pause
 /// in asking that follows from the [threshold]th on: 30 s, doubling up to the
-/// cap given. An answer ends both.
+/// cap given (a mailbox also pauses after the second, see
+/// [_MailboxFetches.secondTimeoutPause]). An answer ends both.
 class _Unanswered {
   static const int threshold = 3;
   static const Duration hostPauseCap = Duration(seconds: 60);
@@ -8642,6 +8650,8 @@ class _Unanswered {
         const Duration(seconds: 30) * (1 << min(count - threshold, 4));
     _until = now + (pause < cap ? pause : cap);
   }
+
+  void pauseFor(Duration now, Duration pause) => _until = now + pause;
 
   bool isPaused(Duration now) => now < _until;
 
@@ -8664,6 +8674,9 @@ class _MailboxFetches extends _Unanswered {
   int ceiling = 0;
   Duration ceilingUntil = Duration.zero;
   static const Duration ceilingLifetime = Duration(minutes: 10);
+
+  /// Pause after the second unanswered fetch in a row.
+  static const Duration secondTimeoutPause = Duration(seconds: 20);
 
   /// [_Unanswered.latest] of its node when a fetch last counted towards the
   /// failover.
