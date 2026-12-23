@@ -1,17 +1,22 @@
 // Fetch and registration answers carry no request id (T233): they are matched
 // per connection, and a connection that left one of those requests unanswered
-// is dropped before anything is asked again.
+// is dropped before anything is asked again. A node that stays silent is
+// asked less often; the redial stays immediate.
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/oh_id.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
+import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
+import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/oh_fetch_status.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
@@ -30,6 +35,7 @@ const _longTimeout = Timeout(Duration(seconds: 90));
 Future<OHRegistration> _mailbox(
   ScriptedNode node, {
   String channelId = _channel,
+  String? endpoint,
 }) async {
   final keypair = await OHKeypair.generate();
   return OHRegistration(
@@ -39,7 +45,7 @@ Future<OHRegistration> _mailbox(
         .add(const Duration(days: 7))
         .millisecondsSinceEpoch,
     channelId: channelId,
-    serverEndpoint: node.endpoint,
+    serverEndpoint: endpoint ?? node.endpoint,
   );
 }
 
@@ -203,6 +209,14 @@ void main() {
 
     expect(await ackA, isTrue);
     expect(await ackB, isFalse);
+
+    // An ack still waiting ends with its connection.
+    final lost = net.client.ackFetch(a, 2);
+    await _held(first, 2);
+    final watch = Stopwatch()..start();
+    first.destroy();
+    expect(await lost, isFalse);
+    expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
   }, timeout: _longTimeout);
 
   test('the first timeout redials at once and the item arrives once', () async {
@@ -219,6 +233,8 @@ void main() {
     await _connected(net);
     expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
     expect(node.connections, before + 1);
+    // Our own drop does not count against the node.
+    expect(net.directory.getPeer(node.endpoint)!.failureCount, 0);
 
     node.hold.clear();
     node.mailbox.add(item);
@@ -229,21 +245,268 @@ void main() {
     expect(received.map((m) => m.content), ['hello']);
   });
 
-  test('a node that never answers fetches is redialed with growing '
-      'pauses', () async {
-    final net = await _network(fetchTimeout: const Duration(milliseconds: 200));
-    final node = net.nodes.single..answersFetch = false;
-    final a = await _mailbox(node);
-    final before = node.connections;
+  group('a silent node', () {
+    const short = Duration(milliseconds: 100);
 
-    final watch = Stopwatch()..start();
-    while (watch.elapsed < const Duration(seconds: 9)) {
-      await net.client.fetchMessages(a);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+    /// Fetches [ohs] once, then moves the clock on by [step].
+    Future<void> pass(
+      ScriptedNetwork net,
+      List<OHRegistration> ohs,
+      Duration step,
+    ) async {
+      for (final oh in ohs) {
+        final before = net.nodes.first.connections;
+        final asked = net.nodes.first.fetches.length;
+        await net.client.fetchMessages(oh);
+        if (net.nodes.first.fetches.length == asked) continue;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        if (net.nodes.first.connections != before) await _connected(net);
+      }
+      net.elapsedOffset += step;
     }
 
-    // At once, after 2 s, after 4 more seconds.
-    expect(node.connections - before, inInclusiveRange(2, 3));
+    test('one mailbox answered and another never: few redials', () async {
+      final net = await _network(fetchTimeout: short);
+      final node = net.nodes.single;
+      final a = await _mailbox(node);
+      final b = await _mailbox(node);
+      node.answersFetchIf = (r) =>
+          OhId.derive(a.keypair.publicKeyBytes).toString() == r.ohId.toString();
+      final before = node.connections;
+
+      // One hour.
+      for (var i = 0; i < 360; i++) {
+        await pass(net, [a, b], const Duration(seconds: 10));
+      }
+
+      int asksFor(OHRegistration oh) => node.fetches
+          .where((r) => r.ohId.toString() == oh.ohId.toString())
+          .length;
+      expect(asksFor(a), 360);
+      // Three in a row, then after 30, 60, 120, 240 and 300 s each.
+      expect(node.connections - before, inInclusiveRange(10, 20));
+    }, timeout: _longTimeout);
+
+    for (final mailboxes in [1, 5]) {
+      test('with $mailboxes mailbox(es): few redials, sending stays '
+          'possible', () async {
+        final net = await _network(fetchTimeout: short);
+        final node = net.nodes.single..answersFetch = false;
+        await _partner(net);
+        final ohs = [for (var i = 0; i < mailboxes; i++) await _mailbox(node)];
+        final before = node.connections;
+
+        var sendable = 0;
+        // Ten minutes.
+        for (var i = 0; i < 120; i++) {
+          await pass(net, ohs, const Duration(seconds: 5));
+          if (net.client.activePeerAddresses.isNotEmpty) sendable++;
+        }
+
+        expect(node.connections - before, inInclusiveRange(5, 13));
+        expect(sendable, greaterThan(114));
+        await net.client.sendMessage(_channel, 'still sending');
+      }, timeout: _longTimeout);
+
+      test('with $mailboxes mailbox(es): the failover is reached', () async {
+        final net = await _network(nodes: 2, fetchTimeout: short);
+        final node = net.nodes.first..answersFetch = false;
+        await _partner(net);
+        final ohs = [for (var i = 0; i < mailboxes; i++) await _mailbox(node)];
+        for (final oh in ohs) {
+          await net.client.restoreOutboundHandle(oh);
+        }
+
+        bool moved() =>
+            !ohs.every(net.client.registeredOutboundHandles.contains);
+        for (var i = 0; i < 4 && !moved(); i++) {
+          await pass(net, ohs, const Duration(seconds: 5));
+        }
+
+        await waitFor(moved, description: 'failover');
+      }, timeout: _longTimeout);
+    }
+
+    test('fetches skipped for a silent node count towards the '
+        'failover', () async {
+      final net = await _network(nodes: 2, fetchTimeout: short);
+      final node = net.nodes.first..answersFetch = false;
+      await _partner(net);
+      // Without a channel of their own, these two never move.
+      final others = [
+        await _mailbox(node, channelId: 'x'),
+        await _mailbox(node, channelId: 'y'),
+      ];
+      await pass(net, [...others, others.first], Duration.zero);
+      final a = await _mailbox(node);
+      await net.client.restoreOutboundHandle(a);
+      final asked = node.fetches.length;
+
+      for (var i = 0; i < 3; i++) {
+        await net.client.fetchMessages(a);
+      }
+
+      expect(node.fetches, hasLength(asked));
+      await waitFor(
+        () => !net.client.registeredOutboundHandles.contains(a),
+        description: 'failover',
+      );
+    });
+
+    test('is asked again when it sends a Notify', () async {
+      final net = await _network(fetchTimeout: short);
+      final node = net.nodes.single..answersFetch = false;
+      final a = await _mailbox(node);
+      final b = await _mailbox(node);
+      await pass(net, [a, a, a], Duration.zero);
+      expect(node.fetches, hasLength(3));
+      await net.client.fetchMessages(b);
+      expect(node.fetches, hasLength(3));
+
+      node.answersFetch = true;
+      node.sendNotify(b.ohId);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await net.client.fetchMessages(b);
+
+      expect(node.fetches, hasLength(4));
+    });
+
+    test('is back within a minute after it answers again', () async {
+      final net = await _network(fetchTimeout: short);
+      final node = net.nodes.single..answersFetch = false;
+      final a = await _mailbox(node);
+      for (var i = 0; i < 60; i++) {
+        await pass(net, [a], const Duration(seconds: 30));
+      }
+
+      node.answersFetch = true;
+      var answered = false;
+      final sub = net.client.stateUpdates.listen((s) {
+        if (s is OhFetchStatus && s.success) answered = true;
+      });
+      addTearDown(sub.cancel);
+      var seconds = 0;
+      while (!answered && seconds < 300) {
+        await pass(net, [a], const Duration(seconds: 5));
+        seconds += 5;
+      }
+
+      expect(seconds, lessThanOrEqualTo(65));
+    });
+  });
+
+  test('a mailbox host is redialed before other nodes', () async {
+    final net = await ScriptedNetwork.start(
+      nodeCount: 8,
+      connected: RedPandaLightClient.maxConnections,
+      fetchResponseTimeout: const Duration(milliseconds: 200),
+    );
+    addTearDown(net.client.disconnect);
+    final host = net.nodes.firstWhere(
+      (n) => net.client.activePeerAddresses.contains(n.endpoint),
+    );
+    final a = await _mailbox(host);
+    await net.client.restoreOutboundHandle(a);
+
+    for (var i = 0; i < 6; i++) {
+      host.answersFetch = false;
+      await net.client.fetchMessages(a);
+      await waitFor(
+        () => net.client.activePeerAddresses.contains(host.endpoint),
+        timeout: const Duration(seconds: 1),
+        description: 'host back, round $i',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      host.answersFetch = true;
+      await net.client.fetchMessages(a);
+    }
+  });
+
+  test('a mailbox skipped during a redial is fetched once its host is back, '
+      'also while a cycle runs', () async {
+    final net = await _network(nodes: 2, fetchTimeout: _twoSeconds * 2);
+    final [first, other] = net.nodes;
+    final a = await _mailbox(first);
+    final b = await _mailbox(first);
+    final c = await _mailbox(other);
+    first.hold.add(152);
+    other.hold.add(152);
+    for (final oh in [a, b, c]) {
+      await net.client.restoreOutboundHandle(oh);
+    }
+    bool asked(OHRegistration oh) =>
+        first.fetches.any((r) => r.ohId.toString() == oh.ohId.toString());
+
+    // The cycle: A goes unanswered, B finds its host away, C takes a while.
+    await waitFor(
+      () => first.held.isNotEmpty,
+      timeout: const Duration(seconds: 40),
+      description: 'the cycle',
+    );
+    first.reachable = false;
+    first.hold.clear();
+    await waitFor(
+      () => other.held.isNotEmpty,
+      timeout: const Duration(seconds: 10),
+      description: 'the fetch of C',
+    );
+    expect(asked(b), isFalse);
+    first.reachable = true;
+    await waitFor(
+      () => net.client.activePeerAddresses.contains(first.endpoint),
+      timeout: const Duration(seconds: 10),
+      description: 'host back',
+    );
+    other.hold.clear();
+    other.held.single.answer(_answer());
+
+    await waitFor(
+      () => asked(b),
+      timeout: const Duration(seconds: 3),
+      description: 'the fetch of B',
+    );
+  }, timeout: _longTimeout);
+
+  test('the redial grace holds for a host connected under another '
+      'name', () async {
+    final events = <DiagEvent>[];
+    RpDiag.sink = events.add;
+    RpDiag.setEnabled(true);
+    addTearDown(() {
+      RpDiag.setEnabled(false);
+      RpDiag.sink = null;
+    });
+    final net = await ScriptedNetwork.start(
+      nodeCount: 2,
+      fetchResponseTimeout: const Duration(milliseconds: 200),
+      lookup: (host) async => [
+        InternetAddress(host == 'node0' ? '127.0.0.1' : '127.0.0.2'),
+      ],
+    );
+    addTearDown(net.client.disconnect);
+    final node = net.nodes.first..answersFetch = false;
+    final a = await _mailbox(node, endpoint: '127.0.0.1:5000');
+    await net.client.restoreOutboundHandle(a);
+    node.reachable = false;
+
+    for (var i = 0; i < 4; i++) {
+      await net.client.fetchMessages(a);
+    }
+
+    expect(events.where((e) => e.name == DiagEvt.ohUnreachable), hasLength(1));
+  });
+
+  test('an ack that is never answered does not take the next answer', () async {
+    final net = await _network();
+    final node = net.nodes.single..hold.add(156);
+    final a = await _mailbox(node);
+
+    expect(await net.client.ackFetch(a, 1), isFalse);
+    // Past the time a late answer is waited for.
+    net.elapsedOffset += const Duration(seconds: 31);
+    node.hold.clear();
+
+    expect(await net.client.ackFetch(a, 2), isTrue);
   }, timeout: _longTimeout);
 
   group('mailbox failover', () {
@@ -289,20 +552,76 @@ void main() {
     });
   });
 
-  test('a smaller batch is asked for until a fetch is answered', () async {
+  test('after a timeout fewer items are asked for, then more again', () async {
     final net = await _network();
     final node = net.nodes.single..answersFetch = false;
     final a = await _mailbox(node);
     final b = await _mailbox(node);
 
+    Future<void> unanswered() async {
+      await net.client.fetchMessages(a);
+      await _connected(net);
+    }
+
+    await unanswered();
+    node.answersFetch = true;
+    await net.client.fetchMessages(b);
+    node.answersFetch = false;
+    await unanswered();
+    node.answersFetch = true;
+    for (var i = 0; i < 7; i++) {
+      await net.client.fetchMessages(a);
+    }
+
+    expect(node.fetches.map((r) => r.limit), [
+      50,
+      50,
+      5,
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      50,
+    ]);
+  });
+
+  test('a full reduced batch is followed up at once', () async {
+    final net = await _network();
+    final node = net.nodes.single;
+    final a = await _mailbox(node);
+    await net.client.restoreOutboundHandle(a);
+    node.answersFetch = false;
     await net.client.fetchMessages(a);
     await _connected(net);
     node.answersFetch = true;
-    await net.client.fetchMessages(b);
-    await net.client.fetchMessages(a);
-    await net.client.fetchMessages(a);
+    // Past the catch-up poll of the reconnect.
+    await Future<void>.delayed(const Duration(seconds: 2));
+    node.fetches.clear();
+    node.hold.add(152);
 
-    expect(node.fetches.map((r) => r.limit), [50, 50, 5, 50]);
+    final fetch = net.client.fetchMessages(a);
+    await _held(node, 1);
+    final limit = node.fetches.single.limit;
+    expect(limit, lessThan(50));
+    node.hold.clear();
+    node.held.single.answer(
+      _answer(
+        cursor: limit,
+        items: [
+          for (var i = 0; i < limit; i++) MailItem(payload: [i]),
+        ],
+      ),
+    );
+    await fetch;
+
+    await waitFor(
+      () => node.fetches.length > 1,
+      timeout: const Duration(seconds: 3),
+      description: 'the follow-up fetch',
+    );
+    expect(node.fetches[1].limit, limit * 2);
   });
 
   test('a late registration answer does not confirm another mailbox', () async {
@@ -326,8 +645,15 @@ void main() {
     expect(await renewal, isFalse);
   }, timeout: _longTimeout);
 
-  test('a fetch waiting on a connection dropped for a renewal ends without a '
-      'second redial', () async {
+  test('an unanswered registration drops the connection; a waiting fetch '
+      'ends without a second redial', () async {
+    final events = <DiagEvent>[];
+    RpDiag.sink = events.add;
+    RpDiag.setEnabled(true);
+    addTearDown(() {
+      RpDiag.setEnabled(false);
+      RpDiag.sink = null;
+    });
     final net = await _network(nodes: 2, fetchTimeout: _longFetch);
     final node = net.nodes.first
       ..answersRegistration = false
@@ -337,36 +663,60 @@ void main() {
     await net.client.restoreOutboundHandle(a);
     final before = node.connections;
 
-    final renewal = net.client.renewOutboundHandle(await _mailbox(node));
+    final registration = net.client.registerOutboundHandle(channelId: 'x');
+    await waitFor(
+      () => node.registrations.isNotEmpty,
+      description: 'the registration',
+    );
     final watch = Stopwatch()..start();
     final fetch = net.client.fetchMessages(a);
-    expect(await renewal, isFalse);
+    await _held(node, 1);
+    node.hold.clear();
+    await registration;
     await fetch;
     expect(watch.elapsed, lessThan(_longFetch));
+    // Our own drop does not count towards the mailbox failover.
+    expect(events.where((e) => e.name == DiagEvt.ohUnreachable), isEmpty);
     await _connected(net);
     expect(node.connections, before + 1);
 
-    node.hold.clear();
     await net.client.fetchMessages(a);
     expect(node.fetches.last.limit, 50);
-    expect(net.client.registeredOutboundHandles, [a]);
   }, timeout: _longTimeout);
 
   test('a sweep does not ask a node for a new mailbox after it left a renewal '
       'unanswered', () async {
-    final net = await _network(nodes: 3);
-    final silent = net.nodes.first..answersRegistration = false;
+    final net = await _network(nodes: 2);
+    final [silent, other] = net.nodes;
+    silent.answersRegistration = false;
     await _partner(net);
-    final a = await _mailbox(silent);
-    a.expiresAtMs = DateTime.now().millisecondsSinceEpoch - 1000;
-    await net.client.restoreOutboundHandle(a);
+    // Expired, of another channel: only its renewal concerns the silent node.
+    final old = await _mailbox(silent, channelId: 'other');
+    old.expiresAtMs = DateTime.now().millisecondsSinceEpoch - 1000;
+    await net.client.restoreOutboundHandle(old);
+    await net.client.restoreOutboundHandle(await _mailbox(other));
+    // A second expired one elsewhere, settled next: its answer is held until
+    // the silent node is connected again.
+    final slow = await _mailbox(other, channelId: 'slow');
+    slow.expiresAtMs = old.expiresAtMs;
+    await net.client.restoreOutboundHandle(slow);
+    other.hold.add(150);
     final before = silent.connections;
 
-    await net.client.sweepOhRedundancy();
+    final sweep = net.client.sweepOhRedundancy();
+    await waitFor(
+      () => other.held.isNotEmpty,
+      timeout: const Duration(seconds: 15),
+      description: 'the renewal elsewhere',
+    );
     await _connected(net);
+    other.hold.clear();
+    other.held.single.answer(
+      (RegisterOhResponse()..status = Status.OK).writeToBuffer(),
+    );
+    await sweep;
 
     expect(silent.registrations, hasLength(1));
-    expect(net.registrationCount, greaterThan(1));
     expect(silent.connections, before + 1);
   }, timeout: _longTimeout);
 

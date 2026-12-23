@@ -15,8 +15,7 @@ import 'package:redpanda_light_client/src/network/active_peer.dart';
 
 /// T33 force-reconnect unit tests: a fetch that times out drops the
 /// connection (half-open socket, or an answer still to come on it) and
-/// redials — at once the first time, after the backoff while the node keeps
-/// answering no fetch.
+/// redials at once.
 ///
 /// A scripted in-memory Socket plays the node; `answersFetch` controls
 /// whether a fetch (152) gets its response (153) or times out. The exchange
@@ -234,33 +233,15 @@ void main() {
     expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
   });
 
-  test('a second timeout without an answer in between waits out the '
-      'backoff', () async {
+  test('further timeouts redial at once as well', () async {
     await connectClient(answersFetch: false);
     final oh = await restored();
-    await client.fetchMessages(oh);
-    await redialed(2);
 
-    await client.fetchMessages(oh);
-    expect(sockets[1].destroyed, isTrue);
-    await Future<void>.delayed(const Duration(seconds: 1));
-    expect(sockets, hasLength(2));
-    await redialed(3);
-  });
-
-  test('an answered fetch makes the next redial immediate again', () async {
-    await connectClient(answersFetch: false);
-    final oh = await restored();
-    await client.fetchMessages(oh);
-    await redialed(2);
-
-    sockets[1].answersFetch = true;
-    await client.fetchMessages(oh);
-    sockets[1].answersFetch = false;
-    await client.fetchMessages(oh);
-
-    final watch = Stopwatch()..start();
-    await redialed(3);
-    expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    for (var dials = 2; dials <= 4; dials++) {
+      await client.fetchMessages(oh);
+      final watch = Stopwatch()..start();
+      await redialed(dials);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    }
   });
 }
