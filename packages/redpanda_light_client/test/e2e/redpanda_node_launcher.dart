@@ -75,18 +75,18 @@ bool _envFlag(String name) {
 /// may have dialed, see [RedPandaNodeLauncher.connectedPorts]), so garlic
 /// hops between them are direct links (T214).
 ///
-/// Most suites seed each relay with the entry node and the relays listed before
-/// it, so the relays dial each other at boot. Only the MS06 E2E seeds them with
-/// the entry alone: there they learn each other from the entry's peer list
-/// (redpandaj `RequestPeerListJob`: once at boot, then every 30 s, in test
-/// nodes every [RedPandaNodeLauncher.peerListRequestInterval]). Either way a
-/// client can know the relays as hop candidates before they are connected to
-/// each other, because [startNodes] starts them at once. Until then a relay without a direct
-/// link to the next relay depends on redpandaj `OhForwarder.selectNextPeer`:
-/// weighted graph routing over its node graph, else a greedy XOR step that
-/// must make strict progress, else the packet is dropped. That such drops on
-/// unmeshed relay pairs caused the MS06/T45 failures is inferred from the
-/// failure rates before and after this wait, not shown by a node log.
+/// Most suites seed each relay with all other nodes, so the relays dial each
+/// other at boot. Only the MS06 E2E seeds them with the entry alone: there they
+/// learn each other from the entry's peer list (redpandaj `RequestPeerListJob`:
+/// once at boot, then every 30 s, in test nodes every
+/// [RedPandaNodeLauncher.peerListRequestInterval]). Either way a client can
+/// know the relays as hop candidates before they are connected to each other.
+/// Until then a relay without a direct link to the next relay depends on
+/// redpandaj `OhForwarder.selectNextPeer`: weighted graph routing over its node
+/// graph, else a greedy XOR step that must make strict progress, else the
+/// packet is dropped. That such drops on unmeshed relay pairs caused the
+/// MS06/T45 failures is inferred from the failure rates before and after this
+/// wait, not shown by a node log.
 ///
 /// The default [timeout] of 60 s is two peer-list cycles of a node with the
 /// 30 s default; the mesh normally completes within one cycle after the last

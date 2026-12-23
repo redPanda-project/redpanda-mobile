@@ -58,14 +58,19 @@ void main() async {
 
     setUp(() async {
       // Entry node first, isolated (T29 'none'), then the relays at once.
-      // Every relay is seeded with the entry and the relays listed before it
-      // (T30, T238), so all pairs dial at boot.
+      // Every relay is seeded with all other nodes (T30, T238): of two relays
+      // starting together one may dial before the other listens, so each dials
+      // the other.
       final ports = [entryPort, ...relayPorts];
       for (var i = 0; i < ports.length; i++) {
         launchers.add(
           RedPandaNodeLauncher(
             port: ports[i],
-            seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
+            seeds: [
+              if (i > 0)
+                for (final port in ports)
+                  if (port != ports[i]) '127.0.0.1:$port',
+            ],
           ),
         );
       }
