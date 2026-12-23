@@ -197,8 +197,9 @@ abstract class RedPandaClient {
   });
 
   /// Re-sends sealed rotation boxes that could not be delivered yet. A box
-  /// too large for one packet makes this rotate anew; if that throws
-  /// [GroupTooLargeException], such boxes are dropped.
+  /// too large for one packet makes this rotate anew; in a group too large
+  /// for that such boxes stay pending and nothing else happens (see
+  /// `isOversizeRotationBox`).
   Future<void> retryPendingRotations(String groupId);
 
   /// Sends a group handshake (invite proposal / join accept, Decision 8)

@@ -724,18 +724,28 @@ void main() {
     );
   });
 
-  test('pending boxes of a group too large to rotate are dropped', () async {
+  test('pending boxes of a group too large to rotate stay stored', () async {
     final roster = await Roster.create(16);
     final admin = await adminWithOversizeBoxes(roster);
-    await expectLater(
-      admin.client.retryPendingRotations(groupId),
-      throwsA(isA<GroupTooLargeException>()),
-    );
+    final before = admin.states.length;
+    for (var i = 0; i < 3; i++) {
+      await admin.client.retryPendingRotations(groupId);
+    }
     await Future<void>.delayed(const Duration(milliseconds: 100));
-    expect(admin.states.last.pendingRotations, isEmpty);
-    expect(admin.states.last.keyEpoch, 1);
-    await admin.client.retryPendingRotations(groupId);
+    expect(admin.states, hasLength(before));
     expect(await admin.net.peeled(), isEmpty);
+    // The group is still on epoch 1 with every box.
+    await admin.client.sendGroupMessage(groupId, 'hi');
+    await waitFor(() => admin.states.length > before);
+    expect(admin.states.last.keyEpoch, 1);
+    final boxes = admin.states.last.pendingRotations;
+    expect(boxes, hasLength(15));
+    expect(boxes.values.every(isOversizeRotationBox), isTrue);
+  });
+
+  test('a box is oversize from one byte above the packet budget', () {
+    expect(isOversizeRotationBox(Uint8List(plainBudget)), isFalse);
+    expect(isOversizeRotationBox(Uint8List(plainBudget + 1)), isTrue);
   });
 
   test('an endpoint known for another mailbox is not carried over', () async {

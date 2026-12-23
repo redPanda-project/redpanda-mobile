@@ -62,6 +62,12 @@ import 'package:redpanda_light_client/src/models/peer_stats_snapshot.dart';
 
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
+/// Whether a sealed rotation [box] is too large for one packet. One that
+/// stays pending marks a group too large for its last key change (T236).
+bool isOversizeRotationBox(List<int> box) =>
+    box.length >
+    GarlicBuilder.maxPayloadLength(RedPandaLightClient.defaultHopCount);
+
 /// The implementation of the RedPanda Light Client.
 /// Manages network connections, encryption, and routing.
 class RedPandaLightClient implements RedPandaClient {
@@ -7415,20 +7421,18 @@ class RedPandaLightClient implements RedPandaClient {
         'retryPendingRotations: group $groupId is not registered',
       );
     }
-    final budget = GarlicBuilder.maxPayloadLength(defaultHopCount);
-    bool oversize(Uint8List box) => box.length > budget;
-    if (group.pendingRotations.values.any(oversize)) {
-      // T236: such a box cannot be sent, so rotate anew.
+    if (group.pendingRotations.values.any(isOversizeRotationBox)) {
+      // T236: such a box cannot be sent, so rotate anew. In a group too large
+      // for that the boxes stay stored as the mark of it.
+      if (group.tooLargeToRotate) return;
       try {
         await rotateGroupKey(groupId, members: group.members);
       } on GroupTooLargeException {
-        group.pendingRotations.removeWhere((_, box) => oversize(box));
-        _emitGroupState(group);
+        group.tooLargeToRotate = true;
         RpLog.info(
           'RedPandaLightClient: group $groupId is too large for a key '
-          'rotation, dropping its oversize boxes',
+          'rotation, its boxes stay pending',
         );
-        rethrow;
       }
       return;
     }
@@ -8588,6 +8592,9 @@ class _GroupState {
 
   /// Submissions without an R-ACK request, per box. In memory.
   final Expando<int> unconfirmedSends = Expando();
+
+  /// A new rotation for oversize boxes was refused as too large. In memory.
+  bool tooLargeToRotate = false;
 
   // T234, in memory.
 

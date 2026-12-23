@@ -37,6 +37,7 @@ class GroupInfoScreen extends ConsumerWidget {
     String memberId,
     String displayName,
     int memberCount,
+    bool stuck,
   ) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -63,15 +64,19 @@ class GroupInfoScreen extends ConsumerWidget {
       await ref.read(groupServiceProvider).removeMember(groupId, memberId);
     } on GroupTooLargeException {
       if (!context.mounted) return;
+      final consequence = stuck
+          ? 'Nothing was changed, and $displayName stays a member.'
+          : 'Nothing was changed; the group keeps working, and $displayName '
+                'stays a member and can still read new messages.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           duration: const Duration(seconds: 10),
           content: Text(
             'Could not remove $displayName: this group is too large '
-            '($memberCount members). Nothing was changed; the group keeps '
-            'working, and $displayName stays a member and can still read new '
-            'messages. To continue without them, create a new group with up '
-            'to $maxNewGroupMembers members.',
+            '($memberCount members). '
+            '$consequence '
+            'To continue without them, create a new group with up to '
+            '$maxNewGroupMembers members.',
           ),
         ),
       );
@@ -116,6 +121,8 @@ class GroupInfoScreen extends ConsumerWidget {
         ?.where((g) => g.groupId == groupId)
         .firstOrNull;
     final isAdmin = group?.isAdmin ?? false;
+    final stuck =
+        isAdmin && group != null && GroupRepository.isKeyChangeStuck(group);
 
     return Scaffold(
       appBar: AppBar(
@@ -139,6 +146,15 @@ class GroupInfoScreen extends ConsumerWidget {
                   group.keyEpoch == 0
                       ? 'Waiting for the group key…'
                       : '${members.length} member(s)',
+                ),
+              ),
+            if (stuck)
+              const ListTile(
+                leading: Icon(Icons.warning, color: Colors.orange),
+                title: Text(
+                  'This group is too large for its last key change. Messages '
+                  'no longer reach the other members. Create a new group with '
+                  'up to $maxNewGroupMembers members.',
                 ),
               ),
             const Divider(),
@@ -171,6 +187,7 @@ class GroupInfoScreen extends ConsumerWidget {
                           member.memberId,
                           member.displayName,
                           members.length,
+                          stuck,
                         ),
                       )
                     : null,

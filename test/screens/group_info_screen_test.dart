@@ -18,8 +18,7 @@ class _RefusingGroupService implements GroupService {
 }
 
 void main() {
-  testWidgets('a removal in a group that is too large says so and keeps the '
-      'member', (tester) async {
+  Future<void> pumpScreen(WidgetTester tester, {String? pending}) async {
     GroupMemberRow member(String id, String name, int role) => GroupMemberRow(
       groupId: 'g',
       memberId: id,
@@ -41,6 +40,7 @@ void main() {
       mySignSeed: '',
       myX25519Priv: '',
       keyEpoch: 1,
+      pendingRotations: pending,
       createdAt: DateTime(2026),
     );
     await tester.pumpWidget(
@@ -56,11 +56,24 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
 
+  Future<void> removeBob(WidgetTester tester) async {
     await tester.tap(find.byIcon(Icons.person_remove).first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
+  }
+
+  const notice =
+      'This group is too large for its last key change. Messages no longer '
+      'reach the other members. Create a new group with up to 9 members.';
+
+  testWidgets('a removal in a group that is too large says so and keeps the '
+      'member', (tester) async {
+    await pumpScreen(tester);
+    expect(find.text(notice), findsNothing);
+    await removeBob(tester);
 
     expect(
       find.text(
@@ -72,5 +85,21 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Bob'), findsOneWidget);
+  });
+
+  testWidgets('a group with an oversize pending box shows a notice to its '
+      'admin', (tester) async {
+    await pumpScreen(tester, pending: '{"bob":"${'00' * 4000}"}');
+    expect(find.text(notice), findsOneWidget);
+    await removeBob(tester);
+
+    expect(
+      find.text(
+        'Could not remove Bob: this group is too large (16 members). '
+        'Nothing was changed, and Bob stays a member. To continue without '
+        'them, create a new group with up to 9 members.',
+      ),
+      findsOneWidget,
+    );
   });
 }
