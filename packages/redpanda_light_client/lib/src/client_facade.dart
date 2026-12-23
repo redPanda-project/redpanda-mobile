@@ -195,11 +195,26 @@ abstract class RedPandaClient {
     String? label,
   });
 
+  /// Like [rotateGroupKey], but the boxes are only sealed, installed and
+  /// emitted, not sent: [retryPendingRotations] sends them once the app has
+  /// stored the new state.
+  Future<void> rotateGroupKeyDeferred(
+    String groupId, {
+    required List<GroupMemberInfo> members,
+    String? label,
+  });
+
   /// Re-sends sealed rotation boxes that could not be delivered yet. A box
   /// too large for one packet makes this rotate anew; in a group too large
   /// for that such boxes stay pending and nothing else happens (see
   /// `isOversizeRotationBox`).
-  Future<void> retryPendingRotations(String groupId);
+  ///
+  /// With [storedEpoch], the epoch the app has stored for the group, nothing
+  /// is sent (and nothing is rotated) unless it equals the current epoch of
+  /// the group. If it is lower, the state is emitted again, in case the app
+  /// lost the update. A rotation made here is not sent either; the next call
+  /// does that.
+  Future<void> retryPendingRotations(String groupId, {int? storedEpoch});
 
   /// Sends a group handshake (invite proposal / join accept, Decision 8)
   /// over the existing 1:1 channel [channelId], ratchet-encrypted like any

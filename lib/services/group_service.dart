@@ -50,8 +50,13 @@ class GroupService {
   Timer? _rotationRetryTimer;
   final Duration _retryInterval;
 
-  /// How long a member change waits for the previous list to be stored.
+  /// How long a member change waits for the previous list to be stored, and
+  /// a rotation for its own state before its boxes are sent.
   final Duration storeWait;
+
+  /// Groups whose last rotation was not stored in time, with the epoch the
+  /// database had when the wait ran out. The periodic pass takes care of them.
+  final Map<String, int> _undelivered = {};
 
   /// Per group: the end of the queue of key rotations, and the member list of
   /// the last one. Not [installed] means it is unknown whether it took place.
@@ -121,11 +126,20 @@ class GroupService {
   Future<void> retryPendingRotations() async {
     for (final row in await _groups.getAllGroups()) {
       final pending = row.pendingRotations;
-      if (pending == null || pending.isEmpty || pending == '{}') continue;
+      final late = _undelivered[row.groupId];
+      if (late == null &&
+          (pending == null || pending.isEmpty || pending == '{}')) {
+        continue;
+      }
+      // Stored now: this call delivers it. Else the client emits it again.
+      if (late != null && row.keyEpoch > late) _undelivered.remove(row.groupId);
       try {
         await _inTurn(
           row.groupId,
-          () => _client.retryPendingRotations(row.groupId),
+          () => _client.retryPendingRotations(
+            row.groupId,
+            storedEpoch: row.keyEpoch,
+          ),
         );
       } catch (e) {
         debugPrint(
@@ -456,12 +470,12 @@ class GroupService {
       }
     }
 
+    final before = (await _groups.getGroup(groupId))?.keyEpoch ?? 0;
+    // The boxes are sent only after the database has the new epoch: a restart
+    // in between would otherwise rotate to the same epoch with another secret.
     try {
-      await _client.rotateGroupKey(groupId, members: members);
+      await _client.rotateGroupKeyDeferred(groupId, members: members);
       remember(installed: true);
-    } on GroupSendException {
-      remember(installed: true); // only the delivery is incomplete
-      rethrow;
     } on TimeoutException {
       remember(installed: false);
       rethrow;
@@ -469,11 +483,51 @@ class GroupService {
       remember(installed: false);
       rethrow;
     }
+    await _deliverOnceStored(groupId, members, before);
+  }
+
+  /// Sends the boxes of the rotation to [members] as soon as the database
+  /// has its epoch (above [before]) and list. If that takes longer than
+  /// [storeWait], nothing is sent here; the periodic retry does it.
+  Future<void> _deliverOnceStored(
+    String groupId,
+    List<GroupMemberInfo> members,
+    int before,
+  ) async {
+    final expected = {for (final member in members) member.memberIdHex};
+    const step = Duration(milliseconds: 50);
+    for (var waited = Duration.zero; ; waited += step) {
+      final row = await _groups.getGroup(groupId);
+      if (row == null) {
+        _undelivered.remove(groupId); // the group is gone
+        return;
+      }
+      final stored =
+          row.keyEpoch > before &&
+          setEquals({
+            for (final member in await _groups.getMembers(groupId))
+              member.memberId,
+          }, expected);
+      if (stored) {
+        _undelivered.remove(groupId);
+        await _client.retryPendingRotations(groupId, storedEpoch: row.keyEpoch);
+        return;
+      }
+      if (waited >= storeWait) {
+        // Late, or the write failed: the client emits the state again, and
+        // the periodic pass delivers once it is stored.
+        _undelivered[groupId] = row.keyEpoch;
+        await _client.retryPendingRotations(groupId, storedEpoch: row.keyEpoch);
+        return;
+      }
+      await Future<void>.delayed(step);
+    }
   }
 
   /// The member list to base the next change on. A rotation reaches the
-  /// database through its state update, after [_rotate] has returned: waits
-  /// up to [storeWait] for that, then takes the list of the rotation.
+  /// database through its state update; [_rotate] normally waits for that,
+  /// but not for longer than [storeWait]. Waits up to [storeWait] more, then
+  /// takes the list of the rotation.
   Future<List<GroupMemberInfo>> _currentMembers(String groupId) async {
     final last = _rotated[groupId];
     final expected = last == null
@@ -491,16 +545,19 @@ class GroupService {
       }
       if (last != null && !last.installed) {
         // Waited once. Unless the database has one of the unsure lists by
-        // now, the last certain one holds; else the database tells from here
-        // on. The unsure ones stay, they may still be stored later.
+        // now, the last certain one holds. Without one, the database tells
+        // for now, and the notes stay until a list has been stored: it may
+        // still arrive later.
         final certain = _installed[groupId];
         final stored = {for (final row in rows) row.memberId};
         final tookPlace =
             _unsure[groupId]?.any((ids) => setEquals(ids, stored)) ?? false;
         if (!tookPlace && certain != null) return certain;
-        _rotated.remove(groupId);
-        _installed.remove(groupId);
-        _unsure.remove(groupId);
+        if (tookPlace) {
+          _rotated.remove(groupId);
+          _installed.remove(groupId);
+          _unsure.remove(groupId);
+        }
       } else if (last != null && !matches) {
         return last.members;
       }
@@ -521,6 +578,7 @@ class GroupService {
   /// Leaves the group locally (v1: no leave protocol — the admin removes
   /// unreachable members; our mailbox simply stops being fetched).
   Future<void> leaveGroup(String groupId) {
+    _undelivered.remove(groupId);
     _rotated.remove(groupId);
     _installed.remove(groupId);
     _unsure.remove(groupId);
@@ -538,7 +596,10 @@ class GroupService {
         unawaited(
           _inTurn(
             row.groupId,
-            () => _client.retryPendingRotations(row.groupId),
+            () => _client.retryPendingRotations(
+              row.groupId,
+              storedEpoch: row.keyEpoch,
+            ),
           ).catchError((Object e) {
             debugPrint(
               'GroupService: rotation boxes for ${row.groupId} still '

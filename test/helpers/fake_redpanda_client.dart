@@ -234,6 +234,15 @@ class FakeRedPandaClient implements RedPandaClient {
   final List<({String groupId, String label})> sentInfoUpdates = [];
   final List<String> retriedRotations = [];
 
+  /// Whether each rotation would send its boxes at once, in order.
+  final List<bool> rotationDeliver = [];
+
+  /// The `storedEpoch` argument of each [retryPendingRotations] call.
+  final List<int?> retriedEpochs = [];
+
+  /// When set, [retryPendingRotations] throws this error instead of succeeding.
+  Object? retryError;
+
   /// When set, [sendGroupMessage] throws this error instead of succeeding.
   Object? groupSendError;
 
@@ -274,11 +283,31 @@ class FakeRedPandaClient implements RedPandaClient {
     final error = rotateError;
     if (error != null) throw error;
     rotations.add((groupId: groupId, members: members, label: label));
+    rotationDeliver.add(!_deferred);
+  }
+
+  bool _deferred = false;
+
+  @override
+  Future<void> rotateGroupKeyDeferred(
+    String groupId, {
+    required List<GroupMemberInfo> members,
+    String? label,
+  }) async {
+    _deferred = true;
+    try {
+      await rotateGroupKey(groupId, members: members, label: label);
+    } finally {
+      _deferred = false;
+    }
   }
 
   @override
-  Future<void> retryPendingRotations(String groupId) async {
+  Future<void> retryPendingRotations(String groupId, {int? storedEpoch}) async {
+    final error = retryError;
+    if (error != null) throw error;
     retriedRotations.add(groupId);
+    retriedEpochs.add(storedEpoch);
   }
 
   @override

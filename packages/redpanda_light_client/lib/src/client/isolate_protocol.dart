@@ -345,7 +345,14 @@ class CmdRotateGroupKey extends IsolateCommand {
   final String groupId;
   final List<GroupMemberInfo> members;
   final String? label;
-  CmdRotateGroupKey(this.requestId, this.groupId, this.members, {this.label});
+  final bool deliver;
+  CmdRotateGroupKey(
+    this.requestId,
+    this.groupId,
+    this.members, {
+    this.label,
+    this.deliver = true,
+  });
 }
 
 /// Re-sends undelivered sealed rotation boxes (MS08); answered with
@@ -357,7 +364,8 @@ class CmdRetryPendingRotations extends IsolateCommand {
   @override
   final int requestId;
   final String groupId;
-  CmdRetryPendingRotations(this.requestId, this.groupId);
+  final int? storedEpoch;
+  CmdRetryPendingRotations(this.requestId, this.groupId, {this.storedEpoch});
 }
 
 /// Sends a group handshake over a 1:1 channel (MS08, Decision 8); answered
