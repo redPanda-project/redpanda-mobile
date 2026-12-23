@@ -200,7 +200,16 @@ class MockRedPandaClient implements RedPandaClient {
   }
 
   @override
-  Future<void> retryPendingRotations(String groupId) async {
+  Future<void> rotateGroupKeyDeferred(
+    String groupId, {
+    required List<GroupMemberInfo> members,
+    String? label,
+  }) async {
+    // Mock: no-op
+  }
+
+  @override
+  Future<void> retryPendingRotations(String groupId, {int? storedEpoch}) async {
     // Mock: no-op
   }
 

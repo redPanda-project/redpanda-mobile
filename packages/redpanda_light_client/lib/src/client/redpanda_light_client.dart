@@ -7440,6 +7440,10 @@ class RedPandaLightClient implements RedPandaClient {
     String groupId, {
     required List<GroupMemberInfo> members,
     String? label,
+
+    /// False: seal, install and emit, but send nothing (see
+    /// [rotateGroupKeyDeferred]).
+    bool deliver = true,
   }) async {
     final group = _groups[groupId];
     if (group == null) {
@@ -7534,7 +7538,7 @@ class RedPandaLightClient implements RedPandaClient {
       ..addAll(boxes);
     _emitGroupState(group);
 
-    await _deliverPendingRotations(group);
+    if (deliver) await _deliverPendingRotations(group);
   }
 
   /// Runs between sealing the boxes of a rotation and installing its epoch.
@@ -7595,19 +7599,35 @@ class RedPandaLightClient implements RedPandaClient {
   }
 
   @override
-  Future<void> retryPendingRotations(String groupId) async {
+  Future<void> rotateGroupKeyDeferred(
+    String groupId, {
+    required List<GroupMemberInfo> members,
+    String? label,
+  }) => rotateGroupKey(groupId, members: members, label: label, deliver: false);
+
+  @override
+  Future<void> retryPendingRotations(String groupId, {int? storedEpoch}) async {
     final group = _groups[groupId];
     if (group == null) {
       throw StateError(
         'retryPendingRotations: group $groupId is not registered',
       );
     }
+    // The app has not stored this epoch yet. Sending now could hand out a
+    // secret that a restart forgets; a later call delivers.
+    if (storedEpoch != null && storedEpoch != group.session.epoch) return;
     if (group.pendingRotations.values.any(isOversizeRotationBox)) {
       // T236: such a box cannot be sent, so rotate anew. In a group too large
       // for that the boxes stay stored as the mark of it.
       if (group.tooLargeToRotate) return;
       try {
-        await rotateGroupKey(groupId, members: group.members);
+        // With a stored epoch the new one is not stored yet: send it with
+        // the next call.
+        await rotateGroupKey(
+          groupId,
+          members: group.members,
+          deliver: storedEpoch == null,
+        );
       } on GroupTooLargeException {
         group.tooLargeToRotate = true;
         RpLog.info(

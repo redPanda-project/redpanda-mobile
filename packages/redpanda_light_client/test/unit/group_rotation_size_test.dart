@@ -757,6 +757,66 @@ void main() {
     await waitFor(() => admin.states.last.keyEpoch == 2);
   });
 
+  group('a rotation the app has not stored yet', () {
+    Future<int> sent(Device admin) async =>
+        (await admin.deposits(GroupCryptoSession.versionSealedControl)).length;
+
+    test('is installed and emitted but not sent without deliver', () async {
+      final roster = await Roster.create(3);
+      final admin = await adminOf(roster);
+
+      await admin.client.rotateGroupKey(
+        groupId,
+        members: roster.members,
+        deliver: false,
+      );
+
+      expect(await sent(admin), 0);
+      expect(admin.states.last.keyEpoch, 2);
+      expect(admin.states.last.pendingRotations, hasLength(2));
+    });
+
+    test(
+      'is sent by a retry that names its epoch, not by a lower one',
+      () async {
+        final roster = await Roster.create(3);
+        final admin = await adminOf(roster);
+        await admin.client.rotateGroupKey(
+          groupId,
+          members: roster.members,
+          deliver: false,
+        );
+
+        await admin.client.retryPendingRotations(groupId, storedEpoch: 1);
+        expect(await sent(admin), 0);
+        await admin.client.retryPendingRotations(groupId, storedEpoch: 3);
+        expect(await sent(admin), 0);
+        await admin.client.retryPendingRotations(groupId, storedEpoch: 2);
+        expect(await sent(admin), 2);
+      },
+    );
+
+    test('an oversize box is rotated anew and sent only by the next '
+        'retry', () async {
+      final roster = await Roster.create(13);
+      final admin = await adminWithOversizeBoxes(roster);
+
+      // Never rotate on top of an epoch the app has not stored.
+      await admin.client.retryPendingRotations(groupId, storedEpoch: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(admin.states, isEmpty);
+
+      await admin.client.retryPendingRotations(groupId, storedEpoch: 1);
+      await waitFor(() => admin.states.isNotEmpty);
+      expect(admin.states.last.keyEpoch, 2);
+      expect(admin.states.last.pendingRotations, hasLength(12));
+      expect(await sent(admin), 0);
+
+      await admin.client.retryPendingRotations(groupId, storedEpoch: 2);
+      expect(await sent(admin), 12);
+    });
+  });
+
   test('a box is oversize from one byte above the packet budget', () {
     expect(isOversizeRotationBox(Uint8List(plainBudget)), isFalse);
     expect(isOversizeRotationBox(Uint8List(plainBudget + 1)), isTrue);

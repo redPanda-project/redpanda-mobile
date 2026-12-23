@@ -125,7 +125,10 @@ class GroupService {
       try {
         await _inTurn(
           row.groupId,
-          () => _client.retryPendingRotations(row.groupId),
+          () => _client.retryPendingRotations(
+            row.groupId,
+            storedEpoch: row.keyEpoch,
+          ),
         );
       } catch (e) {
         debugPrint(
@@ -456,18 +459,47 @@ class GroupService {
       }
     }
 
+    final before = (await _groups.getGroup(groupId))?.keyEpoch ?? 0;
+    // The boxes are sent only after the database has the new epoch: a restart
+    // in between would otherwise rotate to the same epoch with another secret.
     try {
-      await _client.rotateGroupKey(groupId, members: members);
+      await _client.rotateGroupKeyDeferred(groupId, members: members);
       remember(installed: true);
-    } on GroupSendException {
-      remember(installed: true); // only the delivery is incomplete
-      rethrow;
     } on TimeoutException {
       remember(installed: false);
       rethrow;
     } on WorkerRestartedError {
       remember(installed: false);
       rethrow;
+    }
+    await _deliverOnceStored(groupId, members, before);
+  }
+
+  /// Sends the boxes of the rotation to [members] as soon as the database
+  /// has its epoch (above [before]) and list. If that takes longer than
+  /// [storeWait], nothing is sent here; the periodic retry does it.
+  Future<void> _deliverOnceStored(
+    String groupId,
+    List<GroupMemberInfo> members,
+    int before,
+  ) async {
+    final expected = {for (final member in members) member.memberIdHex};
+    const step = Duration(milliseconds: 50);
+    for (var waited = Duration.zero; ; waited += step) {
+      final row = await _groups.getGroup(groupId);
+      if (row == null) return; // the group is gone
+      final stored =
+          row.keyEpoch > before &&
+          setEquals({
+            for (final member in await _groups.getMembers(groupId))
+              member.memberId,
+          }, expected);
+      if (stored) {
+        await _client.retryPendingRotations(groupId, storedEpoch: row.keyEpoch);
+        return;
+      }
+      if (waited >= storeWait) return;
+      await Future<void>.delayed(step);
     }
   }
 
@@ -541,7 +573,10 @@ class GroupService {
         unawaited(
           _inTurn(
             row.groupId,
-            () => _client.retryPendingRotations(row.groupId),
+            () => _client.retryPendingRotations(
+              row.groupId,
+              storedEpoch: row.keyEpoch,
+            ),
           ).catchError((Object e) {
             debugPrint(
               'GroupService: rotation boxes for ${row.groupId} still '

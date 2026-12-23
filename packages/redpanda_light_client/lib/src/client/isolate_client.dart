@@ -844,9 +844,30 @@ class RedPandaIsolateClient implements RedPandaClient {
   }
 
   @override
-  Future<void> retryPendingRotations(String groupId) {
+  Future<void> rotateGroupKeyDeferred(
+    String groupId, {
+    required List<GroupMemberInfo> members,
+    String? label,
+  }) {
     return _groupOp(
-      (requestId) => CmdRetryPendingRotations(requestId, groupId),
+      (requestId) => CmdRotateGroupKey(
+        requestId,
+        groupId,
+        members,
+        label: label,
+        deliver: false,
+      ),
+    );
+  }
+
+  @override
+  Future<void> retryPendingRotations(String groupId, {int? storedEpoch}) {
+    return _groupOp(
+      (requestId) => CmdRetryPendingRotations(
+        requestId,
+        groupId,
+        storedEpoch: storedEpoch,
+      ),
     );
   }
 
@@ -1133,13 +1154,17 @@ void _runWorker(SendPort mainSendPort) {
             message.groupId,
             members: message.members,
             label: message.label,
+            deliver: message.deliver,
           ),
         );
       } else if (message is CmdRetryPendingRotations) {
         await _runGroupOp(
           mainSendPort,
           message.requestId,
-          () => client!.retryPendingRotations(message.groupId),
+          () => client!.retryPendingRotations(
+            message.groupId,
+            storedEpoch: message.storedEpoch,
+          ),
         );
       } else if (message is CmdSendGroupHandshake) {
         await _runGroupOp(

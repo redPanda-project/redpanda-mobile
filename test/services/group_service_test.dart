@@ -33,7 +33,12 @@ void main() {
       serverEndpoint: 'localhost:59558',
     );
     groups = GroupRepository(db);
-    service = GroupService(client, groups, OutboundHandleRepository(db));
+    service = GroupService(
+      client,
+      groups,
+      OutboundHandleRepository(db),
+      storeWait: const Duration(milliseconds: 100),
+    );
     service.start();
   });
 
@@ -449,6 +454,153 @@ void main() {
     );
 
     expect(await stored(), before);
+  });
+
+  group('a rotation is sent once the database has it', () {
+    const doubled =
+        '0101010101010101010101010101010101010101010101010101010101'
+        '010101';
+
+    /// The state a rotation to [members] leaves in the database.
+    Future<void> store(
+      String groupId,
+      int epoch,
+      List<GroupMemberInfo> members, {
+      Map<String, List<int>> pending = const {},
+    }) => groups.applyStateUpdate(
+      GroupStateUpdate(
+        groupId: groupId,
+        label: 'Runde',
+        keyEpoch: epoch,
+        members: members,
+        cryptoStateJson: '{"v":1}',
+        pendingItems: const [],
+        pendingRotations: pending,
+      ),
+    );
+
+    Future<List<GroupMemberInfo>> without(String groupId, String id) async => [
+      for (final row in await groups.getMembers(groupId))
+        if (row.memberId != id) GroupRepository.memberToInfo(row),
+    ];
+
+    test('nothing is sent before the epoch is stored, then it is', () async {
+      final groupId = await adminGroupWithMembers(3);
+      final remaining = await without(groupId, '01' * 32);
+
+      var done = false;
+      final removal = service.removeMember(groupId, '01' * 32).then((_) {
+        done = true;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(client.rotationDeliver.last, isFalse);
+      expect(client.retriedRotations, isEmpty);
+      expect(done, isFalse);
+
+      await store(groupId, 4, remaining);
+      await removal;
+      expect(client.retriedRotations, [groupId]);
+      expect(client.retriedEpochs, [4]);
+    });
+
+    test('an epoch stored late is not sent and not an error; the periodic '
+        'retry sends it', () async {
+      final groupId = await adminGroupWithMembers(3);
+      final remaining = await without(groupId, '01' * 32);
+
+      await service.removeMember(groupId, '01' * 32); // storeWait runs out
+      expect(client.retriedRotations, isEmpty);
+
+      await store(
+        groupId,
+        4,
+        remaining,
+        pending: {
+          doubled: [1],
+        },
+      );
+      await service.retryPendingRotations();
+      expect(client.retriedEpochs, [4]);
+    });
+
+    test(
+      'a failing delivery leaves the rotation counted as installed',
+      () async {
+        final groupId = await adminGroupWithMembers(4);
+        final all = await without(groupId, 'none');
+        final remaining = await without(groupId, '01' * 32);
+        client.retryError = GroupSendException(['02' * 32], 'no peer');
+
+        final removal = service.removeMember(groupId, '01' * 32);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        await store(groupId, 5, remaining);
+        await expectLater(removal, throwsA(isA<GroupSendException>()));
+
+        // The database shows `01` again: only the installed rotation keeps
+        // it out of the next list.
+        await store(groupId, 4, all);
+        client.retryError = null;
+        await service.removeMember(groupId, '02' * 32);
+        expect(client.rotations.last.members.map((m) => m.memberIdHex), [
+          for (final m in remaining)
+            if (m.memberIdHex != '02' * 32) m.memberIdHex,
+        ]);
+      },
+    );
+
+    test(
+      'a timeout in the delivery does not make the outcome unknown',
+      () async {
+        final groupId = await adminGroupWithMembers(4);
+        final all = await without(groupId, 'none');
+        final remaining = await without(groupId, '01' * 32);
+        client.retryError = TimeoutException('slow');
+
+        final removal = service.removeMember(groupId, '01' * 32);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        await store(groupId, 5, remaining);
+        await expectLater(removal, throwsA(isA<TimeoutException>()));
+
+        // The database shows `01` again: only the installed rotation keeps
+        // it out of the next list.
+        await store(groupId, 4, all);
+        client.retryError = null;
+        await service.removeMember(groupId, '02' * 32);
+        expect(
+          client.rotations.last.members.map((m) => m.memberIdHex),
+          isNot(contains('01' * 32)),
+        );
+      },
+    );
+
+    test('a group left while waiting is dropped quietly', () async {
+      final groupId = await adminGroupWithMembers(3);
+
+      final removal = service.removeMember(groupId, '01' * 32);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await service.leaveGroup(groupId);
+      await removal;
+
+      expect(client.retriedRotations, isEmpty);
+    });
+
+    test('a restart retry names the stored epoch', () async {
+      final groupId = await adminGroupWithMembers(3);
+      final members = await without(groupId, '');
+      await store(
+        groupId,
+        7,
+        members,
+        pending: {
+          doubled: [1],
+        },
+      );
+
+      await service.restorePersistedGroups();
+      await pumpEventQueue();
+
+      expect(client.retriedEpochs, [7]);
+    });
   });
 
   group('member changes of one group at the same time', () {
