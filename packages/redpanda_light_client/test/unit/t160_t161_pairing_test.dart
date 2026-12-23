@@ -539,6 +539,81 @@ void main() {
       );
     });
 
+    /// The lookups of today's key sent before the first store.
+    Future<List<Submitted>> askedBeforeWriting(
+      ScriptedNode node,
+      List<TestHop> relays,
+    ) async {
+      final today = (await recordKeysHex())[0];
+      await pumpUntil(
+        () async => (await peelAll(node, relays)).any((s) => s.isStore),
+        reason: 'nothing was written',
+      );
+      return (await peelAll(node, relays))
+          .takeWhile((s) => !s.isStore)
+          .where((s) => s.isLookup && s.lookupKeyHex == today)
+          .toList();
+    }
+
+    /// No pairing sequence: only the read before the write asks.
+    RendezvousTiming heldOnly() => RendezvousTiming(
+      prePublishHoldMax: testHold,
+      pairingLookupDelays: const [],
+      yesterdayOffsetMin: const Duration(milliseconds: 40),
+      yesterdayOffsetMax: const Duration(milliseconds: 40),
+      random: Random(7),
+    );
+
+    test('T239: a lookup without any answer is asked twice more, over another '
+        'node, before the write', () async {
+      final (client, node, relays) = await connectedClient(timing: heldOnly());
+      addTearDown(client.disconnect);
+      client.addChannelKeys(
+        chan,
+        channelKey,
+        channelSecret: channelSecret,
+        isChannelCreator: false,
+      );
+      await client.registerOutboundHandle(channelId: chan);
+
+      final asked = await askedBeforeWriting(node, relays);
+      expect(asked, hasLength(3));
+      expect(asked[1].exitNodeIdHex, isNot(asked[0].exitNodeIdHex));
+      expect(asked[2].exitNodeIdHex, isNot(asked[1].exitNodeIdHex));
+    });
+
+    test(
+      'T239: after "no record" the write follows without asking again',
+      () async {
+        final (client, node, relays) = await connectedClient(
+          timing: heldOnly(),
+        );
+        addTearDown(client.disconnect);
+        client.addChannelKeys(
+          chan,
+          channelKey,
+          channelSecret: channelSecret,
+          isChannelCreator: false,
+        );
+        final ownOh = await client.registerOutboundHandle(channelId: chan);
+        await pumpUntil(
+          () async => (await peelAll(node, relays)).any((s) => s.isLookup),
+        );
+        final lookup = (await peelAll(
+          node,
+          relays,
+        )).firstWhere((s) => s.isLookup);
+        await deliver(
+          client,
+          node,
+          ownOh,
+          answerItem(lookup.lookupAckTag, noRecordAnswer),
+        );
+
+        expect(await askedBeforeWriting(node, relays), hasLength(1));
+      },
+    );
+
     test(
       'P3: a late answer with the creator\'s OLDER record after the '
       'hold timed out makes the joiner republish the merged record',

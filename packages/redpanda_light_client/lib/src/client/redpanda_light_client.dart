@@ -1578,6 +1578,43 @@ class RedPandaLightClient implements RedPandaClient {
     return onlyRelays.isEmpty ? onlyRelays : [...onlyRelays, host];
   }
 
+  /// T239: the return [path] of a request, arranged so that the node that
+  /// sends the answer is not its first hop. [exit] is the last forward hop
+  /// (node id, hex), which executes a record lookup; a deliver is answered
+  /// by the host of its target mailbox, [depositor] (null if unknown), or
+  /// by [exit] if that one cannot deposit or forward it. First choice is a
+  /// first hop that is neither, then one that is not the answering host.
+  /// Without any the path is empty and the node delivers the answer itself.
+  List<GarlicHop> _startingElsewhere(
+    List<GarlicHop> path,
+    OHRegistration ownOh, {
+    required String exit,
+    required String? depositor,
+  }) {
+    if (path.isEmpty) return path;
+    final host = _ownHostHop(ownOh);
+    final closed =
+        host != null && _hexEncode(path.last.nodeId) == _hexEncode(host.nodeId);
+    final relays = closed ? path.sublist(0, path.length - 1) : path;
+    for (final avoid in [
+      {exit, ?depositor},
+      {depositor ?? exit},
+    ]) {
+      bool free(GarlicHop hop) => !avoid.contains(_hexEncode(hop.nodeId));
+      final first = relays.indexWhere(free);
+      if (first >= 0) {
+        return [
+          relays[first],
+          for (var i = 0; i < path.length; i++)
+            if (i != first) path[i],
+        ];
+      }
+      // The closing host alone, if it is known not to be the answering node.
+      if (closed && depositor != null && free(path.last)) return [path.last];
+    }
+    return const [];
+  }
+
   /// T234: [hops] of a path to a mailbox of an earlier app version, ending at
   /// the host behind [endpoint] itself, which deposits locally — the host
   /// takes the place of the last relay, so the hop count and with it the size
@@ -2904,7 +2941,7 @@ class RedPandaLightClient implements RedPandaClient {
           messageIdHex: route.selfHop ? null : messageIdHex,
           diagKind: 'loopback',
           diagMessageIdHex: messageIdHex,
-          diagTargetHost: ownOh.serverEndpoint,
+          targetHost: ownOh.serverEndpoint,
           diagRouteIndex: attempt,
         );
       } catch (e) {
@@ -3413,7 +3450,7 @@ class RedPandaLightClient implements RedPandaClient {
           channelId,
           messageIdHex: wantAck ? messageIdHex : null,
           diagMessageIdHex: messageIdHex,
-          diagTargetHost: target.endpoint,
+          targetHost: target.endpoint,
           diagRouteIndex: i,
           closingHostHex: atHost ? _closedBy(route.hops, target) : null,
         );
@@ -3678,6 +3715,10 @@ class RedPandaLightClient implements RedPandaClient {
             messageIdHex: messageIdHex,
             forwardHops: rgb.hops,
             targetOhId: rgb.ohId,
+            targetHost: _channelCounterpartOhSet[channelId]
+                ?.where((t) => _hexEncode(t.ohId) == _hexEncode(rgb.ohId))
+                .firstOrNull
+                ?.endpoint,
             payloadLength: payload.length,
             tagged: true,
           )
@@ -3731,6 +3772,8 @@ class RedPandaLightClient implements RedPandaClient {
     required List<GarlicHop> forwardHops,
     // The mailbox the message goes to (T234).
     List<int>? targetOhId,
+    // Its host's address, if known (T239).
+    String? targetHost,
     required int payloadLength,
     required bool tagged,
     String? memberIdHex,
@@ -3767,7 +3810,7 @@ class RedPandaLightClient implements RedPandaClient {
     // T162 review F2: the closing host costs a hop descriptor of the acked
     // budget — rather drop the host than the R-ACK (a lost unacked send is
     // never re-sent).
-    final List<GarlicHop> returnHops;
+    List<GarlicHop> returnHops;
     if (fits(closed)) {
       returnHops = closed;
     } else if (_endsAtOwnHost(channelId, closed) &&
@@ -3784,6 +3827,13 @@ class RedPandaLightClient implements RedPandaClient {
       );
       return null;
     }
+
+    returnHops = _startingElsewhere(
+      returnHops,
+      ownOh,
+      exit: _hexEncode(forwardHops.last.nodeId),
+      depositor: _hostNodeId(targetHost),
+    );
 
     final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
     final ackTagHex = _hexEncode(ackTag);
@@ -3844,6 +3894,8 @@ class RedPandaLightClient implements RedPandaClient {
   /// Without one the send stays fire-and-forget; a re-send is deduplicated
   /// at the receiver via the inner message_id either way.
   ///
+  /// [targetHost] is the address of the target mailbox's host, if known.
+  ///
   /// The `diag*` parameters only feed the T180 `send.attempt` event:
   /// [diagMessageIdHex] names the message even when no R-ACK is requested
   /// (redundant fan-out copies, self-hop loopbacks).
@@ -3856,7 +3908,7 @@ class RedPandaLightClient implements RedPandaClient {
     String? messageIdHex,
     String diagKind = 'forward',
     String? diagMessageIdHex,
-    String? diagTargetHost,
+    String? targetHost,
     int? diagRouteIndex,
     // T234: the counterpart's host, when it closes the forward path.
     String? closingHostHex,
@@ -3886,6 +3938,7 @@ class RedPandaLightClient implements RedPandaClient {
             messageIdHex: messageIdHex,
             forwardHops: hops,
             targetOhId: counterpartOhId,
+            targetHost: targetHost,
             payloadLength: payload.length,
             tagged: false,
             forwardClosingHostHex: closingHostHex,
@@ -3906,7 +3959,7 @@ class RedPandaLightClient implements RedPandaClient {
       packet: packet,
       channelId: channelId,
       messageIdHex: diagMessageIdHex ?? messageIdHex,
-      targetHost: diagTargetHost,
+      targetHost: targetHost,
       routeIndex: diagRouteIndex,
       returnPath: returnPath,
     );
@@ -4793,13 +4846,26 @@ class RedPandaLightClient implements RedPandaClient {
           'RedPandaLightClient: rendezvous publish for $channelId held until '
           'the lookup answers (max ${holdMax.inMilliseconds} ms)',
         );
-        final answered = await hold.done.future
+        Future<bool> answer() => hold.done.future
             .then((_) => true)
             .timeout(holdMax, onTimeout: () => false);
+        var answered = await answer();
+        // T239: no answer at all for today's key, not even "no record" — ask
+        // again, on a route that avoids the node asked last, before writing.
+        for (var i = 0; i < 2 && !answered && !hold.heard; i++) {
+          final again = await _sendRendezvousLookup(
+            channelId,
+            force: true,
+            hold: hold,
+            avoidExitNodeId: _lastLookupExit[channelId],
+          );
+          if (again == 0) break;
+          answered = await answer();
+        }
         if (!answered) {
           RpLog.info(
-            'RedPandaLightClient: rendezvous lookup for $channelId did not '
-            'answer within ${holdMax.inMilliseconds} ms — publishing the own '
+            'RedPandaLightClient: rendezvous lookup for $channelId found '
+            'no record within the hold — publishing the own '
             'entry anyway (a late answer still merges and republishes)',
           );
         }
@@ -5019,19 +5085,25 @@ class RedPandaLightClient implements RedPandaClient {
 
     // T162: closed by our mailbox host like every own-mailbox path, so the
     // answer is deposited there instead of being resolved via the DHT.
-    final returnHops = _closeAtOwnHost(
-      _hopSelector.selectHops(
-        count: defaultHopCount,
-        excludeAddresses: {
-          ..._hostAddresses(ownOh.serverEndpoint),
-          submitVia.address,
-        },
-        excludeNodeIds: {
-          ?submitVia.discoveredNodeId,
-          ?_hostNodeId(ownOh.serverEndpoint),
-        },
+    final exit = _hexEncode(hops.last.nodeId);
+    final returnHops = _startingElsewhere(
+      _closeAtOwnHost(
+        _hopSelector.selectHops(
+          count: defaultHopCount,
+          excludeAddresses: {
+            ..._hostAddresses(ownOh.serverEndpoint),
+            submitVia.address,
+          },
+          excludeNodeIds: {
+            ?submitVia.discoveredNodeId,
+            ?_hostNodeId(ownOh.serverEndpoint),
+          },
+        ),
+        ownOh,
       ),
       ownOh,
+      exit: exit,
+      depositor: exit,
     );
     final now = nowThrottle.millisecondsSinceEpoch;
     final keys = await _rendezvous.lookupKeys(channelId, now);
@@ -7200,6 +7272,7 @@ class RedPandaLightClient implements RedPandaClient {
             submitVia,
             messageIdHex: messageIdHex,
             forwardHops: hops,
+            targetHost: member.ohEndpoint,
             payloadLength: payload.length,
             tagged: false,
             memberIdHex: member.memberIdHex,
@@ -8488,8 +8561,13 @@ class _PrePublishHold {
     if (!done.isCompleted) done.complete();
   }
 
+  /// Whether a decisive lookup was answered at all, found or not.
+  bool heard = false;
+
   void answered(String? tagHex, {required bool found}) {
-    if (found && tagHex != null && _decisive.contains(tagHex)) release();
+    if (tagHex == null || !_decisive.contains(tagHex)) return;
+    heard = true;
+    if (found) release();
   }
 
   bool _reasked = false;
