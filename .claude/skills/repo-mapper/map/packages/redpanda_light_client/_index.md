@@ -13,6 +13,8 @@
   `pointycastle`, `asn1lib`.
 * 📄 **protos/commands.proto** — aus redpandaj vendorte Protobuf-Definitionen:
   Kademlia-Messages (Get/Store/Answer), Peer-Listen, Ping/Pong, Flaschenpost.
+* 📄 **protos/crypto.proto** — aus redpandaj vendort: Schlüsselbündel und Krypto-Policy
+  für Protokoll 24 (KeyBundle, SignedKeyBundle, CryptoPolicy, SignedPolicy); in Dart noch nicht benutzt.
 * 📄 **protos/outbound.proto** — aus redpandaj vendort: OH-Register/Fetch/Ack/
   Revoke/Subscribe/Notify, MailItem, RoutingAck, OhNodeRecord, Status.
 * 📄 **protos/UPSTREAM.lock** — gepinnter redpandaj-Commit + sha256 je Proto.

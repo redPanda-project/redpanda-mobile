@@ -66,6 +66,7 @@ const _valuesKeys = {
   'signatureSets',
   'anchorSets',
   'fixedPurpose',
+  'rootProfiles',
 };
 const _testOnlyKeys = {'first', 'last'};
 const _algorithmKeys = {'id', 'name', 'role', 'lengths'};
@@ -149,13 +150,48 @@ const _suiteOrder = [
 /// Signature scheme rows without a Dart implementation (none).
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
-/// The `values` not implemented in Dart: only sections that are empty
-/// upstream. A new limit or lifetime makes the test red. Nothing with content
-/// may be listed here (see the test 'only values that are empty upstream are
-/// listed').
+/// The `values` not implemented in Dart: the limits and lifetimes of the
+/// identity key bundles and the signed crypto policy of protocol 24, and the
+/// root profiles of that policy. The light client reads neither yet. They are
+/// compared exactly, so a new, changed or removed one makes the test red. A
+/// value moves to `StandardSuites` and [_dartValues] together with the first
+/// Dart code that uses it. No other section may be listed here (see the test
+/// 'only limits, lifetimes and root profiles are listed as not implemented').
 const Map<String, Object?> _notImplementedValues = {
-  'limits': <String, Object?>{},
-  'lifetimes': <String, Object?>{},
+  'limits': <String, Object?>{
+    'signedKeyBundleMaxBytes': 57344,
+    'powNonceBytes': 8,
+    'powLeadingZeroBits': 8,
+    'bundleMaxKemKeys': 8,
+    'bundleMaxSigKeys': 8,
+    'bundleMaxAnchorSigs': 8,
+    'bundleMaxSuites': 16,
+    'nodeBundleCacheMaxEntries': 256,
+    'nodeBundleTombstoneMaxEntries': 65536,
+    'nodeBundleNegativeCacheMaxEntries': 4096,
+    'signedPolicyMaxBytes': 40960,
+    'policyMaxRules': 64,
+    'policyMaxSigSets': 8,
+    'policyMaxSigSetAlgorithms': 8,
+  },
+  'lifetimes': <String, Object?>{
+    'bundleMaxLifetimeSeconds': 2592000,
+    'bundleNotAfterToleranceSeconds': 86400,
+    'bundleRenewAfterSeconds': 1296000,
+    'nodeBundleNegativeCacheSeconds': 600,
+  },
+  'rootProfiles': <String, Object?>{
+    'root-v1': <String, Object?>{
+      'id': '0x0001',
+      'algorithms': ['0x0201', '0x0210'],
+      'use': 'rotation',
+    },
+    'root-testnet': <String, Object?>{
+      'id': '0x8001',
+      'algorithms': ['0x0201', '0x0210'],
+      'use': 'testnet',
+    },
+  },
 };
 
 Map<String, List<String>> _setsJson(Map<String, List<AlgId>> sets) => {
@@ -1332,6 +1368,27 @@ void main() {
       (c) => (values(c)['limits'] as _Json)['maxBundleBytes'] = 65536,
     );
     expectRed(
+      'changed limit',
+      (c) => (values(c)['limits'] as _Json)['powLeadingZeroBits'] = 7,
+    );
+    expectRed(
+      'removed lifetime',
+      (c) =>
+          (values(c)['lifetimes'] as _Json).remove('bundleMaxLifetimeSeconds'),
+    );
+    expectRed(
+      'changed algorithms of a root profile',
+      (c) =>
+          ((values(c)['rootProfiles'] as _Json)['root-v1']
+              as _Json)['algorithms'] = [
+            '0x0201',
+          ],
+    );
+    expectRed(
+      'removed root profile',
+      (c) => (values(c)['rootProfiles'] as _Json).remove('root-testnet'),
+    );
+    expectRed(
       'new anchor set member',
       (c) =>
           ((values(c)['anchorSets'] as _Json)['anchor-node-v1']
@@ -1396,13 +1453,15 @@ void main() {
       );
     });
 
-    // A value with content is implemented and compared through `_dartValues`,
-    // not copied into the not-implemented list.
-    test('only values that are empty upstream are listed', () {
-      for (final MapEntry(key: key, value: value)
-          in _notImplementedValues.entries) {
-        expect(value, isEmpty, reason: key);
-      }
+    // Sets and fixed purposes are implemented and compared through
+    // `_dartValues`, not copied into the not-implemented list.
+    test('only limits, lifetimes and root profiles are listed as not '
+        'implemented', () {
+      expect(_notImplementedValues.keys, {
+        'limits',
+        'lifetimes',
+        'rootProfiles',
+      });
     });
 
     test('a value listed as not implemented and implemented is red', () {
