@@ -591,6 +591,32 @@ void main() {
     });
   });
 
+  for (final asAdmin in [false, true]) {
+    test('a confirmation from before ${asAdmin ? 'an own' : 'a received'} '
+        'rotation does not switch the own entry', () async {
+      final f = await Fixture.start(asAdmin: asAdmin);
+      await f.sweep();
+      final sent = await f.notices();
+      final stays = asAdmin ? f.bob : f.admin;
+      PeeledPacket to(Member member) =>
+          sent.firstWhere((p) => HEX.encode(p.ohId) == HEX.encode(member.ohId));
+      await f.confirm(to(f.carol));
+
+      // Carol is removed, the own entry goes out as it was.
+      final list = [f.admin.info(0), f.bob.info(1)];
+      if (asAdmin) {
+        await f.client.rotateGroupKey(groupId, members: list);
+      } else {
+        await f.deliver(await f.rotation(2, list));
+      }
+      await f.confirm(to(stays));
+      expect(f.entry(f.me).ohId, f.me.ohId);
+
+      await f.sweep();
+      expect(await f.notices(), hasLength(sent.length + 1));
+    });
+  }
+
   group('a receiver', () {
     test('replaces the mailbox of the sender only and answers a changed one '
         'once, to that member', () async {
@@ -682,25 +708,95 @@ void main() {
       expect(f.states.last.pendingRotations, hasLength(2));
     });
 
+    /// The member list of the box sealed for [member].
+    Future<List<GroupMemberInfo>> listFor(Member member, List<int> box) async {
+      final signed = await GroupCryptoSession.unseal(
+        box,
+        myX25519Priv: member.x25519.privateKey.bytes,
+        groupId: groupId,
+      );
+      final length = ByteData.sublistView(signed, 0, 4).getUint32(0);
+      return GroupControl.decode(
+        signed.sublist(4, 4 + length),
+      ).keyRotation!.members;
+    }
+
+    test('keeps the newest known mailbox of a member against the list '
+        'passed in', () async {
+      final f = await Fixture.start(asAdmin: true);
+      final before = f.members;
+      await f.deliver(await f.noticeOf(f.carol, fill(9)));
+      await f.client.rotateGroupKey(groupId, members: before);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(f.states.last.keyEpoch, 2);
+      expect(f.entry(f.carol).ohId, fill(9));
+      final boxes = await f.boxes();
+      expect(boxes.map((p) => HEX.encode(p.ohId)).toSet(), {
+        HEX.encode(f.bob.ohId),
+        HEX.encode(fill(9)),
+      });
+      final forBob = boxes.firstWhere(
+        (p) => HEX.encode(p.ohId) == HEX.encode(f.bob.ohId),
+      );
+      final sent = await listFor(f.bob, forBob.payload);
+      expect(sent.firstWhere((m) => m.memberIdHex == f.carol.id).ohId, fill(9));
+    });
+
+    test('keeps a mailbox update that arrives while sealing', () async {
+      final f = await Fixture.start(asAdmin: true);
+      f.client.rotationSealedForTesting = () async =>
+          f.deliver(await f.noticeOf(f.carol, fill(9)));
+      await f.client.rotateGroupKey(groupId, members: f.members);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(f.states.last.keyEpoch, 2);
+      expect(f.entry(f.carol).ohId, fill(9));
+      expect(
+        (await f.boxes()).map((p) => HEX.encode(p.ohId)),
+        contains(HEX.encode(fill(9))),
+      );
+    });
+
+    test('announces the own mailbox again if the last confirmation arrives '
+        'while sealing', () async {
+      final f = await Fixture.start(asAdmin: true);
+      await f.sweep();
+      final sent = await f.notices();
+      await f.confirm(sent.first);
+      f.client.rotationSealedForTesting = () => f.confirm(sent.last);
+      await f.client.rotateGroupKey(groupId, members: f.members);
+      expect(f.entry(f.me).ohId, f.me.ohId);
+
+      await f.sweep();
+      expect(await f.notices(), hasLength(sent.length + 2));
+    });
+
     test('leaves an over-long endpoint out', () async {
       final f = await Fixture.start(asAdmin: true);
+      // A newcomer: of a known member the known mailbox is taken.
+      final dave = Member(
+        await crypto.signatures.signer.generateKeyPair(),
+        await crypto.e2e.dh.generateKeyPair(),
+        fill(43),
+      );
       await f.client.rotateGroupKey(
         groupId,
         members: [
           f.admin.info(0),
           GroupMemberInfo(
-            memberIdHex: f.bob.id,
-            displayName: 'b',
-            ohId: f.bob.ohId,
+            memberIdHex: dave.id,
+            displayName: 'd',
+            ohId: dave.ohId,
             ohEndpoint: '${'a' * 1482}:5000',
-            x25519PubHex: HEX.encode(f.bob.x25519.publicKey.bytes),
+            x25519PubHex: HEX.encode(dave.x25519.publicKey.bytes),
             role: 1,
           ),
           f.carol.info(1),
         ],
       );
-      expect(f.entry(f.bob).ohEndpoint, isNull);
-      expect(f.entry(f.bob).ohId, f.bob.ohId);
+      expect(f.entry(dave).ohEndpoint, isNull);
+      expect(f.entry(dave).ohId, dave.ohId);
       expect(f.entry(f.carol).ohEndpoint, node);
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(await f.boxes(), hasLength(2));

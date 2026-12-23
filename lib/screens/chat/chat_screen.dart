@@ -383,13 +383,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(group.label),
+                  Text(
+                    group.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   Text(
                     group.isAdmin && GroupRepository.isKeyChangeStuck(group)
-                        ? 'Others cannot read new messages, see group info'
+                        ? 'Key not sent, see group info'
                         : group.keyEpoch == 0
                         ? 'Waiting for the group key…'
                         : '${groupMembers.length} members',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.normal,

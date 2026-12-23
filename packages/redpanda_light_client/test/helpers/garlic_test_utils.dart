@@ -84,10 +84,18 @@ Future<Uint8List> peelGarlicInnermost(
 ) async => (await peelGarlicToExit(packet, hops)).inner;
 
 /// [peelGarlicInnermost] plus the node id (hex) of the hop that peeled the
-/// innermost layer — the node that executes the packet — and the number of
-/// hops of the route.
-Future<({String exitNodeIdHex, Uint8List inner, int hopCount})>
+/// innermost layer — the node that executes the packet — the number of hops
+/// of the route and the node ids along it.
+Future<
+  ({
+    String exitNodeIdHex,
+    Uint8List inner,
+    int hopCount,
+    List<String> routeNodeIdsHex,
+  })
+>
 peelGarlicToExit(Uint8List packet, List<TestHop> hops) async {
+  final route = <String>[];
   for (var hopCount = 1; ; hopCount++) {
     final parsed = ParsedPacket.parse(packet);
     final hop = hops.firstWhere(
@@ -95,11 +103,13 @@ peelGarlicToExit(Uint8List packet, List<TestHop> hops) async {
       orElse: () => fail('garlic next_hop is not one of the known relays'),
     );
     final plaintext = await parsed.decryptLayer(hop.keys.privateKey);
+    route.add(_hex(hop.nodeId));
     if (plaintext[0] != GarlicBuilder.cmdForward) {
       return (
         exitNodeIdHex: _hex(hop.nodeId),
         inner: Uint8List.fromList(plaintext),
         hopCount: hopCount,
+        routeNodeIdsHex: route,
       );
     }
     packet = GarlicBuilder.buildPacket(

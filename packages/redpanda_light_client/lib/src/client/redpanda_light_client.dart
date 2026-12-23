@@ -5111,14 +5111,18 @@ class RedPandaLightClient implements RedPandaClient {
     // could never send would stall the isolate (fetch/register timeouts).
     // T239: a repeated lookup of today's key only ends elsewhere: not at the
     // node asked last and, if possible, not at the one asked for yesterday's.
-    // The rest of its route is free, so it keeps the usual length.
+    // The node asked last stays off the whole route if a route of the usual
+    // length can be built without it.
     final repeated = day == 0 && avoidExitNodeId != null;
     var hops = _selectGarlicHops(
       channelId,
       submitVia,
-      avoidExitNodeId: repeated ? null : avoidExitNodeId,
+      avoidExitNodeId: avoidExitNodeId,
     );
     if (repeated) {
+      if (hops.length < defaultHopCount) {
+        hops = _selectGarlicHops(channelId, submitVia);
+      }
       final yesterdayExit = _lastYesterdayExit[channelId];
       for (final avoid in [
         {avoidExitNodeId, ?yesterdayExit},
@@ -5792,6 +5796,8 @@ class RedPandaLightClient implements RedPandaClient {
   void _completeAnnouncement(_GroupState group) {
     final announcement = group.announcement;
     if (announcement == null) return;
+    // A rotation since then has sent the old entry again.
+    if (!announcement.key.startsWith('${group.session.epoch}:')) return;
     final open = group.members.any(
       (m) =>
           m.memberIdHex != group.myMemberIdHex &&
@@ -7457,15 +7463,9 @@ class RedPandaLightClient implements RedPandaClient {
       );
     }
 
-    // T234: an endpoint outside the bound of a mailbox update is left out,
-    // it would be copied into every box.
-    members = [
-      for (final member in members)
-        member.ohEndpoint == null ||
-                GroupControl.isValidEndpoint(member.ohEndpoint!)
-            ? member
-            : _withMailbox(member, member.ohId, null),
-    ];
+    // T236: the app says who is a member, the client knows the newest mailbox
+    // of each. Taken before sealing, so the size check measures what is sent.
+    members = [for (final member in members) _forRotation(group, member)];
 
     final newLabel = label ?? group.label;
     final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
@@ -7511,6 +7511,8 @@ class RedPandaLightClient implements RedPandaClient {
       }
     }
 
+    if (rotationSealedForTesting case final hook?) await hook();
+
     final installed = await group.session.installEpoch(newEpoch, secret, [
       for (final member in members) member.memberIdHex,
     ]);
@@ -7518,7 +7520,14 @@ class RedPandaLightClient implements RedPandaClient {
       // Another rotation took this epoch while this one was sealed.
       throw StateError('rotateGroupKey: epoch $newEpoch is already installed');
     }
-    group.members = List.of(members);
+    // A mailbox update may have arrived while sealing. The own entry stays as
+    // sent, so that the own mailbox is announced again.
+    group.members = [
+      for (final member in members)
+        member.memberIdHex == group.myMemberIdHex
+            ? member
+            : _forRotation(group, member),
+    ];
     group.label = newLabel;
     group.pendingRotations
       ..clear()
@@ -7526,6 +7535,28 @@ class RedPandaLightClient implements RedPandaClient {
     _emitGroupState(group);
 
     await _deliverPendingRotations(group);
+  }
+
+  /// Runs between sealing the boxes of a rotation and installing its epoch.
+  @visibleForTesting
+  Future<void> Function()? rotationSealedForTesting;
+
+  /// [member] with the mailbox the client knows for it, if it knows one. An
+  /// endpoint outside the bound of a mailbox update is left out (T234), it
+  /// would be copied into every box.
+  GroupMemberInfo _forRotation(_GroupState group, GroupMemberInfo member) {
+    final known = group.members
+        .where((m) => m.memberIdHex == member.memberIdHex)
+        .firstOrNull;
+    final newest = known?.ohId == null ? member : known!;
+    final endpoint = newest.ohEndpoint;
+    return _withMailbox(
+      member,
+      newest.ohId,
+      endpoint != null && GroupControl.isValidEndpoint(endpoint)
+          ? endpoint
+          : null,
+    );
   }
 
   /// The admin-signed [rotation] sealed for every other member it lists,

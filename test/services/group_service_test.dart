@@ -568,6 +568,82 @@ void main() {
       expect(await storedIds(groupId), {me, 'y'});
     });
 
+    test('a rotation with unknown outcome brings back no older list', () async {
+      final (groupId, me) = await groupWithLateStorage();
+
+      storing.stateController.add(accept(groupId, 'y'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      storing.failWith = WorkerRestartedError();
+      storing.stateController
+        ..add(accept(groupId, 'z'))
+        ..add(accept(groupId, 'w'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      expect(await storedIds(groupId), {me, 'x', 'y', 'w'});
+    });
+
+    /// A group of this device, `x` and `y`, stored; later states arrive late.
+    Future<(String, String)> threeWithLateStorage() async {
+      final groupId = await service.createGroup('Runde', const []);
+      final me = (await groups.getGroup(groupId))!.myMemberId[0];
+      storing.stateController
+        ..add(accept(groupId, 'x'))
+        ..add(accept(groupId, 'y'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(await storedIds(groupId), {me, 'x', 'y'});
+      storing.storeDelay = const Duration(milliseconds: 600);
+      return (groupId, me);
+    }
+
+    /// Lets the duplicate accept of `y` find the late state still missing,
+    /// then admits `w` once it is stored.
+    Future<void> duplicateThenAccept(String groupId) async {
+      storing.stateController.add(accept(groupId, 'y'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      storing.stateController.add(accept(groupId, 'w'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+
+    test('a removal with unknown outcome holds when stored late', () async {
+      final (groupId, me) = await threeWithLateStorage();
+      storing.failAfter = TimeoutException('lost');
+
+      await expectLater(
+        service.removeMember(groupId, 'x' * 64),
+        throwsA(isA<TimeoutException>()),
+      );
+      await duplicateThenAccept(groupId);
+
+      expect(await storedIds(groupId), {me, 'y', 'w'});
+    });
+
+    test('an accept with unknown outcome holds when stored late', () async {
+      final (groupId, me) = await threeWithLateStorage();
+      storing.failAfter = TimeoutException('lost');
+
+      storing.stateController.add(accept(groupId, 'z'));
+      await duplicateThenAccept(groupId);
+
+      expect(await storedIds(groupId), {me, 'x', 'y', 'z', 'w'});
+    });
+
+    test('the first of two unknown outcomes holds when stored late', () async {
+      final (groupId, me) = await threeWithLateStorage();
+      storing.failAfter = TimeoutException('lost');
+
+      await expectLater(
+        service.removeMember(groupId, 'x' * 64),
+        throwsA(isA<TimeoutException>()),
+      );
+      storing.failWith = TimeoutException('lost');
+      storing.stateController.add(accept(groupId, 'z'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      storing.stateController.add(accept(groupId, 'w'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      expect(await storedIds(groupId), {me, 'y', 'w'});
+    });
+
     test(
       'after a rotation with unknown outcome the stored list counts',
       () async {
@@ -802,6 +878,9 @@ void main() {
 class _StoringClient extends FakeRedPandaClient {
   /// Thrown by the next rotation that adds someone.
   Object? failWith;
+
+  /// Thrown by the next rotation, which still takes place.
+  Object? failAfter;
   Duration storeDelay = Duration.zero;
   int _epoch = 0;
 
@@ -830,6 +909,11 @@ class _StoringClient extends FakeRedPandaClient {
       stateController.add(update);
     } else {
       Timer(storeDelay, () => stateController.add(update));
+    }
+    final late = failAfter;
+    if (late != null) {
+      failAfter = null;
+      throw late;
     }
   }
 }

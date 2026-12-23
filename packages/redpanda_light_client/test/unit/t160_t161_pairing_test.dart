@@ -258,7 +258,14 @@ class Submitted {
   final Uint8List inner;
   final String exitNodeIdHex;
   final int hopCount;
-  Submitted(this.command, this.inner, this.exitNodeIdHex, this.hopCount);
+  final List<String> routeNodeIdsHex;
+  Submitted(
+    this.command,
+    this.inner,
+    this.exitNodeIdHex,
+    this.hopCount,
+    this.routeNodeIdsHex,
+  );
 
   bool get isStore => command == GarlicBuilder.cmdRecordStore;
   bool get isLookup => command == GarlicBuilder.cmdRecordLookup;
@@ -306,6 +313,7 @@ Future<List<Submitted>> peelAll(ScriptedNode node, List<TestHop> relays) async {
         peeled.inner,
         peeled.exitNodeIdHex,
         peeled.hopCount,
+        peeled.routeNodeIdsHex,
       ),
     );
   }
@@ -657,6 +665,43 @@ void main() {
         expect(today[2].exitNodeIdHex, isNot(today[1].exitNodeIdHex));
         expect(today[1].exitNodeIdHex, isNot(yesterday.exitNodeIdHex));
         expect(today[2].exitNodeIdHex, isNot(yesterday.exitNodeIdHex));
+        await client.disconnect();
+      }
+    });
+
+    test('T239: with enough relays the route of a repeated lookup leaves out '
+        'the node asked last', () async {
+      // Four relays: without the node asked last a full route remains.
+      // Several rounds, since the choice of a route is random.
+      for (var round = 0; round < 5; round++) {
+        final (client, node, relays) = await connectedClient(
+          hopCount: 4,
+          timing: RendezvousTiming(
+            prePublishHoldMax: const Duration(milliseconds: 150),
+            pairingLookupDelays: const [],
+            yesterdayOffsetMin: const Duration(milliseconds: 20),
+            yesterdayOffsetMax: const Duration(milliseconds: 20),
+            random: Random(7),
+          ),
+        );
+        addTearDown(client.disconnect);
+        client.addChannelKeys(
+          chan,
+          channelKey,
+          channelSecret: channelSecret,
+          isChannelCreator: false,
+        );
+        await client.registerOutboundHandle(channelId: chan);
+
+        final today = await askedBeforeWriting(node, relays);
+        expect(today, hasLength(3));
+        expect([for (final s in today) s.hopCount], [3, 3, 3]);
+        for (var i = 1; i < today.length; i++) {
+          expect(
+            today[i].routeNodeIdsHex,
+            isNot(contains(today[i - 1].exitNodeIdHex)),
+          );
+        }
         await client.disconnect();
       }
     });
