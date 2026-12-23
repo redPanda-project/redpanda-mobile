@@ -214,24 +214,26 @@ class RedPandaLightClient implements RedPandaClient {
   /// T160: timing of the rendezvous read-before-write and pairing lookups.
   final RendezvousTiming _rendezvousTiming;
 
-  /// Items asked for per fetch; fewer after a fetch of that mailbox timed
-  /// out, until one is answered: a full batch may not fit into
-  /// [fetchResponseTimeout] on a slow link (T233).
+  /// Items asked for per fetch. After a timeout a mailbox asks for fewer
+  /// ([reducedFetchBatchLimit], then one), as a full batch may not fit into
+  /// [fetchResponseTimeout] on a slow link; answers double it back (T233).
   static const int fetchBatchLimit = 50;
   static const int reducedFetchBatchLimit = 5;
 
-  /// Mailboxes (hex id) whose next fetch asks for the reduced batch.
-  final Set<String> _reducedBatchOhs = {};
+  /// What the fetches so far tell about each own mailbox; goes with it.
+  final Expando<_MailboxFetches> _mailboxFetches = Expando();
 
-  /// Node address → connections dropped for an unanswered request since that
-  /// node last answered a fetch. Only the first one is redialed at once, the
-  /// others wait out the regular backoff (see [_forceReconnect]).
-  final Map<String, int> _unansweredDrops = {};
+  _MailboxFetches _fetchesOf(OHRegistration oh) =>
+      _mailboxFetches[oh] ??= _MailboxFetches();
 
-  /// Node address → until when ([_elapsed]) its absence is our own redial and
-  /// does not count towards the mailbox failover.
-  final Map<String, Duration> _redialGraceUntil = {};
+  /// Unanswered fetches per node (id, else address), over all its mailboxes.
+  final Map<String, _Unanswered> _hostFetches = {};
 
+  static String _hostKey(ActivePeer peer) =>
+      peer.discoveredNodeId ?? peer.address;
+
+  /// How long after our own redial the absence of a host does not count
+  /// towards the mailbox failover.
   static const Duration redialGrace = Duration(seconds: 10);
 
   /// Number of garlic relay hops sendMessage aims for (MS04).
@@ -333,8 +335,9 @@ class RedPandaLightClient implements RedPandaClient {
     bool Function(PeerStats peer)? hopCandidateFilter,
     // Clock for the connection routine's time-based decisions (see [_now]).
     DateTime Function()? now,
-    // Monotonic clock for abandoned response slots (see [_ResponseQueue])
-    // and expired targets (see [_expiredTargets]).
+    // Monotonic clock for abandoned response slots (see [_ResponseQueue]),
+    // expired targets (see [_expiredTargets]) and pauses between fetches
+    // (see [_Unanswered]).
     Duration Function()? elapsed,
     // DNS resolution for the alias dedup (see [_lookup]).
     Future<List<InternetAddress>> Function(String host)? lookup,
@@ -687,9 +690,24 @@ class RedPandaLightClient implements RedPandaClient {
     final int targetCore = 3;
 
     final candidates = _peerRepository.getBestPeers(10);
-    int connectedCount = _peers.length;
+    // Dials another check has claimed but not yet put into [_peers] take a
+    // slot too.
+    int connectedCount = _peers.length + _dialsInFlight.length;
 
     final toConnect = <String>[];
+
+    // Own mailbox hosts first: a slot freed by a redial is theirs (T233).
+    for (final address in mailboxHosts) {
+      if (connectedCount >= limit) break;
+      if (_peers.containsKey(address) ||
+          _dialsInFlight.contains(address) ||
+          _livePeerFor(address)?.isDisconnected == false ||
+          _waitInBackoff(address)) {
+        continue;
+      }
+      toConnect.add(address);
+      connectedCount++;
+    }
 
     // A. CORE: Fill up to targetCore with Best Peers
     for (final candidate in candidates) {
@@ -703,7 +721,8 @@ class RedPandaLightClient implements RedPandaClient {
       }
 
       if (!_peers.containsKey(candidate.address) &&
-          !_dialsInFlight.contains(candidate.address)) {
+          !_dialsInFlight.contains(candidate.address) &&
+          !toConnect.contains(candidate.address)) {
         if (_waitInBackoff(candidate.address)) continue;
         toConnect.add(candidate.address);
         connectedCount++;
@@ -781,8 +800,9 @@ class RedPandaLightClient implements RedPandaClient {
               final wasConnected = _currentStatus == ConnectionStatus.connected;
               if (status == ConnectionStatus.connected) _diagConnUp(peer);
               _updateStatus(status);
-              if (status == ConnectionStatus.connected && wasConnected) {
-                _onPeerConnected(address);
+              if (status == ConnectionStatus.connected) {
+                if (wasConnected) _onPeerConnected(address);
+                _fetchAwaited(peer);
               }
             },
             onNodeIdDiscovered: (nodeId, encryptionPublicKey) {
@@ -1351,47 +1371,82 @@ class RedPandaLightClient implements RedPandaClient {
   void diagFlushFetchSummaryForTesting() => _diagMaybeFlushFetchSummary();
 
   /// Drops a connection that left a fetch or registration unanswered and
-  /// redials. Answers carry no request id, so an answer still to come on this
-  /// connection must not be taken for the one to a later request (T233); it
-  /// is also how a half-open connection is noticed early (T33). The first
-  /// time since the node last answered a fetch it is redialed at once,
-  /// further times after the regular backoff. Does nothing if the connection
-  /// is gone already. Disconnects before its first await, so nothing more is
-  /// sent over [peer].
+  /// redials at once. Answers carry no request id, so an answer still to come
+  /// on this connection must not be taken for the one to a later request
+  /// (T233); it is also how a half-open connection is noticed early (T33).
+  /// What slows down towards a node that stays silent is the asking (see
+  /// [_Unanswered]), not the redial: the connection stays usable for sending.
+  /// Does nothing if the connection is gone already. Disconnects before its
+  /// first await, so nothing more is sent over [peer].
   Future<void> _forceReconnect(ActivePeer peer, String request) async {
     if (_disconnected || peer.isDisconnected) return;
     final address = peer.address;
-    final drops = _unansweredDrops.update(
-      address,
-      (n) => n + 1,
-      ifAbsent: () => 1,
-    );
     RpLog.info(
       'RedPandaLightClient: $request unanswered on $address — dropping the '
       'connection and redialing',
     );
-    _redialGraceUntil[address] = _elapsed() + redialGrace;
+    // Noted now: under which names the node is known shows only while it is
+    // connected.
+    for (final oh in _registeredOHs) {
+      final endpoint = oh.serverEndpoint;
+      if (endpoint != null && identical(_livePeerFor(endpoint), peer)) {
+        _fetchesOf(oh).redialUntil = _elapsed() + redialGrace;
+      }
+    }
     // Intentional: the node is not proven bad, the CONNECTION is — do not
     // score a failure against the address.
     _intentionalDisconnects.add(address);
-    // The disconnect callback applies the regular retry backoff; the count is
-    // set here because a successful handshake resets it.
-    if (drops > 1) _retryCounts[address] = drops - 2;
-    await peer.disconnect();
-    if (drops == 1) {
-      // Redial on this connection check, not seconds later.
-      _nextRetryTime.remove(address);
-      _retryCounts.remove(address);
-    }
+    final gone = peer.disconnect();
+    // Redial on this connection check: the disconnect callback has just
+    // applied the retry backoff.
+    _nextRetryTime.remove(address);
+    _retryCounts.remove(address);
+    await gone;
     await _runConnectionCheck();
   }
 
-  /// Whether the node at [endpoint] is being redialed by [_forceReconnect]
-  /// for no longer than [redialGrace].
-  bool _isRedialing(String endpoint) => _hostAddresses(endpoint).any((a) {
-    final until = _redialGraceUntil[a];
+  /// Whether the host of [oh] is being redialed by [_forceReconnect] for no
+  /// longer than [redialGrace].
+  bool _isRedialing(OHRegistration oh) {
+    final until = _mailboxFetches[oh]?.redialUntil;
     return until != null && _elapsed() < until;
-  });
+  }
+
+  /// Fetches [oh] in a follow-up as soon as its host is connected (again).
+  void _fetchWhenHostIsBack(OHRegistration oh) {
+    final endpoint = oh.serverEndpoint;
+    if (endpoint != null && _livePeerFor(endpoint)?.canSendCommands == true) {
+      _fetchSoon(oh);
+    } else {
+      _fetchesOf(oh).awaitsHost = true;
+    }
+  }
+
+  /// [peer] is connected: fetches what waited for it, also while a full cycle
+  /// runs (the follow-up then runs at its end).
+  void _fetchAwaited(ActivePeer peer) {
+    for (final oh in _registeredOHs) {
+      final endpoint = oh.serverEndpoint;
+      if (_mailboxFetches[oh]?.awaitsHost != true || endpoint == null) continue;
+      if (!identical(_livePeerFor(endpoint), peer)) continue;
+      _fetchesOf(oh).awaitsHost = false;
+      _fetchSoon(oh);
+    }
+  }
+
+  /// A follow-up fetch of [oh], within the poll-start budget.
+  void _fetchSoon(OHRegistration oh) {
+    if (!_pollingEnabled) return;
+    _queueFollowUp(_hexEncode(oh.ohId));
+    if (!_pollInProgress) _armPollTimer();
+  }
+
+  void _queueFollowUp(String ohHex) {
+    if (_pollFollowUpOhs.isEmpty) {
+      _pollFollowUpSinceMicros = _pollClock.elapsedMicroseconds;
+    }
+    _pollFollowUpOhs.add(ohHex);
+  }
 
   /// Whether one of [endpoints] belongs to a live entry of [_peers] other
   /// than [address] itself.
@@ -1671,6 +1726,7 @@ class RedPandaLightClient implements RedPandaClient {
     _dialsInFlight.clear();
     _resolvedEndpoints.clear();
     _registeredOHs.clear();
+    _hostFetches.clear();
     _expiredTargets.clear();
     _ratchetSessions.clear();
     _pendingRgbs.clear();
@@ -1852,9 +1908,9 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// The responses each connection still owes us: FlaschenpostPutResponse
   /// (158), RegisterOhResponse (151), SubscribeResponse (160), FetchResponse
-  /// (153) and AckFetchResponse (157) carry no request id. A node answers in request order on one connection, so they
-  /// are matched FIFO per connection; nothing orders two connections. The
-  /// queues go with their connection.
+  /// (153) and AckFetchResponse (157) carry no request id. A node answers in
+  /// request order on one connection, so they are matched FIFO per connection;
+  /// nothing orders two connections. The queues go with their connection.
   final Map<ActivePeer, _PeerResponses> _responses = {};
 
   _PeerResponses _responsesOf(ActivePeer peer) => peer.isDisconnected
@@ -1890,6 +1946,8 @@ class RedPandaLightClient implements RedPandaClient {
     }
     if (command == _cmdOutboundNotify) {
       // Connection-Notify (T38): unsolicited Notify — new mail for an OH.
+      // The node has something to say: ask it again (T233).
+      _hostFetches.remove(_hostKey(peer));
       _handleNotify(payload);
       return;
     }
@@ -1955,10 +2013,7 @@ class RedPandaLightClient implements RedPandaClient {
     // The full cycle keeps its own cadence either way, so a stream of
     // Notifies cannot drive its maintenance work (oh_update resends,
     // republish, redundancy sweep) faster than [activePollInterval].
-    if (_pollFollowUpOhs.isEmpty) {
-      _pollFollowUpSinceMicros = _pollClock.elapsedMicroseconds;
-    }
-    _pollFollowUpOhs.add(ohHex);
+    _queueFollowUp(ohHex);
     // The follow-up does not move the full cycle, so pull a slow (idle
     // cadence) full cycle forward explicitly. The old idle path did this
     // implicitly: it ran a full cycle, which rescheduled itself at
@@ -6165,10 +6220,8 @@ class RedPandaLightClient implements RedPandaClient {
       List<int>.generate(16, (_) => random.nextInt(256)),
     );
     final now = DateTime.now();
-    final key = _hexEncode(oh.ohId);
-    final limit = _reducedBatchOhs.contains(key)
-        ? reducedFetchBatchLimit
-        : fetchBatchLimit;
+    final state = _fetchesOf(oh);
+    final limit = state.batch;
 
     // Build signing bytes (v2 Ed25519, 0x02 prefix added by OHKeypair.sign):
     // [CMD_BYTE(152) | oh_id | timestamp_ms(8 BE) | nonce | limit(4 BE) | cursor(8 BE)]
@@ -6212,12 +6265,26 @@ class RedPandaLightClient implements RedPandaClient {
             ? 'no active peer'
             : 'host node not connected',
       );
-      final endpoint = oh.serverEndpoint;
-      if (endpoint != null && !_isRedialing(endpoint)) {
-        _noteHostUnreachable(oh, 'host node not connected');
+      if (oh.serverEndpoint != null) {
+        if (_isRedialing(oh)) {
+          _fetchWhenHostIsBack(oh);
+        } else {
+          _noteHostUnreachable(oh, 'host node not connected');
+        }
       }
       return [];
     }
+
+    // T233: pauses in asking, after fetches that went unanswered.
+    final hostKey = _hostKey(activePeer);
+    if (_hostFetches[hostKey]?.isPaused(_elapsed()) == true) {
+      _emitFetchStatus(oh, false, 'host node not answering');
+      if (oh.serverEndpoint != null) {
+        _noteHostUnreachable(oh, 'host node not answering');
+      }
+      return [];
+    }
+    if (state.isPaused(_elapsed())) return [];
 
     // Register for command 153 (OUTBOUND_FETCH_RES) before sending
     final completer = _responsesOf(activePeer).fetches.register();
@@ -6241,20 +6308,34 @@ class RedPandaLightClient implements RedPandaClient {
         '${closed ? 'lost its connection' : 'timed out'} waiting for response',
       );
       _emitFetchStatus(oh, false, 'timeout');
-      final endpoint = oh.serverEndpoint;
-      if (endpoint != null && !(closed && _isRedialing(endpoint))) {
+      if (closed && _isRedialing(oh)) {
+        _fetchWhenHostIsBack(oh);
+      } else if (oh.serverEndpoint != null) {
         _noteHostUnreachable(oh, 'timeout');
       }
       if (!closed) {
-        _reducedBatchOhs.add(key);
+        state.batch = limit > reducedFetchBatchLimit
+            ? reducedFetchBatchLimit
+            : 1;
+        final host = _hostFetches[hostKey] ??= _Unanswered();
+        host.note(_elapsed(), _Unanswered.hostPauseCap);
+        // While the whole host is silent the mailbox is not the odd one out:
+        // it is asked again as soon as the host would be.
+        state.note(
+          _elapsed(),
+          host.count >= _Unanswered.threshold
+              ? _Unanswered.hostPauseCap
+              : _Unanswered.mailboxPauseCap,
+        );
         // Fire and forget: the caller already waited a full
         // fetchResponseTimeout — the redial must not extend that further.
         unawaited(_forceReconnect(activePeer, 'fetch'));
       }
       return [];
     }
-    _unansweredDrops.remove(activePeer.address);
-    _reducedBatchOhs.remove(key);
+    _hostFetches.remove(hostKey);
+    state.answered();
+    state.batch = min(fetchBatchLimit, limit * 2);
 
     // Parse FetchResponse protobuf
     final response = FetchResponse.fromBuffer(responseBytes);
@@ -6280,6 +6361,11 @@ class RedPandaLightClient implements RedPandaClient {
         _noteRefused(oh, response.status, _refusalCounts);
       }
       return [];
+    }
+
+    // A full reduced batch: more is likely waiting.
+    if (limit < fetchBatchLimit && response.items.length >= limit) {
+      _fetchSoon(oh);
     }
 
     // The node answered OK — the mailbox was checked, regardless of whether
@@ -8453,14 +8539,52 @@ class _PeerResponses {
   }
 }
 
+/// Unanswered fetches in a row, of one mailbox or of one node, and the pause
+/// in asking that follows from the [threshold]th on: 30 s, doubling up to the
+/// cap given. An answer ends both.
+class _Unanswered {
+  static const int threshold = 3;
+  static const Duration hostPauseCap = Duration(seconds: 60);
+  static const Duration mailboxPauseCap = Duration(seconds: 300);
+
+  int count = 0;
+  Duration _until = Duration.zero;
+
+  void note(Duration now, Duration cap) {
+    if (++count < threshold) return;
+    final pause =
+        const Duration(seconds: 30) * (1 << min(count - threshold, 4));
+    _until = now + (pause < cap ? pause : cap);
+  }
+
+  bool isPaused(Duration now) => now < _until;
+
+  void answered() {
+    count = 0;
+    _until = Duration.zero;
+  }
+}
+
+/// [_Unanswered] of one mailbox, and what else its next fetch depends on.
+class _MailboxFetches extends _Unanswered {
+  /// Items to ask for.
+  int batch = RedPandaLightClient.fetchBatchLimit;
+
+  /// Until when its host being away is our own redial.
+  Duration? redialUntil;
+
+  /// To be fetched as soon as its host is connected.
+  bool awaitsHost = false;
+}
+
 /// FIFO matcher for one response command on one connection (the node answers
 /// in request order).
 ///
 /// A request that gave up waiting on a connection that stays calls [abandon]
-/// (fetches and registrations drop the connection instead); its response, should it
-/// still arrive within [lateResponseWindow], is then consumed and dropped
-/// instead of being misattributed to the next request in the queue. After that
-/// the response counts as lost, so it cannot swallow a later one.
+/// (fetches and registrations drop the connection instead); its response,
+/// should it still arrive within [lateResponseWindow], is then consumed and
+/// dropped instead of being misattributed to the next request in the queue.
+/// After that the response counts as lost, so it cannot swallow a later one.
 class _ResponseQueue {
   _ResponseQueue(this._elapsed);
 
