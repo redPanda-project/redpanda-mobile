@@ -372,6 +372,40 @@ void main() {
       ]);
     });
 
+    test('a mailbox expired already at restore, on a dead host, is replaced '
+        'after a minute', () async {
+      final (f, expired) = await expiredOn('gone:1');
+      expect(f.client.registeredOutboundHandles, contains(expired));
+      await f.sweep();
+      f.net.elapsedOffset += const Duration(minutes: 2);
+      await f.sweep();
+      final derived = f.client.registeredOutboundHandles.where(
+        (oh) => oh.isDerived,
+      );
+      expect(derived.single.ohId, isNot(expired.ohId));
+      expect(derived.single.serverEndpoint, node);
+    });
+
+    test('a mailbox expired already at restore stays while its host refuses '
+        'it', () async {
+      final f = await Fixture.start(asAdmin: false, nodeCount: 2);
+      final expired = await derivedRegistration(
+        channelId: groupId,
+        serverEndpoint: node,
+        lifetime: const Duration(hours: -1),
+      );
+      await f.client.restoreOutboundHandle(expired);
+      f.net.nodes.first.registerStatus = Status.RATE_LIMIT;
+      for (var i = 0; i < 3; i++) {
+        f.net.elapsedOffset += const Duration(minutes: 2);
+        await f.sweep();
+      }
+      expect(
+        f.client.registeredOutboundHandles.where((oh) => oh.isDerived),
+        contains(expired),
+      );
+    });
+
     test('does not ask a refusing node again in the same pass when the clock '
         'steps back', () async {
       final f = await Fixture.start(asAdmin: false);

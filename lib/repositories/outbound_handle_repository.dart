@@ -39,11 +39,20 @@ class OutboundHandleRepository {
     )..where((t) => t.conversationId.equals(conversationId))).get();
   }
 
-  /// All persisted OHs that have not expired yet.
-  Future<List<db.OutboundHandle>> getAllValid() {
-    return (_db.select(
+  /// The persisted OHs to restore at app start: the valid ones, then those
+  /// that expired within the last lifetime of a mailbox (7 days). The device
+  /// clock may run ahead, and the network layer renews or replaces them.
+  Future<List<db.OutboundHandle>> getValidAndRecentlyExpired() async {
+    final now = DateTime.now();
+    final oldest = now.subtract(const Duration(days: 7));
+    final rows = await (_db.select(
       _db.outboundHandles,
-    )..where((t) => t.expiresAt.isBiggerThanValue(DateTime.now()))).get();
+    )..where((t) => t.expiresAt.isBiggerThanValue(oldest))).get();
+    // Valid ones first: the client uses the first mailbox of a channel.
+    return [
+      ...rows.where((row) => row.expiresAt.isAfter(now)),
+      ...rows.where((row) => !row.expiresAt.isAfter(now)),
+    ];
   }
 
   /// Deletes the row of a mailbox the network layer gave up.

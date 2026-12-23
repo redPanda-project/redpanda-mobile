@@ -98,17 +98,20 @@ void main() {
       expect(restored.serverEndpoint, equals('node-1:59558'));
     });
 
-    test('getAllValid excludes expired handles', () async {
-      final expired = await registration(channelId: 'old');
-      expired.expiresAtMs = DateTime.now()
-          .subtract(const Duration(days: 1))
-          .millisecondsSinceEpoch;
-      await repo.save(expired);
-      await repo.save(await registration(channelId: 'fresh'));
+    test('getValidAndRecentlyExpired puts the valid handles first and '
+        'leaves out those expired over a week ago', () async {
+      Future<void> saveExpiring(String channelId, Duration lifetime) async {
+        final reg = await registration(channelId: channelId);
+        reg.expiresAtMs = DateTime.now().add(lifetime).millisecondsSinceEpoch;
+        await repo.save(reg);
+      }
 
-      final valid = await repo.getAllValid();
-      expect(valid, hasLength(1));
-      expect(valid.single.conversationId, equals('fresh'));
+      await saveExpiring('old', const Duration(days: -8));
+      await saveExpiring('recent', const Duration(days: -6));
+      await saveExpiring('fresh', const Duration(days: 1));
+
+      final rows = await repo.getValidAndRecentlyExpired();
+      expect(rows.map((r) => r.conversationId), ['fresh', 'recent']);
     });
   });
 
