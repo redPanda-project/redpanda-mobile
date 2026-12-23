@@ -237,6 +237,9 @@ class FakeRedPandaClient implements RedPandaClient {
   /// When set, [sendGroupMessage] throws this error instead of succeeding.
   Object? groupSendError;
 
+  /// When set, [rotateGroupKey] throws this error instead of succeeding.
+  Object? rotateError;
+
   @override
   void registerGroup(GroupRegistration registration) {
     registeredGroups.add(registration);
@@ -265,6 +268,8 @@ class FakeRedPandaClient implements RedPandaClient {
     required List<GroupMemberInfo> members,
     String? label,
   }) async {
+    final error = rotateError;
+    if (error != null) throw error;
     rotations.add((groupId: groupId, members: members, label: label));
   }
 

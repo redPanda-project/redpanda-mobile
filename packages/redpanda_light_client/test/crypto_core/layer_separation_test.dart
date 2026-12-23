@@ -589,7 +589,15 @@ void main() {
         throwsA(anything),
       );
 
-      expect(recorder.touchedLayers, {e2eLayer, signaturesLayer});
+      expect(recorder.operatingLayers, {e2eLayer, signaturesLayer});
+      // T236: the boxes are checked against the garlic payload limit, which
+      // reads ONION lengths and runs nothing there.
+      expect(recorder.usesOf(onionLayer), {
+        'aead.tagLength',
+        'aead.nonceLength',
+        'dh.publicKeyLength',
+      });
+      expect(recorder.usesOf(linkLayer), isEmpty);
       expect(recorder.uses.sublist(0, 3), [
         'e2e.kdf.hashLength', // GroupCryptoSession.secretLength
         'signatures.signer.privateKeyFromBytes',

@@ -187,13 +187,19 @@ abstract class RedPandaClient {
   /// delivers them (Decisions 3/6/12). Boxes that could not be delivered
   /// stay pending (see [GroupStateUpdate.pendingRotations]) and are retried
   /// via [retryPendingRotations].
+  ///
+  /// Throws [GroupTooLargeException] when the member list does not fit one
+  /// packet; nothing has changed then.
   Future<void> rotateGroupKey(
     String groupId, {
     required List<GroupMemberInfo> members,
     String? label,
   });
 
-  /// Re-sends sealed rotation boxes that could not be delivered yet.
+  /// Re-sends sealed rotation boxes that could not be delivered yet. A box
+  /// too large for one packet makes this rotate anew; in a group too large
+  /// for that such boxes stay pending and nothing else happens (see
+  /// `isOversizeRotationBox`).
   Future<void> retryPendingRotations(String groupId);
 
   /// Sends a group handshake (invite proposal / join accept, Decision 8)

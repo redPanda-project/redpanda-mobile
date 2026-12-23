@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart'
-    show GroupMemberInfo;
+    show GroupMemberInfo, GroupTooLargeException, maxNewGroupMembers;
 
 /// Member list plus admin controls (rename / remove members / leave) for
 /// one group (MS08).
@@ -36,6 +36,8 @@ class GroupInfoScreen extends ConsumerWidget {
     WidgetRef ref,
     String memberId,
     String displayName,
+    int memberCount,
+    bool stuck,
   ) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -60,6 +62,24 @@ class GroupInfoScreen extends ConsumerWidget {
     if (confirmed != true) return;
     try {
       await ref.read(groupServiceProvider).removeMember(groupId, memberId);
+    } on GroupTooLargeException {
+      if (!context.mounted) return;
+      final consequence = stuck
+          ? 'Nothing was changed, and $displayName stays a member.'
+          : 'Nothing was changed; the group keeps working, and $displayName '
+                'stays a member and can still read new messages.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 10),
+          content: Text(
+            'Could not remove $displayName: this group is too large '
+            '($memberCount members). '
+            '$consequence '
+            'To continue without them, create a new group with up to '
+            '$maxNewGroupMembers members.',
+          ),
+        ),
+      );
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(
@@ -101,6 +121,8 @@ class GroupInfoScreen extends ConsumerWidget {
         ?.where((g) => g.groupId == groupId)
         .firstOrNull;
     final isAdmin = group?.isAdmin ?? false;
+    final stuck =
+        isAdmin && group != null && GroupRepository.isKeyChangeStuck(group);
 
     return Scaffold(
       appBar: AppBar(
@@ -124,6 +146,16 @@ class GroupInfoScreen extends ConsumerWidget {
                   group.keyEpoch == 0
                       ? 'Waiting for the group key…'
                       : '${members.length} member(s)',
+                ),
+              ),
+            if (stuck)
+              const ListTile(
+                leading: Icon(Icons.warning, color: Colors.orange),
+                title: Text(
+                  'This group is too large for its last key change. Messages '
+                  'no longer reach the other members. Removing a member may '
+                  'help; otherwise create a new group with up to '
+                  '$maxNewGroupMembers members.',
                 ),
               ),
             const Divider(),
@@ -155,6 +187,8 @@ class GroupInfoScreen extends ConsumerWidget {
                           ref,
                           member.memberId,
                           member.displayName,
+                          members.length,
+                          stuck,
                         ),
                       )
                     : null,
