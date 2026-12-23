@@ -1,13 +1,6 @@
 @Tags(['e2e'])
-// No @Retry: the 7-minute in-test recovery deadline already absorbs the known
-// slow-but-successful path (a dropped first record_store is only healed by the
-// 3-minute periodic republish, see _rendezvousRepublishInterval), so a genuine
-// failure would just burn another full loop. Budget: setUp ~1 min + 7-min
-// recovery loop + delivery ~2 min. The merge-state wait exists only on the
-// in-band adoption path (the race below, adoption ~3.3 min after Alice's
-// registration): it overlaps the delivery and runs to [_mergeWaitCutoff]
-// into the test, so that a miss fails on the merge-state expectation, not on
-// this timeout.
+// No @Retry. Budget: setUp ~1 min, then waits that each name what is missing;
+// the passing path takes well under a minute per test.
 @Timeout(Duration(minutes: 10))
 library;
 
@@ -20,6 +13,7 @@ import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
+import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/logging/logger.dart';
@@ -46,12 +40,9 @@ import 'test_helpers.dart';
 /// mailbox). Bob adopts Alice's OH from the decrypted record and his next send
 /// is delivered — the channel bootstrapped itself over the DHT alone.
 ///
-/// Bob adopts Alice's mailbox on one of two paths, told apart by the client's
-/// log line for this channel (see [_AdoptionPath]).
-///
 /// The second test covers the heal in the other direction: the record holds
-/// only Bob, Alice finds him when she reads before her own write, and she
-/// announces her mailbox to him in-band.
+/// only Bob, Alice finds him when she reads before her own write, announces
+/// her mailbox to him in-band and writes a record that holds both of them.
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
@@ -68,7 +59,6 @@ void main() async {
     late RedPandaNodeLauncher launcherC;
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
-    late DateTime testStartedAt;
 
     // Each client is seeded with one node; [connectClients] adds the others.
     Future<RedPandaLightClient> newClient(
@@ -85,7 +75,6 @@ void main() async {
     }
 
     setUp(() async {
-      testStartedAt = DateTime.now();
       launcherA = RedPandaNodeLauncher(port: portA, seeds: [nodeB, nodeC]);
       launcherB = RedPandaNodeLauncher(port: portB, seeds: [nodeA, nodeC]);
       launcherC = RedPandaNodeLauncher(port: portC, seeds: [nodeA, nodeB]);
@@ -95,7 +84,6 @@ void main() async {
       // garlic-wrapped to a remote node, so (unlike the T42 direct-deposit
       // test) hop candidates must stay enabled.
       alice = await newClient(nodeA);
-      bob = await newClient(nodeC);
     });
 
     tearDown(() async {
@@ -109,6 +97,14 @@ void main() async {
       }
     });
 
+    // For a client that must not write the record before it has read it: the
+    // hold outlasts the test, and a joiner asks every 2 s. Not every lookup
+    // gets an answer in a network of three nodes.
+    RendezvousTiming readFirst() => RendezvousTiming(
+      prePublishHoldMax: const Duration(minutes: 10),
+      pairingLookupDelays: List.filled(30, const Duration(seconds: 2)),
+    );
+
     Future<void> waitConnected(RedPandaLightClient c, String endpoint) =>
         waitFor(
           () => c.activePeerAddresses.contains(endpoint),
@@ -117,22 +113,22 @@ void main() async {
           description: 'client connected to $endpoint',
         );
 
-    Future<void> connectClients() async {
-      await alice.connect();
-      expect(await waitForEncryption(alice), isTrue);
-      await bob.connect();
-      expect(await waitForEncryption(bob), isTrue);
+    Future<void> connectClient(
+      RedPandaLightClient client,
+      List<String> otherNodes,
+    ) async {
+      await client.connect();
+      expect(await waitForEncryption(client), isTrue);
+      // The other nodes give garlic routing its hops.
+      for (final node in otherNodes) {
+        await client.addPeer(node);
+      }
+      for (final node in otherNodes) {
+        await waitConnected(client, node);
+      }
+    }
 
-      // Give both clients the full node set so garlic routing has hops.
-      await alice.addPeer(nodeB);
-      await alice.addPeer(nodeC);
-      await bob.addPeer(nodeA);
-      await bob.addPeer(nodeB);
-      await waitConnected(alice, nodeB);
-      await waitConnected(alice, nodeC);
-      await waitConnected(bob, nodeA);
-      await waitConnected(bob, nodeB);
-
+    Future<void> waitForIntegratedNodes() async {
       // The record and the lookups for it travel over the links between the
       // nodes, and a node asks or stores to a peer only once it has been
       // linked to it for 10 s (redpandaj `Peer.isIntegrated`). Publishing
@@ -141,6 +137,12 @@ void main() async {
       // there.
       await waitForNodeMesh([launcherA, launcherB, launcherC]);
       await Future.delayed(const Duration(seconds: 10));
+    }
+
+    Future<void> connectClients() async {
+      await connectClient(alice, [nodeB, nodeC]);
+      await connectClient(bob, [nodeA, nodeB]);
+      await waitForIntegratedNodes();
     }
 
     Future<void> expectDelivery(String channelId) async {
@@ -163,9 +165,75 @@ void main() async {
       );
     }
 
+    // Bob joins [channel] first, so that its record holds nobody but him.
+    Future<OHRegistration> joinAlone(
+      RedPandaLightClient joiner,
+      Channel channel,
+    ) async {
+      joiner.addChannelKeys(
+        channel.id,
+        channel.encryptionKey,
+        channelSecret: channel.channelSecret,
+        ownDisplayName: 'Bob',
+        isChannelCreator: false,
+      );
+      final oh = await joiner.registerOutboundHandle(channelId: channel.id);
+      // Complete his mailbox set now, so that it stays unchanged while Alice
+      // joins: a change would make him read the record again.
+      await joiner.ensureOhRedundancy(channel.id);
+      await waitFor(
+        () =>
+            joiner.registeredOutboundHandles.length >=
+                RedPandaLightClient.ohRedundancy &&
+            joiner.rendezvousMergeStateOf(channel.id) != null,
+        timeout: const Duration(seconds: 60),
+        interval: const Duration(milliseconds: 50),
+        description: 'Bob published the rendezvous record',
+      );
+      return oh;
+    }
+
+    // Alice joins [channel] as after a restart: her mailbox exists before the
+    // channel secret reaches the client. Her publish is then not the one at
+    // channel creation, she reads the record before she writes it. She asks
+    // once and, with [readFirst], writes nothing while unanswered; so another
+    // client of hers takes over until one gets the answer. [alice] is that
+    // client afterwards.
+    Future<({CounterpartOhUpdate found, OHRegistration ownOh})> aliceFinds(
+      Channel channel,
+    ) async {
+      for (var client = 0; client < 6; client++) {
+        await alice.disconnect();
+        alice = await newClient(nodeA, rendezvousTiming: readFirst());
+        await connectClient(alice, [nodeB, nodeC]);
+        final learned = <CounterpartOhUpdate>[];
+        final sub = alice.stateUpdates.of<CounterpartOhUpdate>().listen(
+          learned.add,
+        );
+        addTearDown(sub.cancel);
+        final ownOh = await alice.registerOutboundHandle(channelId: channel.id);
+        alice.addChannelKeys(
+          channel.id,
+          channel.encryptionKey,
+          channelSecret: channel.channelSecret,
+          ownDisplayName: 'Alice',
+          isChannelCreator: true,
+        );
+        // Her republish sweep comes with the first poll, 2 s after the
+        // registration.
+        final elapsed = Stopwatch()..start();
+        while (learned.isEmpty && elapsed.elapsed.inSeconds < 10) {
+          await Future.delayed(const Duration(milliseconds: 100));
+        }
+        if (learned.isNotEmpty) return (found: learned.first, ownOh: ownOh);
+      }
+      fail('Alice never found Bob in the rendezvous record');
+    }
+
     test(
       'Bob discovers Alice\'s OH purely from the DHT record and delivers',
       () async {
+        bob = await newClient(nodeC, rendezvousTiming: readFirst());
         await connectClients();
 
         // Both hold the SAME channel secret (v4 QR); Alice is the creator.
@@ -189,18 +257,6 @@ void main() async {
           channelId: channel.id,
         );
         expect(aliceOH.serverEndpoint, nodeA);
-        // Bob joins once Alice's record is out, as after scanning her QR
-        // code. Joining in the same instant lets both sides write the
-        // channel's one record before either has seen the other's, and only
-        // Alice's republish 3 minutes later repairs that.
-        // (Building the record puts her own entry into the merge state.)
-        await waitFor(
-          () => alice.rendezvousMergeStateOf(channel.id) != null,
-          timeout: const Duration(seconds: 30),
-          interval: const Duration(milliseconds: 50),
-          description: 'Alice published the rendezvous record',
-        );
-
         // Bob knows the secret but NOT Alice's OH — no in-band path exists.
         bob.addChannelKeys(
           channel.id,
@@ -213,7 +269,7 @@ void main() async {
         // record up on its own from the join on (read before write, pairing
         // lookups), so the adoption can land within the first seconds — a
         // subscription made after the propagation delay below missed it and
-        // then waited 7 minutes for a second one.
+        // then waited for a second one.
         //
         // TD117: the merge state behind that adoption must leave the worker,
         // otherwise a respawn loses the counterpart's entry_ts (newest-wins
@@ -221,28 +277,15 @@ void main() async {
         // for both update types, so the lists see Bob's emit order.
         final counterpartOhMoves = <CounterpartOhUpdate>[];
         final mergeStates = <RendezvousStateUpdate>[];
-        _AdoptionPath? path;
         var mergeStateWithAdoption = false;
-        // Whether the in-band line was already logged when the first snapshot
-        // carrying Alice's mailbox reached the listener (null: no such
-        // snapshot yet).
-        bool? inBandBeforeMergeState;
-        var recordLookupLineSeen = false;
+        var adoptedInBand = false;
         final sub = bob.stateUpdates.listen((update) {
           if (update is RendezvousStateUpdate) {
             mergeStates.add(update);
-            if (inBandBeforeMergeState == null &&
-                update.channelId == channel.id &&
-                update.mergeStateJson.contains(nodeA)) {
-              inBandBeforeMergeState = adoptionLogs.inBandSeen;
-            }
           } else if (update is CounterpartOhUpdate &&
               update.channelId == channel.id) {
             if (counterpartOhMoves.isEmpty) {
-              path = adoptionLogs.inBandSeen
-                  ? _AdoptionPath.inBand
-                  : _AdoptionPath.recordLookup;
-              recordLookupLineSeen = adoptionLogs.recordLookupSeen;
+              adoptedInBand = adoptionLogs.inBandSeen;
               mergeStateWithAdoption = mergeStates.any(
                 (m) =>
                     m.channelId == channel.id &&
@@ -273,7 +316,7 @@ void main() async {
         // recovery. Retry: the lookup + reverse-garlic answer + fetch cycle
         // takes a few poll intervals, and each failed send re-arms the
         // recovery.
-        final deadline = DateTime.now().add(const Duration(minutes: 7));
+        final deadline = DateTime.now().add(const Duration(minutes: 2));
         while (counterpartOhMoves.isEmpty) {
           try {
             await bob.sendMessage(channel.id, 'heal me over the DHT');
@@ -292,85 +335,29 @@ void main() async {
           contains(nodeA),
           reason: 'Bob must learn Alice\'s node-A mailbox from the DHT record',
         );
-        // Parsed by the flake-run scripts; keep the prefix stable.
-        print(
-          'T44 adoption path: ${path!.name} '
-          '(merge state with the adoption: $mergeStateWithAdoption)',
+        expect(
+          adoptedInBand,
+          isFalse,
+          reason: 'Alice has no way to Bob before he adopted her mailbox',
         );
-        if (path == _AdoptionPath.recordLookup) {
-          // Positive check of the path: the record-lookup answer logs its
-          // adoption line synchronously right after the emit, so it is there
-          // by the time the update reaches the listener. Without it (and
-          // without the in-band line) the log wording or level changed and
-          // the path classification below is blind.
-          expect(
-            recordLookupLineSeen,
-            isTrue,
-            reason:
-                'Bob adopted Alice\'s mailbox but neither the in-band nor the '
-                'record-lookup adoption line was logged for this channel: '
-                'the client\'s log wording or level changed, update '
-                '_AdoptionLog',
-          );
-          // The record-lookup answer emits the merge state and THEN the
-          // adoption, in one synchronous call: on Bob's stream the snapshot
-          // carrying Alice's mailbox must precede the CounterpartOhUpdate. A
-          // later snapshot does not count — a worker dying in between keeps
-          // Alice's OH but loses her entry_ts.
-          expect(
-            mergeStateWithAdoption,
-            isTrue,
-            reason:
-                'record-lookup adoption: a RendezvousStateUpdate carrying '
-                'Alice\'s mailbox must be emitted before the '
-                'CounterpartOhUpdate',
-          );
-        } else if (mergeStateWithAdoption) {
-          // In-band, but a snapshot carrying Alice's mailbox came first. The
-          // lookup answer that puts her entry into the merge state adopts her
-          // mailbox in the same synchronous call (her entry is new, so the
-          // record advances it, and Bob's counterpart set is still empty), so
-          // that is only legitimate when Bob's in-band handler logged its
-          // line between that call and the delivery to this listener — the
-          // adoption is then really the record lookup's. A snapshot that
-          // reached the listener BEFORE any in-band line means Bob resolved
-          // Alice's record and did not adopt from it: the joiner-side
-          // record-lookup adoption is broken and only Alice's in-band
-          // announce (after she read Bob's record) healed the channel.
-          expect(
-            inBandBeforeMergeState,
-            isTrue,
-            reason:
-                'Bob resolved Alice\'s record (a merge state carrying her '
-                'mailbox) before any in-band adoption but did not adopt her '
-                'mailbox from it',
-          );
-        }
+        // The record-lookup answer emits the merge state and THEN the
+        // adoption, in one synchronous call: on Bob's stream the snapshot
+        // carrying Alice's mailbox must precede the CounterpartOhUpdate. A
+        // later snapshot does not count — a worker dying in between keeps
+        // Alice's OH but loses her entry_ts.
+        expect(
+          mergeStateWithAdoption,
+          isTrue,
+          reason:
+              'a RendezvousStateUpdate carrying Alice\'s mailbox must be '
+              'emitted before the CounterpartOhUpdate',
+        );
 
         // And the channel now works: Bob's send reaches Alice.
         await expectDelivery(channel.id);
 
         // The merge state must leave the worker too (TD117): one snapshot per
-        // resolved record, carrying Alice's participant entry. On the in-band
-        // path it comes later: Bob adopted Alice's mailbox from her in-band
-        // oh_update (Alice's first record_store was lost, Bob wrote a record
-        // with only himself, Alice read it on her 3-minute republish and
-        // announced herself, T161), and that path carries no merge state —
-        // Bob's state only learns Alice's entry from the record afterwards.
-        // The lookup the in-band update triggers is throttled (30 s) and may
-        // be swallowed; usually the read before Bob's next republish brings
-        // it (one republish interval of 3 min plus sweep and lookup round
-        // trip). That lookup is best effort too, so wait for the next one as
-        // well, up to [_mergeWaitCutoff]: a miss still fails on the
-        // expectations below, not on the test timeout.
-        if (path == _AdoptionPath.inBand) {
-          final mergeDeadline = testStartedAt.add(_mergeWaitCutoff);
-          while (mergeStates.isEmpty ||
-              !mergeStates.last.mergeStateJson.contains(nodeA)) {
-            if (DateTime.now().isAfter(mergeDeadline)) break;
-            await Future.delayed(const Duration(milliseconds: 100));
-          }
-        }
+        // resolved record, carrying Alice's participant entry.
         expect(mergeStates, isNotEmpty);
         expect(
           mergeStates.last.channelId,
@@ -391,81 +378,40 @@ void main() async {
       () async {
         // No pairing lookups after the first one: Bob has no other way to
         // Alice's mailbox than her announce.
-        bob = await newClient(
-          nodeC,
-          rendezvousTiming: RendezvousTiming(pairingLookupDelays: const []),
-        );
-        await connectClients();
+        RendezvousTiming quietJoiner() =>
+            RendezvousTiming(pairingLookupDelays: const []);
+        bob = await newClient(nodeC, rendezvousTiming: quietJoiner());
+        await connectClient(bob, [nodeA, nodeB]);
+        await waitForIntegratedNodes();
+        // A second channel with a joiner who is gone before Alice reads it,
+        // for the last check.
+        final goneBob = await newClient(nodeC, rendezvousTiming: quietJoiner());
+        addTearDown(goneBob.disconnect);
+        await connectClient(goneBob, [nodeA, nodeB]);
         final channel = await Channel.generate('T44 Creator Heal');
+        final left = await Channel.generate('T44 Joiner Gone');
+        final (bobOH, _) = await (
+          joinAlone(bob, channel),
+          joinAlone(goneBob, left),
+        ).wait;
 
-        // Bob is first: his record holds nobody but him.
-        bob.addChannelKeys(
-          channel.id,
-          channel.encryptionKey,
-          channelSecret: channel.channelSecret,
-          ownDisplayName: 'Bob',
-          isChannelCreator: false,
-        );
-        final bobOH = await bob.registerOutboundHandle(channelId: channel.id);
-        // Complete his mailbox set now, so that it stays unchanged while
-        // Alice joins: a change would make him read the record again.
-        await bob.ensureOhRedundancy(channel.id);
-        await waitFor(
-          () =>
-              bob.registeredOutboundHandles.length >=
-                  RedPandaLightClient.ohRedundancy &&
-              bob.rendezvousMergeStateOf(channel.id) != null,
-          timeout: const Duration(seconds: 60),
-          interval: const Duration(milliseconds: 50),
-          description: 'Bob published the rendezvous record',
-        );
-
-        final aliceLearned = <CounterpartOhUpdate>[];
-        final aliceSub = alice.stateUpdates.of<CounterpartOhUpdate>().listen(
-          aliceLearned.add,
-        );
-        addTearDown(aliceSub.cancel);
         final adoptionLogs = _AdoptionLog(channel.id);
         addTearDown(adoptionLogs.restore);
         final bobLearned = <CounterpartOhUpdate>[];
-        final mergeStates = <RendezvousStateUpdate>[];
         bool? learnedInBand;
-        final bobSub = bob.stateUpdates.listen((update) {
-          if (update is RendezvousStateUpdate) {
-            mergeStates.add(update);
-          } else if (update is CounterpartOhUpdate) {
-            learnedInBand ??= adoptionLogs.inBandSeen;
-            bobLearned.add(update);
-          }
+        final bobSub = bob.stateUpdates.of<CounterpartOhUpdate>().listen((
+          update,
+        ) {
+          learnedInBand ??= adoptionLogs.inBandSeen;
+          bobLearned.add(update);
         });
         addTearDown(bobSub.cancel);
 
-        // Alice's mailbox exists before the channel secret reaches the
-        // client, as after a restart. Her publish is then not the one at
-        // channel creation: she reads the record before she writes it.
-        final aliceOH = await alice.registerOutboundHandle(
-          channelId: channel.id,
-        );
-        alice.addChannelKeys(
-          channel.id,
-          channel.encryptionKey,
-          channelSecret: channel.channelSecret,
-          ownDisplayName: 'Alice',
-          isChannelCreator: true,
-        );
-
-        // Her republish sweep runs every 30 s.
-        await waitFor(
-          () => aliceLearned.isNotEmpty,
-          timeout: const Duration(seconds: 90),
-          interval: const Duration(milliseconds: 100),
-          description: 'Alice found Bob in the rendezvous record',
-        );
+        final alices = await aliceFinds(channel);
         expect(
-          aliceLearned.first.descriptors.map((d) => d.handleId),
+          alices.found.descriptors.map((d) => d.handleId),
           contains(equals(bobOH.ohId)),
         );
-
         await waitFor(
           () => bobLearned.isNotEmpty,
           timeout: const Duration(seconds: 60),
@@ -475,54 +421,62 @@ void main() async {
         expect(learnedInBand, isTrue);
         expect(
           bobLearned.first.descriptors.map((d) => d.handleId),
-          contains(equals(aliceOH.ohId)),
+          contains(equals(alices.ownOh.ohId)),
         );
 
         await expectDelivery(channel.id);
 
-        // Bob's next change of his mailbox set reads the record first, and
-        // the merge state then carries both participants: Alice wrote the
-        // merged record, not one with only herself.
-        await bob.registerOutboundHandle(channelId: channel.id);
+        // Alice writes the merged record, not one with only herself. Shown on
+        // the second channel: nobody but her writes that record after its
+        // joiner left. A client that knows nothing but the channel secret
+        // then reads it: its first snapshot is what the record holds.
+        // He leaves only now: the merge state above shows that his record is
+        // built, not that it has left the client.
+        await goneBob.disconnect();
+        await aliceFinds(left);
+
+        final reader = await newClient(nodeB, rendezvousTiming: readFirst());
+        addTearDown(reader.disconnect);
+        await connectClient(reader, [nodeA, nodeC]);
+        final snapshots = <RendezvousStateUpdate>[];
+        final readerSub = reader.stateUpdates
+            .of<RendezvousStateUpdate>()
+            .listen(snapshots.add);
+        addTearDown(readerSub.cancel);
+        reader.addChannelKeys(
+          left.id,
+          left.encryptionKey,
+          channelSecret: left.channelSecret,
+          ownDisplayName: 'Reader',
+          isChannelCreator: false,
+        );
+        await reader.registerOutboundHandle(channelId: left.id);
         await waitFor(
-          () =>
-              mergeStates.isNotEmpty &&
-              (jsonDecode(mergeStates.last.mergeStateJson) as List).length == 2,
+          () => snapshots.isNotEmpty,
           timeout: const Duration(seconds: 60),
           interval: const Duration(milliseconds: 100),
-          description: 'Bob\'s merge state carries Alice',
+          description: 'the reader resolved the rendezvous record',
         );
-        expect(mergeStates.last.channelId, channel.id);
+        expect(snapshots.first.channelId, left.id);
+        expect(
+          (jsonDecode(snapshots.first.mergeStateJson) as List).map(
+            (e) => (e as Map<String, dynamic>)['name'],
+          ),
+          unorderedEquals(['Alice', 'Bob']),
+        );
       },
       skip: jarAvailable ? null : 'RedPanda JAR not found',
     );
   });
 }
 
-/// The latest point into the test (setUp included) the in-band merge-state
-/// wait may run to: the 10-minute timeout, which covers setUp and the test
-/// body (tearDown gets a fresh one), minus a conservative margin for the
-/// expectations after the wait.
-const _mergeWaitCutoff = Duration(minutes: 9, seconds: 20);
-
-/// How Bob adopted Alice's mailbox. The client has exactly two emit sites for
-/// a [CounterpartOhUpdate]: the record-lookup answer (merge state first, same
-/// synchronous call) and the in-band `oh_update` handler (no merge state).
-enum _AdoptionPath { recordLookup, inBand }
-
-/// Records which adoption lines the client logged for one channel. The
-/// in-band handler logs its line synchronously right BEFORE it emits the
-/// [CounterpartOhUpdate], the record-lookup answer right AFTER it (same
-/// synchronous call), and the update reaches a listener only in a later
-/// microtask, so at Bob's first adoption event the line of his path is
-/// already there. The sink is shared by both clients (same isolate):
-/// - in-band: Alice cannot log it for this channel before Bob's adoption, she
-///   gets Bob's in-band announce only after Bob knows a mailbox of hers
-///   (T161), so at Bob's first adoption it is Bob's line;
-/// - record lookup: Alice logs the identical line when she adopts Bob's
-///   mailbox from the record (on the in-band path she always has), and the
-///   text carries nothing that tells the clients apart, so this flag only
-///   proves the line still exists with this wording and level.
+/// Records whether the client logged the in-band adoption line for one
+/// channel. The handler logs it synchronously right BEFORE it emits the
+/// [CounterpartOhUpdate] (the other emit site, the record-lookup answer, logs
+/// another line), and the update reaches a listener only in a later
+/// microtask. The sink is shared by both clients (same isolate): Alice cannot
+/// log it for a channel before Bob's adoption there, she gets Bob's in-band
+/// announce only after Bob knows a mailbox of hers (T161).
 class _AdoptionLog {
   _AdoptionLog(String channelId) : _previous = RpLog.sink {
     final previous = _previous;
@@ -531,17 +485,12 @@ class _AdoptionLog {
           message.contains('(in-band oh_update)')) {
         inBandSeen = true;
       }
-      if (message.contains('rendezvous recovery for $channelId adopted') &&
-          message.contains('from the DHT record')) {
-        recordLookupSeen = true;
-      }
       previous(message, level);
     };
   }
 
   final void Function(String message, LogLevel level) _previous;
   bool inBandSeen = false;
-  bool recordLookupSeen = false;
 
   void restore() => RpLog.sink = _previous;
 }
