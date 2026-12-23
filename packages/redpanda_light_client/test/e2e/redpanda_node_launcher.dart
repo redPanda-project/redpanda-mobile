@@ -75,19 +75,21 @@ bool _envFlag(String name) {
 /// may have dialed, see [RedPandaNodeLauncher.connectedPorts]), so garlic
 /// hops between them are direct links (T214).
 ///
-/// Suites seed their relays with the entry node only; the relays learn each
-/// other from the entry's peer list (redpandaj `RequestPeerListJob`: once at
-/// boot, then every 30 s) and connect a few seconds later — long after a
-/// client knows them as hop candidates. Until then a relay without a direct
+/// Most suites seed each relay with the entry and the relays started before it,
+/// so one side of every pair dials, at boot (see [startNodes]). Only the MS06
+/// E2E seeds the relays with the entry alone: there they learn each other from
+/// the entry's peer list (redpandaj `RequestPeerListJob`: once at boot, then
+/// every 30 s). Either way a client can know the relays as hop candidates
+/// before they are connected to each other. Until then a relay without a direct
 /// link to the next relay depends on redpandaj `OhForwarder.selectNextPeer`:
-/// weighted graph routing over its node graph, else a greedy XOR step that
-/// must make strict progress, else the packet is dropped. That such drops on
-/// unmeshed relay pairs caused the MS06/T45 failures is inferred from the
-/// failure rates before and after this wait, not shown by a node log.
+/// weighted graph routing over its node graph, else a greedy XOR step that must
+/// make strict progress, else the packet is dropped. That such drops on unmeshed
+/// relay pairs caused the MS06/T45 failures is inferred from the failure rates
+/// before and after this wait, not shown by a node log.
 ///
 /// The default [timeout] of 60 s is two peer-list cycles; the mesh normally
-/// completes within one cycle after the last node booted. A mesh timeout is
-/// a real defect (node peering broken), not load.
+/// completes within one cycle after the last node booted. A mesh timeout is a
+/// real defect (node peering broken), not load.
 ///
 /// Limitation: [RedPandaNodeLauncher.connectedPorts] only records handshakes,
 /// so a link that dropped again after its log line still counts as linked.
@@ -139,16 +141,17 @@ final RegExp _connectedLine = RegExp(
   return (ports: ports.where((p) => p != 0).toList(), carry: rest);
 }
 
-/// Starts [nodes]: the first one (the entry node the others are seeded with)
-/// alone, then all others at once. If any start fails, every node is stopped
-/// and the failure is thrown.
+/// Starts [nodes] one after the other, in list order. If a start fails, every
+/// node is stopped and the failure is thrown.
+///
+/// One at a time although it costs about a second per node: a suite seeds each
+/// node only with the nodes before it, so of every pair exactly one side dials
+/// and [waitForNodeMesh] sees each link once.
 Future<void> startNodes(List<RedPandaNodeLauncher> nodes) async {
-  if (nodes.isEmpty) return;
   try {
-    await nodes.first.start();
-    // Future.wait settles every start before it throws, so the stop below
-    // cannot miss a node that is still starting.
-    await Future.wait([for (final node in nodes.skip(1)) node.start()]);
+    for (final node in nodes) {
+      await node.start();
+    }
   } catch (_) {
     try {
       await stopNodes(nodes);
@@ -344,6 +347,13 @@ class RedPandaNodeLauncher {
       // '--headless', // Not supported yet based on App.java source, but "headless" is default behavior essentially (console only)
     ];
 
+    // stop() and kill() remove it; a node started again gets a fresh one.
+    final workingDir = Directory(_workingDir);
+    if (!workingDir.existsSync()) {
+      print('Node $port starts with a new identity and empty stores.');
+      workingDir.createSync(recursive: true);
+    }
+
     print('Starting Node on port $port...');
     final elapsed = Stopwatch()..start();
     final process = await Process.start(
@@ -444,6 +454,10 @@ class RedPandaNodeLauncher {
       'after ${elapsed.elapsedMilliseconds} ms.',
     );
   }
+
+  /// Exit code of the running node process, `null` when none runs. Take it
+  /// before [stop] or [kill] to see how the process ended.
+  Future<int>? get exitCode => _process?.exitCode;
 
   /// With [keepData] the working directory (node identity, mailboxes) stays,
   /// so [start] brings the same node up again.

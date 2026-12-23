@@ -130,9 +130,10 @@ class DeliveryCollector {
 ///
 /// redpandaj `OhAnnounceJob.announceNewRegistration` schedules the announce of
 /// a new handle 0–2 s (`NEW_REGISTRATION_STAGGER_MS`) after the node handled
-/// the registration, before it answers the client; the insert stores the record
-/// on the host first, where the lookup of a relay finds it. 2 s is therefore
-/// the longest stagger, plus 1 s for the job to run on a loaded machine.
+/// the registration, before it answers the client. The insert (redpandaj
+/// `KademliaInsertJob`) stores the record on the host and sends it to the two
+/// peers closest to the key, where the lookup of a relay finds it. 2 s is the
+/// longest stagger, plus 1 s for the job to run on a loaded machine.
 const Duration ohAnnounceBound = Duration(seconds: 3);
 
 /// Waits out the rest of [ohAnnounceBound]; [sinceRegistration] must be

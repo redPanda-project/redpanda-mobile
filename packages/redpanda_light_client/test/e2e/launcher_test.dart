@@ -20,6 +20,20 @@ void main() async {
       await launcher.stop();
     });
 
+    test('kill() ends the node hard, and it starts again afterwards', () async {
+      await launcher.start();
+      final exitCode = launcher.exitCode!;
+
+      await launcher.kill();
+      // Ended by signal 9. An orderly stop lets the JVM exit with 143.
+      expect(await exitCode, -9);
+
+      // kill() removed the working directory; start() makes a new one.
+      await launcher.start();
+      final socket = await Socket.connect('127.0.0.1', port);
+      await socket.close();
+    }, skip: jarAvailable ? null : 'RedPanda JAR not found');
+
     test(
       'starts and stops the java process',
       () async {
