@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
@@ -25,6 +26,21 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 class GroupService {
   /// Longest group name, in characters; it travels in the invite.
   static const int maxNameLength = 64;
+
+  /// Longest group name in UTF-8 bytes, which is what counts on the wire.
+  static const int maxNameBytes = 128;
+
+  /// Why [name] is too long for a group, null if it fits.
+  static String? nameError(String name) {
+    if (name.characters.length > maxNameLength) {
+      return 'group names are limited to $maxNameLength characters';
+    }
+    if (utf8.encode(name).length > maxNameBytes) {
+      return 'group names are limited to $maxNameBytes bytes; emoji and '
+          'non-Latin letters take several';
+    }
+    return null;
+  }
 
   final RedPandaClient _client;
   final GroupRepository _groups;
@@ -181,11 +197,8 @@ class GroupService {
   }
 
   void _checkName(String name) {
-    if (name.characters.length > maxNameLength) {
-      throw ArgumentError(
-        'group names are limited to $maxNameLength characters',
-      );
-    }
+    final error = nameError(name);
+    if (error != null) throw ArgumentError(error);
   }
 
   /// Sends the invites again that could not be sent so far.

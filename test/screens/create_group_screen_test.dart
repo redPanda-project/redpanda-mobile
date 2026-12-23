@@ -74,4 +74,21 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('says that a name takes too many bytes', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [channelsProvider.overrideWith((ref) => Stream.value([]))],
+        child: const MaterialApp(home: CreateGroupScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '\u{6F22}' * 43);
+    await tester.pump();
+
+    expect(find.text(GroupService.nameError('\u{6F22}' * 43)!), findsOne);
+    final create = tester.widget<FilledButton>(find.byType(FilledButton));
+    expect(create.onPressed, isNull);
+  });
 }

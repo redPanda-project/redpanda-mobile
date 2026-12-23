@@ -550,6 +550,22 @@ void main() {
     expect(client.sentInfoUpdates, isEmpty);
   });
 
+  test('group names are limited to 128 bytes', () async {
+    // 33 emoji are 132 bytes, 32 are 128.
+    await expectLater(
+      service.createGroup('\u{1F600}' * 33, const []),
+      throwsArgumentError,
+    );
+    expect(client.registeredGroups, isEmpty);
+
+    final groupId = await service.createGroup('\u{1F600}' * 32, const []);
+    await expectLater(
+      service.renameGroup(groupId, '\u{6F22}' * 43),
+      throwsArgumentError,
+    );
+    expect(client.sentInfoUpdates, isEmpty);
+  });
+
   Future<void> insertInvite() => groups.insertInvite(
     groupId: 'c' * 64,
     groupName: 'Runde',

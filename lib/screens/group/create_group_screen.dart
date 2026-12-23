@@ -86,6 +86,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
   @override
   Widget build(BuildContext context) {
     final channelsAsync = ref.watch(channelsProvider);
+    final nameError = GroupService.nameError(_nameController.text.trim());
 
     return Scaffold(
       appBar: AppBar(title: const Text('New Group')),
@@ -103,7 +104,12 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                 child: TextField(
                   controller: _nameController,
                   maxLength: GroupService.maxNameLength,
-                  decoration: const InputDecoration(labelText: 'Group name'),
+                  decoration: InputDecoration(
+                    labelText: 'Group name',
+                    errorText: nameError,
+                    errorMaxLines: 2,
+                  ),
+                  onChanged: (_) => setState(() {}),
                 ),
               ),
               Padding(
@@ -159,7 +165,9 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                 child: SizedBox(
                   width: double.infinity,
                   child: FilledButton(
-                    onPressed: _creating ? null : () => _createGroup(channels),
+                    onPressed: _creating || nameError != null
+                        ? null
+                        : () => _createGroup(channels),
                     child: _creating
                         ? const SizedBox(
                             width: 20,
