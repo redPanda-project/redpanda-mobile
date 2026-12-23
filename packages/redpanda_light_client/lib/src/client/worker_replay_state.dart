@@ -92,8 +92,17 @@ class WorkerReplayState {
   void recordOutboundHandle(CmdRestoreOutboundHandle cmd) =>
       _handles[HEX.encode(cmd.ohId)] = cmd;
 
-  void recordGroup(CmdRegisterGroup cmd) =>
-      _groups[cmd.registration.groupId] = cmd;
+  /// Follows the precedence of `RedPandaLightClient.registerGroup`: a known
+  /// group is only replaced while it has no key and the identity differs.
+  void recordGroup(CmdRegisterGroup cmd) {
+    final old = _groups[cmd.registration.groupId]?.registration;
+    if (old != null &&
+        (old.keyEpoch > 0 ||
+            old.myMemberIdHex == cmd.registration.myMemberIdHex)) {
+      return;
+    }
+    _groups[cmd.registration.groupId] = cmd;
+  }
 
   void recordNodeScores(List<NodeScore> scores) => _nodeScores = scores;
 

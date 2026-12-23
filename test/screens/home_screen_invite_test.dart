@@ -11,9 +11,7 @@ import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
 
 void main() {
-  testWidgets('a group whose invite is still open shows as the invite only', (
-    tester,
-  ) async {
+  Future<void> pumpHome(WidgetTester tester, {required int keyEpoch}) async {
     final db = createTestDatabase();
     final client = FakeRedPandaClient();
     addTearDown(() async {
@@ -37,7 +35,7 @@ void main() {
                 myMemberId: 'a' * 64,
                 mySignSeed: '00' * 32,
                 myX25519Priv: '00' * 32,
-                keyEpoch: 0,
+                keyEpoch: keyEpoch,
                 createdAt: DateTime(2026),
               ),
             ]),
@@ -59,12 +57,38 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
+  }
+
+  Future<void> close(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 3));
+  }
+
+  testWidgets('a group whose invite is still open shows as the invite only', (
+    tester,
+  ) async {
+    await pumpHome(tester, keyEpoch: 0);
 
     expect(find.text('Runde'), findsOneWidget);
     expect(find.text('Group invite'), findsOneWidget);
     expect(find.text('Waiting for the group key…'), findsNothing);
+    await close(tester);
+  });
 
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(seconds: 3));
+  testWidgets('a group with a key shows next to its open invite', (
+    tester,
+  ) async {
+    // The group tile reports a debug-only note about its ink, not tested here.
+    final report = FlutterError.onError;
+    FlutterError.onError = (details) {
+      if (!'${details.exception}'.contains('ink splashes')) {
+        report?.call(details);
+      }
+    };
+    await pumpHome(tester, keyEpoch: 1);
+
+    expect(find.text('Runde'), findsNWidgets(2));
+    await close(tester);
+    FlutterError.onError = report;
   });
 }

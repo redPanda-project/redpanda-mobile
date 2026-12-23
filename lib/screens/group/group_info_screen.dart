@@ -209,7 +209,11 @@ class _RenameGroupDialogState extends State<_RenameGroupDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Rename group'),
-      content: TextField(controller: _controller, autofocus: true),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: GroupService.maxNameLength,
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),

@@ -120,6 +120,23 @@ class GroupRepository {
     });
   }
 
+  Future<void> updateMemberMailbox(
+    String groupId,
+    String memberId, {
+    required List<int> ohId,
+    required String ohEndpoint,
+  }) async {
+    await (_db.update(_db.groupMembers)..where(
+          (t) => t.groupId.equals(groupId) & t.memberId.equals(memberId),
+        ))
+        .write(
+          GroupMembersCompanion(
+            ohId: drift.Value(HEX.encode(ohId)),
+            ohEndpoint: drift.Value(ohEndpoint),
+          ),
+        );
+  }
+
   Future<void> _replaceMembers(
     String groupId,
     List<GroupMemberInfo> members,

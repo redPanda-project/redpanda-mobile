@@ -8,6 +8,16 @@
 class NodeScorer {
   final Map<String, NodeScore> _scores = {};
 
+  /// Last round trip of each node with no failed one since. In memory only:
+  /// restored scores say nothing about the present.
+  final Map<String, DateTime> _lastDelivery = {};
+  final DateTime Function() _now;
+
+  NodeScorer({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  /// How long a round trip counts for [deliveredRecently].
+  static const Duration recentDelivery = Duration(hours: 1);
+
   /// Nodes below this delivery rate are avoided as hops when enough other
   /// candidates exist (master spec MS06, section 4).
   static const double avoidThreshold = 0.3;
@@ -21,6 +31,7 @@ class NodeScorer {
     for (final nodeId in hopNodeIdsHex) {
       final score = _scores[nodeId] ?? NodeScore.empty(nodeId);
       _scores[nodeId] = score.withSuccess(latencyMs, now);
+      _lastDelivery[nodeId] = _now();
     }
   }
 
@@ -31,6 +42,7 @@ class NodeScorer {
     for (final nodeId in hopNodeIdsHex) {
       final score = _scores[nodeId] ?? NodeScore.empty(nodeId);
       _scores[nodeId] = score.withFailure(now);
+      _lastDelivery.remove(nodeId);
     }
   }
 
@@ -43,9 +55,12 @@ class NodeScorer {
     return score.successCount / total;
   }
 
-  /// True when [nodeIdHex] was part of at least one R-ACK round trip.
-  bool hasDelivered(String nodeIdHex) =>
-      (_scores[nodeIdHex]?.successCount ?? 0) > 0;
+  /// True when [nodeIdHex] was part of an R-ACK round trip within
+  /// [recentDelivery] and of no failed one since.
+  bool deliveredRecently(String nodeIdHex) {
+    final last = _lastDelivery[nodeIdHex];
+    return last != null && _now().difference(last) < recentDelivery;
+  }
 
   /// True when [nodeIdHex] has enough data and falls below [avoidThreshold].
   bool shouldAvoid(String nodeIdHex) {

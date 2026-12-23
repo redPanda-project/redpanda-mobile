@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
@@ -22,12 +23,16 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 ///   admin: rotateGroupKey(all members incl. newcomer)
 ///   invitee: sealed rotation arrives → epoch installed → group usable
 class GroupService {
+  /// Longest group name, in characters; it travels in the invite.
+  static const int maxNameLength = 64;
+
   final RedPandaClient _client;
   final GroupRepository _groups;
   final OutboundHandleRepository _outboundHandles;
 
   StreamSubscription<GroupHandshakeEvent>? _handshakeSub;
   Timer? _rotationRetryTimer;
+  final Duration _retryInterval;
 
   /// How often undelivered sealed rotation boxes are retried. Decision 10
   /// relies on rotations arriving reliably — a member without its rotation
@@ -38,7 +43,18 @@ class GroupService {
   /// retried with the rotations. In memory only.
   final Set<(String, String)> _unsentInvites = {};
 
-  GroupService(this._client, this._groups, this._outboundHandles);
+  /// Groups whose invite is being accepted right now.
+  final Set<String> _accepting = {};
+
+  GroupService(
+    this._client,
+    this._groups,
+    this._outboundHandles, {
+    this._retryInterval = rotationRetryInterval,
+  });
+
+  @visibleForTesting
+  int get unsentInviteCount => _unsentInvites.length;
 
   void start() {
     _handshakeSub ??= _client.stateUpdates.of<GroupHandshakeEvent>().listen(
@@ -50,7 +66,7 @@ class GroupService {
       ),
     );
     _rotationRetryTimer ??= Timer.periodic(
-      rotationRetryInterval,
+      _retryInterval,
       (_) => unawaited(
         retryUnsentInvites()
             .then((_) => retryPendingRotations())
@@ -86,7 +102,14 @@ class GroupService {
 
   /// Creates a new group with this device as admin and sends an invite
   /// proposal over each of the given 1:1 channels. Returns the group id.
-  Future<String> createGroup(String name, List<Channel> inviteChannels) async {
+  /// [onInviteNotSent] names each invite that did not go out; `retried` is
+  /// false for one that can never be sent.
+  Future<String> createGroup(
+    String name,
+    List<Channel> inviteChannels, {
+    void Function(Channel channel, {required bool retried})? onInviteNotSent,
+  }) async {
+    _checkName(name);
     if (inviteChannels.length + 1 > maxNewGroupMembers) {
       throw ArgumentError(
         'new groups support at most $maxNewGroupMembers members (MS08, '
@@ -149,9 +172,20 @@ class GroupService {
     // The group exists by now: a failing invite neither fails the creation
     // nor holds back the other invites.
     for (final channel in inviteChannels) {
-      await _inviteOrKeep(groupId, channel.id);
+      final result = await _inviteOrKeep(groupId, channel.id);
+      if (result != _InviteResult.sent) {
+        onInviteNotSent?.call(channel, retried: result == _InviteResult.kept);
+      }
     }
     return groupId;
+  }
+
+  void _checkName(String name) {
+    if (name.characters.length > maxNameLength) {
+      throw ArgumentError(
+        'group names are limited to $maxNameLength characters',
+      );
+    }
   }
 
   /// Sends the invites again that could not be sent so far.
@@ -165,13 +199,23 @@ class GroupService {
     }
   }
 
-  Future<void> _inviteOrKeep(String groupId, String conversationId) async {
+  Future<_InviteResult> _inviteOrKeep(
+    String groupId,
+    String conversationId,
+  ) async {
     try {
       await sendInvite(groupId, conversationId);
       _unsentInvites.remove((groupId, conversationId));
+      return _InviteResult.sent;
     } catch (e) {
-      debugPrint('GroupService: invite for $groupId not sent yet: $e');
+      debugPrint('GroupService: invite for $groupId not sent: $e');
+      // Too large stays too large: not worth another attempt.
+      if (e is DepositException && e.isBadRequest) {
+        _unsentInvites.remove((groupId, conversationId));
+        return _InviteResult.refused;
+      }
       _unsentInvites.add((groupId, conversationId));
+      return _InviteResult.kept;
     }
   }
 
@@ -194,6 +238,16 @@ class GroupService {
   /// a group OH and answers with a JoinAccept over the invite's 1:1
   /// channel. The group becomes usable once the admin's rotation arrives.
   Future<void> acceptInvite(String groupId) async {
+    // A second accept while one is running would answer twice.
+    if (!_accepting.add(groupId)) return;
+    try {
+      await _accept(groupId);
+    } finally {
+      _accepting.remove(groupId);
+    }
+  }
+
+  Future<void> _accept(String groupId) async {
     final invite = await _groups.getInvite(groupId);
     if (invite == null) {
       throw StateError('no pending invite for group $groupId');
@@ -202,7 +256,10 @@ class GroupService {
     // The group is already there if an earlier attempt could not send the
     // answer: send it again with the same identity, the one the network
     // client has registered.
-    final me = await _ownMember(groupId) ?? await _joinLocally(invite);
+    final stored = await _ownMember(groupId);
+    final me = stored == null
+        ? await _joinLocally(invite)
+        : await _withCurrentMailbox(groupId, stored);
 
     final accept = GroupHandshake.accept(
       groupIdHex: groupId,
@@ -225,6 +282,36 @@ class GroupService {
       }
     }
     return null;
+  }
+
+  /// [me] with the group mailbox that is valid now, stored if it changed.
+  Future<GroupMemberInfo> _withCurrentMailbox(
+    String groupId,
+    GroupMemberInfo me,
+  ) async {
+    final descriptor = await _outboundHandles.ensureOwnDescriptor(
+      _client,
+      groupId,
+    );
+    if (descriptor == null) {
+      throw StateError(
+        'could not register a group mailbox (no connected node?)',
+      );
+    }
+    await _groups.updateMemberMailbox(
+      groupId,
+      me.memberIdHex,
+      ohId: descriptor.handleId,
+      ohEndpoint: descriptor.serverEndpoint,
+    );
+    return GroupMemberInfo(
+      memberIdHex: me.memberIdHex,
+      displayName: me.displayName,
+      ohId: descriptor.handleId,
+      ohEndpoint: descriptor.serverEndpoint,
+      x25519PubHex: me.x25519PubHex,
+      role: me.role,
+    );
   }
 
   /// Creates the own identity and group mailbox for [invite], stores the
@@ -320,6 +407,7 @@ class GroupService {
     if (group == null || !group.isAdmin) {
       throw StateError('only the group admin can rename the group');
     }
+    _checkName(label);
     await _client.sendGroupInfoUpdate(groupId, label);
   }
 
@@ -411,6 +499,8 @@ class GroupService {
     return row?.label;
   }
 }
+
+enum _InviteResult { sent, kept, refused }
 
 final groupServiceProvider = Provider<GroupService>((ref) {
   return GroupService(

@@ -14,6 +14,7 @@ import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
+import 'package:redpanda_light_client/src/client/failed_dials.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
@@ -299,7 +300,8 @@ class RedPandaLightClient implements RedPandaClient {
   final Map<String, DateTime> _recordLookupTagCreatedAt = {};
 
   /// R-ACK-based node reliability (MS06); feeds the hop selector.
-  final NodeScorer _nodeScorer = NodeScorer();
+  late final NodeScorer _nodeScorer = NodeScorer(now: _now);
+  late final FailedDials _failedDials = FailedDials(_now);
 
   /// No R-ACK within this window counts as a routing failure (MS06). Three
   /// polling cycles: the R-ACK has to travel its return path and wait for
@@ -352,6 +354,10 @@ class RedPandaLightClient implements RedPandaClient {
       candidateFilter: hopCandidateFilter,
       nodeScorer: _nodeScorer,
       softExclude: _ownMailboxHosts,
+      dialFailing: _failedDials.failing,
+      connectedNodeIds: () => {
+        for (final peer in _sendablePeers) ?peer.discoveredNodeId,
+      },
     );
     _rgbBuilder = RgbBuilder(_hopSelector);
     _peerRepository.load().then((_) {
@@ -779,6 +785,7 @@ class RedPandaLightClient implements RedPandaClient {
             continue;
           }
 
+          var established = false;
           late final ActivePeer peer;
           peer = ActivePeer(
             address: address,
@@ -791,7 +798,11 @@ class RedPandaLightClient implements RedPandaClient {
               // mailbox host that (re)connects while other peers stay up
               // needs its own re-subscribe (T163).
               final wasConnected = _currentStatus == ConnectionStatus.connected;
-              if (status == ConnectionStatus.connected) _diagConnUp(peer);
+              if (status == ConnectionStatus.connected) {
+                established = true;
+                _failedDials.connected(address);
+                _diagConnUp(peer);
+              }
               _updateStatus(status);
               if (status == ConnectionStatus.connected) {
                 if (wasConnected) _onPeerConnected(address);
@@ -818,6 +829,7 @@ class RedPandaLightClient implements RedPandaClient {
                 _intentionalDisconnects.remove(address);
                 _handleBackoff(address); // Still backoff to ensure we rotate
               } else {
+                if (!established) _noteFailedDial(address);
                 _recordConnectionFailure(address);
               }
             },
@@ -875,6 +887,7 @@ class RedPandaLightClient implements RedPandaClient {
           // reached _peers, so its onDisconnect will never fire and only the
           // backoff armed here keeps the next check from redialling it on the
           // very next 3 s tick.
+          _noteFailedDial(address);
           _recordConnectionFailure(address);
         } finally {
           // Released in the same synchronous step that inserted into [_peers]
@@ -1049,6 +1062,22 @@ class RedPandaLightClient implements RedPandaClient {
     final next = _nextRetryTime[address];
     return next != null && _now().isBefore(next);
   }
+
+  /// Counts a dial that never connected, but only while another connection is
+  /// usable: otherwise the cause is likely on our side.
+  void _noteFailedDial(String address) {
+    if (_sendablePeers.any((p) => p.address != address)) {
+      _failedDials.failed(address);
+    }
+  }
+
+  /// The relay scores, to seed round trips (tests).
+  @visibleForTesting
+  NodeScorer get nodeScorerForTesting => _nodeScorer;
+
+  /// [FailedDials.failing] of [address] (tests).
+  @visibleForTesting
+  bool? dialFailingForTesting(String address) => _failedDials.failing(address);
 
   /// Records a lost/failed connection to [address]: arms the retry backoff
   /// AND scores the failure against the peer, in that order and in ONE
@@ -6965,7 +6994,14 @@ class RedPandaLightClient implements RedPandaClient {
         'groups support at most $maxGroupMembers members (MS08, Decision 2)',
       );
     }
-    if (_groups.containsKey(registration.groupId)) return;
+    // A group that never got a key and comes with another identity is a new
+    // join and replaces the earlier one.
+    final known = _groups[registration.groupId];
+    if (known != null &&
+        (known.session.hasEpoch ||
+            known.myMemberIdHex == registration.myMemberIdHex)) {
+      return;
+    }
 
     GroupCryptoSession session;
     final stateJson = registration.cryptoStateJson;
@@ -7092,6 +7128,7 @@ class RedPandaLightClient implements RedPandaClient {
 
     final failed = <String>[];
     var sent = 0;
+    var tooLargeCount = 0;
     DepositException? tooLarge;
     for (final member in group.members) {
       if (member.memberIdHex == group.myMemberIdHex) continue;
@@ -7109,11 +7146,16 @@ class RedPandaLightClient implements RedPandaClient {
           'RedPandaLightClient: group send to member '
           '${member.memberIdHex} failed: $e',
         );
-        if (e is DepositException && e.isBadRequest) tooLarge = e;
+        if (e is DepositException && e.isBadRequest) {
+          tooLarge = e;
+          tooLargeCount++;
+        }
         failed.add(member.memberIdHex);
       }
     }
-    if (sent == 0 && tooLarge != null) throw tooLarge;
+    if (sent == 0 && tooLarge != null && tooLargeCount == failed.length) {
+      throw tooLarge;
+    }
     if (failed.isNotEmpty) {
       throw GroupSendException(failed);
     }
@@ -7367,9 +7409,9 @@ class RedPandaLightClient implements RedPandaClient {
       groupHandshake: Uint8List.fromList(handshake),
     );
     final session = await sessionFuture;
-    final payload = await session.encrypt(message, channelId);
-    _emitRatchetState(channelId, session);
 
+    // Route and size are checked first: a send that cannot go out takes no
+    // ratchet step.
     final route = _garlicRoute(
       activePeer,
       ohEndpoint: _channelCounterpartOhEndpoints[channelId],
@@ -7378,9 +7420,12 @@ class RedPandaLightClient implements RedPandaClient {
     if (route == null) {
       throw DepositException('no garlic route for channel $channelId');
     }
-    if (payload.length > GarlicBuilder.maxPayloadLength(route.hops.length)) {
+    final length = MessageCryptoV4.minPayloadLength + message.encode().length;
+    if (length > GarlicBuilder.maxPayloadLength(route.hops.length)) {
       throw DepositException(DepositStatus.badRequest);
     }
+    final payload = await session.encrypt(message, channelId);
+    _emitRatchetState(channelId, session);
     final packet = await GarlicBuilder.build(
       hops: route.hops,
       ohId: counterpartOhId,

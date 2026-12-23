@@ -24,12 +24,13 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 /// never fully determine, so paths stay diverse) and nodes below the avoid
 /// threshold are dropped when enough other candidates exist.
 ///
-/// Nodes that never accepted a connection are skipped while enough other
-/// candidates remain (the client judges by its own dials).
+/// Nodes that never accepted a connection and whose dials keep failing
+/// ([dialFailing]) are skipped while enough other candidates remain.
 ///
 /// [softExclude] names nodes (the own mailbox hosts) that are left out only
-/// while a full path can be built from other nodes known to work: connected
-/// to before or part of an R-ACK round trip, and not avoided by the scorer.
+/// while a full path can be built from other nodes known to work now:
+/// connected ([connectedNodeIds]) or part of a recent R-ACK round trip, and
+/// not avoided by the scorer.
 class HopSelector {
   final PeerRepository _peerRepository;
 
@@ -40,9 +41,6 @@ class HopSelector {
   /// difference does not deterministically pin the same hops every time.
   static const double scoreJitter = 0.25;
 
-  /// Failed dials after which a node never connected to is unreachable.
-  static const int unreachableFailures = 3;
-
   /// Optional additional candidate predicate. Used by tests to pin the
   /// candidate set (e.g. to local nodes in E2E); null accepts all.
   final bool Function(PeerStats peer)? candidateFilter;
@@ -50,11 +48,20 @@ class HopSelector {
   /// Optional soft exclusion by address and node id, read on each selection.
   final ({Set<String> addresses, Set<String> nodeIds}) Function()? softExclude;
 
+  /// The client's judgement of its dials to an address: true if they keep
+  /// failing, null if it cannot dial that address at all.
+  final bool? Function(String address)? dialFailing;
+
+  /// Node ids of the connections that can be used right now.
+  final Set<String> Function()? connectedNodeIds;
+
   HopSelector(
     this._peerRepository, {
     this.candidateFilter,
     this.nodeScorer,
     this.softExclude,
+    this.dialFailing,
+    this.connectedNodeIds,
   });
 
   /// Picks up to [count] distinct hops. Returns fewer (possibly zero) hops
@@ -85,17 +92,17 @@ class HopSelector {
       candidates.add(peer);
     }
 
-    final dials = _dialRecord();
+    final unreachable = _unreachableNodeIds();
     final reachable = [
       for (final peer in candidates)
-        if (!dials.unreachable.contains(peer.nodeId)) peer,
+        if (!unreachable.contains(peer.nodeId)) peer,
     ];
     if (reachable.length >= count) {
       candidates
         ..clear()
         ..addAll(reachable);
     }
-    _applySoftExclusion(candidates, count, dials);
+    _applySoftExclusion(candidates, count, unreachable);
     candidates.shuffle();
 
     // MS06: drop unreliable nodes when the candidate set allows it, then
@@ -152,24 +159,22 @@ class HopSelector {
         .toList();
   }
 
-  /// The nodes connected to before, and the unreachable ones: no address of
-  /// theirs ever connected and each failed [unreachableFailures] times. A
-  /// node never dialled is in neither set.
-  ({Set<String> connected, Set<String> unreachable}) _dialRecord() {
-    final known = <String>{};
-    final connected = <String>{};
+  /// The nodes no address of which ever connected while every address the
+  /// client can dial keeps failing.
+  Set<String> _unreachableNodeIds() {
+    final judge = dialFailing;
+    if (judge == null) return const {};
+    final failing = <String>{};
     final open = <String>{};
     for (final address in _peerRepository.knownAddresses.toList()) {
       final peer = _peerRepository.getPeer(address);
       final nodeId = peer?.nodeId;
       if (peer == null || nodeId == null) continue;
-      known.add(nodeId);
-      if (peer.successCount > 0) connected.add(nodeId);
-      if (peer.successCount > 0 || peer.failureCount < unreachableFailures) {
-        open.add(nodeId);
-      }
+      final verdict = judge(address);
+      if (peer.successCount > 0 || verdict == false) open.add(nodeId);
+      if (verdict == true) failing.add(nodeId);
     }
-    return (connected: connected, unreachable: known.difference(open));
+    return failing.difference(open);
   }
 
   /// Narrows [candidates] to the usable ones outside [softExclude] if one of
@@ -177,7 +182,7 @@ class HopSelector {
   void _applySoftExclusion(
     List<PeerStats> candidates,
     int count,
-    ({Set<String> connected, Set<String> unreachable}) dials,
+    Set<String> unreachable,
   ) {
     final soft = softExclude?.call();
     if (soft == null) return;
@@ -188,11 +193,12 @@ class HopSelector {
     };
     if (!candidates.any((peer) => excluded.contains(peer.nodeId))) return;
 
+    final connected = connectedNodeIds?.call() ?? const <String>{};
     bool usable(String nodeId) =>
-        !dials.unreachable.contains(nodeId) &&
+        !unreachable.contains(nodeId) &&
         !(nodeScorer?.shouldAvoid(nodeId) ?? false) &&
-        (dials.connected.contains(nodeId) ||
-            (nodeScorer?.hasDelivered(nodeId) ?? false));
+        (connected.contains(nodeId) ||
+            (nodeScorer?.deliveredRecently(nodeId) ?? false));
     final others = [
       for (final peer in candidates)
         if (!excluded.contains(peer.nodeId) && usable(peer.nodeId!)) peer,

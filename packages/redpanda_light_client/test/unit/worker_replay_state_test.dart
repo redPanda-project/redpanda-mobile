@@ -549,4 +549,62 @@ void main() {
     expect(group.isAdmin, isTrue);
     expect(group.mySignSeed, [3]);
   });
+
+  test('a group without a key is replaced by a join with another identity '
+      'and kept otherwise', () {
+    CmdRegisterGroup join(String memberId, {int keyEpoch = 0}) =>
+        CmdRegisterGroup(
+          GroupRegistration(
+            groupId: 'g',
+            label: 'group',
+            isAdmin: false,
+            myMemberIdHex: memberId,
+            mySignSeed: const [],
+            myX25519Priv: const [],
+            keyEpoch: keyEpoch,
+            members: const [],
+          ),
+        );
+    String replayed(WorkerReplayState state) => state
+        .replayCommands()
+        .whereType<CmdRegisterGroup>()
+        .single
+        .registration
+        .myMemberIdHex;
+
+    final unkeyed = WorkerReplayState()
+      ..recordGroup(join('aa'))
+      ..recordGroup(join('bb'));
+    expect(replayed(unkeyed), 'bb');
+
+    final keyed = WorkerReplayState()
+      ..recordGroup(join('aa', keyEpoch: 1))
+      ..recordGroup(join('bb'));
+    expect(replayed(keyed), 'aa');
+
+    // The same identity again keeps what has been learned since.
+    final patched = WorkerReplayState()
+      ..recordGroup(join('aa'))
+      ..apply(
+        const GroupStateUpdate(
+          groupId: 'g',
+          label: 'renamed',
+          keyEpoch: 0,
+          members: [],
+          cryptoStateJson: '{}',
+          pendingItems: [],
+          pendingRotations: {},
+        ),
+      )
+      ..recordGroup(join('aa'));
+    expect(
+      patched
+          .replayCommands()
+          .whereType<CmdRegisterGroup>()
+          .single
+          .registration
+          .label,
+      'renamed',
+    );
+  });
 }

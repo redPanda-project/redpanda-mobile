@@ -1,0 +1,77 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/screens/group/create_group_screen.dart';
+import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+/// A service whose invites all stay unsent.
+class _UnsentInvites implements GroupService {
+  @override
+  Future<String> createGroup(
+    String name,
+    List<Channel> inviteChannels, {
+    void Function(Channel channel, {required bool retried})? onInviteNotSent,
+  }) async {
+    for (final channel in inviteChannels) {
+      onInviteNotSent?.call(channel, retried: true);
+    }
+    return 'group';
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Channel _contact(String label, int seed) => Channel(
+  label: label,
+  channelSecret: List.filled(32, seed),
+  encryptionKey: List.filled(32, 1),
+  authPublicKey: List.filled(32, seed),
+  counterpartOhDescriptor: OHDescriptor(
+    serverEndpoint: 'localhost:1',
+    handleId: List.filled(20, seed),
+    authPublicKey: List.filled(32, seed),
+  ),
+);
+
+void main() {
+  testWidgets('says which invites could not be sent yet', (tester) async {
+    final router = GoRouter(
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const CreateGroupScreen()),
+        GoRoute(path: '/chat/:id', builder: (_, _) => const Scaffold()),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          channelsProvider.overrideWith(
+            (ref) => Stream.value([_contact('Bob', 2), _contact('Carol', 3)]),
+          ),
+          groupServiceProvider.overrideWithValue(_UnsentInvites()),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final name = tester.widget<TextField>(find.byType(TextField));
+    expect(name.maxLength, GroupService.maxNameLength);
+    await tester.enterText(find.byType(TextField), 'Runde');
+    await tester.tap(find.text('Bob'));
+    await tester.tap(find.text('Carol'));
+    await tester.tap(find.text('Create group'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Group created. The invites to Bob, Carol could not be sent yet; '
+        'they are retried while the app is open.',
+      ),
+      findsOneWidget,
+    );
+  });
+}

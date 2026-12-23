@@ -8,6 +8,8 @@ import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
+import 'package:redpanda_light_client/src/crypto/message_crypto_v4.dart';
+import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/routing_ack.dart';
@@ -29,10 +31,12 @@ const node = 'node0:5000';
 
 /// A group of two in epoch 1 with the client under test as admin.
 class Group {
-  Group(this.net, this.members);
+  Group(this.net, this.members, this.signSeeds, this.x25519Privs);
 
   final ScriptedNetwork net;
   final List<GroupMemberInfo> members;
+  final List<List<int>> signSeeds;
+  final List<List<int>> x25519Privs;
   final List<GroupStateUpdate> states = [];
 
   RedPandaLightClient get client => net.client;
@@ -40,6 +44,8 @@ class Group {
   static Future<Group> start({
     int relayCount = 0,
     bool announcesKey = true,
+    // Further members by the endpoint of their mailbox, null for none.
+    List<String?> more = const [],
   }) async {
     final net = await ScriptedNetwork.start(
       relayCount: relayCount,
@@ -49,7 +55,8 @@ class Group {
     final members = <GroupMemberInfo>[];
     final signSeeds = <List<int>>[];
     final x25519Privs = <List<int>>[];
-    for (var i = 0; i < 2; i++) {
+    final endpoints = [node, 'elsewhere:1', ...more];
+    for (var i = 0; i < endpoints.length; i++) {
       final sign = await crypto.signatures.signer.generateKeyPair();
       final CryptoKeyPair x25519 = await crypto.e2e.dh.generateKeyPair();
       signSeeds.add(sign.privateKey.bytes);
@@ -58,14 +65,14 @@ class Group {
         GroupMemberInfo(
           memberIdHex: HEX.encode(sign.publicKey.bytes),
           displayName: 'member $i',
-          ohId: List.filled(20, 40 + i),
-          ohEndpoint: i == 0 ? node : 'elsewhere:1',
+          ohId: endpoints[i] == null ? null : List.filled(20, 40 + i),
+          ohEndpoint: endpoints[i],
           x25519PubHex: HEX.encode(x25519.publicKey.bytes),
           role: i == 0 ? GroupMemberInfo.roleAdmin : GroupMemberInfo.roleMember,
         ),
       );
     }
-    final group = Group(net, members);
+    final group = Group(net, members, signSeeds, x25519Privs);
     group.client.stateUpdates.listen((u) {
       if (u is GroupStateUpdate) group.states.add(u);
     });
@@ -238,18 +245,135 @@ void main() {
       await waitFor(() => g.net.nodes.single.garlic.isNotEmpty);
     });
 
-    test('without any route a handshake fails', () async {
+    test('a refused handshake takes no ratchet step', () async {
+      final net = await ScriptedNetwork.start(relayCount: 0);
+      addTearDown(net.client.disconnect);
+      addChannel(net);
+
+      await expectLater(
+        net.client.sendGroupHandshake('chan', List.filled(3000, 1)),
+        throwsA(isBadRequest),
+      );
+      await net.client.sendGroupHandshake('chan', [1]);
+
+      await waitFor(() => net.nodes.single.garlic.isNotEmpty);
+      final sent = (await net.peeled()).single;
+      expect(MessageCryptoV4.parseHeader(sent.payload).chainCounter, 0);
+    });
+
+    test('a handshake may fill the budget to the last byte', () async {
+      final net = await ScriptedNetwork.start(relayCount: 0);
+      addTearDown(net.client.disconnect);
+      addChannel(net);
+
+      var length = GarlicBuilder.maxPayloadLength(1);
+      while (true) {
+        try {
+          await net.client.sendGroupHandshake('chan', List.filled(length, 1));
+          break;
+        } on DepositException {
+          length--;
+        }
+      }
+
+      await waitFor(() => net.nodes.single.garlic.isNotEmpty);
+      expect(
+        (await net.peeled()).single.payload,
+        hasLength(GarlicBuilder.maxPayloadLength(1)),
+      );
+    });
+
+    test('a message too large for one member and failing otherwise for '
+        'another stays a group send failure', () async {
+      final g = await Group.start(more: [null]);
+
+      await expectLater(
+        g.client.sendGroupMessage(groupId, 'x' * 3000),
+        throwsA(isA<GroupSendException>()),
+      );
+    });
+
+    test('a message too large for only some members is a group send '
+        'failure', () async {
+      // The path to a mailbox on one of the two relays has one hop less, so
+      // more room.
+      final g = await Group.start(relayCount: 2, more: ['10.7.0.0:5000']);
+
+      Object? failure;
+      for (var length = 2000; length > 0; length -= 10) {
+        try {
+          await g.client.sendGroupMessage(groupId, 'x' * length);
+          failure = null;
+        } catch (e) {
+          failure = e;
+        }
+        if (failure is! DepositException) break;
+      }
+
+      expect(failure, isA<GroupSendException>());
+    });
+
+    test('a new join replaces a group that never got a key', () async {
+      final admin = await Group.start();
+      await admin.client.rotateGroupKey(groupId, members: admin.members);
+      final box = (await admin.deposits(
+        GroupCryptoSession.versionSealedControl,
+      )).single;
+
+      final net = await ScriptedNetwork.start(relayCount: 0);
+      addTearDown(net.client.disconnect);
+      final epochs = <int>[];
+      net.client.stateUpdates.listen((u) {
+        if (u is GroupStateUpdate) epochs.add(u.keyEpoch);
+      });
+      await net.client.restoreOutboundHandle(
+        await derivedRegistration(channelId: groupId, serverEndpoint: node),
+      );
+      GroupRegistration join(int keysOf, String memberId) => GroupRegistration(
+        groupId: groupId,
+        label: 'group',
+        isAdmin: false,
+        myMemberIdHex: memberId,
+        mySignSeed: admin.signSeeds[keysOf],
+        myX25519Priv: admin.x25519Privs[keysOf],
+        keyEpoch: 0,
+        members: [admin.members.first],
+      );
+      // A first join, given up, then the one the box is sealed for.
+      net.client.registerGroup(join(0, 'ab' * 32));
+      net.client.registerGroup(join(1, admin.members[1].memberIdHex));
+
+      net.nodes.single.mailbox.add(
+        MailItem()
+          ..payload = box.payload
+          ..receivedAtMs = fixnum.Int64(DateTime.now().millisecondsSinceEpoch),
+      );
+      await net.client.fetchMessages(
+        net.client.registeredOutboundHandles.first,
+      );
+
+      await waitFor(() => epochs.isNotEmpty && epochs.last > 0);
+    });
+
+    test('without any route a handshake fails and takes no ratchet '
+        'step', () async {
       final net = await ScriptedNetwork.start(
         relayCount: 0,
         announcesKey: false,
       );
       addTearDown(net.client.disconnect);
       addChannel(net);
+      final ratchet = <RatchetStateUpdate>[];
+      net.client.stateUpdates.listen((u) {
+        if (u is RatchetStateUpdate) ratchet.add(u);
+      });
 
       await expectLater(
         net.client.sendGroupHandshake('chan', [1]),
         throwsA(isA<DepositException>()),
       );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(ratchet, isEmpty);
       expect(net.nodes.single.directPuts, isEmpty);
     });
   });

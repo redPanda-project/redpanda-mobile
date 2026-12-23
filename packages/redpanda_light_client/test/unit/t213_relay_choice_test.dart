@@ -17,7 +17,7 @@ const node = 'node0:5000';
 
 final channelKey = List<int>.filled(32, 7);
 
-/// A connected client with [relayCount] relays it has connected to before.
+/// A connected client with [relayCount] relays of a recent round trip each.
 /// The first [hosting] of them host a mailbox of another channel. 'chan' has
 /// [targets] partner mailboxes on nodes outside the peer list.
 Future<ScriptedNetwork> start({
@@ -43,8 +43,10 @@ Future<ScriptedNetwork> start({
   await net.client.restoreOutboundHandle(
     await derivedRegistration(channelId: 'chan', serverEndpoint: node),
   );
+  net.client.nodeScorerForTesting.recordSuccess([
+    for (final hop in net.relays) HEX.encode(hop.nodeId),
+  ], 10);
   for (var i = 0; i < relayCount; i++) {
-    net.directory.updatePeer('10.7.0.$i:5000', isSuccess: true);
     if (i < hosting) {
       await net.client.restoreOutboundHandle(
         await derivedRegistration(
@@ -107,4 +109,78 @@ void main() {
     expect(second, hasLength(3));
     expect(second.intersection(first), isEmpty);
   });
+
+  /// Five connected nodes; the first of them submits, [host] is another one.
+  Future<(ScriptedNetwork, ScriptedNode, List<ScriptedNode>)> five() async {
+    final net = await ScriptedNetwork.start(nodeCount: 5, relayCount: 3);
+    addTearDown(net.client.disconnect);
+    final submit = net.client.activePeerAddresses.first;
+    final rest = [
+      for (final n in net.nodes)
+        if (n.endpoint != submit) n,
+    ];
+    net.client.addChannelKeys(
+      'chan',
+      channelKey,
+      counterpartOhSet: [
+        OHDescriptor(
+          serverEndpoint: 'elsewhere:1',
+          handleId: List<int>.filled(20, 9),
+          authPublicKey: Uint8List(32),
+        ),
+      ],
+      isChannelCreator: true,
+    );
+    return (net, rest.first, rest.sublist(1));
+  }
+
+  Future<void> ownMailbox(
+    ScriptedNetwork net,
+    String channel,
+    String at,
+  ) async {
+    await net.client.restoreOutboundHandle(
+      await derivedRegistration(channelId: channel, serverEndpoint: at),
+    );
+  }
+
+  /// The forward routes of 20 messages.
+  Future<List<Set<String>>> routes(ScriptedNetwork net) async {
+    for (var i = 0; i < 20; i++) {
+      await net.client.sendMessage('chan', 'hello $i');
+    }
+    int count() => net.nodes.fold(0, (sum, n) => sum + n.garlic.length);
+    await waitFor(() => count() == 20);
+    return [for (final p in await net.peeled()) p.route.toSet()];
+  }
+
+  test('connected nodes count as known to work', () async {
+    final (net, host, others) = await five();
+    await ownMailbox(net, 'chan', host.endpoint);
+    for (var i = 0; i < 3; i++) {
+      await ownMailbox(net, 'other$i', '10.7.0.$i:5000');
+    }
+
+    final expected = {for (final n in others) HEX.encode(n.hop.nodeId)};
+    expect(await routes(net), everyElement(equals(expected)));
+  });
+
+  test(
+    'a mailbox host is left out by the identity of its connection',
+    () async {
+      final (net, host, others) = await five();
+      await ownMailbox(net, 'other', host.endpoint);
+      // The directory lists the host's identity under a further address only.
+      final entry = net.directory.getPeer(host.endpoint)!;
+      net.directory.updatePeer(
+        '10.7.1.1:5000',
+        nodeId: entry.nodeId,
+        encryptionPublicKey: entry.encryptionPublicKey,
+      );
+      net.directory.updatePeer(host.endpoint, nodeId: 'ee' * 20);
+
+      final expected = {for (final n in others) HEX.encode(n.hop.nodeId)};
+      expect(await routes(net), everyElement(equals(expected)));
+    },
+  );
 }

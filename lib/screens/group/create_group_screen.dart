@@ -36,10 +36,22 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
         for (final channel in channels)
           if (_selectedChannelIds.contains(channel.id)) channel,
       ];
+      final later = <String>[];
+      final never = <String>[];
       final groupId = await ref
           .read(groupServiceProvider)
-          .createGroup(name, selected);
+          .createGroup(
+            name,
+            selected,
+            onInviteNotSent: (channel, {required retried}) =>
+                (retried ? later : never).add(channel.label),
+          );
       if (!mounted) return;
+      if (later.isNotEmpty || never.isNotEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(_inviteNotice(later, never))));
+      }
       context.pushReplacement('/chat/$groupId');
     } catch (e) {
       if (!mounted) return;
@@ -48,6 +60,27 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
         context,
       ).showSnackBar(SnackBar(content: Text('Could not create group: $e')));
     }
+  }
+
+  String _inviteNotice(List<String> later, List<String> never) {
+    final parts = ['Group created.'];
+    if (later.length == 1) {
+      parts.add(
+        'The invite to ${later.single} could not be sent yet; it is retried '
+        'while the app is open.',
+      );
+    } else if (later.isNotEmpty) {
+      parts.add(
+        'The invites to ${later.join(', ')} could not be sent yet; they are '
+        'retried while the app is open.',
+      );
+    }
+    if (never.isNotEmpty) {
+      parts.add(
+        'Too large to be sent, not retried: invite to ${never.join(', ')}.',
+      );
+    }
+    return parts.join(' ');
   }
 
   @override
@@ -69,6 +102,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                 padding: const EdgeInsets.all(16),
                 child: TextField(
                   controller: _nameController,
+                  maxLength: GroupService.maxNameLength,
                   decoration: const InputDecoration(labelText: 'Group name'),
                 ),
               ),

@@ -172,12 +172,12 @@ class HomeScreen extends ConsumerWidget {
     // using channelsProvider from channel_repository.dart
     final channelsAsync = ref.watch(channelsProvider);
     final invites = ref.watch(groupInvitesProvider).value ?? const [];
-    // A group whose invite is still open (the answer is not sent yet) shows
-    // as the invite only.
+    // A group whose invite is still open and that has no key yet (the answer
+    // is not sent) shows as the invite only.
     final openIds = {for (final invite in invites) invite.groupId};
     final groups = [
       for (final group in ref.watch(groupsProvider).value ?? const [])
-        if (!openIds.contains(group.groupId)) group,
+        if (group.keyEpoch > 0 || !openIds.contains(group.groupId)) group,
     ];
     final topInset = MediaQuery.paddingOf(context).top;
 
