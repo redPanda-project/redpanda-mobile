@@ -536,8 +536,6 @@ void main() {
           launchers.add(
             RedPandaNodeLauncher(
               port: basePort + i,
-              // The lab measures a network with the node's real settings.
-              peerListRequestInterval: null,
               seeds: [
                 for (final address in nodeAddresses)
                   if (address != nodeAddresses[i]) address,

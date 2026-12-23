@@ -25,7 +25,8 @@ import 'test_helpers.dart';
 /// Alice's/Bob's entry node). Bob fetches and decrypts the message.
 ///
 /// Topology (T30, T238): suite-private ports — the isolated entry node plus
-/// three relays, each seeded with all other nodes, and the test waits until all nodes are connected pairwise. That relays find
+/// three relays, each seeded with the entry and the relays started before it,
+/// and the test waits until all nodes are connected pairwise. That relays find
 /// each other through the entry's peer list is covered by the MS06 E2E.
 /// No suite shares ports anymore, so there is no topology lock.
 void main() async {
@@ -40,11 +41,12 @@ void main() async {
     final launchers = <RedPandaNodeLauncher>[];
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
+    // What setUp has created, for tearDown.
+    final clients = <RedPandaLightClient>[];
     setUp(() async {
-      // Entry node first, isolated (T29 'none'), then the relays at once.
-      // Every relay is seeded explicitly with all other nodes (T30, T238): of
-      // two relays starting together one may dial before the other listens, so
-      // each dials the other — and nothing depends on the
+      // Entry node first, isolated (T29 'none'); every relay is seeded
+      // explicitly with the entry and the relays started before it (T30,
+      // T238), so all pairs connect at boot — and nothing depends on the
       // JAR's built-in 127.0.0.1:59558 seed, so a foreign node on that
       // port can no longer contaminate the topology.
       final ports = [entryPort, ...relayPorts];
@@ -52,11 +54,7 @@ void main() async {
         launchers.add(
           RedPandaNodeLauncher(
             port: ports[i],
-            seeds: [
-              if (i > 0)
-                for (final port in ports)
-                  if (port != ports[i]) '127.0.0.1:$port',
-            ],
+            seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
           ),
         );
       }
@@ -91,18 +89,19 @@ void main() async {
         seeds: [entryAddress],
         socketFactory: entryOnly,
       );
+      clients.addAll([alice, bob]);
     });
 
     tearDown(() async {
-      // The nodes are stopped in `finally` (TD120): when setUp fails before
-      // the clients exist (a node did not come up), `alice` is unassigned and
-      // its disconnect throws. Without the `finally` the nodes already
-      // started stayed bound, and the @Retry attempt then died with
+      // The nodes are stopped in `finally` (TD120): a disconnect that throws
+      // must not leave them bound, or the @Retry attempt dies with
       // `could not bound to port` on this suite's own ports.
       try {
-        await alice.disconnect();
-        await bob.disconnect();
+        for (final client in clients) {
+          await client.disconnect();
+        }
       } finally {
+        clients.clear();
         await stopNodes(launchers);
         launchers.clear();
       }

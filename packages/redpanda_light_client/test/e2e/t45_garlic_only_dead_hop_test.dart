@@ -55,22 +55,19 @@ void main() async {
     final launchers = <RedPandaNodeLauncher>[];
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
+    // What setUp has created, for tearDown.
+    final clients = <RedPandaLightClient>[];
 
     setUp(() async {
-      // Entry node first, isolated (T29 'none'), then the relays at once.
-      // Every relay is seeded with all other nodes (T30, T238): of two relays
-      // starting together one may dial before the other listens, so each dials
-      // the other.
+      // Entry node first, isolated (T29 'none'); every relay is seeded with
+      // the entry and the relays started before it (T30, T238), so all pairs
+      // connect at boot.
       final ports = [entryPort, ...relayPorts];
       for (var i = 0; i < ports.length; i++) {
         launchers.add(
           RedPandaNodeLauncher(
             port: ports[i],
-            seeds: [
-              if (i > 0)
-                for (final port in ports)
-                  if (port != ports[i]) '127.0.0.1:$port',
-            ],
+            seeds: [for (final port in ports.take(i)) '127.0.0.1:$port'],
           ),
         );
       }
@@ -101,18 +98,19 @@ void main() async {
         seeds: [entryAddress],
         socketFactory: entryOnly,
       );
+      clients.addAll([alice, bob]);
     });
 
     tearDown(() async {
-      // The nodes are stopped in `finally` (TD120): when setUp fails before
-      // the clients exist (a node did not come up), `alice` is unassigned and
-      // its disconnect throws. Without the `finally` the nodes already
-      // started stayed bound, and the @Retry attempt then died with
+      // The nodes are stopped in `finally` (TD120): a disconnect that throws
+      // must not leave them bound, or the @Retry attempt dies with
       // `could not bound to port` on this suite's own ports.
       try {
-        await alice.disconnect();
-        await bob.disconnect();
+        for (final client in clients) {
+          await client.disconnect();
+        }
       } finally {
+        clients.clear();
         await stopNodes(launchers);
         launchers.clear();
       }

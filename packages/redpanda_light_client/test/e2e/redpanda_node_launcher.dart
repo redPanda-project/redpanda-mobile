@@ -75,23 +75,21 @@ bool _envFlag(String name) {
 /// may have dialed, see [RedPandaNodeLauncher.connectedPorts]), so garlic
 /// hops between them are direct links (T214).
 ///
-/// Most suites seed each relay with all other nodes, so the relays dial each
-/// other at boot. Only the MS06 E2E seeds them with the entry alone: there they
-/// learn each other from the entry's peer list (redpandaj `RequestPeerListJob`:
-/// once at boot, then every 30 s, in test nodes every
-/// [RedPandaNodeLauncher.peerListRequestInterval]). Either way a client can
-/// know the relays as hop candidates before they are connected to each other.
-/// Until then a relay without a direct link to the next relay depends on
-/// redpandaj `OhForwarder.selectNextPeer`: weighted graph routing over its node
-/// graph, else a greedy XOR step that must make strict progress, else the
-/// packet is dropped. That such drops on unmeshed relay pairs caused the
-/// MS06/T45 failures is inferred from the failure rates before and after this
-/// wait, not shown by a node log.
+/// Most suites seed each relay with the entry and the relays started before it,
+/// so one side of every pair dials, at boot (see [startNodes]). Only the MS06
+/// E2E seeds the relays with the entry alone: there they learn each other from
+/// the entry's peer list (redpandaj `RequestPeerListJob`: once at boot, then
+/// every 30 s). Either way a client can know the relays as hop candidates
+/// before they are connected to each other. Until then a relay without a direct
+/// link to the next relay depends on redpandaj `OhForwarder.selectNextPeer`:
+/// weighted graph routing over its node graph, else a greedy XOR step that must
+/// make strict progress, else the packet is dropped. That such drops on unmeshed
+/// relay pairs caused the MS06/T45 failures is inferred from the failure rates
+/// before and after this wait, not shown by a node log.
 ///
-/// The default [timeout] of 60 s is two peer-list cycles of a node with the
-/// 30 s default; the mesh normally completes within one cycle after the last
-/// node booted. A mesh timeout is a real defect (node peering broken), not
-/// load.
+/// The default [timeout] of 60 s is two peer-list cycles; the mesh normally
+/// completes within one cycle after the last node booted. A mesh timeout is a
+/// real defect (node peering broken), not load.
 ///
 /// Limitation: [RedPandaNodeLauncher.connectedPorts] only records handshakes,
 /// so a link that dropped again after its log line still counts as linked.
@@ -143,16 +141,18 @@ final RegExp _connectedLine = RegExp(
   return (ports: ports.where((p) => p != 0).toList(), carry: rest);
 }
 
-/// Starts [nodes]: the first one (the entry node the others are seeded with)
-/// alone, then all others at once. If any start fails, every node is stopped
-/// and the failure is thrown.
+/// Starts [nodes] one after the other, in list order. If a start fails, every
+/// node is stopped and the failure is thrown.
+///
+/// One at a time although it costs about a second per node: a suite seeds each
+/// node only with the nodes before it, so of every pair exactly one side dials.
+/// Nodes that start together have to dial each other, and two nodes dialing each
+/// other at once can lose a link again after [waitForNodeMesh] has counted it.
 Future<void> startNodes(List<RedPandaNodeLauncher> nodes) async {
-  if (nodes.isEmpty) return;
   try {
-    await nodes.first.start();
-    // Future.wait settles every start before it throws, so the stop below
-    // cannot miss a node that is still starting.
-    await Future.wait([for (final node in nodes.skip(1)) node.start()]);
+    for (final node in nodes) {
+      await node.start();
+    }
   } catch (_) {
     try {
       await stopNodes(nodes);
@@ -240,28 +240,17 @@ class RedPandaNodeLauncher {
   static final IOSink _consoleOut = stdout.nonBlocking;
   static final IOSink _consoleErr = stderr.nonBlocking;
 
-  /// How often the node asks a peer for its peer list, or `null` to keep the
-  /// node's default of 30 s. The 1 s here is a test value, so that relays which
-  /// only know the entry node find each other quickly; MS06 still shows that
-  /// they learn each other from the peer list. JARs without the
-  /// `redpanda.peerListRequestIntervalMillis` property ignore it.
-  final Duration? peerListRequestInterval;
-
   /// JAR to run instead of the default one; may be changed between a
   /// [stop] that keeps the data and the next [start].
   String? jar;
 
   /// Throws [ArgumentError] when [port] is not in [minNodePort]–
   /// [maxNodePort] — checked before anything is created on disk.
-  RedPandaNodeLauncher({
-    required int port,
-    this.seeds = const [],
-    this.jar,
-    this.peerListRequestInterval = const Duration(seconds: 1),
-  }) : port = checkNodePort(port),
-       _workingDir = Directory.systemTemp
-           .createTempSync('redpanda_node_$port')
-           .path;
+  RedPandaNodeLauncher({required int port, this.seeds = const [], this.jar})
+    : port = checkNodePort(port),
+      _workingDir = Directory.systemTemp
+          .createTempSync('redpanda_node_$port')
+          .path;
 
   /// Lowest port a test node may bind: below it the ports are privileged.
   static const int minNodePort = 1025;
@@ -354,15 +343,17 @@ class RedPandaNodeLauncher {
       // C1 only: this changes when and how far the JIT compiles, not what the
       // node does. A test node lives for seconds and never repays C2.
       '-XX:TieredStopAtLevel=1',
-      if (peerListRequestInterval case final interval?)
-        '-Dredpanda.peerListRequestIntervalMillis=${interval.inMilliseconds}',
       '-jar',
       jarPath,
       // '--headless', // Not supported yet based on App.java source, but "headless" is default behavior essentially (console only)
     ];
 
     // stop() and kill() remove it; a node started again gets a fresh one.
-    Directory(_workingDir).createSync(recursive: true);
+    final workingDir = Directory(_workingDir);
+    if (!workingDir.existsSync()) {
+      print('Node $port starts with a new identity and empty stores.');
+      workingDir.createSync(recursive: true);
+    }
 
     print('Starting Node on port $port...');
     final elapsed = Stopwatch()..start();

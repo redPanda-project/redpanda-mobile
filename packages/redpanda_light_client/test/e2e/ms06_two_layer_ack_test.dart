@@ -55,6 +55,8 @@ void main() async {
     final launchers = <RedPandaNodeLauncher>[];
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
+    // What setUp has created, for tearDown.
+    final clients = <RedPandaLightClient>[];
     setUp(() async {
       // Entry node first, isolated (T29 'none'); the relays are seeded
       // explicitly with the entry address only (T30, see the file comment) — no dependency on the
@@ -94,18 +96,19 @@ void main() async {
         socketFactory: entryOnly,
         hopCandidateFilter: (peer) => relayAddresses.contains(peer.address),
       );
+      clients.addAll([alice, bob]);
     });
 
     tearDown(() async {
-      // The nodes are stopped in `finally` (TD120): when setUp fails before
-      // the clients exist (a node did not come up), `alice` is unassigned and
-      // its disconnect throws. Without the `finally` the nodes already
-      // started stayed bound, and the @Retry attempt then died with
+      // The nodes are stopped in `finally` (TD120): a disconnect that throws
+      // must not leave them bound, or the @Retry attempt dies with
       // `could not bound to port` on this suite's own ports.
       try {
-        await alice.disconnect();
-        await bob.disconnect();
+        for (final client in clients) {
+          await client.disconnect();
+        }
       } finally {
+        clients.clear();
         await stopNodes(launchers);
         launchers.clear();
       }
