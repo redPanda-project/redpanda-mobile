@@ -720,6 +720,609 @@ class SignedPolicy extends $pb.GeneratedMessage {
   $pb.PbList<Signature> get rootSigs => $_getList(1);
 }
 
+class ClientHello extends $pb.GeneratedMessage {
+  factory ClientHello({
+    $core.int? clientType,
+    $core.Iterable<$core.int>? suites,
+    $fixnum.Int64? policyEpoch,
+    $core.List<$core.int>? nonce,
+    $core.int? shareSuite,
+    $core.List<$core.int>? kemPublic,
+    $core.int? listenPort,
+  }) {
+    final result = ClientHello._();
+    if (clientType != null) result.clientType = clientType;
+    if (suites != null) result.suites.addAll(suites);
+    if (policyEpoch != null) result.policyEpoch = policyEpoch;
+    if (nonce != null) result.nonce = nonce;
+    if (shareSuite != null) result.shareSuite = shareSuite;
+    if (kemPublic != null) result.kemPublic = kemPublic;
+    if (listenPort != null) result.listenPort = listenPort;
+    return result;
+  }
+
+  ClientHello._();
+
+  factory ClientHello.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ClientHello()..mergeFromBuffer(data, registry);
+  factory ClientHello.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ClientHello()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ClientHello',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: ClientHello.$_createMessage)
+    ..aI(1, _omitFieldNames ? '' : 'clientType', fieldType: $pb.PbFieldType.OU3)
+    ..p<$core.int>(2, _omitFieldNames ? '' : 'suites', $pb.PbFieldType.KU3)
+    ..a<$fixnum.Int64>(
+        3, _omitFieldNames ? '' : 'policyEpoch', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$core.List<$core.int>>(
+        4, _omitFieldNames ? '' : 'nonce', $pb.PbFieldType.OY)
+    ..aI(5, _omitFieldNames ? '' : 'shareSuite', fieldType: $pb.PbFieldType.OU3)
+    ..a<$core.List<$core.int>>(
+        6, _omitFieldNames ? '' : 'kemPublic', $pb.PbFieldType.OY)
+    ..aI(7, _omitFieldNames ? '' : 'listenPort', fieldType: $pb.PbFieldType.OU3)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ClientHello clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ClientHello copyWith(void Function(ClientHello) updates) =>
+      super.copyWith((message) => updates(message as ClientHello))
+          as ClientHello;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use ClientHello() / ClientHello.new instead')
+  static ClientHello create() => ClientHello._();
+  static $pb.GeneratedMessage $_createMessage() => ClientHello._();
+  @$core.override
+  ClientHello createEmptyInstance() => ClientHello._();
+  @$core.pragma('dart2js:noInline')
+  static ClientHello getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<ClientHello>(
+          ClientHello.$_createMessage);
+  static ClientHello? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.int get clientType => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set clientType($core.int value) => $_setUnsignedInt32(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasClientType() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearClientType() => $_clearField(1);
+
+  /// Offered LINK suites in preference order: 1 .. 16 entries, no duplicates.
+  @$pb.TagNumber(2)
+  $pb.PbList<$core.int> get suites => $_getList(1);
+
+  @$pb.TagNumber(3)
+  $fixnum.Int64 get policyEpoch => $_getI64(2);
+  @$pb.TagNumber(3)
+  set policyEpoch($fixnum.Int64 value) => $_setInt64(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasPolicyEpoch() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearPolicyEpoch() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.List<$core.int> get nonce => $_getN(3);
+  @$pb.TagNumber(4)
+  set nonce($core.List<$core.int> value) => $_setBytes(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasNonce() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearNonce() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.int get shareSuite => $_getIZ(4);
+  @$pb.TagNumber(5)
+  set shareSuite($core.int value) => $_setUnsignedInt32(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasShareSuite() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearShareSuite() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.List<$core.int> get kemPublic => $_getN(5);
+  @$pb.TagNumber(6)
+  set kemPublic($core.List<$core.int> value) => $_setBytes(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasKemPublic() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearKemPublic() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $core.int get listenPort => $_getIZ(6);
+  @$pb.TagNumber(7)
+  set listenPort($core.int value) => $_setUnsignedInt32(6, value);
+  @$pb.TagNumber(7)
+  $core.bool hasListenPort() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearListenPort() => $_clearField(7);
+}
+
+class ServerHello extends $pb.GeneratedMessage {
+  factory ServerHello({
+    $core.int? selectedSuite,
+    $core.Iterable<$core.int>? suites,
+    $fixnum.Int64? policyEpoch,
+    $core.List<$core.int>? nonce,
+    $core.List<$core.int>? kemCiphertext,
+    $core.bool? retry,
+  }) {
+    final result = ServerHello._();
+    if (selectedSuite != null) result.selectedSuite = selectedSuite;
+    if (suites != null) result.suites.addAll(suites);
+    if (policyEpoch != null) result.policyEpoch = policyEpoch;
+    if (nonce != null) result.nonce = nonce;
+    if (kemCiphertext != null) result.kemCiphertext = kemCiphertext;
+    if (retry != null) result.retry = retry;
+    return result;
+  }
+
+  ServerHello._();
+
+  factory ServerHello.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ServerHello()..mergeFromBuffer(data, registry);
+  factory ServerHello.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      ServerHello()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'ServerHello',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: ServerHello.$_createMessage)
+    ..aI(1, _omitFieldNames ? '' : 'selectedSuite',
+        fieldType: $pb.PbFieldType.OU3)
+    ..p<$core.int>(2, _omitFieldNames ? '' : 'suites', $pb.PbFieldType.KU3)
+    ..a<$fixnum.Int64>(
+        3, _omitFieldNames ? '' : 'policyEpoch', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..a<$core.List<$core.int>>(
+        4, _omitFieldNames ? '' : 'nonce', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        5, _omitFieldNames ? '' : 'kemCiphertext', $pb.PbFieldType.OY)
+    ..aOB(6, _omitFieldNames ? '' : 'retry')
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ServerHello clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  ServerHello copyWith(void Function(ServerHello) updates) =>
+      super.copyWith((message) => updates(message as ServerHello))
+          as ServerHello;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use ServerHello() / ServerHello.new instead')
+  static ServerHello create() => ServerHello._();
+  static $pb.GeneratedMessage $_createMessage() => ServerHello._();
+  @$core.override
+  ServerHello createEmptyInstance() => ServerHello._();
+  @$core.pragma('dart2js:noInline')
+  static ServerHello getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<ServerHello>(
+          ServerHello.$_createMessage);
+  static ServerHello? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.int get selectedSuite => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set selectedSuite($core.int value) => $_setUnsignedInt32(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasSelectedSuite() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearSelectedSuite() => $_clearField(1);
+
+  /// Everything the node would accept, preference order: 1 .. 16 entries, no duplicates.
+  @$pb.TagNumber(2)
+  $pb.PbList<$core.int> get suites => $_getList(1);
+
+  @$pb.TagNumber(3)
+  $fixnum.Int64 get policyEpoch => $_getI64(2);
+  @$pb.TagNumber(3)
+  set policyEpoch($fixnum.Int64 value) => $_setInt64(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasPolicyEpoch() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearPolicyEpoch() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.List<$core.int> get nonce => $_getN(3);
+  @$pb.TagNumber(4)
+  set nonce($core.List<$core.int> value) => $_setBytes(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasNonce() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearNonce() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $core.List<$core.int> get kemCiphertext => $_getN(4);
+  @$pb.TagNumber(5)
+  set kemCiphertext($core.List<$core.int> value) => $_setBytes(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasKemCiphertext() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearKemCiphertext() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $core.bool get retry => $_getBF(5);
+  @$pb.TagNumber(6)
+  set retry($core.bool value) => $_setBool(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasRetry() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearRetry() => $_clearField(6);
+}
+
+class PolicyOffer extends $pb.GeneratedMessage {
+  factory PolicyOffer({
+    $core.List<$core.int>? signedPolicy,
+  }) {
+    final result = PolicyOffer._();
+    if (signedPolicy != null) result.signedPolicy = signedPolicy;
+    return result;
+  }
+
+  PolicyOffer._();
+
+  factory PolicyOffer.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PolicyOffer()..mergeFromBuffer(data, registry);
+  factory PolicyOffer.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PolicyOffer()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'PolicyOffer',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: PolicyOffer.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'signedPolicy', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PolicyOffer clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PolicyOffer copyWith(void Function(PolicyOffer) updates) =>
+      super.copyWith((message) => updates(message as PolicyOffer))
+          as PolicyOffer;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use PolicyOffer() / PolicyOffer.new instead')
+  static PolicyOffer create() => PolicyOffer._();
+  static $pb.GeneratedMessage $_createMessage() => PolicyOffer._();
+  @$core.override
+  PolicyOffer createEmptyInstance() => PolicyOffer._();
+  @$core.pragma('dart2js:noInline')
+  static PolicyOffer getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<PolicyOffer>(
+          PolicyOffer.$_createMessage);
+  static PolicyOffer? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get signedPolicy => $_getN(0);
+  @$pb.TagNumber(1)
+  set signedPolicy($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasSignedPolicy() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearSignedPolicy() => $_clearField(1);
+}
+
+/// Exactly one of the two fields is set.
+class Identity extends $pb.GeneratedMessage {
+  factory Identity({
+    $core.List<$core.int>? signedKeyBundle,
+    $core.List<$core.int>? keyBundleRef,
+  }) {
+    final result = Identity._();
+    if (signedKeyBundle != null) result.signedKeyBundle = signedKeyBundle;
+    if (keyBundleRef != null) result.keyBundleRef = keyBundleRef;
+    return result;
+  }
+
+  Identity._();
+
+  factory Identity.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Identity()..mergeFromBuffer(data, registry);
+  factory Identity.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Identity()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'Identity',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: Identity.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'signedKeyBundle', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        2, _omitFieldNames ? '' : 'keyBundleRef', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Identity clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Identity copyWith(void Function(Identity) updates) =>
+      super.copyWith((message) => updates(message as Identity)) as Identity;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use Identity() / Identity.new instead')
+  static Identity create() => Identity._();
+  static $pb.GeneratedMessage $_createMessage() => Identity._();
+  @$core.override
+  Identity createEmptyInstance() => Identity._();
+  @$core.pragma('dart2js:noInline')
+  static Identity getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<Identity>(Identity.$_createMessage);
+  static Identity? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get signedKeyBundle => $_getN(0);
+  @$pb.TagNumber(1)
+  set signedKeyBundle($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasSignedKeyBundle() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearSignedKeyBundle() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.List<$core.int> get keyBundleRef => $_getN(1);
+  @$pb.TagNumber(2)
+  set keyBundleRef($core.List<$core.int> value) => $_setBytes(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasKeyBundleRef() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearKeyBundleRef() => $_clearField(2);
+}
+
+/// Answer to a ref the receiver cannot resolve, at most once. Its body is empty.
+class NeedBundle extends $pb.GeneratedMessage {
+  factory NeedBundle() => NeedBundle._();
+
+  NeedBundle._();
+
+  factory NeedBundle.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      NeedBundle()..mergeFromBuffer(data, registry);
+  factory NeedBundle.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      NeedBundle()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'NeedBundle',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: NeedBundle.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  NeedBundle clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  NeedBundle copyWith(void Function(NeedBundle) updates) =>
+      super.copyWith((message) => updates(message as NeedBundle)) as NeedBundle;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use NeedBundle() / NeedBundle.new instead')
+  static NeedBundle create() => NeedBundle._();
+  static $pb.GeneratedMessage $_createMessage() => NeedBundle._();
+  @$core.override
+  NeedBundle createEmptyInstance() => NeedBundle._();
+  @$core.pragma('dart2js:noInline')
+  static NeedBundle getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<NeedBundle>(NeedBundle.$_createMessage);
+  static NeedBundle? _defaultInstance;
+}
+
+class Verify extends $pb.GeneratedMessage {
+  factory Verify({
+    SignatureBlock? transcriptSig,
+  }) {
+    final result = Verify._();
+    if (transcriptSig != null) result.transcriptSig = transcriptSig;
+    return result;
+  }
+
+  Verify._();
+
+  factory Verify.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Verify()..mergeFromBuffer(data, registry);
+  factory Verify.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Verify()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'Verify',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: Verify.$_createMessage)
+    ..aOM<SignatureBlock>(1, _omitFieldNames ? '' : 'transcriptSig',
+        subBuilder: SignatureBlock.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Verify clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Verify copyWith(void Function(Verify) updates) =>
+      super.copyWith((message) => updates(message as Verify)) as Verify;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use Verify() / Verify.new instead')
+  static Verify create() => Verify._();
+  static $pb.GeneratedMessage $_createMessage() => Verify._();
+  @$core.override
+  Verify createEmptyInstance() => Verify._();
+  @$core.pragma('dart2js:noInline')
+  static Verify getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<Verify>(Verify.$_createMessage);
+  static Verify? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  SignatureBlock get transcriptSig => $_getN(0);
+  @$pb.TagNumber(1)
+  set transcriptSig(SignatureBlock value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasTranscriptSig() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearTranscriptSig() => $_clearField(1);
+  @$pb.TagNumber(1)
+  SignatureBlock ensureTranscriptSig() => $_ensure(0);
+}
+
+class Finished extends $pb.GeneratedMessage {
+  factory Finished({
+    $core.List<$core.int>? mac,
+  }) {
+    final result = Finished._();
+    if (mac != null) result.mac = mac;
+    return result;
+  }
+
+  Finished._();
+
+  factory Finished.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Finished()..mergeFromBuffer(data, registry);
+  factory Finished.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Finished()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'Finished',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: Finished.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'mac', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Finished clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Finished copyWith(void Function(Finished) updates) =>
+      super.copyWith((message) => updates(message as Finished)) as Finished;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use Finished() / Finished.new instead')
+  static Finished create() => Finished._();
+  static $pb.GeneratedMessage $_createMessage() => Finished._();
+  @$core.override
+  Finished createEmptyInstance() => Finished._();
+  @$core.pragma('dart2js:noInline')
+  static Finished getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<Finished>(Finished.$_createMessage);
+  static Finished? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get mac => $_getN(0);
+  @$pb.TagNumber(1)
+  set mac($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasMac() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearMac() => $_clearField(1);
+}
+
+class Alert extends $pb.GeneratedMessage {
+  factory Alert({
+    $core.int? code,
+    $core.List<$core.int>? signedPolicy,
+  }) {
+    final result = Alert._();
+    if (code != null) result.code = code;
+    if (signedPolicy != null) result.signedPolicy = signedPolicy;
+    return result;
+  }
+
+  Alert._();
+
+  factory Alert.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Alert()..mergeFromBuffer(data, registry);
+  factory Alert.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Alert()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'Alert',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: Alert.$_createMessage)
+    ..aI(1, _omitFieldNames ? '' : 'code', fieldType: $pb.PbFieldType.OU3)
+    ..a<$core.List<$core.int>>(
+        2, _omitFieldNames ? '' : 'signedPolicy', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Alert clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Alert copyWith(void Function(Alert) updates) =>
+      super.copyWith((message) => updates(message as Alert)) as Alert;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use Alert() / Alert.new instead')
+  static Alert create() => Alert._();
+  static $pb.GeneratedMessage $_createMessage() => Alert._();
+  @$core.override
+  Alert createEmptyInstance() => Alert._();
+  @$core.pragma('dart2js:noInline')
+  static Alert getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<Alert>(Alert.$_createMessage);
+  static Alert? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.int get code => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set code($core.int value) => $_setUnsignedInt32(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasCode() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearCode() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.List<$core.int> get signedPolicy => $_getN(1);
+  @$pb.TagNumber(2)
+  set signedPolicy($core.List<$core.int> value) => $_setBytes(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasSignedPolicy() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearSignedPolicy() => $_clearField(2);
+}
+
 const $core.bool _omitFieldNames =
     $core.bool.fromEnvironment('protobuf.omit_field_names');
 const $core.bool _omitMessageNames =
