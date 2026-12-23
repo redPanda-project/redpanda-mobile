@@ -172,16 +172,6 @@ class GroupRepository {
       _db.groupPendingItems,
     )..where((t) => t.groupId.equals(row.groupId))).get();
 
-    Map<String, List<int>> pendingRotations = const {};
-    final rotationsJson = row.pendingRotations;
-    if (rotationsJson != null && rotationsJson.isNotEmpty) {
-      final decoded = jsonDecode(rotationsJson) as Map<String, dynamic>;
-      pendingRotations = {
-        for (final entry in decoded.entries)
-          entry.key: HEX.decode(entry.value as String),
-      };
-    }
-
     return GroupRegistration(
       groupId: row.groupId,
       label: row.label,
@@ -193,9 +183,24 @@ class GroupRepository {
       members: [for (final member in members) memberToInfo(member)],
       cryptoStateJson: row.cryptoState,
       pendingItems: [for (final item in pendingItems) item.payload.toList()],
-      pendingRotations: pendingRotations,
+      pendingRotations: _pendingRotations(row),
     );
   }
+
+  static Map<String, List<int>> _pendingRotations(GroupChannelRow row) {
+    final json = row.pendingRotations;
+    if (json == null || json.isEmpty) return const {};
+    final decoded = jsonDecode(json) as Map<String, dynamic>;
+    return {
+      for (final entry in decoded.entries)
+        entry.key: HEX.decode(entry.value as String),
+    };
+  }
+
+  /// Whether the group is too large for its last key change: the other
+  /// members did not get the key and cannot read new messages (T236).
+  static bool isKeyChangeStuck(GroupChannelRow row) =>
+      _pendingRotations(row).values.any(isOversizeRotationBox);
 
   static GroupMemberInfo memberToInfo(GroupMemberRow row) {
     return GroupMemberInfo(

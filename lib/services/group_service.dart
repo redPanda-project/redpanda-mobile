@@ -50,6 +50,15 @@ class GroupService {
   Timer? _rotationRetryTimer;
   final Duration _retryInterval;
 
+  /// How long a member change waits for the previous list to be stored.
+  final Duration storeWait;
+
+  /// Per group: the end of the queue of key rotations, and the member list of
+  /// the last one. Not [installed] means it is unknown whether it took place.
+  final Map<String, Future<void>> _turns = {};
+  final Map<String, ({List<GroupMemberInfo> members, bool installed})>
+  _rotated = {};
+
   /// How often undelivered sealed rotation boxes are retried. Decision 10
   /// relies on rotations arriving reliably — a member without its rotation
   /// is stuck buffering.
@@ -67,6 +76,7 @@ class GroupService {
     this._groups,
     this._outboundHandles, {
     this._retryInterval = rotationRetryInterval,
+    this.storeWait = const Duration(seconds: 5),
   });
 
   @visibleForTesting
@@ -107,7 +117,10 @@ class GroupService {
       final pending = row.pendingRotations;
       if (pending == null || pending.isEmpty || pending == '{}') continue;
       try {
-        await _client.retryPendingRotations(row.groupId);
+        await _inTurn(
+          row.groupId,
+          () => _client.retryPendingRotations(row.groupId),
+        );
       } catch (e) {
         debugPrint(
           'GroupService: rotation boxes for ${row.groupId} still pending: $e',
@@ -400,18 +413,76 @@ class GroupService {
 
   /// Removes [memberId] from the group and rotates the key so the removed
   /// member cannot read new messages (Decision 12).
-  Future<void> removeMember(String groupId, String memberId) async {
+  Future<void> removeMember(String groupId, String memberId) =>
+      _inTurn(groupId, () => _removeMember(groupId, memberId));
+
+  Future<void> _removeMember(String groupId, String memberId) async {
     final group = await _groups.getGroup(groupId);
     if (group == null || !group.isAdmin) {
       throw StateError('only the group admin can remove members');
     }
-    final members = await _groups.getMembers(groupId);
+    final members = await _currentMembers(groupId);
     final remaining = [
       for (final member in members)
-        if (member.memberId != memberId) GroupRepository.memberToInfo(member),
+        if (member.memberIdHex != memberId) member,
     ];
     if (remaining.length == members.length) return; // not a member
-    await _client.rotateGroupKey(groupId, members: remaining);
+    await _rotate(groupId, remaining);
+  }
+
+  /// Runs [change] after the earlier ones of [groupId], failed or not.
+  Future<void> _inTurn(String groupId, Future<void> Function() change) {
+    final result = (_turns[groupId] ?? Future<void>.value()).then(
+      (_) => change(),
+    );
+    _turns[groupId] = result.catchError((Object _) {});
+    return result;
+  }
+
+  Future<void> _rotate(String groupId, List<GroupMemberInfo> members) async {
+    void remember({required bool installed}) =>
+        _rotated[groupId] = (members: members, installed: installed);
+    try {
+      await _client.rotateGroupKey(groupId, members: members);
+      remember(installed: true);
+    } on GroupSendException {
+      remember(installed: true); // only the delivery is incomplete
+      rethrow;
+    } on TimeoutException {
+      remember(installed: false);
+      rethrow;
+    } on WorkerRestartedError {
+      remember(installed: false);
+      rethrow;
+    }
+  }
+
+  /// The member list to base the next change on. A rotation reaches the
+  /// database through its state update, after [_rotate] has returned: waits
+  /// up to [storeWait] for that, then takes the list of the rotation.
+  Future<List<GroupMemberInfo>> _currentMembers(String groupId) async {
+    final last = _rotated[groupId];
+    final expected = last == null
+        ? null
+        : {for (final member in last.members) member.memberIdHex};
+    const step = Duration(milliseconds: 50);
+    for (var waited = Duration.zero; ; waited += step) {
+      final rows = await _groups.getMembers(groupId);
+      final matches =
+          expected == null ||
+          setEquals({for (final row in rows) row.memberId}, expected);
+      if (!matches && waited < storeWait) {
+        await Future<void>.delayed(step);
+        continue;
+      }
+      if (last != null && !last.installed) {
+        // Waited once; from here on the database tells.
+        _rotated.remove(groupId);
+      } else if (last != null && !matches) {
+        return last.members;
+      }
+      return [for (final row in rows) GroupRepository.memberToInfo(row)];
+    }
   }
 
   /// Renames the group (admin only) and broadcasts the change.
@@ -439,7 +510,10 @@ class GroupService {
       _client.registerGroup(registration);
       if (registration.pendingRotations.isNotEmpty) {
         unawaited(
-          _client.retryPendingRotations(row.groupId).catchError((Object e) {
+          _inTurn(
+            row.groupId,
+            () => _client.retryPendingRotations(row.groupId),
+          ).catchError((Object e) {
             debugPrint(
               'GroupService: rotation boxes for ${row.groupId} still '
               'pending: $e',
@@ -463,6 +537,11 @@ class GroupService {
       return;
     }
 
+    // One at a time per group, each accept rotates the member list.
+    await _inTurn(event.groupIdHex, () => _admit(event));
+  }
+
+  Future<void> _admit(GroupHandshakeEvent event) async {
     // JoinAccept: only meaningful on the admin device of that group.
     final group = await _groups.getGroup(event.groupIdHex);
     if (group == null || !group.isAdmin) return;
@@ -471,15 +550,13 @@ class GroupService {
     final ohId = event.ohId;
     if (memberId == null || x25519Pub == null || ohId == null) return;
 
-    final members = await _groups.getMembers(event.groupIdHex);
-    final infos = [
-      for (final member in members) GroupRepository.memberToInfo(member),
-    ];
+    final infos = [...await _currentMembers(event.groupIdHex)];
     if (infos.any((m) => m.memberIdHex == memberId)) return; // duplicate
     // Admission uses the smaller limit: the rotation below carries the
     // whole member list in one cell (T212). Larger existing groups are still
     // restored and keep sending and receiving up to maxGroupMembers, but do
-    // not grow; their rotations fit one cell only up to about 11 members.
+    // not grow; their rotations fit one cell only up to about 12 to 15
+    // members, depending on the names (T236).
     if (infos.length + 1 > maxNewGroupMembers) {
       debugPrint(
         'GroupService: rejecting join for ${event.groupIdHex} — group full',
@@ -501,7 +578,7 @@ class GroupService {
     );
     // The rotation distributes the full member list — including the
     // newcomer's "real" invite (Decision 8).
-    await _client.rotateGroupKey(event.groupIdHex, members: infos);
+    await _rotate(event.groupIdHex, infos);
   }
 
   Future<String?> _channelLabel(String conversationId) async {

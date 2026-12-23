@@ -230,6 +230,35 @@ void main() {
     });
   });
 
+  testWidgets('the header tells the admin of a group with a stuck key change', (
+    tester,
+  ) async {
+    await db
+        .into(db.groupChannels)
+        .insert(
+          GroupChannelsCompanion.insert(
+            groupId: conversationUuid,
+            label: 'Runde',
+            isAdmin: const Value(true),
+            myMemberId: 'me',
+            mySignSeed: '',
+            myX25519Priv: '',
+            keyEpoch: const Value(1),
+            pendingRotations: Value('{"bob":"${'00' * 4000}"}'),
+          ),
+        );
+
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Others cannot read new messages, see group info'),
+      findsOneWidget,
+    );
+
+    await unmount(tester);
+  });
+
   group('ChatScreen mailbox overflow warning (MS02)', () {
     testWidgets('shows a snackbar when this channel overflows', (tester) async {
       await tester.pumpWidget(app());

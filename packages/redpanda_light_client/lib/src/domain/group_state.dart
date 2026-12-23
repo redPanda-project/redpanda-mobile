@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 
 /// One member of a group (Frontend MS08).
@@ -178,9 +179,12 @@ class GroupHandshakeEvent extends StateUpdate {
 /// and `rotateGroupKey`, so persisted groups with more than
 /// [maxNewGroupMembers] members keep being restored and keep sending and
 /// receiving messages. A key rotation of such a group (also the one after
-/// removing a member) carries the full member list in one cell and fits
-/// only up to about 11 members, i.e. removals in groups of up to about 12.
-/// New members are admitted only up to [maxNewGroupMembers].
+/// removing a member) carries the full member list in one cell: with
+/// 10-character names and IPv4 endpoints a list of up to 12 members fits,
+/// up to 14 with the endpoints left out (T236), i.e. removals in groups of
+/// up to 15. A larger one throws [GroupTooLargeException] and changes
+/// nothing. The endpoints are also left out when only the shorter list can
+/// ask for a delivery confirmation. New members are admitted only up to [maxNewGroupMembers].
 const int maxGroupMembers = 20;
 
 /// Admission limit for new groups and joins (T212), checked by

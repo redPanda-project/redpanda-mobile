@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
@@ -422,14 +424,171 @@ void main() {
       expect(client.rotations, isEmpty);
 
       // … and removing a member asks the client to rotate with the shrunken
-      // list. This only checks the hand-over: in groups above about 12
-      // members the real rotation box for the remaining members no longer
-      // fits one cell (see group_rotation_size_test.dart in the light client).
+      // list. This only checks the hand-over: in groups above about 15
+      // members the real client refuses the rotation (see
+      // group_rotation_size_test.dart in the light client).
       await service.removeMember(groupId, '01' * 32);
       expect(client.rotations, hasLength(1));
       expect(client.rotations.single.members, hasLength(maxGroupMembers - 1));
     },
   );
+
+  test('a removal the client refuses as too large leaves the database as it '
+      'was', () async {
+    final groupId = await adminGroupWithMembers(maxGroupMembers);
+    Future<List<Object>> stored() async => [
+      (await groups.getGroup(groupId))!,
+      ...await groups.getMembers(groupId),
+    ];
+    final before = await stored();
+    client.rotateError = GroupTooLargeException(maxGroupMembers - 1);
+
+    await expectLater(
+      service.removeMember(groupId, '01' * 32),
+      throwsA(isA<GroupTooLargeException>()),
+    );
+
+    expect(await stored(), before);
+  });
+
+  group('member changes of one group at the same time', () {
+    late _StoringClient storing;
+    late MessageSyncService sync;
+
+    setUp(() async {
+      await service.stop();
+      storing = _StoringClient()
+        ..ohRegistrationFactory = client.ohRegistrationFactory;
+      final messages = MessageRepository(db);
+      final handles = OutboundHandleRepository(db);
+      sync = MessageSyncService(
+        storing,
+        messages,
+        handles,
+        db,
+        groups,
+        OutboxService(messages, storing, groups),
+      )..start();
+      service = GroupService(
+        storing,
+        groups,
+        handles,
+        storeWait: const Duration(milliseconds: 100),
+      )..start();
+    });
+
+    tearDown(() async {
+      await sync.stop();
+      await storing.disconnect();
+    });
+
+    GroupHandshakeEvent accept(String groupId, String id) =>
+        GroupHandshakeEvent(
+          channelId: 'chan-$id',
+          isProposal: false,
+          groupIdHex: groupId,
+          memberIdHex: id * 64,
+          x25519PubHex: 'f' * 64,
+          ohId: List.filled(20, 9),
+          ohEndpoint: 'localhost:59700',
+        );
+
+    Future<Set<String>> storedIds(String groupId) async => {
+      for (final m in await groups.getMembers(groupId)) m.memberId[0],
+    };
+
+    test('two accepts both end up in the group', () async {
+      final groupId = await service.createGroup('Runde', const []);
+      final me = (await groups.getGroup(groupId))!.myMemberId[0];
+
+      storing.stateController
+        ..add(accept(groupId, 'x'))
+        ..add(accept(groupId, 'y'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      expect(await storedIds(groupId), {me, 'x', 'y'});
+
+      // A removal right after an accept keeps the newcomer.
+      storing.stateController.add(accept(groupId, 'z'));
+      await service.removeMember(groupId, 'x' * 64);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(await storedIds(groupId), {me, 'y', 'z'});
+    });
+
+    /// A group of this device and `x`, stored; later states arrive late.
+    Future<(String, String)> groupWithLateStorage() async {
+      final groupId = await service.createGroup('Runde', const []);
+      final me = (await groups.getGroup(groupId))!.myMemberId[0];
+      storing.stateController.add(accept(groupId, 'x'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(await storedIds(groupId), {me, 'x'});
+      storing.storeDelay = const Duration(milliseconds: 600);
+      return (groupId, me);
+    }
+
+    test('two accepts keep both when storing takes long', () async {
+      final (groupId, me) = await groupWithLateStorage();
+
+      storing.stateController
+        ..add(accept(groupId, 'y'))
+        ..add(accept(groupId, 'z'));
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      expect(await storedIds(groupId), {me, 'x', 'y', 'z'});
+    });
+
+    test('a removal holds when storing takes long', () async {
+      final (groupId, me) = await groupWithLateStorage();
+
+      final removal = service.removeMember(groupId, 'x' * 64);
+      storing.stateController.add(accept(groupId, 'y'));
+      await removal;
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      expect(await storedIds(groupId), {me, 'y'});
+    });
+
+    test('a failed rotation does not hold up the next one', () async {
+      await service.stop();
+      service = GroupService(
+        storing,
+        groups,
+        OutboundHandleRepository(db),
+        storeWait: const Duration(minutes: 1),
+      )..start();
+      final groupId = await service.createGroup('Runde', const []);
+      final me = (await groups.getGroup(groupId))!.myMemberId[0];
+      storing.failWith = StateError('refused');
+
+      storing.stateController
+        ..add(accept(groupId, 'x'))
+        ..add(accept(groupId, 'y'));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      expect(await storedIds(groupId), {me, 'y'});
+    });
+
+    test(
+      'after a rotation with unknown outcome the stored list counts',
+      () async {
+        for (final error in [
+          TimeoutException('lost'),
+          WorkerRestartedError(),
+        ]) {
+          final groupId = await service.createGroup('Runde', const []);
+          final me = (await groups.getGroup(groupId))!.myMemberId[0];
+          storing.failWith = error;
+
+          storing.stateController
+            ..add(accept(groupId, 'x'))
+            ..add(accept(groupId, 'y'));
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+
+          expect(await storedIds(groupId), {me, 'y'}, reason: '$error');
+        }
+      },
+    );
+  });
 
   test('group state updates from the client are persisted wholesale', () async {
     final groupId = await service.createGroup('Runde', const []);
@@ -637,4 +796,40 @@ void main() {
     await service.dismissInvite('c' * 64);
     expect(await groups.getGroup('c' * 64), isNotNull);
   });
+}
+
+/// Publishes the state of every rotation, as the real client does.
+class _StoringClient extends FakeRedPandaClient {
+  /// Thrown by the next rotation that adds someone.
+  Object? failWith;
+  Duration storeDelay = Duration.zero;
+  int _epoch = 0;
+
+  @override
+  Future<void> rotateGroupKey(
+    String groupId, {
+    required List<GroupMemberInfo> members,
+    String? label,
+  }) async {
+    final error = failWith;
+    if (error != null && members.length > 1) {
+      failWith = null;
+      throw error;
+    }
+    await super.rotateGroupKey(groupId, members: members, label: label);
+    final update = GroupStateUpdate(
+      groupId: groupId,
+      label: label ?? 'Runde',
+      keyEpoch: ++_epoch,
+      members: members,
+      cryptoStateJson: '{"v":1}',
+      pendingItems: const [],
+      pendingRotations: const {},
+    );
+    if (storeDelay == Duration.zero) {
+      stateController.add(update);
+    } else {
+      Timer(storeDelay, () => stateController.add(update));
+    }
+  }
 }

@@ -536,11 +536,16 @@ class EventGroupOpDone extends IsolateEvent {
 
   /// Proto Status name when a node rejected a deposit (DepositException).
   final String? statusCode;
+
+  /// Set when a rotation was too large ([GroupTooLargeException]).
+  final int? tooLargeMemberCount;
+
   EventGroupOpDone(
     this.requestId, {
     this.error,
     this.failedMemberIds,
     this.statusCode,
+    this.tooLargeMemberCount,
   });
 }
 
