@@ -175,7 +175,7 @@ flutter test --exclude-tags 'e2e || lab'
 
 # 1e) E2E suites — CI always runs these, serially, before the merge;
 #     optional locally via --with-e2e
-flutter test --tags e2e --concurrency=1
+flutter test test/e2e --tags e2e --concurrency=1
 ```
 
 > **Important:** Formatting checks ALL files in the directory, not just changed files.
