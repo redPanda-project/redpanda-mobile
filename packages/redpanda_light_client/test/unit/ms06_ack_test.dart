@@ -216,6 +216,13 @@ void main() {
   });
 
   group('NodeScorer', () {
+    test('a later success clears the mark of a failed round trip', () {
+      final scorer = NodeScorer()..recordFailure(['n1']);
+      expect(scorer.failedSinceSuccess('n1'), isTrue);
+      scorer.recordSuccess(['n1'], 10);
+      expect(scorer.failedSinceSuccess('n1'), isFalse);
+    });
+
     test('scores successes and failures with running latency average', () {
       final scorer = NodeScorer();
       expect(scorer.score('n1'), NodeScorer.neutralScore);
