@@ -145,9 +145,8 @@ final RegExp _connectedLine = RegExp(
 /// node is stopped and the failure is thrown.
 ///
 /// One at a time although it costs about a second per node: a suite seeds each
-/// node only with the nodes before it, so of every pair exactly one side dials.
-/// Nodes that start together have to dial each other, and two nodes dialing each
-/// other at once can lose a link again after [waitForNodeMesh] has counted it.
+/// node only with the nodes before it, so of every pair exactly one side dials
+/// and [waitForNodeMesh] sees each link once.
 Future<void> startNodes(List<RedPandaNodeLauncher> nodes) async {
   try {
     for (final node in nodes) {
