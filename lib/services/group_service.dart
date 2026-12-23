@@ -50,8 +50,13 @@ class GroupService {
   Timer? _rotationRetryTimer;
   final Duration _retryInterval;
 
-  /// How long a member change waits for the previous list to be stored.
+  /// How long a member change waits for the previous list to be stored, and
+  /// a rotation for its own state before its boxes are sent.
   final Duration storeWait;
+
+  /// Groups whose last rotation was not stored in time, with the epoch the
+  /// database had before it. The periodic pass takes care of them.
+  final Map<String, int> _undelivered = {};
 
   /// Per group: the end of the queue of key rotations, and the member list of
   /// the last one. Not [installed] means it is unknown whether it took place.
@@ -121,7 +126,13 @@ class GroupService {
   Future<void> retryPendingRotations() async {
     for (final row in await _groups.getAllGroups()) {
       final pending = row.pendingRotations;
-      if (pending == null || pending.isEmpty || pending == '{}') continue;
+      final late = _undelivered[row.groupId];
+      if (late == null &&
+          (pending == null || pending.isEmpty || pending == '{}')) {
+        continue;
+      }
+      // Stored now: this call delivers it. Else the client emits it again.
+      if (late != null && row.keyEpoch > late) _undelivered.remove(row.groupId);
       try {
         await _inTurn(
           row.groupId,
@@ -487,7 +498,10 @@ class GroupService {
     const step = Duration(milliseconds: 50);
     for (var waited = Duration.zero; ; waited += step) {
       final row = await _groups.getGroup(groupId);
-      if (row == null) return; // the group is gone
+      if (row == null) {
+        _undelivered.remove(groupId); // the group is gone
+        return;
+      }
       final stored =
           row.keyEpoch > before &&
           setEquals({
@@ -495,17 +509,25 @@ class GroupService {
               member.memberId,
           }, expected);
       if (stored) {
+        _undelivered.remove(groupId);
         await _client.retryPendingRotations(groupId, storedEpoch: row.keyEpoch);
         return;
       }
-      if (waited >= storeWait) return;
+      if (waited >= storeWait) {
+        // Late, or the write failed: the client emits the state again, and
+        // the periodic pass delivers once it is stored.
+        _undelivered.putIfAbsent(groupId, () => before);
+        await _client.retryPendingRotations(groupId, storedEpoch: row.keyEpoch);
+        return;
+      }
       await Future<void>.delayed(step);
     }
   }
 
   /// The member list to base the next change on. A rotation reaches the
-  /// database through its state update, after [_rotate] has returned: waits
-  /// up to [storeWait] for that, then takes the list of the rotation.
+  /// database through its state update; [_rotate] normally waits for that,
+  /// but not for longer than [storeWait]. Waits up to [storeWait] more, then
+  /// takes the list of the rotation.
   Future<List<GroupMemberInfo>> _currentMembers(String groupId) async {
     final last = _rotated[groupId];
     final expected = last == null
@@ -556,6 +578,7 @@ class GroupService {
   /// Leaves the group locally (v1: no leave protocol — the admin removes
   /// unreachable members; our mailbox simply stops being fetched).
   Future<void> leaveGroup(String groupId) {
+    _undelivered.remove(groupId);
     _rotated.remove(groupId);
     _installed.remove(groupId);
     _unsure.remove(groupId);

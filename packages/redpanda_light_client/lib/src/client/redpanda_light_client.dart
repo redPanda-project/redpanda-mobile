@@ -7614,8 +7614,12 @@ class RedPandaLightClient implements RedPandaClient {
       );
     }
     // The app has not stored this epoch yet. Sending now could hand out a
-    // secret that a restart forgets; a later call delivers.
-    if (storedEpoch != null && storedEpoch != group.session.epoch) return;
+    // secret that a restart forgets; a later call delivers. A lower epoch
+    // may mean the app lost the update, so it gets the state again.
+    if (storedEpoch != null && storedEpoch != group.session.epoch) {
+      if (storedEpoch < group.session.epoch) _emitGroupState(group);
+      return;
+    }
     if (group.pendingRotations.values.any(isOversizeRotationBox)) {
       // T236: such a box cannot be sent, so rotate anew. In a group too large
       // for that the boxes stay stored as the mark of it.

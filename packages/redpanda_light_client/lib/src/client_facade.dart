@@ -211,7 +211,8 @@ abstract class RedPandaClient {
   ///
   /// With [storedEpoch], the epoch the app has stored for the group, nothing
   /// is sent (and nothing is rotated) unless it equals the current epoch of
-  /// the group. A rotation made here then is not sent either; the next call
+  /// the group. If it is lower, the state is emitted again, in case the app
+  /// lost the update. A rotation made here is not sent either; the next call
   /// does that.
   Future<void> retryPendingRotations(String groupId, {int? storedEpoch});
 

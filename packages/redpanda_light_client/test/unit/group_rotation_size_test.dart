@@ -796,6 +796,33 @@ void main() {
       },
     );
 
+    test('a lower epoch makes the client emit the state again', () async {
+      final roster = await Roster.create(3);
+      final admin = await adminOf(roster);
+      await admin.client.rotateGroupKey(
+        groupId,
+        members: roster.members,
+        deliver: false,
+      );
+      await waitFor(() => admin.states.isNotEmpty);
+      final emitted = admin.states.length;
+
+      await admin.client.retryPendingRotations(groupId, storedEpoch: 3);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(admin.states, hasLength(emitted));
+
+      await admin.client.retryPendingRotations(groupId, storedEpoch: 1);
+      await waitFor(() => admin.states.length == emitted + 1);
+      expect(admin.states.last.keyEpoch, 2);
+      expect(admin.states.last.pendingRotations, hasLength(2));
+      expect(await sent(admin), 0);
+
+      await admin.client.retryPendingRotations(groupId, storedEpoch: 2);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(admin.states, hasLength(emitted + 1));
+      expect(await sent(admin), 2);
+    });
+
     test('an oversize box is rotated anew and sent only by the next '
         'retry', () async {
       final roster = await Roster.create(13);
@@ -804,10 +831,10 @@ void main() {
       // Never rotate on top of an epoch the app has not stored.
       await admin.client.retryPendingRotations(groupId, storedEpoch: 0);
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      expect(admin.states, isEmpty);
+      expect(admin.states.where((s) => s.keyEpoch > 1), isEmpty);
 
       await admin.client.retryPendingRotations(groupId, storedEpoch: 1);
-      await waitFor(() => admin.states.isNotEmpty);
+      await waitFor(() => admin.states.any((s) => s.keyEpoch == 2));
       expect(admin.states.last.keyEpoch, 2);
       expect(admin.states.last.pendingRotations, hasLength(12));
       expect(await sent(admin), 0);
