@@ -5111,14 +5111,18 @@ class RedPandaLightClient implements RedPandaClient {
     // could never send would stall the isolate (fetch/register timeouts).
     // T239: a repeated lookup of today's key only ends elsewhere: not at the
     // node asked last and, if possible, not at the one asked for yesterday's.
-    // The rest of its route is free, so it keeps the usual length.
+    // The node asked last stays off the whole route if a route of the usual
+    // length can be built without it.
     final repeated = day == 0 && avoidExitNodeId != null;
     var hops = _selectGarlicHops(
       channelId,
       submitVia,
-      avoidExitNodeId: repeated ? null : avoidExitNodeId,
+      avoidExitNodeId: avoidExitNodeId,
     );
     if (repeated) {
+      if (hops.length < defaultHopCount) {
+        hops = _selectGarlicHops(channelId, submitVia);
+      }
       final yesterdayExit = _lastYesterdayExit[channelId];
       for (final avoid in [
         {avoidExitNodeId, ?yesterdayExit},
