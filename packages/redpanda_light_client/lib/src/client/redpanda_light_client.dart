@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart' show mergeSort;
 import 'package:meta/meta.dart';
 import 'package:fixnum/fixnum.dart' as fixnum;
 
@@ -216,7 +217,10 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// Items asked for per fetch. After a timeout a mailbox asks for fewer
   /// ([reducedFetchBatchLimit], then one), as a full batch may not fit into
-  /// [fetchResponseTimeout] on a slow link; answers double it back (T233).
+  /// [fetchResponseTimeout] on a slow link; answers double it again, for a
+  /// while only up to below the size that failed (T233). All mailboxes of a
+  /// host ask for at most [reducedFetchBatchLimit] while one of its fetches
+  /// is unanswered.
   static const int fetchBatchLimit = 50;
   static const int reducedFetchBatchLimit = 5;
 
@@ -228,6 +232,9 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// Unanswered fetches per node (id, else address), over all its mailboxes.
   final Map<String, _Unanswered> _hostFetches = {};
+
+  /// Fetches left unanswered so far; numbers them (see [_Unanswered.latest]).
+  int _unansweredFetches = 0;
 
   static String _hostKey(ActivePeer peer) =>
       peer.discoveredNodeId ?? peer.address;
@@ -1983,8 +1990,10 @@ class RedPandaLightClient implements RedPandaClient {
       RpLog.info('RedPandaLightClient: dropping malformed Notify: $e');
       return;
     }
-    final known = _registeredOHs.any((oh) => _sameBytes(oh.ohId, notify.ohId));
-    if (!known) {
+    final named = _registeredOHs
+        .where((oh) => _sameBytes(oh.ohId, notify.ohId))
+        .firstOrNull;
+    if (named == null) {
       RpLog.info(
         'RedPandaLightClient: Notify for unknown OH '
         '${_hexEncode(notify.ohId)} — ignoring',
@@ -1996,6 +2005,7 @@ class RedPandaLightClient implements RedPandaClient {
       'pulling mailbox poll forward',
     );
     if (RpDiag.enabled) _diagFetchStats.notifies++;
+    _mailboxFetches[named]?.resume();
     // Keep the fast cadence going: a Notify means the conversation is live.
     _lastChatActivity = DateTime.now();
     // T167 diagnostics: where in the poll schedule did this Notify land?
@@ -6240,7 +6250,12 @@ class RedPandaLightClient implements RedPandaClient {
     );
     final now = DateTime.now();
     final state = _fetchesOf(oh);
-    final limit = state.batch;
+    final endpoint = oh.serverEndpoint;
+    final knownHost = endpoint == null ? null : _livePeerFor(endpoint);
+    final limit =
+        knownHost != null && _hostFetches.containsKey(_hostKey(knownHost))
+        ? min(state.batch, reducedFetchBatchLimit)
+        : state.batch;
 
     // Build signing bytes (v2 Ed25519, 0x02 prefix added by OHKeypair.sign):
     // [CMD_BYTE(152) | oh_id | timestamp_ms(8 BE) | nonce | limit(4 BE) | cursor(8 BE)]
@@ -6296,12 +6311,23 @@ class RedPandaLightClient implements RedPandaClient {
 
     // T233: pauses in asking, after fetches that went unanswered.
     final hostKey = _hostKey(activePeer);
-    if (_hostFetches[hostKey]?.isPaused(_elapsed()) == true) {
-      _emitFetchStatus(oh, false, 'host node not answering');
-      if (oh.serverEndpoint != null) {
-        _noteHostUnreachable(oh, 'host node not answering');
+    final pausedHost = _hostFetches[hostKey];
+    if (pausedHost != null && pausedHost.isPaused(_elapsed())) {
+      // A skipped fetch counts towards the failover once per unanswered
+      // fetch of the host, but it never gives a mailbox up: the count that
+      // would is taken only from asking that mailbox itself.
+      final counts = state.countedFetch != pausedHost.latest;
+      final failures = _fetchFailureCounts[_hexEncode(oh.ohId)] ?? 0;
+      if (!counts ||
+          failures < failoverFetchFailureThreshold - 1 ||
+          !_canFailOver(oh)) {
+        _emitFetchStatus(oh, false, 'host node not answering');
+        if (counts && oh.serverEndpoint != null) {
+          state.countedFetch = pausedHost.latest;
+          _noteHostUnreachable(oh, 'host node not answering');
+        }
+        return [];
       }
-      return [];
     }
     if (state.isPaused(_elapsed())) return [];
 
@@ -6336,8 +6362,13 @@ class RedPandaLightClient implements RedPandaClient {
         state.batch = limit > reducedFetchBatchLimit
             ? reducedFetchBatchLimit
             : 1;
+        if (state.count == 0) {
+          state.ceiling = limit;
+          state.ceilingUntil = _elapsed() + _MailboxFetches.ceilingLifetime;
+        }
         final host = _hostFetches[hostKey] ??= _Unanswered();
         host.note(_elapsed(), _Unanswered.hostPauseCap);
+        host.latest = state.countedFetch = ++_unansweredFetches;
         // While the whole host is silent the mailbox is not the odd one out:
         // it is asked again as soon as the host would be.
         state.note(
@@ -6346,6 +6377,10 @@ class RedPandaLightClient implements RedPandaClient {
               ? _Unanswered.hostPauseCap
               : _Unanswered.mailboxPauseCap,
         );
+        // Asked again soon after the reconnect, unless that has to wait.
+        if (!state.isPaused(_elapsed()) && !host.isPaused(_elapsed())) {
+          state.awaitsHost = true;
+        }
         // Fire and forget: the caller already waited a full
         // fetchResponseTimeout — the redial must not extend that further.
         unawaited(_forceReconnect(activePeer, 'fetch'));
@@ -6354,7 +6389,10 @@ class RedPandaLightClient implements RedPandaClient {
     }
     _hostFetches.remove(hostKey);
     state.answered();
-    state.batch = min(fetchBatchLimit, limit * 2);
+    final doubled = min(fetchBatchLimit, limit * 2);
+    state.batch = doubled >= state.ceiling && _elapsed() < state.ceilingUntil
+        ? limit
+        : doubled;
 
     // Parse FetchResponse protobuf
     final response = FetchResponse.fromBuffer(responseBytes);
@@ -8168,9 +8206,11 @@ class RedPandaLightClient implements RedPandaClient {
     if (_pollInProgress) return;
     _pollInProgress = true;
     final started = DateTime.now();
-    final targets = _registeredOHs
-        .where((oh) => _pollFollowUpOhs.contains(_hexEncode(oh.ohId)))
-        .toList();
+    final targets = _inAskingOrder(
+      _registeredOHs.where(
+        (oh) => _pollFollowUpOhs.contains(_hexEncode(oh.ohId)),
+      ),
+    );
     _pollFollowUpOhs.clear();
     _startCycleFetchPhases(targets);
     var fetched = 0;
@@ -8187,6 +8227,17 @@ class RedPandaLightClient implements RedPandaClient {
         '${DateTime.now().difference(started).inMilliseconds}ms',
       );
     }
+  }
+
+  /// Mailboxes with fewer unanswered fetches of their own are asked first,
+  /// else in the order given (T233).
+  List<OHRegistration> _inAskingOrder(Iterable<OHRegistration> ohs) {
+    final ordered = ohs.toList();
+    mergeSort<OHRegistration>(
+      ordered,
+      compare: (a, b) => _fetchesOf(a).count - _fetchesOf(b).count,
+    );
+    return ordered;
   }
 
   void _startCycleFetchPhases(List<OHRegistration> ohs) {
@@ -8261,11 +8312,15 @@ class RedPandaLightClient implements RedPandaClient {
     // T167: OHs with a missed Notify go first; this cycle covers them, so
     // the pending follow-up is dropped.
     final snapshot = [
-      ..._registeredOHs.where(
-        (oh) => _pollFollowUpOhs.contains(_hexEncode(oh.ohId)),
+      ..._inAskingOrder(
+        _registeredOHs.where(
+          (oh) => _pollFollowUpOhs.contains(_hexEncode(oh.ohId)),
+        ),
       ),
-      ..._registeredOHs.where(
-        (oh) => !_pollFollowUpOhs.contains(_hexEncode(oh.ohId)),
+      ..._inAskingOrder(
+        _registeredOHs.where(
+          (oh) => !_pollFollowUpOhs.contains(_hexEncode(oh.ohId)),
+        ),
       ),
     ];
     _pollFollowUpOhs.clear();
@@ -8574,6 +8629,9 @@ class _Unanswered {
   int count = 0;
   Duration _until = Duration.zero;
 
+  /// Of a node: the number of its latest unanswered fetch.
+  int latest = 0;
+
   void note(Duration now, Duration cap) {
     if (++count < threshold) return;
     final pause =
@@ -8583,9 +8641,12 @@ class _Unanswered {
 
   bool isPaused(Duration now) => now < _until;
 
+  /// Ends the pause; the next unanswered fetch starts one again.
+  void resume() => _until = Duration.zero;
+
   void answered() {
     count = 0;
-    _until = Duration.zero;
+    resume();
   }
 }
 
@@ -8593,6 +8654,16 @@ class _Unanswered {
 class _MailboxFetches extends _Unanswered {
   /// Items to ask for.
   int batch = RedPandaLightClient.fetchBatchLimit;
+
+  /// The size that failed first since an answer; until [ceilingUntil], [batch]
+  /// does not grow up to it.
+  int ceiling = 0;
+  Duration ceilingUntil = Duration.zero;
+  static const Duration ceilingLifetime = Duration(minutes: 10);
+
+  /// [_Unanswered.latest] of its node when a fetch last counted towards the
+  /// failover.
+  int countedFetch = 0;
 
   /// Until when its host being away is our own redial.
   Duration? redialUntil;
