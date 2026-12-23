@@ -844,6 +844,11 @@ void main() {
         ..answersFetch = false;
       await sweep(net);
       expect(host.registrations, hasLength(1));
+      // The dropped connection is redialed.
+      await waitFor(
+        () => net.client.activePeerAddresses.contains(host.endpoint),
+        description: 'host back',
+      );
       await sweep(net, after: beyondGrace);
       expect(host.registrations, hasLength(2));
       for (final oh in handles) {
