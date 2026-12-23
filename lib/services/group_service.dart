@@ -62,6 +62,9 @@ class GroupService {
   /// Per group: the member list of the last rotation that did take place.
   final Map<String, List<GroupMemberInfo>> _installed = {};
 
+  /// Per group: the member ids of the rotations with unknown outcome since.
+  final Map<String, List<Set<String>>> _unsure = {};
+
   /// How often undelivered sealed rotation boxes are retried. Decision 10
   /// relies on rotations arriving reliably — a member without its rotation
   /// is stuck buffering.
@@ -445,7 +448,12 @@ class GroupService {
   Future<void> _rotate(String groupId, List<GroupMemberInfo> members) async {
     void remember({required bool installed}) {
       _rotated[groupId] = (members: members, installed: installed);
-      if (installed) _installed[groupId] = members;
+      if (installed) {
+        _installed[groupId] = members;
+        _unsure.remove(groupId);
+      } else {
+        (_unsure[groupId] ??= []).add({for (final m in members) m.memberIdHex});
+      }
     }
 
     try {
@@ -482,15 +490,17 @@ class GroupService {
         continue;
       }
       if (last != null && !last.installed) {
-        // Waited once. Unless the database has the list by now, the last
-        // certain one holds; else the database tells from here on.
+        // Waited once. Unless the database has one of the unsure lists by
+        // now, the last certain one holds; else the database tells from here
+        // on. The unsure ones stay, they may still be stored later.
         final certain = _installed[groupId];
-        if (!matches && certain != null) {
-          _rotated[groupId] = (members: certain, installed: true);
-          return certain;
-        }
+        final stored = {for (final row in rows) row.memberId};
+        final tookPlace =
+            _unsure[groupId]?.any((ids) => setEquals(ids, stored)) ?? false;
+        if (!tookPlace && certain != null) return certain;
         _rotated.remove(groupId);
         _installed.remove(groupId);
+        _unsure.remove(groupId);
       } else if (last != null && !matches) {
         return last.members;
       }
@@ -511,6 +521,9 @@ class GroupService {
   /// Leaves the group locally (v1: no leave protocol — the admin removes
   /// unreachable members; our mailbox simply stops being fetched).
   Future<void> leaveGroup(String groupId) {
+    _rotated.remove(groupId);
+    _installed.remove(groupId);
+    _unsure.remove(groupId);
     return _groups.deleteGroup(groupId);
   }
 

@@ -383,7 +383,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(group.label),
+                  Text(
+                    group.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   Text(
                     group.isAdmin && GroupRepository.isKeyChangeStuck(group)
                         ? 'Key not sent, see group info'

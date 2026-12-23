@@ -259,6 +259,35 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('the header keeps a long group name on one line', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const name = 'Wandergruppe und Lesekreis am Dienstag im Nordviertel';
+    await db
+        .into(db.groupChannels)
+        .insert(
+          GroupChannelsCompanion.insert(
+            groupId: conversationUuid,
+            label: name,
+            myMemberId: 'me',
+            mySignSeed: '',
+            myX25519Priv: '',
+            keyEpoch: const Value(1),
+          ),
+        );
+
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final title = tester.widget<Text>(find.text(name));
+    expect(title.maxLines, 1);
+    expect(title.overflow, TextOverflow.ellipsis);
+
+    await unmount(tester);
+  });
+
   group('ChatScreen mailbox overflow warning (MS02)', () {
     testWidgets('shows a snackbar when this channel overflows', (tester) async {
       await tester.pumpWidget(app());
