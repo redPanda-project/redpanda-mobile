@@ -229,3 +229,132 @@ const SignedPolicy$json = {
 final $typed_data.Uint8List signedPolicyDescriptor = $convert.base64Decode(
     'CgxTaWduZWRQb2xpY3kSFgoGcG9saWN5GAEgASgMUgZwb2xpY3kSQAoJcm9vdF9zaWdzGAIgAy'
     'gLMiMuaW0ucmVkcGFuZGEuY3J5cHRvLnByb3RvLlNpZ25hdHVyZVIIcm9vdFNpZ3M=');
+
+@$core.Deprecated('Use clientHelloDescriptor instead')
+const ClientHello$json = {
+  '1': 'ClientHello',
+  '2': [
+    {'1': 'client_type', '3': 1, '4': 1, '5': 13, '10': 'clientType'},
+    {'1': 'suites', '3': 2, '4': 3, '5': 13, '10': 'suites'},
+    {'1': 'policy_epoch', '3': 3, '4': 1, '5': 4, '10': 'policyEpoch'},
+    {'1': 'nonce', '3': 4, '4': 1, '5': 12, '10': 'nonce'},
+    {'1': 'share_suite', '3': 5, '4': 1, '5': 13, '10': 'shareSuite'},
+    {'1': 'kem_public', '3': 6, '4': 1, '5': 12, '10': 'kemPublic'},
+    {'1': 'listen_port', '3': 7, '4': 1, '5': 13, '10': 'listenPort'},
+  ],
+};
+
+/// Descriptor for `ClientHello`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List clientHelloDescriptor = $convert.base64Decode(
+    'CgtDbGllbnRIZWxsbxIfCgtjbGllbnRfdHlwZRgBIAEoDVIKY2xpZW50VHlwZRIWCgZzdWl0ZX'
+    'MYAiADKA1SBnN1aXRlcxIhCgxwb2xpY3lfZXBvY2gYAyABKARSC3BvbGljeUVwb2NoEhQKBW5v'
+    'bmNlGAQgASgMUgVub25jZRIfCgtzaGFyZV9zdWl0ZRgFIAEoDVIKc2hhcmVTdWl0ZRIdCgprZW'
+    '1fcHVibGljGAYgASgMUglrZW1QdWJsaWMSHwoLbGlzdGVuX3BvcnQYByABKA1SCmxpc3RlblBv'
+    'cnQ=');
+
+@$core.Deprecated('Use serverHelloDescriptor instead')
+const ServerHello$json = {
+  '1': 'ServerHello',
+  '2': [
+    {'1': 'selected_suite', '3': 1, '4': 1, '5': 13, '10': 'selectedSuite'},
+    {'1': 'suites', '3': 2, '4': 3, '5': 13, '10': 'suites'},
+    {'1': 'policy_epoch', '3': 3, '4': 1, '5': 4, '10': 'policyEpoch'},
+    {'1': 'nonce', '3': 4, '4': 1, '5': 12, '10': 'nonce'},
+    {'1': 'kem_ciphertext', '3': 5, '4': 1, '5': 12, '10': 'kemCiphertext'},
+    {'1': 'retry', '3': 6, '4': 1, '5': 8, '10': 'retry'},
+  ],
+};
+
+/// Descriptor for `ServerHello`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List serverHelloDescriptor = $convert.base64Decode(
+    'CgtTZXJ2ZXJIZWxsbxIlCg5zZWxlY3RlZF9zdWl0ZRgBIAEoDVINc2VsZWN0ZWRTdWl0ZRIWCg'
+    'ZzdWl0ZXMYAiADKA1SBnN1aXRlcxIhCgxwb2xpY3lfZXBvY2gYAyABKARSC3BvbGljeUVwb2No'
+    'EhQKBW5vbmNlGAQgASgMUgVub25jZRIlCg5rZW1fY2lwaGVydGV4dBgFIAEoDFINa2VtQ2lwaG'
+    'VydGV4dBIUCgVyZXRyeRgGIAEoCFIFcmV0cnk=');
+
+@$core.Deprecated('Use policyOfferDescriptor instead')
+const PolicyOffer$json = {
+  '1': 'PolicyOffer',
+  '2': [
+    {'1': 'signed_policy', '3': 1, '4': 1, '5': 12, '10': 'signedPolicy'},
+  ],
+};
+
+/// Descriptor for `PolicyOffer`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List policyOfferDescriptor = $convert.base64Decode(
+    'CgtQb2xpY3lPZmZlchIjCg1zaWduZWRfcG9saWN5GAEgASgMUgxzaWduZWRQb2xpY3k=');
+
+@$core.Deprecated('Use identityDescriptor instead')
+const Identity$json = {
+  '1': 'Identity',
+  '2': [
+    {
+      '1': 'signed_key_bundle',
+      '3': 1,
+      '4': 1,
+      '5': 12,
+      '10': 'signedKeyBundle'
+    },
+    {'1': 'key_bundle_ref', '3': 2, '4': 1, '5': 12, '10': 'keyBundleRef'},
+  ],
+};
+
+/// Descriptor for `Identity`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List identityDescriptor = $convert.base64Decode(
+    'CghJZGVudGl0eRIqChFzaWduZWRfa2V5X2J1bmRsZRgBIAEoDFIPc2lnbmVkS2V5QnVuZGxlEi'
+    'QKDmtleV9idW5kbGVfcmVmGAIgASgMUgxrZXlCdW5kbGVSZWY=');
+
+@$core.Deprecated('Use needBundleDescriptor instead')
+const NeedBundle$json = {
+  '1': 'NeedBundle',
+};
+
+/// Descriptor for `NeedBundle`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List needBundleDescriptor =
+    $convert.base64Decode('CgpOZWVkQnVuZGxl');
+
+@$core.Deprecated('Use verifyDescriptor instead')
+const Verify$json = {
+  '1': 'Verify',
+  '2': [
+    {
+      '1': 'transcript_sig',
+      '3': 1,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.crypto.proto.SignatureBlock',
+      '10': 'transcriptSig'
+    },
+  ],
+};
+
+/// Descriptor for `Verify`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List verifyDescriptor = $convert.base64Decode(
+    'CgZWZXJpZnkSTwoOdHJhbnNjcmlwdF9zaWcYASABKAsyKC5pbS5yZWRwYW5kYS5jcnlwdG8ucH'
+    'JvdG8uU2lnbmF0dXJlQmxvY2tSDXRyYW5zY3JpcHRTaWc=');
+
+@$core.Deprecated('Use finishedDescriptor instead')
+const Finished$json = {
+  '1': 'Finished',
+  '2': [
+    {'1': 'mac', '3': 1, '4': 1, '5': 12, '10': 'mac'},
+  ],
+};
+
+/// Descriptor for `Finished`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List finishedDescriptor =
+    $convert.base64Decode('CghGaW5pc2hlZBIQCgNtYWMYASABKAxSA21hYw==');
+
+@$core.Deprecated('Use alertDescriptor instead')
+const Alert$json = {
+  '1': 'Alert',
+  '2': [
+    {'1': 'code', '3': 1, '4': 1, '5': 13, '10': 'code'},
+    {'1': 'signed_policy', '3': 2, '4': 1, '5': 12, '10': 'signedPolicy'},
+  ],
+};
+
+/// Descriptor for `Alert`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List alertDescriptor = $convert.base64Decode(
+    'CgVBbGVydBISCgRjb2RlGAEgASgNUgRjb2RlEiMKDXNpZ25lZF9wb2xpY3kYAiABKAxSDHNpZ2'
+    '5lZFBvbGljeQ==');
