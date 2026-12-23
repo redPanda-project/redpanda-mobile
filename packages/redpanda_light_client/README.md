@@ -62,7 +62,7 @@ The client follows a facade-based architecture:
 ## 🧬 Protobuf Schemas & Codegen
 
 The wire schemas are **owned by the backend**, `redPanda-project/redpandaj`
-(`src/main/proto/{commands,outbound}.proto`). The files in `protos/` here are
+(`src/main/proto/{commands,crypto,outbound}.proto`). The files in `protos/` here are
 vendored copies and `lib/src/generated/` is machine-generated from them — both
 are committed so that CI and `flutter pub get` never need `protoc`.
 
