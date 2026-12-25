@@ -203,7 +203,6 @@ void main() async {
         });
         final deadId = relayKadIds[deadPort]!.toLowerCase();
         var deadForward = 0;
-        var deadReturn = 0;
         while (sending.elapsed < sendBudget) {
           attempts++;
           sentEvents.clear();
@@ -222,12 +221,10 @@ void main() async {
             (e) => e.name == DiagEvt.sendAttempt,
           )) {
             final forward = '${e.attrs[DiagKey.hops]}'.contains(deadId);
-            final back = '${e.attrs[DiagKey.retHops] ?? ''}'.contains(deadId);
             if (forward) deadForward++;
-            if (back) deadReturn++;
             print(
               'T45: attempt $attempts (${e.attrs[DiagKey.kind]}): dead relay '
-              'in forward path: $forward, in return path: $back',
+              'in forward path: $forward',
             );
           }
           await received.waitUntil(
@@ -246,8 +243,7 @@ void main() async {
         print(
           'T45: $attempts send attempt(s) in '
           '${sending.elapsed.inSeconds} s (budget ${sendBudget.inSeconds} s); '
-          'dead relay in the forward path of $deadForward and in the return '
-          'path of $deadReturn attempt(s)',
+          'dead relay in the forward path of $deadForward attempt(s)',
         );
 
         expect(
