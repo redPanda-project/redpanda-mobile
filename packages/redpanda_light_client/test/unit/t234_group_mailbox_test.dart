@@ -556,11 +556,16 @@ void main() {
       final f = await Fixture.start(asAdmin: false);
       await f.sweep();
       var sent = (await f.notices()).length;
+      // Peeling every packet on every sweep is slow: look only after one left.
+      int packets() => f.net.nodes.fold(0, (sum, n) => sum + n.garlic.length);
+      var seen = packets();
       final pauses = <int>[];
       var minutes = 0;
       while (pauses.length < 7) {
         await f.sweep(after: const Duration(seconds: 61));
         minutes++;
+        if (packets() == seen) continue;
+        seen = packets();
         final now = (await f.notices()).length;
         if (now > sent) {
           pauses.add(minutes);

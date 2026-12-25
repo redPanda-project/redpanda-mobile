@@ -362,13 +362,16 @@ class ScriptedNetwork {
   int get registrationCount =>
       nodes.fold(0, (sum, node) => sum + node.registrations.length);
 
+  // Tests ask again and again: each packet is peeled once.
+  final _peeled = Expando<PeeledPacket>();
+
   /// Every garlic packet sent so far, peeled to its delivery.
   Future<List<PeeledPacket>> peeled() async {
     final keyring = [...relays, for (final node in nodes) node.hop];
     return [
       for (final node in nodes)
         for (final packet in List.of(node.garlic))
-          await peel(packet, keyring),
+          _peeled[packet] ??= await peel(packet, keyring),
     ];
   }
 }

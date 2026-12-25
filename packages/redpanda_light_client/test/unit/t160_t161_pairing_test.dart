@@ -303,19 +303,24 @@ class Submitted {
   };
 }
 
+// Polls peel the same packets again and again: each is peeled once.
+final _peeled = Expando<Submitted>();
+
 Future<List<Submitted>> peelAll(ScriptedNode node, List<TestHop> relays) async {
   final out = <Submitted>[];
   for (final packet in List.of(node.garlic)) {
-    final peeled = await peelGarlicToExit(packet, relays);
-    out.add(
-      Submitted(
+    var submitted = _peeled[packet];
+    if (submitted == null) {
+      final peeled = await peelGarlicToExit(packet, relays);
+      submitted = _peeled[packet] = Submitted(
         peeled.inner[0],
         peeled.inner,
         peeled.exitNodeIdHex,
         peeled.hopCount,
         peeled.routeNodeIdsHex,
-      ),
-    );
+      );
+    }
+    out.add(submitted);
   }
   return out;
 }
