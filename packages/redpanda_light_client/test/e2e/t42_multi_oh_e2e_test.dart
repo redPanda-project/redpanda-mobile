@@ -231,20 +231,13 @@ void main() async {
       // node A is lost, the copy for node B lands immediately — Bob receives
       // it over his poll loop from the node-B mailbox. This must succeed
       // WITHOUT a failover: Bob still holds exactly the two original OHs.
+      // One send only: a re-send could be rescued by a failover.
       const after = 'after the node dies';
-      String? afterId;
-      for (var attempt = 0; attempt < 6; attempt++) {
-        afterId = await alice.sendMessage(
-          channel.id,
-          after,
-          messageId: afterId,
-        );
-        await bobInbox.waitUntil(
-          (m) => m.any((x) => x.content == after),
-          timeout: const Duration(seconds: 10),
-        );
-        if (bobInbox.messages.any((x) => x.content == after)) break;
-      }
+      await alice.sendMessage(channel.id, after);
+      await bobInbox.waitUntil(
+        (m) => m.any((x) => x.content == after),
+        timeout: const Duration(seconds: 20),
+      );
       expect(
         bobInbox.messages.map((m) => m.content),
         contains(after),
