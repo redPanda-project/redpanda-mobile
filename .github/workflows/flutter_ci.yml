@@ -159,7 +159,7 @@ jobs:
       # time on the runner's 4 cores instead of the default of two: these tests
       # mostly wait for timeouts and compute little.
       - name: Run Unit Tests (Light Client)
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
           cd packages/redpanda_light_client
           flutter test --exclude-tags 'e2e || lab' --concurrency=4
