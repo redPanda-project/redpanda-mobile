@@ -55,7 +55,7 @@ void main() async {
       );
 
       // Register outbound handle
-      final oh = await client.registerOutboundHandle();
+      final oh = await registerConfirmed(client);
       expect(oh.ohId.length, 20);
       expect(oh.keypair.publicKeyBytes.length, 32); // Ed25519 verify key
 
@@ -73,7 +73,7 @@ void main() async {
         // sendMessage requires a verified peer since MS02.
         expect(await waitForEncryption(client), isTrue);
 
-        final oh = await client.registerOutboundHandle();
+        final oh = await registerConfirmed(client);
 
         // Build OHDescriptor from registration
         final descriptor = OHDescriptor(
@@ -119,7 +119,7 @@ void main() async {
         reason: 'Encryption should be active before registering',
       );
 
-      final oh = await client.registerOutboundHandle();
+      final oh = await registerConfirmed(client);
 
       // Test signing
       final data = Uint8List.fromList(List.generate(64, (i) => i));
