@@ -9,6 +9,8 @@ import 'package:test/test.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
+import 'package:redpanda_light_client/src/domain/oh_fetch_status.dart';
+import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'redpanda_node_launcher.dart';
@@ -59,9 +61,20 @@ void main() async {
       expect(oh.ohId.length, 20);
       expect(oh.keypair.publicKeyBytes.length, 32); // Ed25519 verify key
 
-      // Fetch messages (empty since no backend OH support yet)
+      // An empty list also comes from a timeout, so require an OK answer.
+      final answers = <OhFetchStatus>[];
+      final sub = client.stateUpdates.of<OhFetchStatus>().listen(answers.add);
+      addTearDown(sub.cancel);
       final messages = await client.fetchMessages(oh);
       expect(messages, isEmpty);
+      await Future.delayed(const Duration(milliseconds: 100));
+      expect(
+        answers.where(
+          (a) => a.success && a.ohId.toString() == oh.ohId.toString(),
+        ),
+        isNotEmpty,
+        reason: 'the node must answer the fetch',
+      );
     }, skip: jarAvailable ? null : 'RedPanda JAR not found');
 
     test(
