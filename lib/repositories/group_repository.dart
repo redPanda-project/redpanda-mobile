@@ -85,23 +85,25 @@ class GroupRepository {
   /// unknown-epoch item buffer are replaced wholesale.
   Future<void> applyStateUpdate(GroupStateUpdate update) async {
     await _db.transaction(() async {
-      await (_db.update(
-        _db.groupChannels,
-      )..where((t) => t.groupId.equals(update.groupId))).write(
-        GroupChannelsCompanion(
-          label: drift.Value(update.label),
-          keyEpoch: drift.Value(update.keyEpoch),
-          cryptoState: drift.Value(update.cryptoStateJson),
-          pendingRotations: drift.Value(
-            update.pendingRotations.isEmpty
-                ? null
-                : jsonEncode({
-                    for (final entry in update.pendingRotations.entries)
-                      entry.key: HEX.encode(entry.value),
-                  }),
-          ),
-        ),
-      );
+      final updated =
+          await (_db.update(
+            _db.groupChannels,
+          )..where((t) => t.groupId.equals(update.groupId))).write(
+            GroupChannelsCompanion(
+              label: drift.Value(update.label),
+              keyEpoch: drift.Value(update.keyEpoch),
+              cryptoState: drift.Value(update.cryptoStateJson),
+              pendingRotations: drift.Value(
+                update.pendingRotations.isEmpty
+                    ? null
+                    : jsonEncode({
+                        for (final entry in update.pendingRotations.entries)
+                          entry.key: HEX.encode(entry.value),
+                      }),
+              ),
+            ),
+          );
+      if (updated == 0) return; // the group was left: nothing to restore
       await _replaceMembers(update.groupId, update.members);
       await (_db.delete(
         _db.groupPendingItems,
