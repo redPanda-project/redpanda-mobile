@@ -233,8 +233,11 @@ void main() async {
       // Alice's next send fans out to all of Bob's mailboxes. The copy for
       // node A is lost; the copies for B and C land. C is normally also
       // Alice's own node, so the message can reach Bob without B. To show the
-      // second OH works, wait until Bob's poll fetched this message from B's
-      // mailbox. This must succeed WITHOUT a failover.
+      // second OH works, wait until Bob's poll fetched the copy in B's
+      // mailbox. Every mailbox gets the same bytes and the client accepts
+      // whichever copy it fetches first; the other one is dropped as a
+      // duplicate without a message id. So match the copy by its item hash.
+      // This must succeed WITHOUT a failover.
       // One send only: a re-send could be rescued by a failover.
       final events = <DiagEvent>[];
       RpDiag.sink = events.add;
@@ -243,24 +246,36 @@ void main() async {
         RpDiag.setEnabled(false);
         RpDiag.sink = null;
       });
-      final mailboxB = bobOwnOhs
-          .firstWhere((oh) => oh.serverEndpoint == nodeB)
-          .ohId
-          .map((b) => b.toRadixString(16).padLeft(2, '0'))
-          .join();
+      String hex(List<int> bytes) =>
+          bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      final bobMailboxes = bobOwnOhs.map((oh) => hex(oh.ohId)).toSet();
+      final mailboxB = hex(
+        bobOwnOhs.firstWhere((oh) => oh.serverEndpoint == nodeB).ohId,
+      );
       const after = 'after the node dies';
       final afterId = await alice.sendMessage(channel.id, after);
-      await waitFor(
-        () => events.any(
+      bool copyInB() {
+        final accepted = events.where(
+          (e) =>
+              e.name == DiagEvt.fetchItem &&
+              bobMailboxes.contains(e.attrs[DiagKey.mailbox]) &&
+              e.attrs[DiagKey.msg] == afterId,
+        );
+        if (accepted.isEmpty) return false;
+        final hash = accepted.first.attrs[DiagKey.itemHash];
+        return events.any(
           (e) =>
               e.name == DiagEvt.fetchItem &&
               e.attrs[DiagKey.mailbox] == mailboxB &&
-              e.attrs[DiagKey.msg] == afterId,
-        ),
+              e.attrs[DiagKey.itemHash] == hash,
+        );
+      }
+
+      await waitFor(
+        copyInB,
         timeout: const Duration(seconds: 40),
         interval: const Duration(milliseconds: 100),
-        message: () =>
-            'Bob did not fetch the message from the mailbox on node B',
+        message: () => 'Bob did not fetch the copy from the mailbox on node B',
       );
       expect(
         bobInbox.messages.map((m) => m.content),
