@@ -574,7 +574,8 @@ class GroupService {
       throw StateError('only the group admin can rename the group');
     }
     _checkName(label);
-    await _client.sendGroupInfoUpdate(groupId, label);
+    // In turn, so it never overlaps a rotation that seals with the old name.
+    await _inTurn(groupId, () => _client.sendGroupInfoUpdate(groupId, label));
   }
 
   /// Leaves the group locally (v1: no leave protocol — the admin removes
