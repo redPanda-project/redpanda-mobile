@@ -15,6 +15,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
+import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
@@ -191,8 +193,20 @@ void main() async {
         const sendBudget = Duration(minutes: 4);
         final sending = Stopwatch()..start();
         var attempts = 0;
+        // Output only: which attempts went through the dead relay.
+        final sentEvents = <DiagEvent>[];
+        RpDiag.sink = sentEvents.add;
+        RpDiag.setEnabled(true);
+        addTearDown(() {
+          RpDiag.setEnabled(false);
+          RpDiag.sink = null;
+        });
+        final deadId = relayKadIds[deadPort]!.toLowerCase();
+        var deadForward = 0;
+        var deadReturn = 0;
         while (sending.elapsed < sendBudget) {
           attempts++;
+          sentEvents.clear();
           messageId = await alice.sendMessage(
             channel.id,
             content,
@@ -204,6 +218,18 @@ void main() async {
             reason:
                 'the send must travel a garlic path, never a direct deposit',
           );
+          for (final e in sentEvents.where(
+            (e) => e.name == DiagEvt.sendAttempt,
+          )) {
+            final forward = '${e.attrs[DiagKey.hops]}'.contains(deadId);
+            final back = '${e.attrs[DiagKey.retHops] ?? ''}'.contains(deadId);
+            if (forward) deadForward++;
+            if (back) deadReturn++;
+            print(
+              'T45: attempt $attempts (${e.attrs[DiagKey.kind]}): dead relay '
+              'in forward path: $forward, in return path: $back',
+            );
+          }
           await received.waitUntil(
             (m) => m.any((x) => x.content == content),
             timeout: const Duration(seconds: 6),
@@ -219,7 +245,9 @@ void main() async {
         );
         print(
           'T45: $attempts send attempt(s) in '
-          '${sending.elapsed.inSeconds} s (budget ${sendBudget.inSeconds} s)',
+          '${sending.elapsed.inSeconds} s (budget ${sendBudget.inSeconds} s); '
+          'dead relay in the forward path of $deadForward and in the return '
+          'path of $deadReturn attempt(s)',
         );
 
         expect(
