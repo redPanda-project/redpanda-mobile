@@ -51,9 +51,12 @@ void main() {
       await client.connect();
 
       // One handshake timeout plus the retry backoff and a connection-check tick.
-      await Future<void>.delayed(
-        ActivePeer.handshakeTimeout + const Duration(seconds: 10),
-      );
+      // The budget is that time, the test ends as soon as the client re-dials.
+      final budget = ActivePeer.handshakeTimeout + const Duration(seconds: 10);
+      final watch = Stopwatch()..start();
+      while (accepted.length < 2 && watch.elapsed < budget) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
 
       expect(
         accepted.length,
