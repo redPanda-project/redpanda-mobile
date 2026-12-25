@@ -71,7 +71,7 @@ jobs:
     # runner alive) must never sit on GitHub's 6h default. A healthy full run
     # is ~20-25 min since the MS08 suite (3 clients, 4 nodes) joined; retries
     # on a flaky suite push it toward 30.
-    timeout-minutes: 40
+    timeout-minutes: 50
 
     steps:
       - uses: actions/checkout@v7
@@ -116,6 +116,7 @@ jobs:
             echo "::warning::JAR download failed (attempt $attempt of 6)"
             if [ "$attempt" -lt 6 ]; then sleep 10; fi
           done
+          rm -f references/redPandaj/target/redpanda.jar
           exit 1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
