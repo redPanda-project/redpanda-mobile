@@ -798,8 +798,9 @@ void main() {
         final oh = await mailbox(derived: true);
         await net.client.restoreOutboundHandle(oh);
 
+        final before = node.connections;
         await net.client.fetchMessages(oh);
-        await Future.delayed(const Duration(seconds: 11));
+        await gaveUp(net, [node], [before]);
         await net.client.fetchMessages(oh);
         await Future.delayed(const Duration(milliseconds: 500));
         expect(net.registrationCount, 1);

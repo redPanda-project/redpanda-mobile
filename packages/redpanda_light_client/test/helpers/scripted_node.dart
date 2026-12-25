@@ -262,6 +262,7 @@ class ScriptedNetwork {
     this.relays,
     this.dialled,
     this.directory,
+    this.answerTimeout,
   );
 
   final RedPandaLightClient client;
@@ -274,6 +275,10 @@ class ScriptedNetwork {
   /// Every address the client tried to dial.
   final List<String> dialled;
 
+  /// How long the client waits for a node's answer to a registration,
+  /// renewal or ack. A test that waits for such a timeout waits this long.
+  final Duration answerTimeout;
+
   /// Added to the client clock.
   Duration clockOffset = Duration.zero;
 
@@ -282,7 +287,11 @@ class ScriptedNetwork {
 
   static Future<ScriptedNetwork> start({
     int nodeCount = 1,
-    Duration fetchResponseTimeout = const Duration(seconds: 10),
+    // Real answers come at once from a scripted node, so a second is plenty
+    // (the client's own default is 10 s).
+    Duration fetchResponseTimeout = const Duration(seconds: 1),
+    Duration ohResponseTimeout = const Duration(seconds: 1),
+    Duration connectionCheckInterval = const Duration(seconds: 3),
     // Relay candidates in the peer directory.
     int relayCount = 3,
     bool announcesKey = true,
@@ -316,6 +325,8 @@ class ScriptedNetwork {
       seeds: [for (final node in nodes) node.endpoint],
       peerRepository: repo,
       fetchResponseTimeout: fetchResponseTimeout,
+      ohResponseTimeout: ohResponseTimeout,
+      connectionCheckInterval: connectionCheckInterval,
       lookup: lookup,
       now: () => DateTime.now().add(network.clockOffset),
       elapsed: () => watch.elapsed + network.elapsedOffset,
@@ -329,7 +340,14 @@ class ScriptedNetwork {
         throw const SocketException('unreachable in this test');
       },
     );
-    network = ScriptedNetwork._(client, nodes, relays, dialled, repo);
+    network = ScriptedNetwork._(
+      client,
+      nodes,
+      relays,
+      dialled,
+      repo,
+      ohResponseTimeout,
+    );
     await client.connect();
     await waitFor(
       () => client.activePeerAddresses.length == (connected ?? nodeCount),
@@ -349,7 +367,8 @@ class ScriptedNetwork {
     final keyring = [...relays, for (final node in nodes) node.hop];
     return [
       for (final node in nodes)
-        for (final packet in List.of(node.garlic)) await peel(packet, keyring),
+        for (final packet in List.of(node.garlic))
+          await peel(packet, keyring),
     ];
   }
 }

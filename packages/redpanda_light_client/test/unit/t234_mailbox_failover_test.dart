@@ -161,11 +161,12 @@ void main() {
       final net = await network();
       final oh = await channel(net, endpoint: 'gone:1');
       final node = net.nodes.single..answersRegistration = false;
+      final before = node.connections;
 
       await fetch(net, oh, 3);
       expect(node.registrations, hasLength(1));
-      // Longer than the client waits for the answer.
-      await Future<void>.delayed(const Duration(seconds: 11));
+      // Until the client has given up waiting for the answer.
+      await gaveUp(net, [node], [before]);
       expect(holds(net.client, oh), isTrue);
 
       node.answersRegistration = true;
@@ -311,9 +312,10 @@ void main() {
       final net = await network(nodes: 2);
       final free = net.nodes.last..answersRegistration = false;
       final all = await mailboxes(net, ['gone:1', 'node0:5000', 'node0:5000']);
+      final before = free.connections;
       await fetch(net, all.first, 3);
-      // Longer than the client waits for the answer.
-      await Future<void>.delayed(const Duration(seconds: 11));
+      // Until the client has given up waiting for the answer.
+      await gaveUp(net, [free], [before]);
       expect(holds(net.client, all.first), isTrue);
 
       free.answersRegistration = true;
@@ -499,13 +501,15 @@ void main() {
         );
         await net.client.restoreOutboundHandle(all.last);
       }
+      final before = [for (final node in net.nodes) node.connections];
       for (final oh in all) {
         for (var i = 0; i < 3; i++) {
           await net.client.fetchMessages(oh);
         }
       }
-      // Longer than the client waits for both answers, one after the other.
-      await Future<void>.delayed(const Duration(seconds: 25));
+      // Until the client has given up waiting for both answers, one after the
+      // other.
+      await gaveUp(net, net.nodes, before);
 
       expect(net.nodes.map((n) => n.registrations.length), [1, 1]);
       expect(net.client.registeredOutboundHandles, all);
