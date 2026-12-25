@@ -1110,6 +1110,30 @@ void main() {
     expect(client.sentInfoUpdates, [(groupId: groupId, label: 'Neu')]);
   });
 
+  test('a rename that waited while the group was left sends nothing', () async {
+    await service.stop();
+    service = GroupService(
+      client,
+      groups,
+      OutboundHandleRepository(db),
+      storeWait: const Duration(seconds: 2),
+    )..start();
+    final groupId = await adminGroupWithMembers(3);
+
+    // The removal is never stored, so it runs for the whole storeWait.
+    final removal = service.removeMember(groupId, '01' * 32);
+    while (client.rotations.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    final rename = service.renameGroup(groupId, 'Neu');
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await service.leaveGroup(groupId);
+    await removal;
+    await rename;
+
+    expect(client.sentInfoUpdates, isEmpty);
+  });
+
   test('group names are limited to 64 characters', () async {
     await expectLater(
       service.createGroup('x' * 65, const []),

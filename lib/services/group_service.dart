@@ -575,7 +575,12 @@ class GroupService {
     }
     _checkName(label);
     // In turn, so it never overlaps a rotation that seals with the old name.
-    await _inTurn(groupId, () => _client.sendGroupInfoUpdate(groupId, label));
+    await _inTurn(groupId, () async {
+      // The group may have been left while this one waited.
+      final current = await _groups.getGroup(groupId);
+      if (current == null || !current.isAdmin) return;
+      await _client.sendGroupInfoUpdate(groupId, label);
+    });
   }
 
   /// Leaves the group locally (v1: no leave protocol — the admin removes
