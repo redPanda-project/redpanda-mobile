@@ -1045,6 +1045,32 @@ void main() {
     });
   });
 
+  test('a member change that waited while the group was left rotates '
+      'nothing', () async {
+    await service.stop();
+    service = GroupService(
+      client,
+      groups,
+      OutboundHandleRepository(db),
+      storeWait: const Duration(seconds: 1),
+    )..start();
+    final groupId = await adminGroupWithMembers(3);
+    // The removal is never stored, so the next change waits for its list.
+    await service.removeMember(groupId, '01' * 32);
+    client.rotations.clear();
+
+    client.stateController.add(joinAccept(groupId));
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await service.leaveGroup(groupId);
+    // Queued behind the join: done when the join is.
+    await expectLater(
+      service.removeMember(groupId, '02' * 32),
+      throwsA(isA<StateError>()),
+    );
+
+    expect(client.rotations, isEmpty);
+  });
+
   test('group names are limited to 64 characters', () async {
     await expectLater(
       service.createGroup('x' * 65, const []),

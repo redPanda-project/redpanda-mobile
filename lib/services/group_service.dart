@@ -470,7 +470,9 @@ class GroupService {
       }
     }
 
-    final before = (await _groups.getGroup(groupId))?.keyEpoch ?? 0;
+    final group = await _groups.getGroup(groupId);
+    if (group == null) return; // the group was left while this one waited
+    final before = group.keyEpoch;
     // The boxes are sent only after the database has the new epoch: a restart
     // in between would otherwise rotate to the same epoch with another secret.
     try {
