@@ -134,26 +134,40 @@ void main() async {
           ohId: bobOH.ohId,
           keypair: bobOH.keypair,
           expiresAtMs: bobOH.expiresAtMs,
-          channelId: bobOH.channelId,
           serverEndpoint: bobOH.serverEndpoint,
         );
+        // No channelId on purpose: this fetch cannot decrypt, so it returns
+        // before it would ack the item itself, and its status is told apart
+        // from the poll loop's (which carries the channel).
         // The client drops an item it already knows, so the returned list
         // says nothing. Watch the raw items instead: once a fetch from cursor
         // 0 is answered OK, no item of this mailbox may show up in it. The
-        // ack is sent without an answer, so retry for a while.
+        // node deletes on the ack, which the fetch does not wait for, so
+        // retry for a while.
         final mailbox = bobOH.ohId
             .map((b) => b.toRadixString(16).padLeft(2, '0'))
             .join();
         var okAnswers = 0;
         final statusSub = bob.stateUpdates.of<OhFetchStatus>().listen((s) {
-          if (s.success && s.ohId.toString() == bobOH.ohId.toString()) {
+          if (s.success &&
+              s.channelId == null &&
+              s.ohId.toString() == bobOH.ohId.toString()) {
             okAnswers++;
           }
         });
         addTearDown(statusSub.cancel);
+        int rawItems() => events
+            .where(
+              (e) =>
+                  e.name == DiagEvt.fetchItem &&
+                  e.attrs[DiagKey.mailbox] == mailbox,
+            )
+            .length;
+        // Control: the watch must see the first delivery at all.
+        expect(rawItems(), greaterThan(0));
         var cleanFetch = false;
         final elapsed = Stopwatch()..start();
-        while (!cleanFetch && elapsed.elapsed < const Duration(seconds: 10)) {
+        while (!cleanFetch && elapsed.elapsed < const Duration(seconds: 30)) {
           final okBefore = okAnswers;
           final itemsBefore = events
               .where(
