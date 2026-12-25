@@ -20,7 +20,7 @@ import 'test_helpers.dart';
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
-  group('E2E MS02b: deposit responses (want_response) against a real node', () {
+  group('E2E MS02b: deposit answers against a real node', () {
     late RedPandaNodeLauncher launcher;
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
@@ -86,7 +86,7 @@ void main() async {
     }
 
     test(
-      'a direct deposit is confirmed by an R-ACK with status stored',
+      'a deposit through the connected node is confirmed by an R-ACK with status stored',
       () async {
         final sharedChannel = await Channel.generate('MS02b R-ACK');
         await setupExchange(sharedChannel);
