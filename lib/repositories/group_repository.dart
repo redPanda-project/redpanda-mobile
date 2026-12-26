@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' as drift;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -215,8 +216,18 @@ class GroupRepository {
     );
   }
 
+  /// Removes the group. Its messages stay; those not yet confirmed are
+  /// `failed` afterwards, so joining again does not send them by itself.
   Future<void> deleteGroup(String groupId) async {
     await _db.transaction(() async {
+      await (_db.update(_db.messages)..where(
+            (t) =>
+                t.conversationId.equals(groupId) &
+                t.status.isIn(MessageLifecycle.sourcesOf(MessageStatus.failed)),
+          ))
+          .write(
+            const MessagesCompanion(status: drift.Value(MessageStatus.failed)),
+          );
       await (_db.delete(
         _db.groupMembers,
       )..where((t) => t.groupId.equals(groupId))).go();

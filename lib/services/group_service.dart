@@ -425,9 +425,12 @@ class GroupService {
   /// already stored (still without a key).
   Future<void> dismissInvite(String groupId) async {
     final group = await _groups.getGroup(groupId);
-    if (group != null && !group.isAdmin && group.keyEpoch == 0) {
-      await _discardGroup(groupId);
-    }
+    // Without a group row an earlier join may have left a mailbox. The id of
+    // an invite comes from the peer: never touch a 1:1 channel by it.
+    final discard = group == null
+        ? !_accepting.contains(groupId) && await _channelLabel(groupId) == null
+        : !group.isAdmin && group.keyEpoch == 0;
+    if (discard) await _discardGroup(groupId);
     await _groups.deleteInvite(groupId);
   }
 
@@ -601,8 +604,10 @@ class GroupService {
   /// Removes the group from the database, then from the network client: what
   /// registers it after reading its row has done so by then.
   Future<void> _discardGroup(String groupId) async {
-    await _outboundHandles.forgetConversation(groupId);
-    await _groups.deleteGroup(groupId);
+    await _outboundHandles.forgetConversation(
+      groupId,
+      alsoDelete: () => _groups.deleteGroup(groupId),
+    );
     _client.unregisterGroup(groupId);
   }
 
@@ -612,6 +617,9 @@ class GroupService {
     final groups = await _groups.getAllGroups();
     for (final row in groups) {
       final registration = await _groups.toRegistration(row);
+      // The group may have been left, or joined anew, since the rows were read.
+      final current = await _groups.getGroup(row.groupId);
+      if (current?.myMemberId != registration.myMemberIdHex) continue;
       _client.registerGroup(registration);
       if (registration.pendingRotations.isNotEmpty) {
         unawaited(

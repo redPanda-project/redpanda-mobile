@@ -19,12 +19,25 @@ class OutboundHandleRepository {
   /// for again: an update still on its way must not store one.
   final Set<String> _forgotten = {};
 
-  /// Deletes the mailboxes of [conversationId], e.g. of a group that was left.
-  Future<void> forgetConversation(String conversationId) async {
+  /// Deletes the mailboxes of [conversationId], e.g. of a group that was left,
+  /// in one transaction with [alsoDelete].
+  Future<void> forgetConversation(
+    String conversationId, {
+    Future<void> Function()? alsoDelete,
+  }) async {
+    // Before the transaction: a save asked for from now on runs after it.
     _forgotten.add(conversationId);
-    await (_db.delete(
-      _db.outboundHandles,
-    )..where((t) => t.conversationId.equals(conversationId))).go();
+    try {
+      await _db.transaction(() async {
+        await (_db.delete(
+          _db.outboundHandles,
+        )..where((t) => t.conversationId.equals(conversationId))).go();
+        await alsoDelete?.call();
+      });
+    } catch (_) {
+      _forgotten.remove(conversationId);
+      rethrow;
+    }
   }
 
   /// The newest still-valid own OH for [conversationId] (T42: a channel can hold

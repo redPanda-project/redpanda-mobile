@@ -6434,6 +6434,8 @@ class RedPandaLightClient implements RedPandaClient {
       expiresAt,
       nodeId: nodeId,
     );
+    // Given up while signing: not to be extended on the node.
+    if (_givenUp[oh] == true) return false;
 
     // Await the RegisterOhResponse (151); FIFO-matched so a concurrent
     // registration cannot clobber this renewal's completer.
@@ -7416,7 +7418,10 @@ class RedPandaLightClient implements RedPandaClient {
 
   @override
   void unregisterGroup(String groupId) {
-    if (_groups.remove(groupId) == null) return;
+    if (_channelEncryptionKeys.containsKey(groupId)) return; // a 1:1 channel
+    // Also without the group: a join that did not finish may have left a
+    // mailbox behind.
+    _groups.remove(groupId);
     _unregistrations.update(groupId, (n) => n + 1, ifAbsent: () => 1);
     _channelsWithoutMailbox.remove(groupId);
     _lastFetchOkAtMs.remove(groupId);

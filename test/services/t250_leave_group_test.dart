@@ -1,0 +1,255 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/database/database.dart';
+import 'package:redpanda/repositories/group_repository.dart';
+import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+import '../helpers/fake_redpanda_client.dart';
+import '../helpers/test_database.dart';
+
+/// T250: what leaving a group does to the rows of that group.
+void main() {
+  final groupId = 'c' * 64;
+
+  late AppDatabase db;
+  late FakeRedPandaClient client;
+  late GroupRepository groups;
+  late MessageRepository messages;
+  late OutboundHandleRepository handles;
+  late GroupService service;
+  late OutboxService outbox;
+
+  Future<OHRegistration> registration(String? channelId) async =>
+      OHRegistration(
+        ohId: List.filled(20, 7),
+        keypair: await OHKeypair.generate(),
+        expiresAtMs: DateTime.now()
+            .add(const Duration(days: 7))
+            .millisecondsSinceEpoch,
+        channelId: channelId,
+        serverEndpoint: 'localhost:59558',
+      );
+
+  setUp(() {
+    db = createTestDatabase();
+    client = FakeRedPandaClient()..ohRegistrationFactory = registration;
+    groups = GroupRepository(db);
+    messages = MessageRepository(db);
+    handles = OutboundHandleRepository(db);
+    service = GroupService(client, groups, handles);
+    outbox = OutboxService(messages, client, groups);
+  });
+
+  tearDown(() async {
+    await outbox.dispose();
+    await client.disconnect();
+    await db.close();
+  });
+
+  Future<void> insertGroup(String id) => groups.insertGroup(
+    groupId: id,
+    label: 'Runde',
+    isAdmin: false,
+    myMemberId: 'a' * 64,
+    mySignSeed: 'b' * 64,
+    myX25519Priv: 'c' * 64,
+    keyEpoch: 1,
+    members: const [],
+  );
+
+  Future<int> outgoing(int status, {String? messageId}) async {
+    final id = await messages.insertOutgoing(
+      conversationId: groupId,
+      content: 'x',
+      messageId: messageId,
+    );
+    await (db.update(db.messages)..where((t) => t.id.equals(id))).write(
+      MessagesCompanion(status: Value(status)),
+    );
+    return id;
+  }
+
+  Future<int> statusOf(int id) async => (await messages.getMessage(id))!.status;
+
+  test('leaving gives up the unconfirmed messages of the group, and joining '
+      'again does not send them', () async {
+    await insertGroup(groupId);
+    final ids = [
+      for (final status in [
+        MessageStatus.pending,
+        MessageStatus.sent,
+        MessageStatus.routed,
+        MessageStatus.received,
+      ])
+        await outgoing(status),
+    ];
+
+    await service.leaveGroup(groupId);
+    await insertGroup(groupId);
+    await outbox.runPass(ignoreBackoff: true);
+
+    expect(
+      [for (final id in ids) await statusOf(id)],
+      [
+        MessageStatus.failed,
+        MessageStatus.failed,
+        MessageStatus.routed,
+        MessageStatus.received,
+      ],
+    );
+    expect(client.sentGroupMessages, isEmpty);
+  });
+
+  for (final succeeds in [true, false]) {
+    test('a send under way that ${succeeds ? 'succeeds' : 'fails'} after '
+        'leaving leaves the message given up', () async {
+      await insertGroup(groupId);
+      final id = await outgoing(MessageStatus.pending);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      client.beforeSend = () {
+        started.complete();
+        return release.future;
+      };
+      if (!succeeds) client.groupSendError = StateError('left');
+
+      final pass = outbox.runPass();
+      await started.future;
+      await service.leaveGroup(groupId);
+      release.complete();
+      await pass;
+
+      final row = (await messages.getMessage(id))!;
+      expect(row.status, MessageStatus.failed);
+      expect(row.retryCount, 0);
+    });
+  }
+
+  test('a failed leave keeps the mailbox and stores again', () async {
+    final oh = await registration(groupId);
+    await handles.save(oh);
+
+    await expectLater(
+      handles.forgetConversation(
+        groupId,
+        alsoDelete: () async => throw StateError('no'),
+      ),
+      throwsStateError,
+    );
+    expect(await handles.getAllByConversationId(groupId), hasLength(1));
+
+    await handles.replaceAllForConversation(groupId, []);
+    expect(await handles.getAllByConversationId(groupId), isEmpty);
+  });
+
+  test('a mailbox asked for before leaving is not handed out', () async {
+    final answer = Completer<OHRegistration>();
+    client.ohRegistrationFactory = (_) => answer.future;
+
+    final descriptor = handles.ensureOwnDescriptor(client, groupId);
+    await pumpEventQueue();
+    await handles.forgetConversation(groupId);
+    answer.complete(await registration(groupId));
+
+    expect(await descriptor, isNull);
+    expect(await handles.getAllByConversationId(groupId), isEmpty);
+  });
+
+  Future<void> insertInvite() => groups.insertInvite(
+    groupId: groupId,
+    groupName: 'Runde',
+    adminMemberId: 'b' * 64,
+    conversationId: 'chan-1',
+  );
+
+  test(
+    'dismissing an invite gives up a mailbox left without a group',
+    () async {
+      await insertInvite();
+      await handles.save(await registration(groupId));
+
+      await service.dismissInvite(groupId);
+
+      expect(await handles.getAllByConversationId(groupId), isEmpty);
+      expect(client.unregisteredGroups, [groupId]);
+    },
+  );
+
+  test('dismissing an invite never touches a 1:1 channel', () async {
+    await db
+        .into(db.channels)
+        .insert(
+          ChannelsCompanion.insert(
+            conversationId: groupId,
+            label: 'Bob',
+            encryptionKey: '01' * 32,
+            authPublicKey: '02' * 32,
+          ),
+        );
+    await insertInvite();
+    await handles.save(await registration(groupId));
+
+    await service.dismissInvite(groupId);
+
+    expect(await handles.getAllByConversationId(groupId), hasLength(1));
+    expect(client.unregisteredGroups, isEmpty);
+  });
+
+  test(
+    'a group left while the groups are restored is not registered',
+    () async {
+      final other = 'd' * 64;
+      await insertGroup(groupId);
+      await insertGroup(other);
+      final leaving = _LeaveWhileRestoring(db);
+      service = GroupService(client, leaving, handles);
+      leaving.leave = () => service.leaveGroup(other);
+
+      await service.restorePersistedGroups();
+
+      expect(client.registeredGroups.map((g) => g.groupId), [groupId]);
+    },
+  );
+
+  test('an ack for a left group stores no receipt', () async {
+    await outbox.onChannelAck(
+      ChannelAckUpdate(
+        channelId: groupId,
+        messageIdHex: '01',
+        memberIdHex: 'b' * 64,
+      ),
+    );
+    await outbox.onRoutingAck(
+      RoutingAckUpdate.ack(
+        channelId: groupId,
+        messageIdHex: '01',
+        status: RoutingAck.statusStored,
+        latencyMs: 1,
+        memberIdHex: 'b' * 64,
+      ),
+    );
+
+    expect(await db.select(db.messageReceipts).get(), isEmpty);
+  });
+}
+
+/// Runs [leave] while the first group is read for the restore.
+class _LeaveWhileRestoring extends GroupRepository {
+  _LeaveWhileRestoring(super.db);
+
+  Future<void> Function()? leave;
+
+  @override
+  Future<GroupRegistration> toRegistration(GroupChannelRow row) async {
+    final run = leave;
+    leave = null;
+    await run?.call();
+    return super.toRegistration(row);
+  }
+}

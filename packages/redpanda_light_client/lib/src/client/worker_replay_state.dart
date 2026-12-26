@@ -133,6 +133,9 @@ class WorkerReplayState {
     );
   }
 
+  /// Whether [forgetGroup] was called and the group not joined again.
+  bool isForgotten(String? channelId) => _forgottenGroups.contains(channelId);
+
   void recordOutboundHandle(CmdRestoreOutboundHandle cmd) =>
       _handles[HEX.encode(cmd.ohId)] = cmd;
 
@@ -150,9 +153,10 @@ class WorkerReplayState {
   }
 
   /// Drops a group and its mailboxes, as `unregisterGroup` does in the worker.
-  /// Returns false for an unknown group.
+  /// Returns false for a 1:1 channel, which is left alone.
   bool forgetGroup(String groupId) {
-    if (_groups.remove(groupId) == null) return false;
+    if (_channels.containsKey(groupId)) return false;
+    _groups.remove(groupId);
     _forgottenGroups.add(groupId);
     _handles.removeWhere((_, cmd) => cmd.channelId == groupId);
     return true;

@@ -698,6 +698,8 @@ class RedPandaIsolateClient implements RedPandaClient {
   @override
   Future<void> restoreOutboundHandle(OHRegistration registration) async {
     await _isolateReady.future;
+    // Its group may have been left during the wait.
+    if (_replay.isForgotten(registration.channelId)) return;
     final cmd = CmdRestoreOutboundHandle(
       ohId: registration.ohId,
       privateKeyBytes: registration.keypair.privateKeyBytes.toList(),

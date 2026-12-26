@@ -188,8 +188,9 @@ abstract class RedPandaClient {
 
   /// Forgets the group and gives up its own mailboxes: they are no longer
   /// fetched, renewed or replaced, and nothing more is processed or sent for
-  /// the group. A later [registerGroup] of the same id starts afresh. Does
-  /// nothing for an unknown group.
+  /// the group. A later [registerGroup] of the same id starts afresh. Mailboxes
+  /// are given up also if the group was never registered; does nothing for a
+  /// 1:1 channel.
   void unregisterGroup(String groupId);
 
   /// Encrypts [content] once with the own sender chain (envelope v5) and

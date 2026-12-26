@@ -8,6 +8,7 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
@@ -44,6 +45,7 @@ void main() {
   /// Returns a session another member encrypts with, and its signing seed.
   Future<(GroupCryptoSession, String, List<int>)> register({
     bool keyed = true,
+    List<GroupMemberInfo> members = const [],
   }) async {
     final me = await crypto.signatures.signer.generateKeyPair();
     final other = await crypto.signatures.signer.generateKeyPair();
@@ -66,7 +68,7 @@ void main() {
         mySignSeed: me.privateKey.bytes,
         myX25519Priv: x25519.privateKey.bytes,
         keyEpoch: keyed ? 1 : 0,
-        members: const [],
+        members: members,
         cryptoStateJson: keyed ? (await session()).toJson() : null,
       ),
     );
@@ -111,33 +113,84 @@ void main() {
   test('a fetch under way delivers and stores nothing', () async {
     final (session, otherId, otherSeed) = await register();
     final oh = await mailbox();
-    final payload = await session.encrypt(
+    Future<List<int>> item(String content) async => session.encrypt(
       ChannelMessage(
         messageId: crypto.random.bytes(16),
         timestampMs: 1,
-        content: 'late',
+        content: content,
       ).encode(),
       myMemberIdHex: otherId,
       mySignSeed: otherSeed,
     );
+    final answer = FetchResponse()
+      ..status = Status.OK
+      ..nextCursor = fixnum.Int64.ONE
+      ..items.add(MailItem()..payload = await item('first'))
+      ..items.add(MailItem()..payload = await item('second'));
     node.hold.add(152);
     final fetch = client.fetchMessages(oh);
     await waitFor(() => node.held.any((r) => r.command == 152));
-
-    client.unregisterGroup(groupId);
     states.clear();
+    // Left once the first item is being processed.
+    final processing = client.stateUpdates
+        .where((u) => u is GroupStateUpdate)
+        .first
+        .then((_) => client.unregisterGroup(groupId));
     node.held
         .firstWhere((r) => r.command == 152)
-        .answer(
-          (FetchResponse()
-                ..status = Status.OK
-                ..nextCursor = fixnum.Int64.ONE
-                ..items.add(MailItem()..payload = payload))
-              .writeToBuffer(),
-        );
+        .answer(answer.writeToBuffer());
 
+    await processing;
     expect(await fetch, isEmpty);
-    expect(states, isEmpty);
+    await pumpEventQueue();
+    expect(states, hasLength(1));
+  });
+
+  test('a renewal under way is not sent', () async {
+    await register();
+    final oh = await mailbox();
+    final registrations = node.registrations.length;
+
+    final renewal = client.renewOutboundHandle(oh); // signing
+    client.unregisterGroup(groupId);
+
+    expect(await renewal, isFalse);
+    await client.fetchMessages(oh);
+    expect(node.registrations, hasLength(registrations));
+  });
+
+  test('a send under way is not handed to the node', () async {
+    await register(
+      members: [
+        GroupMemberInfo(
+          memberIdHex: 'cd' * 32,
+          displayName: 'other',
+          ohId: List.filled(20, 5),
+          ohEndpoint: node.endpoint,
+          x25519PubHex: 'ef' * 32,
+          role: GroupMemberInfo.roleMember,
+        ),
+      ],
+    );
+
+    final send = client.sendGroupMessage(groupId, 'hi'); // encrypting
+    client.unregisterGroup(groupId);
+
+    await expectLater(send, throwsA(isA<GroupSendException>()));
+    await client.fetchMessages(await mailbox());
+    expect(node.garlic, isEmpty);
+  });
+
+  test('a mailbox left without its group is given up, one of a 1:1 channel '
+      'is not', () async {
+    await mailbox();
+    client.unregisterGroup(groupId);
+    expect(client.registeredOutboundHandles, isEmpty);
+
+    client.addChannelKeys(groupId, List.filled(32, 1), isChannelCreator: true);
+    await mailbox();
+    client.unregisterGroup(groupId);
+    expect(client.registeredOutboundHandles, hasLength(1));
   });
 
   test('a registration under way does not bring a mailbox back', () async {
