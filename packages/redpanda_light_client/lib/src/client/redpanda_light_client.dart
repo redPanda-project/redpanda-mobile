@@ -2050,8 +2050,9 @@ class RedPandaLightClient implements RedPandaClient {
     }
     if (command == _cmdOutboundNotify) {
       // Connection-Notify (T38): unsolicited Notify — new mail for an OH.
-      // The node has something to say: ask it again (T233).
-      _hostFetches.remove(_hostKey(peer));
+      // The node has something to say: ask it again (T233). The entry stays:
+      // mailboxes left unanswered twice before would not start a new one.
+      _hostFetches[_hostKey(peer)]?.answered();
       _handleNotify(payload);
       return;
     }
