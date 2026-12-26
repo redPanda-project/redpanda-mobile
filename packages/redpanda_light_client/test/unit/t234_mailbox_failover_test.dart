@@ -166,7 +166,13 @@ void main() {
       final before = node.connections;
 
       await fetch(net, oh, 3);
-      await waitFor(() => node.registrations.isNotEmpty);
+      // Shorter than the time to the first poll, which would add a fourth
+      // failure and so hide a higher threshold.
+      await waitFor(
+        () => node.registrations.isNotEmpty,
+        timeout: const Duration(seconds: 1),
+        description: 'the registration after the third failure',
+      );
       expect(node.registrations, hasLength(1));
       // Until the client has given up waiting for the answer.
       await gaveUp(net, [node], [before]);
@@ -520,7 +526,7 @@ void main() {
       // other.
       await gaveUp(net, net.nodes, before);
       // Most of the minute later, neither is asked again.
-      net.clockOffset += const Duration(seconds: 50);
+      net.clockOffset += const Duration(seconds: 40);
       for (final oh in all) {
         await net.client.fetchMessages(oh);
       }

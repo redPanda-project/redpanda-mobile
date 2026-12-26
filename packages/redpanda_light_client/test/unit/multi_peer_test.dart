@@ -83,18 +83,33 @@ void main() {
 
     // Test 1: Connects to all seeds on startup
     test('Connects to all seeds initially', () async {
+      // Its own list: the client of setUp dials the same seeds. No tick comes
+      // within the test, so only an immediate connection check can dial them.
+      final dialled = <String>[];
+      client = RedPandaLightClient(
+        selfNodeId: NodeId.fromPublicKey(await KeyPair.generate()),
+        selfKeys: await KeyPair.generate(),
+        seeds: ['localhost:1001', 'localhost:1002'],
+        socketFactory: (h, p) async {
+          dialled.add('$h:$p');
+          return MockSocket();
+        },
+        connectionCheckInterval: const Duration(minutes: 1),
+      );
+      addTearDown(client.disconnect);
+
       await client.connect();
       // Allow async loop to trigger
       await waitFor(
         () =>
-            connectionAttempts.contains('localhost:1001') &&
-            connectionAttempts.contains('localhost:1002'),
+            dialled.contains('localhost:1001') &&
+            dialled.contains('localhost:1002'),
         description: 'the dials of both seeds',
       );
 
-      expect(connectionAttempts, contains('localhost:1001'));
-      expect(connectionAttempts, contains('localhost:1002'));
-      expect(connectionAttempts.length, greaterThanOrEqualTo(2));
+      expect(dialled, contains('localhost:1001'));
+      expect(dialled, contains('localhost:1002'));
+      expect(dialled.length, greaterThanOrEqualTo(2));
     });
 
     // Test 2: Periodically retries FAILED connections

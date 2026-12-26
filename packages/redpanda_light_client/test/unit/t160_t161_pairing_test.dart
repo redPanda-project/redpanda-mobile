@@ -172,8 +172,8 @@ final channelSecret = List<int>.generate(32, (i) => 200 - i);
 /// events, not the production durations (those are pinned in
 /// `rendezvous_timing_test.dart`).
 const testHold = Duration(milliseconds: 400);
-RendezvousTiming testTiming() => RendezvousTiming(
-  prePublishHoldMax: testHold,
+RendezvousTiming testTiming({Duration hold = testHold}) => RendezvousTiming(
+  prePublishHoldMax: hold,
   pairingLookupDelays: const [
     Duration(milliseconds: 250),
     Duration(milliseconds: 250),
@@ -1171,7 +1171,11 @@ void main() {
 
     test('P6: the first round asks yesterday\'s key on its own route and '
         'later; the pairing lookups ask only today\'s', () async {
-      final (client, node, relays) = await connectedClient();
+      // Long hold: an unanswered publish asks again when it times out, which
+      // would make up for pairing lookups that never went out.
+      final (client, node, relays) = await connectedClient(
+        timing: testTiming(hold: const Duration(seconds: 20)),
+      );
       addTearDown(client.disconnect);
       final keys = await recordKeysHex();
       client.addChannelKeys(
@@ -1209,8 +1213,7 @@ void main() {
         isNot(lookups.first.exitNodeIdHex),
         reason: 'no node may execute both keys of the round',
       );
-      // initial + 3 pairing rounds of today's key (a read-before-write of the
-      // timed-out hold's publish adds none: it is the same initial lookup).
+      // initial + 3 pairing rounds of today's key.
       expect(
         lookups.where((s) => s.lookupKeyHex == keys[0]).length,
         greaterThanOrEqualTo(4),

@@ -41,7 +41,9 @@ void main() {
       // re-running the check, which is the situation the line exists for.
       socketFactory: (host, port) async =>
           throw const SocketException('refused'),
-      connectionCheckInterval: now == null ? const Duration(seconds: 3) : tick,
+      // Without a clock of its own no tick comes within the test: only an
+      // immediate connection check can report.
+      connectionCheckInterval: now == null ? const Duration(minutes: 1) : tick,
       now: now,
     );
   }
