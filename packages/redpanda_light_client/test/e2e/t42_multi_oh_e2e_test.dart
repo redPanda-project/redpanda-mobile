@@ -280,7 +280,7 @@ void main() async {
         interval: const Duration(milliseconds: 100),
         message: () => 'Bob did not fetch the copy from the mailbox on node B',
       );
-      print('T42: copy from node B after ${sinceSend.elapsedMilliseconds} ms');
+      print('copy from node B after ${sinceSend.elapsedMilliseconds} ms');
       // Above the 15 s a node may park a deposit, below a fan-out that waits
       // out the dead host.
       expect(
