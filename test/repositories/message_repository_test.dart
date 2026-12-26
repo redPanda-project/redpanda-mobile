@@ -85,7 +85,7 @@ void main() {
           conversationId: 'channel-1',
           content: 'Hello',
         );
-        await repo.markRetryAttempt(id, penalty: 5);
+        await repo.markRetryAttempt(id);
         await repo.updateMessageStatus(id, MessageStatus.failed);
 
         await repo.resetForImmediateRetry(id);

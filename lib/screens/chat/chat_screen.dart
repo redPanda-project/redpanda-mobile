@@ -118,8 +118,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// T112: the composer ENQUEUES, it does not send. Handing the message to
   /// the network — with the retry cap, the backoff and one policy per
   /// failure — is the outbox's job; this method used to be the second,
-  /// slightly different implementation of it (no retry cap, no
-  /// QUOTA_EXCEEDED penalty, its own exception handling).
+  /// slightly different implementation of it (no retry cap, its own
+  /// exception handling).
   void _sendMessage() async {
     final content = _messageController.text.trim();
     if (content.isEmpty) return;
@@ -351,7 +351,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // T112: the outbox reports what became of the message the user just
     // sent. Only the FIRST attempt of a message of THIS conversation is
     // surfaced — that is exactly the attempt the composer used to make
-    // inline and report on; the queue's later retries stay silent.
+    // inline and report on; the queue's later retries stay silent. A full
+    // mailbox is reported seconds later, when the R-ACK of that attempt
+    // arrives.
     ref.listen(deliveryAttemptProvider, (_, next) {
       final attempt = next.value;
       if (attempt == null) return;

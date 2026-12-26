@@ -318,9 +318,9 @@ class MessageRepository {
   /// transitions are legal at all; "only a message we are still waiting for
   /// feedback on may be re-queued" is a precondition of this operation.
   ///
-  /// Returns true if a row was re-queued (T164: the outbox grants an
-  /// immediate re-send only then).
-  Future<bool> requeueSentByNetworkId(
+  /// Returns the row as it was while `sent` if it was re-queued (T164: the
+  /// outbox grants an immediate re-send only then), else null.
+  Future<Message?> requeueSentByNetworkId(
     String conversationId,
     String messageIdHex,
   ) async {
@@ -334,7 +334,7 @@ class MessageRepository {
               )
               ..limit(1))
             .getSingleOrNull();
-    if (msg == null) return false;
+    if (msg == null) return null;
 
     // T112: re-check `sent` in the write, not only in the select above — an
     // ACK arriving in between must not be downgraded to pending.
@@ -349,7 +349,7 @@ class MessageRepository {
                 lastRetryAt: drift.Value(DateTime.now()),
               ),
             );
-    return written > 0;
+    return written > 0 ? msg : null;
   }
 
   /// Puts a message back into the send queue for an immediate attempt,
@@ -401,17 +401,12 @@ class MessageRepository {
   /// Records a failed send attempt: increments retryCount and stamps
   /// lastRetryAt so the backoff window starts now.
   ///
-  /// [penalty] is the retryCount increment. The default 1 gives the normal
-  /// exponential backoff; a larger penalty widens the next backoff window
-  /// without a schema change (used for QUOTA_EXCEEDED, where an immediate
-  /// retry is pointless until the recipient fetched their mailbox).
-  ///
   /// T112: touches only a row that is still `pending`. The bookkeeping does
   /// not change the status, but a message the recipient acknowledged while
   /// this attempt was in flight is done — stamping a new backoff window on
   /// a `routed`/`delivered` row would contradict "delivered is terminal"
   /// even though the status column itself stays put.
-  Future<void> markRetryAttempt(int id, {int penalty = 1}) async {
+  Future<void> markRetryAttempt(int id) async {
     final msg = await (_db.select(
       _db.messages,
     )..where((t) => t.id.equals(id))).getSingleOrNull();
@@ -422,7 +417,7 @@ class MessageRepository {
         ))
         .write(
           MessagesCompanion(
-            retryCount: drift.Value(msg.retryCount + penalty),
+            retryCount: drift.Value(msg.retryCount + 1),
             lastRetryAt: drift.Value(DateTime.now()),
           ),
         );

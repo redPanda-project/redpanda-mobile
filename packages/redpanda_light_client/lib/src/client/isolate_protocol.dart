@@ -476,8 +476,8 @@ class EventMessageSendFailed extends IsolateEvent {
   final int requestId;
   final String error;
 
-  /// Proto Status name when the node rejected the deposit (MS02b), e.g.
-  /// 'QUOTA_EXCEEDED'. Null for generic failures (no peer, timeout). Travels
+  /// [DepositException.statusName] when the deposit was not made (MS02b),
+  /// e.g. 'BAD_REQUEST'. Null for generic failures (no peer, timeout). Travels
   /// as a string so the event stays isolate-sendable; the main side rebuilds
   /// a DepositException from it.
   final String? statusCode;
