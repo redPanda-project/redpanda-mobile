@@ -138,6 +138,32 @@ final class SuiteRow {
   };
 }
 
+/// One root profile (`values.rootProfiles` of the registry, MS-CA spec §7): the
+/// algorithms a root signs with, ascending by id.
+final class RootProfileRow {
+  /// The profile id inside signed policies and updates.
+  final int id;
+  final String name;
+  final List<AlgId> algorithms;
+
+  const RootProfileRow({
+    required this.id,
+    required this.name,
+    required this.algorithms,
+  });
+
+  /// Ids above `0x7FFF` are testnet profiles, outside the rotation.
+  bool get testnet => id > 0x7FFF;
+
+  /// The entry of `values.rootProfiles` under [name], see
+  /// [AlgorithmRow.toJson].
+  Map<String, Object> toJson() => {
+    'id': _id([id >> 8, id & 0xff]),
+    'algorithms': [for (final id in algorithms) _id(id.toBytes())],
+    'use': testnet ? 'testnet' : 'rotation',
+  };
+}
+
 /// One raw signature scheme of protocol 23 (`signatureSchemes` of the
 /// registry): the algorithm an identity signs with, over the message as given.
 /// Not one of the signature sets (`values.signatureSets`), which have the

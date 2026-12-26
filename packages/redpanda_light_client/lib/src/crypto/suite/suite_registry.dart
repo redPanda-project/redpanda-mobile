@@ -1,6 +1,7 @@
 import 'package:meta/meta.dart';
 
 import '../api/api.dart';
+import 'limits.dart';
 import 'registry_rows.dart';
 import 'signature_set.dart';
 import 'standard_suites.dart';
@@ -40,6 +41,9 @@ final class SuiteRegistry {
     Map<String, List<AlgId>> signatureSets = const {},
     Map<String, List<AlgId>> anchorSets = const {},
     Map<FixedPurpose, AlgId> fixedPurpose = const {},
+    BundleLimits? bundleLimits,
+    PolicyLimits? policyLimits,
+    List<RootProfileRow> rootProfiles = const [],
   }) : this._(
          provider: provider,
          algorithms: algorithms,
@@ -48,6 +52,9 @@ final class SuiteRegistry {
          signatureSets: signatureSets,
          anchorSets: anchorSets,
          fixedPurpose: fixedPurpose,
+         bundleLimits: bundleLimits,
+         policyLimits: policyLimits,
+         rootProfiles: rootProfiles,
          allowTestSuites: false,
        );
 
@@ -64,6 +71,9 @@ final class SuiteRegistry {
     Map<String, List<AlgId>> signatureSets = const {},
     Map<String, List<AlgId>> anchorSets = const {},
     Map<FixedPurpose, AlgId> fixedPurpose = const {},
+    BundleLimits? bundleLimits,
+    PolicyLimits? policyLimits,
+    List<RootProfileRow> rootProfiles = const [],
   }) : this._(
          provider: provider,
          algorithms: algorithms,
@@ -72,6 +82,9 @@ final class SuiteRegistry {
          signatureSets: signatureSets,
          anchorSets: anchorSets,
          fixedPurpose: fixedPurpose,
+         bundleLimits: bundleLimits,
+         policyLimits: policyLimits,
+         rootProfiles: rootProfiles,
          allowTestSuites: true,
        );
 
@@ -83,6 +96,9 @@ final class SuiteRegistry {
     required Map<String, List<AlgId>> signatureSets,
     required Map<String, List<AlgId>> anchorSets,
     required Map<FixedPurpose, AlgId> fixedPurpose,
+    required this._bundleLimits,
+    required this._policyLimits,
+    required List<RootProfileRow> rootProfiles,
     required bool allowTestSuites,
   }) : algorithmRows = List.unmodifiable(algorithms),
        suiteRows = List.unmodifiable(suites),
@@ -91,6 +107,7 @@ final class SuiteRegistry {
       _resolve(allowTestSuites, fixedPurpose);
       _resolveSets(signatureSets, _signatureSets);
       _resolveSets(anchorSets, _anchorSets);
+      _resolveRootProfiles(rootProfiles);
     } on UnknownCryptoIdException catch (e, stackTrace) {
       // From the provider or a suite id without a layer: here it is the
       // rows that are wrong, not an id the peer sent.
@@ -238,6 +255,23 @@ final class SuiteRegistry {
     }
   }
 
+  void _resolveRootProfiles(List<RootProfileRow> rows) {
+    for (final row in rows) {
+      if (_rootProfiles.containsKey(row.id) ||
+          _rootProfiles.values.any((profile) => profile.name == row.name)) {
+        throw ArgumentError('duplicate root profile ${row.id} ${row.name}');
+      }
+      _rootProfiles[row.id] = RootSignatureSet(row, [
+        for (final id in row.algorithms)
+          _schemes[id] ??
+              (throw UnknownCryptoIdException(
+                'root profile ${row.name} names $id, '
+                'which is no sig algorithm row',
+              )),
+      ]);
+    }
+  }
+
   /// The registry of the rows in [StandardSuites].
   factory SuiteRegistry.standard(CryptoProvider provider) => SuiteRegistry(
     provider: provider,
@@ -247,6 +281,9 @@ final class SuiteRegistry {
     signatureSets: StandardSuites.signatureSets,
     anchorSets: StandardSuites.anchorSets,
     fixedPurpose: StandardSuites.fixedPurpose,
+    bundleLimits: StandardSuites.bundleLimits,
+    policyLimits: StandardSuites.policyLimits,
+    rootProfiles: StandardSuites.rootProfiles,
   );
 
   /// The provider every suite, signature scheme and set of this registry was
@@ -268,6 +305,67 @@ final class SuiteRegistry {
   final Map<String, SignatureSet> _signatureSets = {};
   final Map<String, SignatureSet> _anchorSets = {};
   final Map<FixedPurpose, Digest> _fixedPurpose = {};
+  final Map<int, RootSignatureSet> _rootProfiles = {};
+  final BundleLimits? _bundleLimits;
+  final PolicyLimits? _policyLimits;
+
+  /// The key bundle limits. Throws [StateError] if none are registered.
+  BundleLimits get bundleLimits =>
+      _bundleLimits ?? (throw StateError('no bundle limits registered'));
+
+  /// The policy limits. Throws [StateError] if none are registered.
+  PolicyLimits get policyLimits =>
+      _policyLimits ?? (throw StateError('no policy limits registered'));
+
+  // The lookups for what a peer names: null for what this build lacks.
+
+  LinkSuite? findLink(SuiteId id) => _link[id];
+
+  OnionSuite? findOnion(SuiteId id) => _onion[id];
+
+  E2eSuite? findE2e(SuiteId id) => _e2e[id];
+
+  /// The verifier of [id], if a signature or anchor set has it as a member.
+  Verifier? findVerifier(AlgId id) {
+    for (final set in _signatureSets.values.followedBy(_anchorSets.values)) {
+      for (final member in set.members) {
+        if (member.id == id) return member.verifier;
+      }
+    }
+    return null;
+  }
+
+  /// The key agreement [id], if an ONION suite uses it.
+  DiffieHellman? findOnionKeyAgreement(AlgId id) {
+    for (final suite in _onion.values) {
+      if (suite.dh.id == id) return suite.dh;
+    }
+    return null;
+  }
+
+  /// The signature set with exactly [ascendingAlgIds], if one is registered.
+  SignatureSet? signatureSetOf(List<AlgId> ascendingAlgIds) =>
+      _setOf(_signatureSets, ascendingAlgIds);
+
+  /// The anchor set with exactly [ascendingAlgIds], if one is registered.
+  SignatureSet? anchorSetOf(List<AlgId> ascendingAlgIds) =>
+      _setOf(_anchorSets, ascendingAlgIds);
+
+  static SignatureSet? _setOf(Map<String, SignatureSet> sets, List<AlgId> ids) {
+    for (final set in sets.values) {
+      final members = set.members;
+      if (members.length != ids.length) continue;
+      var same = true;
+      for (var i = 0; i < ids.length; i++) {
+        same = same && members[i].id == ids[i];
+      }
+      if (same) return set;
+    }
+    return null;
+  }
+
+  /// The root profile [id]; null if this build does not know it.
+  RootSignatureSet? rootProfile(int id) => _rootProfiles[id];
 
   /// The LINK suite [id], over a DiffieHellman or a KEM. For an id the peer
   /// chose where a KEM is required, use [linkWithKem].

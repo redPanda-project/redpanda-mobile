@@ -2,6 +2,7 @@
 /// §2, §8). Imports only the Dart SDK and `api/`.
 library;
 
+export 'limits.dart';
 export 'registry_rows.dart';
 export 'signature_set.dart';
 export 'standard_suites.dart';
