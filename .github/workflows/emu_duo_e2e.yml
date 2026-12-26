@@ -125,7 +125,7 @@ jobs:
           mkdir -p references/redPandaj/target
           # The release is briefly without assets while it is re-uploaded.
           for attempt in 1 2 3 4 5 6; do
-            if gh release download latest --repo redPanda-project/redpandaj --pattern 'redpanda.jar' --dir references/redPandaj/target --clobber; then
+            if timeout 40 gh release download latest --repo redPanda-project/redpandaj --pattern 'redpanda.jar' --dir references/redPandaj/target --clobber; then
               exit 0
             fi
             echo "::warning::JAR download failed (attempt $attempt of 6)"
