@@ -69,9 +69,12 @@ root).
   appear only under `provider/` — in the package (`lib/`, `bin/`, `tool/`) and
   in the app (`lib/`, `integration_test/`, `tool/`). Layering: `api/` imports
   only the SDK, `suite/` only `api/` and `package:meta`; `proto/`, `policy/`
-  and `identity/` only `package:meta`, the generated crypto messages and the
-  layers below (`proto/`: `api/`, `package:protobuf`/`fixnum`; `policy/`:
-  also `suite/`, `proto/`; `identity/`: also `policy/`). Only
+  and `identity/` only `package:meta` and the layers below (`proto/`: `api/`;
+  `policy/`: also `suite/`, `proto/`; `identity/`: also `policy/`). Under
+  `lib/`, only `src/generated/` imports the generated messages of
+  `crypto.proto`: `proto/` is their one reader. Ids are not made from number
+  literals in protocol code, and `algIdValue`/`suiteIdValue` stay in the
+  crypto core. Only
   `crypto_root.dart` imports `provider/`; nobody exports it. A new dependency
   must be classified as crypto or non-crypto. The root's public names, the
   barrel's and `crypto_testing.dart`'s `show` lists, the testing-only entry

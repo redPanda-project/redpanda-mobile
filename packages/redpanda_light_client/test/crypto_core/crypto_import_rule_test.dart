@@ -13,17 +13,20 @@
 ///  * `api/` imports only `dart:`; `suite/` only `dart:`, `api/` and
 ///    `package:meta` (for `@visibleForTesting`).
 ///  * `proto/`, `policy/` and `identity/` import only `dart:`,
-///    `package:meta`, the generated messages of `crypto.proto` and the layers
-///    below them: `proto/` `api/` (and `package:protobuf`/`fixnum`),
-///    `policy/` also `suite/` and `proto/`, `identity/` also `policy/`. The
-///    rules on `StandardSuites` and id literals below apply to all three.
+///    `package:meta` and the layers below them: `proto/` `api/`, `policy/`
+///    also `suite/` and `proto/`, `identity/` also `policy/`. The rules on
+///    `StandardSuites` and id literals below apply to all three.
+///  * Under `lib/`, only `src/generated/` imports or exports the generated
+///    messages of `crypto.proto`.
 ///  * The public top-level names of `provider/` (classes, functions,
 ///    variables, typedefs) are not used outside `provider/` and the root.
 ///  * `StandardSuites` is used only in `suite/` and the root, and no id is
 ///    made from a literal outside `api/`, `suite/`, `provider/` and the
 ///    root: no `AlgId(…)`/`SuiteId(…)`, no tear-off of `new` or `fromWire`, no
 ///    `readFrom([…])` of a list literal or `fromWire(…)` of a number
-///    literal (spec §8.2). That covers the plain
+///    literal, nor `algId(…)`/`suiteId(…)` of one (spec §8.2);
+///    `algIdValue`/`suiteIdValue` only in `proto/`, `policy/`, `identity/`,
+///    `suite/`, `provider/` and the root. That covers the plain
 ///    ways to name an algorithm constant. It is a text check, not a proof:
 ///    comparing `id.toString()` or `id.toBytes()` with a literal, or
 ///    decoding a constant defined elsewhere, is not detected and stays a
@@ -1572,17 +1575,9 @@ export 'registry_rows.dart';
         "import 'dart:typed_data';",
         "import 'package:meta/meta.dart';",
         "import '../api/api.dart';",
-        "import '../../generated/crypto.pb.dart';",
-        "import '../../generated/crypto.pbenum.dart';",
-        "import 'package:redpanda_light_client/src/generated/crypto.pb.dart';",
       ];
       const allowed = {
-        'proto': [
-          "import 'messages.dart';",
-          "export 'wire_reader.dart';",
-          "import 'package:protobuf/protobuf.dart';",
-          "import 'package:fixnum/fixnum.dart';",
-        ],
+        'proto': ["import 'messages.dart';", "export 'wire_reader.dart';"],
         'policy': [
           "import '../suite/suite.dart';",
           "import '../proto/proto.dart';",
@@ -1602,11 +1597,8 @@ export 'registry_rows.dart';
           "import '../policy/policy.dart';",
           "import '../identity/identity.dart';",
         ],
-        'policy': [
-          "import '../identity/identity.dart';",
-          "import 'package:protobuf/protobuf.dart';",
-        ],
-        'identity': ["import 'package:fixnum/fixnum.dart';"],
+        'policy': ["import '../identity/identity.dart';"],
+        'identity': <String>[],
       };
       for (final layer in allowed.keys) {
         final path = '$crypto/$layer/x.dart';
@@ -1620,9 +1612,20 @@ export 'registry_rows.dart';
           "import '../../models/key_pair.dart';",
           "import '../../generated/commands.pb.dart';",
           "import 'package:collection/collection.dart';",
+          "import 'package:protobuf/protobuf.dart';",
+          "import 'package:fixnum/fixnum.dart';",
         ]) {
           expect(_kinds(path, source), {
             Violation.layering,
+          }, reason: '$path: $source');
+        }
+        for (final source in [
+          "import '../../generated/crypto.pb.dart';",
+          "import '../../generated/crypto.pbenum.dart';",
+        ]) {
+          expect(_kinds(path, source), {
+            Violation.layering,
+            Violation.generatedCrypto,
           }, reason: '$path: $source');
         }
         expect(_kinds(path, "import '../provider/x.dart';"), {
@@ -1677,6 +1680,58 @@ export 'registry_rows.dart';
         _kinds('$crypto/identity/x.dart', "export '../policy/policy.dart';"),
         {Violation.coreExport},
       );
+    });
+
+    test('no library under lib/ imports or exports the generated crypto '
+        'messages', () {
+      const uri = 'package:redpanda_light_client/src/generated/crypto.pb';
+      for (final path in [
+        '$crypto/ratchet.dart',
+        '$crypto/crypto_root.dart',
+        '$lib/redpanda_light_client.dart',
+        'lib/services/x.dart',
+      ]) {
+        for (final source in [
+          "import '$uri.dart';",
+          "export '$uri.dart' show KeyBundle;",
+          "import '${uri}json.dart';",
+        ]) {
+          expect(_kinds(path, source), {
+            Violation.generatedCrypto,
+          }, reason: '$path: $source');
+        }
+      }
+      expect(
+        _kinds('$lib/src/generated/x.pb.dart', "import 'crypto.pb.dart';"),
+        isEmpty,
+      );
+    });
+
+    test('registry access: the number of an id stays in the crypto core', () {
+      for (final source in [
+        'bool isOld(AlgId id) => algIdValue(id) == 0x0201;',
+        'final values = ids.map(suiteIdValue);',
+      ]) {
+        for (final path in [
+          '$crypto/ratchet.dart',
+          '$crypto/api/ids.dart',
+          'lib/services/x.dart',
+        ]) {
+          expect(_kinds(path, source), {
+            Violation.registryAccess,
+          }, reason: '$path: $source');
+        }
+        for (final path in [
+          '$crypto/proto/x.dart',
+          '$crypto/policy/x.dart',
+          '$crypto/identity/x.dart',
+          '$crypto/suite/x.dart',
+          '$crypto/provider/x.dart',
+          '$crypto/crypto_root.dart',
+        ]) {
+          expect(_kinds(path, source), isEmpty, reason: '$path: $source');
+        }
+      }
     });
 
     test('provider class names outside provider/ and the root', () {
@@ -1769,6 +1824,8 @@ export 'registry_rows.dart';
         'final a = AlgId.readFrom(const <int>[0x01, 0x81], 0);',
         'final a = AlgId.readFrom(\n  <int>[1, 0x81],\n);',
         'final s = SuiteId.fromWire(0x0111);',
+        'final s = suiteId(0x0111);',
+        'final a = p.algId(\n  (385),\n);',
         'final a = AlgId . fromWire(\n  385,\n);',
         'final s = SuiteId.fromWire((0x0111));',
         'final s = SuiteId.fromWire(( (273)));',

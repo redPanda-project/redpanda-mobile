@@ -12,6 +12,37 @@ import 'package:test/test.dart';
 import 'support/hex.dart';
 import 'support/signature_fixtures.dart';
 
+/// [_inner], recording each [verify] in [_calls].
+final class _CountingVerifier implements Verifier {
+  _CountingVerifier(this._inner, this._calls);
+
+  final Verifier _inner;
+  final List<AlgId> _calls;
+
+  @override
+  AlgId get id => _inner.id;
+
+  @override
+  int get publicKeyLength => _inner.publicKeyLength;
+
+  @override
+  int get signatureLength => _inner.signatureLength;
+
+  @override
+  PublicKey publicKeyFromBytes(List<int> bytes) =>
+      _inner.publicKeyFromBytes(bytes);
+
+  @override
+  Future<bool> verify(
+    PublicKey publicKey,
+    List<int> message,
+    List<int> signature,
+  ) {
+    _calls.add(id);
+    return _inner.verify(publicKey, message, signature);
+  }
+}
+
 void main() {
   final provider = StandardCryptoProvider();
   final registry = SuiteRegistry.standard(provider);
@@ -73,6 +104,59 @@ void main() {
         );
       },
     );
+
+    test('the lowest id is verified first, a failure ends the check, a '
+        'refused block reaches no verifier', () async {
+      final calls = <AlgId>[];
+      final counting = RootSignatureSet(
+        const RootProfileRow(
+          id: 0x0007,
+          name: 'root-fast',
+          algorithms: [StandardSuites.ed25519, StandardSuites.mlDsa87],
+        ),
+        [
+          for (final id in fast.algIds)
+            SignatureScheme(
+              id: id,
+              signer: scheme(id).signer,
+              verifier: _CountingVerifier(scheme(id).verifier, calls),
+            ),
+        ],
+      );
+      Future<List<AlgId>> verified(
+        SignatureBlock checked, [
+        Map<AlgId, PublicKey>? keys,
+      ]) async {
+        calls.clear();
+        await counting.verify(
+          keys ?? public,
+          RootPurpose.policy,
+          message,
+          checked,
+        );
+        return [...calls];
+      }
+
+      final firstDamaged = SignatureBlock([
+        SignatureBlockEntry(
+          block.entries[0].alg,
+          flipBit(block.entries[0].signature, 0),
+        ),
+        block.entries[1],
+      ]);
+      expect(await verified(block), [
+        StandardSuites.ed25519,
+        StandardSuites.mlDsa87,
+      ]);
+      expect(await verified(firstDamaged), [StandardSuites.ed25519]);
+      expect(await verified(SignatureBlock([block.entries[0]])), isEmpty);
+      expect(
+        await verified(block, {
+          StandardSuites.ed25519: public[StandardSuites.ed25519]!,
+        }),
+        isEmpty,
+      );
+    });
 
     test('every member is required, the cheapest check runs the first '
         'only', () async {
