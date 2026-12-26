@@ -37,6 +37,11 @@ final class Ed25519Adapter implements Signer, Verifier {
   }
 
   @override
+  bool isValidPublicKey(List<int> bytes) =>
+      bytes.length == _keyLength &&
+      Ed25519Verification.isValidPublicKey(Uint8List.fromList(bytes));
+
+  @override
   PrivateKey privateKeyFromBytes(List<int> bytes) {
     checkLength(bytes, _keyLength, 'Ed25519 seed');
     return PrivateKey(algId, Uint8List.fromList(bytes));

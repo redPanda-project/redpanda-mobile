@@ -80,6 +80,11 @@ abstract interface class Verifier {
   /// input never throws on the receive path.
   PublicKey publicKeyFromBytes(List<int> bytes);
 
+  /// Whether [bytes] can be a public key of this algorithm, for a receiver
+  /// that refuses a bad key before it keeps it: the length, and for Ed25519
+  /// the point rule of the node (canonical, on the curve, not of small order).
+  bool isValidPublicKey(List<int> bytes);
+
   /// True iff [signature] is a valid signature of [message] under
   /// [publicKey]. Returns `false` for any malformed input (wrong lengths,
   /// key of another algorithm) instead of throwing. A `false` can also stem

@@ -79,6 +79,11 @@ abstract final class Ed25519Verification {
     t: BigInt.zero,
   );
 
+  /// Whether the 32 bytes of [publicKey] pass the rules for `A` above.
+  static bool isValidPublicKey(Uint8List publicKey) =>
+      !refusedKeyY.contains(_littleEndian(publicKey) & _yMask) &&
+      _decode(publicKey) != null;
+
   /// [publicKey] is 32 bytes and [signature] 64 bytes; the caller checks that
   /// and must not change any argument before the future completes.
   static Future<bool> verify(
