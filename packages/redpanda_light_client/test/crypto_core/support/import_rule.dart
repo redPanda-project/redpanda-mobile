@@ -388,17 +388,19 @@ enum Violation {
   /// code as a value is by design (that is what the override does).
   testingOnly,
 
-  /// A library of the crypto core (`api/`, `suite/`, `crypto_root.dart`)
-  /// is exported from a file other than the barrel, `crypto_testing.dart`
-  /// (both with checked `show` lists), a file in `api/` exporting `api/`, or
-  /// a file in `suite/` exporting `suite/`. The barrel re-exports protocol
+  /// A library of the crypto core ([CryptoImportRule.coreDirs],
+  /// `crypto_root.dart`) is exported from a file other than the barrel,
+  /// `crypto_testing.dart` (both with checked `show` lists) or a file of the
+  /// same directory exporting it. The barrel re-exports protocol
   /// files under `src/crypto/` in full; an `export 'api/api.dart';` in one
   /// of them would bypass its `show` lists (review finding r1-0506 F1).
   coreExport,
 
   /// `api/` imports something other than `dart:` and `api/`; `suite/`
-  /// something other than `dart:`, `package:meta`, `api/` and `suite/`; or
-  /// `provider/` something other than `dart:`, packages, `api/` and
+  /// something other than `dart:`, `package:meta`, `api/` and `suite/`;
+  /// `proto/`, `policy/` or `identity/` something outside their list (see
+  /// [CryptoImportRule.coreDirs]: `proto/` sees `api/`, `policy/` also
+  /// `suite/` and `proto/`, `identity/` also `policy/`); or `provider/` something other than `dart:`, packages, `api/` and
   /// `provider/`.
   layering,
 
@@ -471,6 +473,42 @@ final class CryptoImportRule {
   static const String providerDir = '${cryptoDir}provider/';
   static const String apiDir = '${cryptoDir}api/';
   static const String suiteDir = '${cryptoDir}suite/';
+  static const String protoDir = '${cryptoDir}proto/';
+  static const String policyDir = '${cryptoDir}policy/';
+  static const String identityDir = '${cryptoDir}identity/';
+
+  /// The directories of the crypto core besides `provider/`. A library of
+  /// one of them is exported only inside it, by the barrel and by
+  /// [testingLibrary].
+  static const List<String> coreDirs = [
+    apiDir,
+    suiteDir,
+    protoDir,
+    policyDir,
+    identityDir,
+  ];
+
+  /// Where the generated messages of `crypto.proto` live
+  /// (`crypto.pb.dart` and its companions).
+  static const String generatedCrypto = '${packageLib}src/generated/crypto.pb';
+
+  /// `proto/`, `policy/` and `identity/`: directory → the directories of the
+  /// crypto core it may import. All three may import `dart:`, `package:meta`
+  /// and the generated crypto messages.
+  static const Map<String, List<String>> _upperLayers = {
+    protoDir: [apiDir, protoDir],
+    policyDir: [apiDir, suiteDir, protoDir, policyDir],
+    identityDir: [apiDir, suiteDir, protoDir, policyDir, identityDir],
+  };
+
+  static bool _mayImport(String layer, String to) =>
+      to == 'dart:' ||
+      to == 'package:meta' ||
+      to.startsWith(generatedCrypto) ||
+      (layer == protoDir &&
+          (to == 'package:protobuf' || to == 'package:fixnum')) ||
+      _upperLayers[layer]!.any(to.startsWith);
+
   static const String compositionRoot = '${cryptoDir}crypto_root.dart';
 
   /// The public library that re-exports the testing-only entry points for
@@ -852,13 +890,12 @@ final class CryptoImportRule {
         }
 
         if (directive.keyword == 'export' &&
-            (to.startsWith(apiDir) ||
-                to.startsWith(suiteDir) ||
-                to == compositionRoot) &&
+            (coreDirs.any(to.startsWith) || to == compositionRoot) &&
             !(path == barrel ||
                 path == testingLibrary ||
-                (path.startsWith(apiDir) && to.startsWith(apiDir)) ||
-                (path.startsWith(suiteDir) && to.startsWith(suiteDir)))) {
+                coreDirs.any(
+                  (dir) => path.startsWith(dir) && to.startsWith(dir),
+                ))) {
           findings.add(Finding(Violation.coreExport, where));
         }
 
@@ -876,6 +913,12 @@ final class CryptoImportRule {
                 to.startsWith(apiDir) ||
                 to.startsWith(suiteDir))) {
           findings.add(Finding(Violation.layering, 'suite/: $where'));
+        }
+        for (final layer in _upperLayers.keys) {
+          if (path.startsWith(layer) && !_mayImport(layer, to)) {
+            final name = layer.substring(cryptoDir.length);
+            findings.add(Finding(Violation.layering, '$name: $where'));
+          }
         }
         if (inProvider &&
             !(to == 'dart:' ||

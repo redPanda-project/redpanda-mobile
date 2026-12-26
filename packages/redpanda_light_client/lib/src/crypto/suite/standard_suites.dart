@@ -1,4 +1,5 @@
 import '../api/api.dart';
+import 'limits.dart';
 import 'registry_rows.dart';
 
 /// Dart mirror of the registry in `redpandaj`
@@ -53,6 +54,48 @@ abstract final class StandardSuites {
 
   /// Name of the node anchor set (spec §3.1).
   static const String anchorSetNodeV1 = 'anchor-node-v1';
+
+  /// Key bundle limits and lifetimes (`values.limits` and `values.lifetimes`
+  /// of the registry).
+  static final BundleLimits bundleLimits = BundleLimits(
+    maxSignedBundleBytes: 57344,
+    maxLifetimeSeconds: 30 * _day,
+    notAfterToleranceSeconds: _day,
+    renewAfterSeconds: 15 * _day,
+    powNonceLength: 8,
+    powLeadingZeroBits: 8,
+    maxKemKeys: 8,
+    maxSigKeys: 8,
+    maxAnchorSigs: 8,
+    maxSuites: 16,
+    bundleCacheEntries: 256,
+    tombstoneEntries: 65536,
+    negativeCacheEntries: 4096,
+    negativeCacheSeconds: 600,
+  );
+  static const int _day = 24 * 60 * 60;
+
+  /// Policy size and list limits (`values.limits` of the registry).
+  static final PolicyLimits policyLimits = PolicyLimits(
+    maxSignedPolicyBytes: 40960,
+    maxRules: 64,
+    maxSigSets: 8,
+    maxSigSetAlgorithms: 8,
+  );
+
+  /// The root profiles (`values.rootProfiles` of the registry).
+  static const List<RootProfileRow> rootProfiles = [
+    RootProfileRow(
+      id: 0x0001,
+      name: 'root-v1',
+      algorithms: [ed25519, slhDsaSha2256s],
+    ),
+    RootProfileRow(
+      id: 0x8001,
+      name: 'root-testnet',
+      algorithms: [ed25519, slhDsaSha2256s],
+    ),
+  ];
 
   static const List<AlgorithmRow> algorithms = [
     AlgorithmRow(

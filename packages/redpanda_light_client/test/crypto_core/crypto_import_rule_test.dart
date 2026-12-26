@@ -12,6 +12,11 @@
 ///    else — not by the root, not by the barrel. The app cannot reach them.
 ///  * `api/` imports only `dart:`; `suite/` only `dart:`, `api/` and
 ///    `package:meta` (for `@visibleForTesting`).
+///  * `proto/`, `policy/` and `identity/` import only `dart:`,
+///    `package:meta`, the generated messages of `crypto.proto` and the layers
+///    below them: `proto/` `api/` (and `package:protobuf`/`fixnum`),
+///    `policy/` also `suite/` and `proto/`, `identity/` also `policy/`. The
+///    rules on `StandardSuites` and id literals below apply to all three.
 ///  * The public top-level names of `provider/` (classes, functions,
 ///    variables, typedefs) are not used outside `provider/` and the root.
 ///  * `StandardSuites` is used only in `suite/` and the root, and no id is
@@ -30,9 +35,9 @@
 ///  * The composition root declares exactly the public names on a positive
 ///    list and names a provider type only inside function bodies; the
 ///    barrel and `crypto_testing.dart` export exactly the listed names.
-///  * A library of `api/`, `suite/` or the root is exported only by the
-///    barrel, `crypto_testing.dart`, `api/` (of `api/`) and `suite/` (of
-///    `suite/`), so no protocol file the barrel re-exports in full can
+///  * A library of `api/`, `suite/`, `proto/`, `policy/`, `identity/` or the
+///    root is exported only by the barrel, `crypto_testing.dart` and its own
+///    directory, so no protocol file the barrel re-exports in full can
 ///    bypass its `show` lists.
 ///  * The testing-only entry points (`overrideCryptoForTesting`,
 ///    `resetCryptoForTesting`, `CryptoRoot.standard`/`.of`/`.fromRegistry`,
@@ -191,8 +196,7 @@ const Map<String, int> directRandomUses = {
 /// Whether [target] (see [CryptoImportRule.target]) is a library of the
 /// crypto core, or the testing library that re-exports it.
 bool _isCryptoCore(String target) =>
-    target.startsWith(CryptoImportRule.apiDir) ||
-    target.startsWith(CryptoImportRule.suiteDir) ||
+    CryptoImportRule.coreDirs.any(target.startsWith) ||
     target.startsWith(CryptoImportRule.providerDir) ||
     target == CryptoImportRule.compositionRoot ||
     target == CryptoImportRule.testingLibrary;
@@ -307,6 +311,7 @@ void main() {
           '${CryptoImportRule.providerDir}standard_crypto_provider.dart',
           '${CryptoImportRule.apiDir}ports.dart',
           '${CryptoImportRule.suiteDir}suite_registry.dart',
+          '${CryptoImportRule.protoDir}messages.dart',
           'lib/main.dart',
           'integration_test/duo_e2e_test.dart',
           'tool/emu_duo_e2e/coord_server.dart',
@@ -425,14 +430,9 @@ void main() {
             for (final directive in scanDartSource(entry.value).directives)
               if (directive.keyword == 'export')
                 for (final uri in directive.uris)
-                  if (CryptoImportRule.target(
-                        entry.key,
-                        uri,
-                      ).startsWith(CryptoImportRule.apiDir) ||
-                      CryptoImportRule.target(
-                        entry.key,
-                        uri,
-                      ).startsWith(CryptoImportRule.suiteDir) ||
+                  if (CryptoImportRule.coreDirs.any(
+                        CryptoImportRule.target(entry.key, uri).startsWith,
+                      ) ||
                       CryptoImportRule.target(entry.key, uri) ==
                           CryptoImportRule.compositionRoot)
                     entry.key,
@@ -1564,6 +1564,119 @@ export 'registry_rows.dart';
           Violation.layering,
         }, reason: source);
       }
+    });
+
+    test('layering: proto/, policy/ and identity/ import only the layers '
+        'below them', () {
+      const common = [
+        "import 'dart:typed_data';",
+        "import 'package:meta/meta.dart';",
+        "import '../api/api.dart';",
+        "import '../../generated/crypto.pb.dart';",
+        "import '../../generated/crypto.pbenum.dart';",
+        "import 'package:redpanda_light_client/src/generated/crypto.pb.dart';",
+      ];
+      const allowed = {
+        'proto': [
+          "import 'messages.dart';",
+          "export 'wire_reader.dart';",
+          "import 'package:protobuf/protobuf.dart';",
+          "import 'package:fixnum/fixnum.dart';",
+        ],
+        'policy': [
+          "import '../suite/suite.dart';",
+          "import '../proto/proto.dart';",
+          "import 'policy_content.dart';",
+          "export 'policy_content.dart';",
+        ],
+        'identity': [
+          "import '../suite/suite.dart';",
+          "import '../proto/proto.dart';",
+          "import '../policy/policy.dart';",
+          "export 'identity_anchor.dart';",
+        ],
+      };
+      const forbidden = {
+        'proto': [
+          "import '../suite/suite.dart';",
+          "import '../policy/policy.dart';",
+          "import '../identity/identity.dart';",
+        ],
+        'policy': [
+          "import '../identity/identity.dart';",
+          "import 'package:protobuf/protobuf.dart';",
+        ],
+        'identity': ["import 'package:fixnum/fixnum.dart';"],
+      };
+      for (final layer in allowed.keys) {
+        final path = '$crypto/$layer/x.dart';
+        for (final source in [...common, ...allowed[layer]!]) {
+          expect(_kinds(path, source), isEmpty, reason: '$path: $source');
+        }
+        for (final source in [
+          ...forbidden[layer]!,
+          "import '../crypto_root.dart';",
+          "import '../ratchet.dart';",
+          "import '../../models/key_pair.dart';",
+          "import '../../generated/commands.pb.dart';",
+          "import 'package:collection/collection.dart';",
+        ]) {
+          expect(_kinds(path, source), {
+            Violation.layering,
+          }, reason: '$path: $source');
+        }
+        expect(_kinds(path, "import '../provider/x.dart';"), {
+          Violation.layering,
+          Violation.providerImport,
+        }, reason: path);
+        for (final source in [
+          'final id = StandardSuites.linkP23;',
+          'const x = AlgId(0x0201);',
+          'final s = SuiteId.fromWire(0x0111);',
+        ]) {
+          expect(_kinds(path, source), {
+            Violation.registryAccess,
+          }, reason: '$path: $source');
+        }
+      }
+      for (final path in ['$crypto/api/x.dart', '$crypto/suite/x.dart']) {
+        for (final layer in allowed.keys) {
+          expect(_kinds(path, "import '../$layer/x.dart';"), {
+            Violation.layering,
+          }, reason: '$path: $layer');
+        }
+      }
+    });
+
+    test('proto/, policy/ and identity/ are exported only by their own '
+        'directory, the barrel and crypto_testing.dart', () {
+      for (final layer in ['proto', 'policy', 'identity']) {
+        for (final path in [
+          '$crypto/ratchet.dart',
+          '$crypto/suite/x.dart',
+          '$lib/src/models/a.dart',
+        ]) {
+          expect(
+            _kinds(
+              path,
+              "export 'package:redpanda_light_client/src/crypto/$layer/x.dart';",
+            ),
+            contains(Violation.coreExport),
+            reason: path,
+          );
+        }
+        expect(
+          _kinds(
+            '$lib/redpanda_light_client.dart',
+            "export 'src/crypto/$layer/x.dart' show X;",
+          ),
+          isEmpty,
+        );
+      }
+      expect(
+        _kinds('$crypto/identity/x.dart', "export '../policy/policy.dart';"),
+        {Violation.coreExport},
+      );
     });
 
     test('provider class names outside provider/ and the root', () {
