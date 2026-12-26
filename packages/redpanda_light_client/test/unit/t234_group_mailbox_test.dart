@@ -143,7 +143,8 @@ class Fixture {
   Future<void> sweep({Duration after = const Duration(minutes: 2)}) async {
     net.clockOffset += after;
     await client.sweepOhRedundancy();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // The sweep awaits its requests and deposits; this lets the answers in.
+    await Future<void>.delayed(const Duration(milliseconds: 20));
   }
 
   /// The deposits whose envelope has [version], in the order sent.
