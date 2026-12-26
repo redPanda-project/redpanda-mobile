@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -107,6 +108,23 @@ void main() {
     );
     expect(client.protocol24, isFalse);
     expect(client.testRootJson, isNull);
+  });
+
+  test('the switch reaches the peers a client builds', () async {
+    final keys = await KeyPair.generate();
+    for (final on in [false, true]) {
+      final client = RedPandaLightClient(
+        selfNodeId: NodeId.fromPublicKey(keys),
+        selfKeys: keys,
+        seeds: const [],
+        protocol24: on,
+        socketFactory: (host, port) => Completer<Socket>().future,
+      );
+      await client.addPeer('127.0.0.1:1');
+      await waitFor(() => client.peerForTesting('127.0.0.1:1') != null);
+      expect(client.peerForTesting('127.0.0.1:1')!.protocol24, on);
+      await client.disconnect();
+    }
   });
 
   group('Protocol24Env', () {

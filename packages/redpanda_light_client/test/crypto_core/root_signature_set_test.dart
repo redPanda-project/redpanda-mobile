@@ -212,6 +212,10 @@ void main() {
       final ed = public[StandardSuites.ed25519]!.bytes;
       expect(() => fast.publicKeys([ed]), argumentError);
       expect(() => fast.publicKeys([ed, ed]), argumentError);
+      final mlDsa = public[StandardSuites.mlDsa87]!.bytes;
+      // the neutral point: the right length, but of small order
+      final smallOrder = Uint8List(32)..[0] = 1;
+      expect(() => fast.publicKeys([smallOrder, mlDsa]), argumentError);
       expect(
         fast.sign(
           {StandardSuites.ed25519: private[StandardSuites.ed25519]!},

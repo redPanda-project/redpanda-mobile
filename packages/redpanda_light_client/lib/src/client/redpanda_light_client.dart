@@ -1156,6 +1156,10 @@ class RedPandaLightClient implements RedPandaClient {
     }
   }
 
+  /// The peer built for [address], if any (tests).
+  @visibleForTesting
+  ActivePeer? peerForTesting(String address) => _peers[address];
+
   /// The relay scores, to seed round trips (tests).
   @visibleForTesting
   NodeScorer get nodeScorerForTesting => _nodeScorer;

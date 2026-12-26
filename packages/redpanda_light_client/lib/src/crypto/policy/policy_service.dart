@@ -17,7 +17,8 @@ enum StoredPolicy {
   /// The stored policy is in effect.
   inUse,
 
-  /// Older than the policy in effect, which stays.
+  /// Older than the policy in effect, or another one of its epoch. The one in
+  /// effect stays.
   outdated,
 
   /// Not acceptable to this build; ignored and left where it is.
@@ -37,19 +38,24 @@ enum StoredPolicy {
 /// **State.**
 ///
 ///  * The *effective* policy: the baseline or one that is stored.
-///  * A *pending* one: verified and newer, but not known to be stored. It takes
-///    effect once it has been written, which every [accept] tries first.
+///  * A *pending* one: verified, but not known to be stored. A newer one takes
+///    effect once it has been written, which every [accept] tries first. It is
+///    the effective one if the store turns out to have lost that.
 ///  * Whether it is *unknown what is stored*, because reading or writing
 ///    failed. Then the store is read before anything is verified or written.
 ///  * The epoch of an *unsupported* stored policy, which only a higher one
 ///    replaces.
 ///
-/// A policy is stored before it takes effect and the stored epoch never
-/// decreases. Within one run the effective epoch never decreases; a restart
-/// starts from what the store then holds. A baseline is not stored.
+/// A policy is stored before it takes effect and this service never stores a
+/// lower epoch than before. Within one run the effective epoch never decreases,
+/// and once a stored policy is in effect only a new epoch replaces it; if the
+/// store is found without it, it is written again. A restart starts from what
+/// the store then holds. A baseline is not stored.
 ///
 /// Calls that touch this state run one after the other, in the order they were
-/// made. The caller bounds their rate.
+/// made. The caller bounds their rate and how many run at once: each waits its
+/// turn holding its bytes, and while the store fails each may cost an attempt
+/// at it, as long as the adapter lets one take.
 final class PolicyService {
   final SuiteRegistry _registry;
   final PolicyStore _store;
@@ -58,7 +64,9 @@ final class PolicyService {
   final EquivocationWatch _watch = EquivocationWatch();
   final StreamController<AppliedPolicy> _changes = StreamController.broadcast();
 
-  late AppliedPolicy _current;
+  late final VerifiedPolicy _baseline;
+  late VerifiedPolicy _effective;
+  late AppliedPolicy _current; // the view of _effective
   Future<void> _queue = Future.value();
 
   VerifiedPolicy? _pending;
@@ -90,6 +98,7 @@ final class PolicyService {
         (throw StateError(
           'embedded baseline policy rejected: ${baseline.decision.name}',
         ));
+    service._baseline = service._effective = verified;
     service._current = service._view(verified);
     await service._readStore();
     return service;
@@ -143,8 +152,19 @@ final class PolicyService {
 
   /// Reads the store again: it changed outside a [PolicyStore.save] that was
   /// waited for, by a late write of this or an earlier holder of the store. A
-  /// newer policy found there takes effect.
-  Future<void> storeChanged() => _serialized(_readStore);
+  /// newer policy found there takes effect. If the store has lost the stored
+  /// policy in effect, this writes it again.
+  Future<void> storeChanged() => _serialized(() async {
+    if (await _readStore() && _storeLacksEffective) await _commit();
+  });
+
+  /// Whether what was read last has less than the effective policy, which was
+  /// stored before. A stored one of a higher epoch that this build cannot use
+  /// is more, not less.
+  bool get _storeLacksEffective =>
+      !identical(_effective, _baseline) &&
+      _stored != StoredPolicy.inUse &&
+      _unsupportedEpoch <= _current.epoch;
 
   Future<T> _serialized<T>(Future<T> Function() task) {
     final result = _queue.then((_) => task());
@@ -175,7 +195,7 @@ final class PolicyService {
     _storeUnknown = true;
     try {
       await _store.save(Uint8List.fromList(pending.signedPolicy));
-    } on PolicyStoreException {
+    } on Exception {
       return false;
     }
     _storeUnknown = false;
@@ -189,17 +209,18 @@ final class PolicyService {
     return true;
   }
 
-  /// Reads the store. Its policy takes effect unless the effective one is
-  /// newer; of two policies of one epoch the stored one is kept. Writes
-  /// nothing; bytes judged before are not verified again. False if the store
-  /// could not be read.
+  /// Reads the store. A newer policy there takes effect, and so does another
+  /// one of the baseline's epoch while the baseline is in effect. Writes
+  /// nothing, but makes the effective policy pending if the store lacks it;
+  /// bytes judged before are not verified again. False if the store could not
+  /// be read.
   Future<bool> _readStore() async {
     // until the bytes are judged, it stays unknown what is stored
     _storeUnknown = true;
     final Uint8List? loaded;
     try {
       loaded = await _store.load();
-    } on PolicyStoreException {
+    } on Exception {
       _unreadable = true;
       return false;
     }
@@ -222,11 +243,18 @@ final class PolicyService {
       await _judgeStored(bytes);
     }
     // overtaken by what is stored
-    if (_pending != null &&
-        (_pending!.content.epoch <= _current.epoch ||
-            _pending!.content.epoch <= _unsupportedEpoch)) {
+    final waiting = _pending;
+    if (waiting != null &&
+        (waiting.content.epoch <= _current.epoch ||
+            waiting.content.epoch <= _unsupportedEpoch)) {
+      // both verified in full
+      if (waiting.content.epoch == _current.epoch &&
+          !sameBytes(waiting.content.bytes, _current.content.bytes)) {
+        _watch.proven(_current.epoch);
+      }
       _pending = null;
     }
+    if (_storeLacksEffective) _pending ??= _effective;
     _judged = bytes;
     _storeUnknown = false;
     return true;
@@ -251,26 +279,32 @@ final class PolicyService {
       return;
     }
     _stored = StoredPolicy.inUse;
-    if (epoch > _current.epoch) {
-      _apply(verified);
-    } else if (!sameBytes(verified.content.bytes, _current.content.bytes)) {
+    if (epoch == _current.epoch &&
+        !sameBytes(verified.content.bytes, _current.content.bytes)) {
       _watch.proven(epoch);
-      _apply(verified);
+      // only a new epoch replaces a stored policy
+      if (!identical(_effective, _baseline)) {
+        _stored = StoredPolicy.outdated;
+        return;
+      }
     }
+    _apply(verified);
   }
 
   /// Takes note of a stored policy this build cannot use. Unless the effective
   /// one is newer anyway, only a higher epoch may replace it. Another policy of
-  /// the effective epoch is a proof.
+  /// the effective or the pending epoch is a proof.
   void _keepUnsupported(RootSignedPolicy signed) {
     if (signed.epoch < _current.epoch) {
       _stored = StoredPolicy.outdated;
       _storedRejection = null;
       return;
     }
-    if (signed.epoch == _current.epoch &&
-        !sameBytes(signed.policy, _current.content.bytes)) {
-      _watch.proven(signed.epoch);
+    for (final content in [_current.content, ?_pending?.content]) {
+      if (signed.epoch == content.epoch &&
+          !sameBytes(signed.policy, content.bytes)) {
+        _watch.proven(signed.epoch);
+      }
     }
     _stored = StoredPolicy.unsupported;
     _unsupportedEpoch = signed.epoch;
@@ -279,7 +313,10 @@ final class PolicyService {
   AppliedPolicy _view(VerifiedPolicy verified) =>
       AppliedPolicy(_registry, verified, testnetRoot: _testnetRoot);
 
+  /// Nothing changes, and nobody is told, for the policy already in effect.
   void _apply(VerifiedPolicy verified) {
+    if (sameBytes(verified.content.bytes, _current.content.bytes)) return;
+    _effective = verified;
     _current = _view(verified);
     _changes.add(_current);
   }

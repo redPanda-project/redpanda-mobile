@@ -74,7 +74,6 @@ final Map<String, _Body> _replayed = {
         final node = await ReferenceNode.create();
         final keys = await KeyPair.generate();
         final peer = ActivePeer(
-          protocol24: false,
           address: 'golden:23',
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,

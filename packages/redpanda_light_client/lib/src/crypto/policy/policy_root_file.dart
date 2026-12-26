@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import '../suite/suite.dart';
 import 'policy_store.dart';
@@ -19,6 +20,9 @@ const int maxPolicyRootLength = 2 * PolicyStore.maxStoredBytes;
 /// algorithm; the baseline is the Base64 of a `SignedPolicy`. Java:
 /// `im.redpanda.core.PolicyRootFile`.
 ///
+/// Base64 is the standard alphabet with padding. Java also takes it without;
+/// Dart does not.
+///
 /// Every fault in [text] is a [FormatException].
 TrustedRoot parsePolicyRoot(SuiteRegistry registry, String text) {
   if (text.length > maxPolicyRootLength) {
@@ -32,10 +36,10 @@ TrustedRoot parsePolicyRoot(SuiteRegistry registry, String text) {
     return TrustedRoot(
       RootProfile.of(registry, _whole(json, 'rootProfile'), [
         for (final key in json['publicKeys'] as List<dynamic>)
-          base64.decode(key as String),
+          _base64(key as String),
       ]),
       _whole(json, 'minPolicyEpoch'),
-      base64.decode(json['signedBaseline'] as String),
+      _base64(json['signedBaseline'] as String),
     );
   } on FormatException {
     rethrow;
@@ -44,6 +48,16 @@ TrustedRoot parsePolicyRoot(SuiteRegistry registry, String text) {
     throw FormatException('not a root: $e');
   }
 }
+
+/// `base64.decode` alone takes the URL alphabet and `%3D` too.
+Uint8List _base64(String text) {
+  if (!_standardBase64.hasMatch(text)) {
+    throw const FormatException('not standard Base64');
+  }
+  return base64.decode(text);
+}
+
+final RegExp _standardBase64 = RegExp(r'^[A-Za-z0-9+/]*={0,2}$');
 
 /// A number without a fraction that fits into 64 bits.
 int _whole(Map<String, dynamic> json, String member) {
