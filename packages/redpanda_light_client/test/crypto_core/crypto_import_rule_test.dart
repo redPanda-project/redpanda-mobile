@@ -113,14 +113,10 @@ const Set<String> nonCryptoPackages = {
   'protoc_plugin',
   // pubspec.yaml (app)
   'flutter',
-  'cupertino_icons',
   'flutter_riverpod',
-  'riverpod_annotation',
   'path_provider',
   'go_router',
-  'google_fonts',
   'uuid',
-  'check_internet_connection',
   'drift',
   'sqlite3_flutter_libs',
   'drift_flutter',
@@ -312,7 +308,7 @@ void main() {
           '${CryptoImportRule.apiDir}ports.dart',
           '${CryptoImportRule.suiteDir}suite_registry.dart',
           'lib/main.dart',
-          'integration_test/app_test.dart',
+          'integration_test/duo_e2e_test.dart',
           'tool/emu_duo_e2e/coord_server.dart',
         ]),
       );

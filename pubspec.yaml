@@ -30,17 +30,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.9
   flutter_riverpod: ^3.4.3
-  riverpod_annotation: ^4.0.2
   path_provider: ^2.1.6
   go_router: ^18.0.2
-  google_fonts: ^9.0.0
   uuid: ^4.6.0
-  check_internet_connection: ^1.0.0
   drift: ^2.31.0
   # Pinned: 0.5.42 reports iOS min 12.0 but its bundled sqlite3 pod needs a
   # higher deployment target, breaking `pod install`. Unpin once upstream fixes.
@@ -79,10 +72,6 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
-
-  # To add assets to your application, add an assets section, like this:
-  assets:
-    - assets/images/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
