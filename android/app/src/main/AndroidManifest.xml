@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- TCP connections to the peers. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- T16: foreground service keeps message reception alive in the
          background. specialUse because dataSync is time-boxed (6 h/day from
