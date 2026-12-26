@@ -70,8 +70,10 @@ jobs:
     # Hard ceiling: a hung E2E node (leaked java subprocess keeping the test
     # runner alive) must never sit on GitHub's 6h default. A healthy full run
     # is ~20-25 min since the MS08 suite (3 clients, 4 nodes) joined; retries
-    # on a flaky suite push it toward 30.
-    timeout-minutes: 50
+    # on a flaky suite push it toward 30. The limit lies above the sum of the
+    # step limits (5 + 12 + 30 + 8) plus the remaining steps, so that a step
+    # that hangs is stopped by its own limit.
+    timeout-minutes: 65
 
     steps:
       - uses: actions/checkout@v7
@@ -106,6 +108,7 @@ jobs:
 
       - name: Download RedPanda JAR (Backend)
         continue-on-error: true
+        timeout-minutes: 5
         run: |
           mkdir -p references/redPandaj/target
           # The release is briefly without assets while it is re-uploaded.

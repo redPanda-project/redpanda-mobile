@@ -120,6 +120,7 @@ jobs:
       # Unlike the build CI this is a hard requirement: the harness starts a
       # local node from this jar and dies without it.
       - name: Download RedPanda JAR (Backend)
+        timeout-minutes: 5
         run: |
           mkdir -p references/redPandaj/target
           # The release is briefly without assets while it is re-uploaded.
