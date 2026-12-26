@@ -175,25 +175,29 @@ void main() async {
         // id until Bob's poll sees it. Every attempt picks fresh hops, so an
         // attempt that routed through the now-dead relay is repaired by a later
         // attempt that happens to pick three live relays (T41).
-        const content = 'garlic-only survives a dead hop';
+        // A message that arrives although no attempt of it went through the
+        // dead relay shows nothing about that repair, so then a new message is
+        // sent, until one arrives after at least one attempt over the dead hop.
+        var messageNumber = 1;
+        var content = 'garlic-only survives a dead hop #1';
         String? messageId;
         final received = DeliveryCollector(bob);
         addTearDown(received.cancel);
 
         // T214: [chooseDeadRelay] makes an attempt avoid the dead hop with
-        // p >= 1/4 (exactly 1/4 when the four prefixes differ). The former
-        // 12 attempts left 0.75^12 = 3.2 % of runs failing although nothing
-        // was wrong. The loop is bounded by time, not by count, so a
-        // real routing defect fails the named expectation below after
-        // ~4.5 min instead of eating the serial CI e2e step: an attempt
-        // (send + 6 s wait) took ~6.3 s over 30 runs under load, so 4 min
-        // allow ~38 attempts and a false failure needs all of them to hit the
-        // dead hop, 0.75^38 = 2e-5 (still 0.75^30 = 2e-4 at 8 s an attempt).
+        // p between 1/4 and 1/2. The former 12 attempts left 0.75^12 = 3.2 %
+        // of runs failing although nothing was wrong. The loop is bounded by
+        // time, not by count, so a real routing defect fails a named
+        // expectation below after ~4.5 min instead of eating the serial CI
+        // e2e step: an attempt (send + 6 s wait) took ~6.3 s over 30 runs
+        // under load, so 4 min allow ~38 attempts. A false failure needs no
+        // attempt over the dead hop that is followed by a live one for the
+        // same message, at p = 1/4 about 3e-5 (3e-4 at 8 s an attempt).
         // A late delivery of an earlier attempt is collected by a later wait.
         const sendBudget = Duration(minutes: 4);
         final sending = Stopwatch()..start();
         var attempts = 0;
-        // Output only: which attempts went through the dead relay.
+        // Which attempts went through the dead relay.
         final sentEvents = <DiagEvent>[];
         RpDiag.sink = sentEvents.add;
         RpDiag.setEnabled(true);
@@ -202,8 +206,17 @@ void main() async {
           RpDiag.sink = null;
         });
         final deadId = relayKadIds[deadPort]!.toLowerCase();
+        // Attempts of the current message through the dead relay.
         var deadForward = 0;
+        bool arrived() => received.messages.any((x) => x.content == content);
         while (sending.elapsed < sendBudget) {
+          if (arrived()) {
+            // Arrived without an attempt over the dead hop: a new message.
+            messageNumber++;
+            content = 'garlic-only survives a dead hop #$messageNumber';
+            messageId = null;
+            deadForward = 0;
+          }
           attempts++;
           sentEvents.clear();
           messageId = await alice.sendMessage(
@@ -223,27 +236,29 @@ void main() async {
             final forward = '${e.attrs[DiagKey.hops]}'.contains(deadId);
             if (forward) deadForward++;
             print(
-              'T45: attempt $attempts (${e.attrs[DiagKey.kind]}): dead relay '
+              'T45: attempt $attempts, message $messageNumber '
+              '(${e.attrs[DiagKey.kind]}): dead relay '
               'in forward path: $forward',
             );
           }
           await received.waitUntil(
-            (m) => m.any((x) => x.content == content),
+            (m) => arrived(),
             timeout: const Duration(seconds: 6),
           );
-          if (received.messages.any((x) => x.content == content)) break;
+          if (arrived() && deadForward > 0) break;
         }
         // The last attempt had only 6 s for three hops, the deposit and Bob's
         // poll: give it the former 12 s window once more (returns at once
         // when the message is already there).
         await received.waitUntil(
-          (m) => m.any((x) => x.content == content),
+          (m) => arrived(),
           timeout: const Duration(seconds: 12),
         );
         print(
-          'T45: $attempts send attempt(s) in '
+          'T45: $attempts send attempt(s) for $messageNumber message(s) in '
           '${sending.elapsed.inSeconds} s (budget ${sendBudget.inSeconds} s); '
-          'dead relay in the forward path of $deadForward attempt(s)',
+          'dead relay in the forward path of $deadForward attempt(s) of the '
+          'last message',
         );
 
         expect(
@@ -255,6 +270,13 @@ void main() async {
         expect(
           received.messages.firstWhere((m) => m.content == content).id,
           equals(messageId),
+        );
+        expect(
+          deadForward,
+          greaterThan(0),
+          reason:
+              'no message was delivered after an attempt over the dead hop '
+              'within the budget',
         );
       },
       skip: jarAvailable ? null : 'RedPanda JAR not found',
