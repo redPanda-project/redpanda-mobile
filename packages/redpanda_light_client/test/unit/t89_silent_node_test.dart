@@ -75,6 +75,7 @@ void main() {
   );
 
   test('the timeout is looser than the node-side handshake reaper', () async {
+    // Also pins the client's other defaults that tests shorten.
     // PeerJobs.HANDSHAKE_TIMEOUT_MS = 10 s: the node should be the one to end a
     // handshake it cannot finish, this is only the backstop for when its close
     // never reaches us.
@@ -91,5 +92,8 @@ void main() {
     );
     addTearDown(client.disconnect);
     expect(client.handshakeTimeout, ActivePeer.handshakeTimeout);
+    expect(client.ohResponseTimeout, const Duration(seconds: 10));
+    expect(client.fetchResponseTimeout, const Duration(seconds: 10));
+    expect(client.connectionCheckInterval, const Duration(seconds: 3));
   });
 }
