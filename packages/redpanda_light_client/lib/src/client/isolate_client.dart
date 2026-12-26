@@ -10,9 +10,11 @@ import 'package:redpanda_light_client/src/client/pending_command_queue.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/client/worker_replay_state.dart';
 import 'package:redpanda_light_client/src/client_facade.dart';
+import 'package:redpanda_light_client/src/crypto/policy/root.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
+import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/loopback_result.dart';
@@ -106,6 +108,8 @@ class RedPandaIsolateClient implements RedPandaClient {
     CmdSetDiagnostics,
     CmdBeginStateRestore,
     CmdCompleteStateRestore,
+    // carried by the replayed CmdRestoreCryptoState
+    CmdPolicyPersisted,
   };
 
   /// Worker entry point override — exists only so tests can inject a fake
@@ -769,6 +773,25 @@ class RedPandaIsolateClient implements RedPandaClient {
     _send(CmdRestoreNodeScores(scores));
   }
 
+  /// As in [RedPandaLightClient], which the worker builds; a root that cannot
+  /// be read fails there.
+  @override
+  bool get keepsCryptoState =>
+      protocol24 && (testRootJson != null || EmbeddedRoot.active);
+
+  @override
+  Future<void> restoreCryptoState(StoredCryptoState state) async {
+    _replay.recordCryptoState(state);
+    _send(CmdRestoreCryptoState(state));
+  }
+
+  @override
+  void confirmPolicyPersisted(Uint8List signedPolicy, {required bool stored}) {
+    // recorded first, so that a worker attached from now on starts with it
+    if (stored) _replay.recordStoredPolicy(signedPolicy);
+    _send(CmdPolicyPersisted(signedPolicy, stored: stored));
+  }
+
   /// Rebuilds the typed error a failed send carried across the isolate
   /// boundary.
   static Object _rebuildSendError(EventMessageSendFailed event) {
@@ -1147,6 +1170,13 @@ void runWorker(
         );
       } else if (message is CmdRestoreNodeScores) {
         client!.restoreNodeScores(message.scores);
+      } else if (message is CmdRestoreCryptoState) {
+        await client!.restoreCryptoState(message.state);
+      } else if (message is CmdPolicyPersisted) {
+        client!.confirmPolicyPersisted(
+          message.signedPolicy,
+          stored: message.stored,
+        );
       } else if (message is CmdRegisterGroup) {
         client!.registerGroup(message.registration);
       } else if (message is CmdSendGroupMessage) {

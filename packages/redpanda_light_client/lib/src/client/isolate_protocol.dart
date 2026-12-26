@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
+import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
@@ -308,6 +311,28 @@ class CmdRestoreOutboundHandle extends IsolateCommand {
 
 /// Feeds persisted node scores (MS06) back into the isolate on startup.
 /// [NodeScore] carries only primitives and is isolate-sendable.
+/// See `RedPandaClient.restoreCryptoState`. A respawned worker gets the
+/// confirmed policy and the current bundles.
+class CmdRestoreCryptoState extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+
+  final StoredCryptoState state;
+  CmdRestoreCryptoState(this.state);
+}
+
+/// See `RedPandaClient.confirmPolicyPersisted`. A confirmed policy is part of
+/// [CmdRestoreCryptoState] for a later worker, and a failed write concerns
+/// only the worker that asked.
+class CmdPolicyPersisted extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+
+  final Uint8List signedPolicy;
+  final bool stored;
+  CmdPolicyPersisted(this.signedPolicy, {required this.stored});
+}
+
 class CmdRestoreNodeScores extends IsolateCommand {
   @override
   CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;

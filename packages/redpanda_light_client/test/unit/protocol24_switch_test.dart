@@ -9,6 +9,7 @@ import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:test/test.dart';
 
+import '../helpers/policy_vectors.dart';
 import '../helpers/protocol24_env.dart';
 import '../helpers/wait_for.dart';
 
@@ -89,11 +90,12 @@ void main() {
       (worker) => RedPandaIsolateClient(
         seeds: const [],
         protocol24: true,
-        testRootJson: '{}',
+        testRootJson: testnetRootJson,
         workerEntryPoint: worker,
       ),
     );
-    expect(built, ['built true {}', 'built true {}']);
+    final line = 'built true $testnetRootJson';
+    expect(built, [line, line]);
   });
 
   test('a client is built with the switch off', () async {

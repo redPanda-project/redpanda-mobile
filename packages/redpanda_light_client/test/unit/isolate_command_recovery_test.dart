@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/client/pending_command_queue.dart';
 import 'package:redpanda_light_client/src/client/worker_replay_state.dart';
+import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
 import 'package:redpanda_light_client/src/garlic/node_scorer.dart';
@@ -56,6 +58,8 @@ void main() {
       expiresAtMs: 1,
     ),
     'CmdRestoreNodeScores': CmdRestoreNodeScores(const <NodeScore>[]),
+    'CmdRestoreCryptoState': CmdRestoreCryptoState(const StoredCryptoState()),
+    'CmdPolicyPersisted': CmdPolicyPersisted(Uint8List(1), stored: true),
     'CmdBeginStateRestore': CmdBeginStateRestore(),
     'CmdCompleteStateRestore': CmdCompleteStateRestore(),
     'CmdRegisterGroup': CmdRegisterGroup(
@@ -109,6 +113,7 @@ void main() {
       )
       ..recordGroup(samples['CmdRegisterGroup']! as CmdRegisterGroup)
       ..recordNodeScores([NodeScore.empty('ab')])
+      ..recordCryptoState(const StoredCryptoState())
       ..apply(
         const RendezvousStateUpdate(channelId: 'chan', mergeStateJson: '[]'),
       );

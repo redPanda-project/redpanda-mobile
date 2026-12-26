@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/client/worker_replay_state.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
@@ -605,6 +607,43 @@ void main() {
           .registration
           .label,
       'renamed',
+    );
+  });
+
+  test('the crypto state is replayed with confirmed writes and changes', () {
+    StoredBundle bundle(int id, {int seq = 1}) => StoredBundle(
+      fingerprint: Uint8List(32)..[0] = id,
+      seq: seq,
+      bundleHash: Uint8List(32),
+      keepUntil: 10,
+    );
+    final replay = WorkerReplayState()
+      ..recordCryptoState(
+        StoredCryptoState(
+          policyUnreadable: true,
+          bundles: [bundle(1), bundle(2), bundle(3)],
+        ),
+      );
+    // asking for a write changes nothing
+    replay.apply(PolicyStoreRequest(signedPolicy: Uint8List.fromList([1])));
+    StoredCryptoState replayed() =>
+        (replay.replayCommands().first as CmdRestoreCryptoState).state;
+    expect(replayed().signedPolicy, isNull);
+    expect(replayed().policyUnreadable, isTrue);
+
+    replay
+      ..recordStoredPolicy(Uint8List.fromList([2]))
+      ..apply(
+        BundleCacheUpdate(
+          upserts: [bundle(1, seq: 2)],
+          removed: [bundle(2).fingerprint],
+        ),
+      );
+    expect(replayed().signedPolicy, [2]);
+    expect(replayed().policyUnreadable, isFalse);
+    expect(
+      [for (final b in replayed().bundles) (b.fingerprint[0], b.seq)],
+      [(3, 1), (1, 2)],
     );
   });
 }
