@@ -98,7 +98,6 @@ void main() {
           description: 'the first dial',
         );
         expect(connectionAttempts, contains('localhost:5000'));
-        connectionAttempts.length;
 
         // Add alias
         await client.addPeer('127.0.0.1:5000');

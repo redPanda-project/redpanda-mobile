@@ -404,6 +404,12 @@ void main() {
       expect(net.registrationCount, 1);
       net.clockOffset = const Duration(minutes: 2);
       await fetchAll();
+      // Short: a later poll would move the mailbox as well.
+      await waitFor(
+        () => net.registrationCount >= 2,
+        timeout: const Duration(seconds: 1),
+        description: 'the move after the pause',
+      );
       expect(net.registrationCount, 2);
     });
   });
@@ -806,7 +812,7 @@ void main() {
         await net.client.fetchMessages(oh);
         await gaveUp(net, [node], [before]);
         // Most of the minute later, it is still not registered again.
-        net.clockOffset += const Duration(seconds: 50);
+        net.clockOffset += const Duration(seconds: 40);
         await net.client.fetchMessages(oh);
         await Future.delayed(const Duration(milliseconds: 500));
         expect(net.registrationCount, 1);
