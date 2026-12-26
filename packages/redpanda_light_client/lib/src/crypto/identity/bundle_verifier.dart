@@ -93,11 +93,16 @@ final class _Cached {
 
   /// Not the [SignedBundle]: its `bundle` is a view into a second copy of the
   /// whole input, and `content.bytes` holds the same.
-  final SignatureBlock anchorSigs;
+  /// Dropped once verified.
+  SignatureBlock? anchorSigs;
   final Uint8List signedBundle;
   VerifiedBundle? verified;
 
-  _Cached(this.content, this.anchorSigs, this.signedBundle, [this.verified]);
+  _Cached.restored(this.content, this.anchorSigs, this.signedBundle);
+
+  _Cached.of(VerifiedBundle this.verified)
+    : content = verified.content,
+      signedBundle = verified.signedBundle;
 }
 
 /// Verifies the key bundles of other identities and keeps the verified ones in
@@ -140,13 +145,16 @@ final class BundleVerifier {
   final Map<String, Future<bool>> _running = {};
 
   final Set<Fingerprint> _changed = {};
+  bool _reported = false;
   int _serials = 0;
 
   /// [unixSeconds] is the clock bundles are judged by. [acceptsSigSet] is rule
   /// (c): whether the policy accepts `sig_keys` of these algorithms,
   /// ascending; the answer may change over time. [onChanged] gets every
   /// identity whose stored state changed, with null for one to delete. The
-  /// order of use of the cache is not reported.
+  /// order of use of the cache is not reported. If it throws, the exception is
+  /// swallowed, so that it does not replace the result of the call, and the
+  /// identities are reported again with the next call.
   BundleVerifier({
     required SuiteRegistry registry,
     required this._unixSeconds,
@@ -189,10 +197,10 @@ final class BundleVerifier {
     if (signedBundle.length > _limits.maxSignedBundleBytes) {
       throw BundleException(BundleReason.tooLarge);
     }
-    final wire = Uint8List.fromList(signedBundle);
-    final wireHash = _hash(wire);
+    // everything up to the first await is synchronous: no copy of the input
+    final wireHash = _hash(signedBundle);
     _rejectKnownBad(wireHash);
-    final signed = SignedBundle.decode(_registry, wire);
+    final signed = SignedBundle.decode(_registry, signedBundle);
     final content = BundleContent.decode(_registry, signed.bundle);
     final fingerprint = content.anchor.fingerprint;
     if (ref != null) {
@@ -222,9 +230,9 @@ final class BundleVerifier {
         final verified = cached.verified;
         if (verified != null) return verified;
         await _checkRestored(cached);
-        // the same bytes as the stored ones: not verified a second time
+        // the same bytes as the stored ones: this call does not verify them
+        // a second time
         if (cached.verified == null && _hash(cached.signedBundle) == wireHash) {
-          _rememberFailed(wireHash);
           throw BundleException(BundleReason.anchorSignature);
         }
       }
@@ -324,6 +332,10 @@ final class BundleVerifier {
   ///
   /// The anchor signatures are not verified here but at the first use of each
   /// bundle, which leaves the tombstone if it fails.
+  ///
+  /// [entries] is what the store held when it was read. If something was
+  /// reported before this call, the store may differ by now, so every
+  /// identity of [entries] is reported again.
   void restore(List<BundleCacheEntry> entries) {
     final now = _unixSeconds();
     final usable = List<_Cached?>.filled(entries.length, null);
@@ -339,11 +351,12 @@ final class BundleVerifier {
       _takeOver(entries[i], usable[i], now);
     }
     // only what differs from what was stored
+    final overtaken = _reported;
     for (final stored in entries) {
       if (stored.fingerprint.length != Fingerprint.length) continue;
       final fingerprint = Fingerprint(stored.fingerprint);
       final known = _known[fingerprint];
-      if (known == null || !_sameEntry(_entry(known), stored)) {
+      if (overtaken || known == null || !_sameEntry(_entry(known), stored)) {
         _changed.add(fingerprint);
       }
     }
@@ -358,6 +371,7 @@ final class BundleVerifier {
       return;
     }
     final fingerprint = Fingerprint(stored.fingerprint);
+    final bundleHash = String.fromCharCodes(stored.bundleHash);
     var known = _current(fingerprint);
     final newer = known == null || stored.seq > known.seq;
     known ??= _known[fingerprint] = _Known(fingerprint);
@@ -366,9 +380,14 @@ final class BundleVerifier {
     if (stored.keepUntil > known.keepUntil) known.keepUntil = stored.keepUntil;
     if (newer) {
       known.seq = stored.seq;
-      known.bundleHash = String.fromCharCodes(stored.bundleHash);
+      known.bundleHash = bundleHash;
       _cache.remove(fingerprint);
-      if (usable != null) _cache[fingerprint] = usable;
+    }
+    // also the bytes a tombstone of the same bundle lacks
+    if (usable != null &&
+        known.seq == stored.seq &&
+        known.bundleHash == bundleHash) {
+      _cache.putIfAbsent(fingerprint, () => usable);
     }
     if (!_cache.containsKey(fingerprint)) {
       _bury(known);
@@ -401,7 +420,7 @@ final class BundleVerifier {
           !_hasShape(content, signed.anchorSigs)) {
         return null;
       }
-      return _Cached(content, signed.anchorSigs, signed.encode());
+      return _Cached.restored(content, signed.anchorSigs, signed.encode());
     } on BundleException {
       return null;
     }
@@ -410,15 +429,18 @@ final class BundleVerifier {
   /// The first use of restored bytes: verifies them, or drops them and keeps
   /// the tombstone.
   Future<void> _checkRestored(_Cached cached) async {
+    final wireHash = _hash(cached.signedBundle);
     final valid = await _anchorSignaturesVerify(
-      _hash(cached.signedBundle),
+      wireHash,
       cached.content,
-      cached.anchorSigs,
+      cached.anchorSigs!,
     );
     if (valid) {
       cached.verified ??= VerifiedBundle._(cached.content, cached.signedBundle);
+      cached.anchorSigs = null;
       return;
     }
+    _rememberFailed(wireHash);
     final fingerprint = cached.content.anchor.fingerprint;
     if (identical(_cache[fingerprint], cached)) _evict(fingerprint);
   }
@@ -517,12 +539,7 @@ final class BundleVerifier {
     if (content.notAfter > known.keepUntil) known.keepUntil = content.notAfter;
     final verified = VerifiedBundle._(content, signed.encode());
     _cache.remove(fingerprint);
-    _cache[fingerprint] = _Cached(
-      content,
-      signed.anchorSigs,
-      verified.signedBundle,
-      verified,
-    );
+    _cache[fingerprint] = _Cached.of(verified);
     _changed.add(fingerprint);
     _trimCache();
     return verified;
@@ -601,7 +618,12 @@ final class BundleVerifier {
             : _entry(_known[fingerprint]!),
     };
     _changed.clear();
-    _onChanged?.call(changes);
+    _reported = true;
+    try {
+      _onChanged?.call(changes);
+    } catch (_) {
+      _changed.addAll(changes.keys);
+    }
   }
 
   void _rejectKnownBad(String wireHash) {
