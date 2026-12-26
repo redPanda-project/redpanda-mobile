@@ -60,6 +60,7 @@ void main() {
     final receivedPeers = Completer<List<DiscoveredPeer>>();
 
     activePeer = ActivePeer(
+      protocol24: false,
       address: 'localhost:1234',
       selfNodeId: selfNodeId,
       selfKeys: selfKeys,
@@ -141,6 +142,7 @@ void main() {
     final receivedPeers = Completer<List<DiscoveredPeer>>();
 
     activePeer = ActivePeer(
+      protocol24: false,
       address: 'localhost:1234',
       selfNodeId: selfNodeId,
       selfKeys: selfKeys,
@@ -196,6 +198,7 @@ void main() {
     });
 
     activePeer = ActivePeer(
+      protocol24: false,
       address: 'localhost:1234',
       selfNodeId: selfNodeId,
       selfKeys: selfKeys,

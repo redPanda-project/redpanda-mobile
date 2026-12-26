@@ -206,6 +206,7 @@ void main() {
         final received = <(int, List<int>)>[];
 
         final peer = ActivePeer(
+          protocol24: false,
           address: 'scripted:1',
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,

@@ -95,6 +95,7 @@ void main() {
       final node = await ReferenceNode.create();
       final keys = await KeyPair.generate();
       final peer = ActivePeer(
+        protocol24: false,
         address: 'bound:23',
         selfNodeId: NodeId.fromPublicKey(keys),
         selfKeys: keys,

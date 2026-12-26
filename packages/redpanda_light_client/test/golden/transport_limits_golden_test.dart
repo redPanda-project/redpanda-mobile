@@ -223,6 +223,7 @@ void main() {
 
         final statuses = <ConnectionStatus>[];
         final peer = ActivePeer(
+          protocol24: false,
           address: 'golden:23',
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,

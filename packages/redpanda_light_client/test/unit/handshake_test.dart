@@ -52,6 +52,7 @@ void main() {
 
   test('Handshake identifies as Light Client (ActivePeer)', () async {
     final activePeer = ActivePeer(
+      protocol24: false,
       address: 'localhost:1234',
       selfNodeId: selfNodeId,
       selfKeys: selfKeys,

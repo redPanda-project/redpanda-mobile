@@ -217,7 +217,7 @@ class ActivePeer {
     this.onLatencyUpdate,
     this.onHandshakeComplete,
     this.onNodeIdDiscovered,
-    this.protocol24 = false,
+    required this.protocol24,
   }) : _handshakeDeadline = handshakeDeadline ?? handshakeTimeout;
 
   /// [handshakeTimeout] unless overridden (tests only, directly or through the

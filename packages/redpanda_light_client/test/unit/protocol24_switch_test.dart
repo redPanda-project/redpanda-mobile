@@ -130,6 +130,16 @@ void main() {
       }
     });
 
+    test('an unknown RP_PROTOCOL24 is refused, not read as off', () {
+      for (final value in ['on', 'yes', 'ture', '2']) {
+        expect(
+          () => Protocol24Env({'RP_PROTOCOL24': value}),
+          throwsArgumentError,
+          reason: value,
+        );
+      }
+    });
+
     test('RP_TEST_ROOT: absolute path to the nodes, content to clients', () {
       final dir = Directory.systemTemp.createTempSync('rp_test_root');
       addTearDown(() => dir.deleteSync(recursive: true));

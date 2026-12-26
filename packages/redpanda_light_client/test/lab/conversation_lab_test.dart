@@ -419,6 +419,13 @@ void _emitReport(Map<String, Object?> report) {
 void main() {
   final enabled = _envFlag('RP_LAB');
   final useTestnet = Platform.environment['RP_LAB_NET'] == 'testnet';
+  if (useTestnet && testProtocol24) {
+    fail(
+      'RP_PROTOCOL24 cannot be combined with RP_LAB_NET=testnet: it would '
+      'switch the clients only, not the testnet nodes.',
+    );
+  }
+  print('lab: protocol24=$testProtocol24, testRoot=${testRootJson != null}');
   final nodeCount =
       int.tryParse(Platform.environment['RP_LAB_NODES'] ?? '') ?? 5;
   final warmRounds =
@@ -472,6 +479,8 @@ void main() {
       final logClients = clientLogPath != null && clientLogPath.isNotEmpty;
       final report = <String, Object?>{
         'net': useTestnet ? 'testnet' : 'local',
+        'protocol24': testProtocol24,
+        'testRoot': testRootJson != null,
         'nodes': useTestnet ? null : nodeCount,
         'singleIsolate': true,
         'clientDebugLog': logClients,

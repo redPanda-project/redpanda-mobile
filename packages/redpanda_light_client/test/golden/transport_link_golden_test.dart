@@ -274,6 +274,7 @@ void main() {
       final keys = await KeyPair.generate();
       final statuses = <ConnectionStatus>[];
       final peer = ActivePeer(
+        protocol24: false,
         address: 'golden:23',
         selfNodeId: NodeId.fromPublicKey(keys),
         selfKeys: keys,
@@ -478,6 +479,7 @@ void main() {
         final node = await ReferenceNode.create();
         final keys = await KeyPair.generate();
         final peer = ActivePeer(
+          protocol24: false,
           address: 'golden:23',
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,
@@ -494,6 +496,7 @@ void main() {
         // The same identity again: the ephemeral key is still a new one.
         final node2 = await ReferenceNode.create();
         final peer2 = ActivePeer(
+          protocol24: false,
           address: 'golden:23',
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,
