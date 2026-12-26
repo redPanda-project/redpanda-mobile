@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
@@ -99,11 +100,15 @@ final class _Fixture {
   /// What `onChanged` reported so far, applied in order.
   final Map<Fingerprint, BundleCacheEntry> store = {};
 
+  /// While set, `onChanged` throws instead.
+  bool storeFails = false;
+
   BundleVerifier receiver() => BundleVerifier(
     registry: registry,
     unixSeconds: () => now,
     acceptsSigSet: (ids) => accepts(ids),
     onChanged: (changes) {
+      if (storeFails) throw StateError('store');
       for (final MapEntry(:key, :value) in changes.entries) {
         if (value == null) {
           store.remove(key);
@@ -139,10 +144,15 @@ final class _Fixture {
     int notAfter = _now + 10 * _day,
     List<int> sigKeys = const [_ed, _mlDsa],
     int? signer,
+    bool work = true,
   }) async {
     final print = fingerprint(identity);
     var nonce = Uint8List(8);
-    for (var i = 0; !ProofOfWork.satisfies(registry, print, nonce); i++) {
+    for (
+      var i = 0;
+      ProofOfWork.satisfies(registry, print, nonce) != work;
+      i++
+    ) {
       nonce = Uint8List(8)..buffer.asByteData().setUint64(0, i);
     }
     final bytes = WireKeyBundle(
@@ -183,8 +193,21 @@ final class _Fixture {
     ]);
   }
 
+  /// [signed] with one anchor signature too few.
+  Uint8List shortened(Uint8List signed) {
+    final parts = WireSignedKeyBundle.parse(signed);
+    return WireSignedKeyBundle(
+      bundle: parts.bundle,
+      anchorSigs: parts.anchorSigs.sublist(1),
+    ).encode();
+  }
+
   int get signatures => provider.verified.length;
 }
+
+String _describe(BundleCacheEntry e) =>
+    '${e.fingerprint} ${e.seq} ${e.bundleHash} ${e.keepUntil} '
+    '${e.signedBundle}';
 
 /// Lets everything run that does not wait for a gate.
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
@@ -265,6 +288,7 @@ void main() {
         f.verifier.verify(bad),
         _rejects(BundleReason.anchorSignature),
       );
+      expect(f.signatures, 2 * spent);
     });
 
     test('forgets the oldest beyond its size', () async {
@@ -287,6 +311,21 @@ void main() {
         f.verifier.verify(bad[2]),
         _rejects(BundleReason.knownBad),
       );
+    });
+
+    test('a hash that failed again counts as the newest', () async {
+      final f = _Fixture(failed: 2);
+      final bad = [
+        for (var i = 1; i <= 3; i++) await f.bundle(identity: i, signer: 9),
+      ];
+      Future<void> rejects(int i, BundleReason reason) =>
+          expectLater(f.verifier.verify(bad[i]), _rejects(reason));
+      await rejects(0, BundleReason.anchorSignature);
+      await rejects(1, BundleReason.anchorSignature);
+      f.now = _now + 600;
+      await rejects(0, BundleReason.anchorSignature);
+      await rejects(2, BundleReason.anchorSignature);
+      await rejects(0, BundleReason.knownBad);
     });
 
     test('keeps no cheap rejection', () async {
@@ -564,6 +603,19 @@ void main() {
       Future<bool> check(List<int> message, SignatureBlock block) =>
           f.verifier.verifySignature(verified, const [1], message, block);
       expect(await check(const [2], block), isTrue);
+      final alone = await f.verifier.verify(
+        await f.bundle(identity: 2, sigKeys: const [_mlDsa]),
+      );
+      expect(
+        await f.verifier.verifySignature(
+          alone,
+          const [1],
+          const [2],
+          SignatureBlock([block.entries.last]),
+        ),
+        isFalse,
+        reason: 'no registered set',
+      );
       expect(await check(const [3], block), isFalse);
       expect(
         await check(const [2], SignatureBlock([block.entries.first])),
@@ -640,7 +692,7 @@ void main() {
       );
       final again = f.receiver()..restore([damaged]);
       expect(await again.find(f.fingerprint(1)), isNull);
-      expect(again.sizes, (known: 1, cached: 0, tombstones: 1, negative: 0));
+      expect(again.sizes, (known: 1, cached: 0, tombstones: 1, negative: 1));
       expect(f.store[f.fingerprint(1)]!.signedBundle, isNull);
       // the good copy is taken again
       expect((await again.verify(signed)).signedBundle, signed);
@@ -683,19 +735,12 @@ void main() {
       final signed = await f.bundle(seq: 3);
       await f.verifier.verify(signed);
       final good = f.verifier.snapshot().single;
-      final noWork = WireSignedKeyBundle.parse(signed);
       for (final entry in [
         changed(good, seq: 4),
         changed(good, bundleHash: Uint8List(32)),
         changed(good, keepUntil: good.keepUntil - 1),
         changed(good, signedBundle: const [0xff]),
-        changed(
-          good,
-          signedBundle: WireSignedKeyBundle(
-            bundle: noWork.bundle,
-            anchorSigs: noWork.anchorSigs.sublist(1),
-          ).encode(),
-        ),
+        changed(good, signedBundle: f.shortened(signed)),
       ]) {
         f.store[f.fingerprint(1)] = entry;
         final again = f.receiver()..restore([entry]);
@@ -748,6 +793,129 @@ void main() {
       expect(f.store[f.fingerprint(1)]!.seq, 2);
     });
 
+    test('reports again what was reported before it', () async {
+      final f = _Fixture();
+      final older = await f.bundle(seq: 1);
+      await f.verifier.verify(await f.bundle(seq: 2));
+      final loaded = f.verifier.snapshot();
+      // the old bundle arrives before the restore and overwrites the store
+      final again = f.receiver();
+      await again.verify(older);
+      expect(f.store[f.fingerprint(1)]!.seq, 1);
+      again.restore(loaded);
+      expect(f.store[f.fingerprint(1)]!.seq, 2);
+    });
+
+    test('lengthens a retention and reports it, never shortens it', () async {
+      final f = _Fixture();
+      await f.verifier.verify(await f.bundle());
+      final long = changed(
+        f.verifier.snapshot().single,
+        keepUntil: _now + 20 * _day,
+      );
+      final again = f.receiver();
+      await again.verify(await f.bundle());
+      again.restore([long]);
+      expect(f.store[f.fingerprint(1)]!.keepUntil, _now + 20 * _day);
+      again.restore([changed(long, keepUntil: _now + 15 * _day)]);
+      expect(again.snapshot().single.keepUntil, _now + 20 * _day);
+    });
+
+    test('fills a tombstone with the bytes of its bundle', () async {
+      final f = _Fixture();
+      final signed = await f.bundle();
+      await f.verifier.verify(signed);
+      final full = f.verifier.snapshot().single;
+      final tombstone = BundleCacheEntry(
+        fingerprint: full.fingerprint,
+        seq: full.seq,
+        bundleHash: full.bundleHash,
+        keepUntil: full.keepUntil,
+      );
+      final again = f.receiver()
+        ..restore([tombstone])
+        ..restore([full]);
+      expect(again.sizes, (known: 1, cached: 1, tombstones: 0, negative: 0));
+      expect(again.snapshot().single.signedBundle, signed);
+    });
+
+    test('checks expiry, fingerprint and proof of work of stored bytes '
+        'before the signatures', () async {
+      final f = _Fixture();
+      final signed = await f.bundle();
+      await f.verifier.verify(signed);
+      final good = f.verifier.snapshot().single;
+      final unworked = await f.bundle(work: false);
+      f.provider.verified.clear();
+
+      BundleCacheEntry entry(Uint8List wire, {List<int>? fingerprint}) {
+        final bytes = WireSignedKeyBundle.parse(wire).bundle;
+        return BundleCacheEntry(
+          fingerprint: fingerprint ?? good.fingerprint,
+          seq: 1,
+          bundleHash: f.registry
+              .fixedPurposeDigest(FixedPurpose.negativeCache)
+              .hash(bytes),
+          keepUntil: good.keepUntil,
+          signedBundle: wire,
+        );
+      }
+
+      for (final (stored, now) in [
+        (entry(signed), _now + 10 * _day),
+        (entry(signed, fingerprint: f.fingerprint(2).bytes), _now),
+        (entry(unworked), _now),
+      ]) {
+        f.now = now;
+        // the retention goes on, so that only the bytes are at fault
+        final again = f.receiver()
+          ..restore([changed(stored, keepUntil: _now + 20 * _day)]);
+        expect(again.sizes, (known: 1, cached: 0, tombstones: 1, negative: 0));
+      }
+
+      // the tombstone knows these bytes, which does not spare them the work
+      f.now = _now;
+      final again = f.receiver()..restore([entry(unworked)]);
+      await expectLater(
+        again.verify(unworked),
+        _rejects(BundleReason.proofOfWork),
+      );
+      expect(f.signatures, 0);
+    });
+
+    test('does not evict what arrived while damaged bytes were '
+        'verified', () async {
+      final f = _Fixture();
+      final signed = await f.bundle();
+      await f.verifier.verify(signed);
+      final damaged = changed(
+        f.verifier.snapshot().single,
+        signedBundle: flipBit(signed, signed.length - 1),
+      );
+      final again = f.receiver()..restore([damaged]);
+      final gate = f.provider.gate = Completer<void>();
+      final found = again.find(f.fingerprint(1));
+      await _settle();
+      f.provider.gate = null;
+      final newer = await again.verify(await f.bundle(seq: 2));
+      gate.complete();
+      expect(await found, same(newer));
+      expect(again.sizes, (known: 1, cached: 1, tombstones: 0, negative: 1));
+    });
+
+    test('remembers stored bytes whose signatures fail', () async {
+      final f = _Fixture();
+      final signed = await f.bundle();
+      await f.verifier.verify(signed);
+      final bad = flipBit(signed, signed.length - 1);
+      final again = f.receiver()
+        ..restore([changed(f.verifier.snapshot().single, signedBundle: bad)]);
+      expect(await again.find(f.fingerprint(1)), isNull);
+      f.provider.verified.clear();
+      await expectLater(again.verify(bad), _rejects(BundleReason.knownBad));
+      expect(f.signatures, 0);
+    });
+
     test('takes the most recently used up to the size of the cache', () async {
       final f = _Fixture();
       for (var i = 1; i <= 3; i++) {
@@ -758,6 +926,123 @@ void main() {
       expect(again.sizes, (known: 3, cached: 2, tombstones: 1, negative: 0));
       expect(small.store.keys, [small.fingerprint(1)]);
     });
+  });
+
+  test('the cheap checks run in their order', () async {
+    final f = _Fixture();
+    await f.verifier.verify(await f.bundle(seq: 5));
+    f.provider.verified.clear();
+    final oldAndExpired = await f.bundle(seq: 4, notAfter: _now);
+    final expired = await f.bundle(seq: 6, notAfter: _now);
+    final expiredWithoutWork = await f.bundle(
+      seq: 6,
+      notAfter: _now,
+      work: false,
+    );
+    final withoutWork = f.shortened(await f.bundle(seq: 6, work: false));
+    final shortAndWrong = f.shortened(await f.bundle(seq: 6, signer: 2));
+
+    Future<void> rejects(Uint8List signed, BundleReason reason) =>
+        expectLater(f.verifier.verify(signed), _rejects(reason));
+
+    f.accepts = (_) => false;
+    await rejects(oldAndExpired, BundleReason.seqNotHigher);
+    await rejects(expired, BundleReason.sigSet);
+    f.accepts = (_) => true;
+    await rejects(oldAndExpired, BundleReason.seqNotHigher);
+    await rejects(expiredWithoutWork, BundleReason.expired);
+    await rejects(withoutWork, BundleReason.proofOfWork);
+    await rejects(shortAndWrong, BundleReason.anchorSignatureShape);
+    expect(f.signatures, 0);
+  });
+
+  test('a failing onChanged changes no result and loses nothing', () async {
+    final f = _Fixture()..storeFails = true;
+    final verified = await f.verifier.verify(await f.bundle());
+    await expectLater(
+      f.verifier.verify(await f.bundle(identity: 2, signer: 9)),
+      _rejects(BundleReason.anchorSignature),
+    );
+    expect(f.store, isEmpty);
+    f.storeFails = false;
+    expect(await f.verifier.find(f.fingerprint(1)), same(verified));
+    expect(f.store.keys, [f.fingerprint(1)]);
+  });
+
+  // Small stores, a jumping clock, a changing policy and restarts: after every
+  // step the stores fit each other and the reports add up to the snapshot.
+  test('random deliveries keep the books straight', () async {
+    final random = Random(1);
+    final f = _Fixture(cache: 2, tombstones: 3, failed: 3);
+    var verifier = f.verifier;
+    final wires = <(int, int, int, bool), Uint8List>{};
+    var accepted = 0;
+
+    Future<void> deliver() async {
+      final identity = 1 + random.nextInt(6);
+      final seq = 1 + random.nextInt(4) + (f.now - _now) ~/ (2 * _day);
+      // few distinct values, so that tombstones share them
+      final days = (f.now - _now) ~/ _day + 1 + 3 * random.nextInt(4);
+      final good = random.nextInt(8) != 0;
+      final wire = wires[(identity, seq, days, good)] ??= await f.bundle(
+        identity: identity,
+        seq: seq,
+        notAfter: _now + days * _day,
+        signer: good ? null : 9,
+      );
+      try {
+        await verifier.verify(wire);
+        accepted++;
+      } on BundleException {
+        // rejections are part of the run
+      }
+    }
+
+    for (var step = 0; step < 1000; step++) {
+      final chance = random.nextInt(100);
+      if (chance < 4) f.now += (1 + random.nextInt(3)) * _day;
+      if (chance >= 4 && chance < 20) f.now += 3600;
+      if (chance >= 20 && chance < 22) f.now -= 3600;
+      final refuse = random.nextInt(20) == 0;
+      f.accepts = (_) => !refuse;
+      f.storeFails = random.nextInt(10) == 0;
+
+      switch (random.nextInt(20)) {
+        case 0: // a restart, possibly with deliveries before the restore
+          f.storeFails = false;
+          await verifier.find(f.fingerprint(1));
+          final loaded = f.store.values.toList()
+            ..sort((a, b) => a.keepUntil.compareTo(b.keepUntil));
+          verifier = f.receiver();
+          for (var i = random.nextInt(3); i > 0; i--) {
+            await deliver();
+          }
+          verifier.restore(loaded);
+        case 1: // what is known already, restored again
+          verifier.restore(verifier.snapshot());
+        case 2 || 3 || 4:
+          await verifier.find(f.fingerprint(1 + random.nextInt(6)));
+        default:
+          await deliver();
+      }
+
+      final sizes = verifier.sizes;
+      expect(sizes.known, sizes.cached + sizes.tombstones, reason: '$step');
+      expect(sizes.cached, lessThanOrEqualTo(2), reason: '$step');
+      expect(sizes.tombstones, lessThanOrEqualTo(3), reason: '$step');
+      expect(sizes.negative, lessThanOrEqualTo(3), reason: '$step');
+      if (!f.storeFails) {
+        // a call that reports what a failing onChanged left over
+        await verifier.find(f.fingerprint(1));
+        final snapshot = verifier.snapshot();
+        expect(
+          {for (final e in f.store.values) _describe(e)},
+          {for (final e in snapshot) _describe(e)},
+          reason: 'step $step',
+        );
+      }
+    }
+    expect(accepted, greaterThan(100));
   });
 
   group('limits', () {
