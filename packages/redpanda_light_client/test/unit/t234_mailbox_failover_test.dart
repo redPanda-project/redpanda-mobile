@@ -150,9 +150,11 @@ void main() {
       net.nodes.single.registerStatus = Status.BAD_REQUEST;
 
       await fetch(net, oh, 12);
+      await waitFor(() => net.registrationCount >= 1);
       expect(net.registrationCount, 1);
       net.clockOffset = const Duration(minutes: 2);
       await fetch(net, oh, 12);
+      await waitFor(() => net.registrationCount >= 2);
       expect(net.registrationCount, 2);
       expect(holds(net.client, oh), isTrue);
     });
@@ -164,6 +166,7 @@ void main() {
       final before = node.connections;
 
       await fetch(net, oh, 3);
+      await waitFor(() => node.registrations.isNotEmpty);
       expect(node.registrations, hasLength(1));
       // Until the client has given up waiting for the answer.
       await gaveUp(net, [node], [before]);
@@ -265,6 +268,7 @@ void main() {
         await later(net, [all.first]);
       }
       expect(holds(net.client, all.first), isTrue);
+      await waitFor(() => net.nodes.last.registrations.length >= 5);
       expect(net.nodes.map((n) => n.registrations.length), [0, 5]);
 
       await later(net, [all.first]);
@@ -303,6 +307,7 @@ void main() {
       net.clockOffset += const Duration(minutes: 2);
       await hostAway();
 
+      await waitFor(() => net.nodes.last.registrations.length >= 6);
       expect(net.nodes.last.registrations, hasLength(6));
       expect(net.client.registeredOutboundHandles, all);
     });
@@ -390,6 +395,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       expect(holds(net.client, second), isTrue);
+      await waitFor(() => net.nodes.last.registrations.isNotEmpty);
       expect(net.nodes.map((n) => n.registrations.length), [0, 1]);
 
       // Four more put-offs are left.
@@ -460,6 +466,9 @@ void main() {
       for (final oh in dead) {
         await fetch(net, oh, 3);
       }
+      await waitFor(
+        () => dead.where((oh) => holds(net.client, oh)).length <= 2,
+      );
       expect(dead.where((oh) => holds(net.client, oh)), hasLength(2));
 
       inWindow = 0;
@@ -510,6 +519,12 @@ void main() {
       // Until the client has given up waiting for both answers, one after the
       // other.
       await gaveUp(net, net.nodes, before);
+      // Most of the minute later, neither is asked again.
+      net.clockOffset += const Duration(seconds: 50);
+      for (final oh in all) {
+        await net.client.fetchMessages(oh);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
 
       expect(net.nodes.map((n) => n.registrations.length), [1, 1]);
       expect(net.client.registeredOutboundHandles, all);
@@ -517,7 +532,12 @@ void main() {
 
     test('does not take over once the old mailbox answers a fetch '
         'again', () async {
-      final net = await network(nodes: 2);
+      // The registration is answered only after the old host is back: it must
+      // not time out before.
+      final net = await network(
+        nodes: 2,
+        ohResponseTimeout: const Duration(seconds: 10),
+      );
       final host = net.nodes.first;
       final other = net.nodes.last;
       final oh = await channel(net);

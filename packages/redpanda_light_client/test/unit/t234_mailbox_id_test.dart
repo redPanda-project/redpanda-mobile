@@ -400,6 +400,7 @@ void main() {
       }
 
       await fetchAll();
+      await waitFor(() => net.registrationCount >= 1);
       expect(net.registrationCount, 1);
       net.clockOffset = const Duration(minutes: 2);
       await fetchAll();
@@ -562,6 +563,7 @@ void main() {
         ..receivedAtMs = fixnum.Int64(DateTime.now().millisecondsSinceEpoch),
     );
     await net.client.fetchMessages(own);
+    // A fixed window: a later poll cycle looks up as well, for the record.
     await Future.delayed(const Duration(milliseconds: 500));
     expect(await lookups(), greaterThan(0));
   });
@@ -781,9 +783,11 @@ void main() {
       }
 
       await fetchOften();
+      await waitFor(() => net.registrationCount >= 1);
       expect(net.registrationCount, 1);
       net.clockOffset = const Duration(minutes: 2);
       await fetchOften();
+      await waitFor(() => net.registrationCount >= 2);
       expect(net.registrationCount, 2);
       expect(updates.map((u) => u.lastCursor), [0]);
     });
@@ -801,6 +805,8 @@ void main() {
         final before = node.connections;
         await net.client.fetchMessages(oh);
         await gaveUp(net, [node], [before]);
+        // Most of the minute later, it is still not registered again.
+        net.clockOffset += const Duration(seconds: 50);
         await net.client.fetchMessages(oh);
         await Future.delayed(const Duration(milliseconds: 500));
         expect(net.registrationCount, 1);
