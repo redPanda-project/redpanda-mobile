@@ -8,6 +8,7 @@ import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/connection_status_badge.dart';
 import 'package:redpanda/shared/widgets/field_diagnostics_indicator.dart';
 import 'package:redpanda/shared/widgets/glass_backdrop.dart';
@@ -134,6 +135,16 @@ class _GlassActionCapsule extends StatelessWidget {
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
+  /// Said while the crypto policy in effect leaves this release without a
+  /// usable suite.
+  Widget _updateNotice(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(cryptoPolicyStatusProvider).value;
+    if (status == null || !status.updateRequired) {
+      return const SizedBox.shrink();
+    }
+    return _notice(context, Icons.system_update, 'Update required');
+  }
+
   /// T26 (foreground-only reception UX): on iOS there is no push and no
   /// background fetch (deliberate decision, 2026-07-15) — messages arrive
   /// only while the app is open. Say so instead of letting users wonder.
@@ -141,6 +152,14 @@ class HomeScreen extends ConsumerWidget {
   /// within seconds.
   Widget _platformNotice(BuildContext context) {
     if (kIsWeb || !Platform.isIOS) return const SizedBox.shrink();
+    return _notice(
+      context,
+      Icons.info_outline,
+      'Messages are received only while the app is open.',
+    );
+  }
+
+  Widget _notice(BuildContext context, IconData icon, String text) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
@@ -153,14 +172,9 @@ class HomeScreen extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
           children: [
-            Icon(Icons.info_outline, size: 16, color: scheme.primary),
+            Icon(icon, size: 16, color: scheme.primary),
             const SizedBox(width: 8),
-            const Expanded(
-              child: Text(
-                'Messages are received only while the app is open.',
-                style: TextStyle(fontSize: 12),
-              ),
-            ),
+            Expanded(child: Text(text, style: const TextStyle(fontSize: 12))),
           ],
         ),
       ),
@@ -188,7 +202,7 @@ class HomeScreen extends ConsumerWidget {
         child: channelsAsync.when(
           data: (channels) {
             if (channels.isEmpty && groups.isEmpty && invites.isEmpty) {
-              return Center(
+              final empty = Center(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -205,10 +219,20 @@ class HomeScreen extends ConsumerWidget {
                   ],
                 ),
               );
+              return Stack(
+                children: [
+                  empty,
+                  Padding(
+                    padding: EdgeInsets.only(top: topInset + 76),
+                    child: _updateNotice(context, ref),
+                  ),
+                ],
+              );
             }
             return ListView(
               padding: EdgeInsets.fromLTRB(0, topInset + 76, 0, 96),
               children: [
+                _updateNotice(context, ref),
                 _platformNotice(context),
                 // MS08: pending group invites first — they need a decision.
                 for (final invite in invites)

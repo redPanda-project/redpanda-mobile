@@ -130,8 +130,16 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   void initState() {
     super.initState();
-    // Synchronous connection trigger (KeyPair gen is now fast)
-    ref.read(redPandaClientProvider).connect();
+    final client = ref.read(redPandaClientProvider);
+    final syncService = ref.read(messageSyncServiceProvider);
+    if (client.keepsCryptoState) {
+      _cryptoStatus = ref.listenManual(cryptoPolicyStatusProvider, (_, _) {});
+      // The stored policy is handed over before the first connection.
+      unawaited(syncService.restoreCryptoState().then((_) => client.connect()));
+    } else {
+      // Synchronous connection trigger (KeyPair gen is now fast)
+      client.connect();
+    }
     // T180: net.ifaces snapshots on every connected/disconnected change.
     ref
         .read(fieldDiagnosticsServiceProvider)
@@ -140,7 +148,6 @@ class _MyAppState extends ConsumerState<MyApp> {
         );
 
     // MS02: persist incoming messages/cursors, restore OHs, retry sends
-    final syncService = ref.read(messageSyncServiceProvider);
     syncService.start();
     unawaited(
       syncService.restorePersistedState().catchError(
@@ -177,6 +184,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   }
 
   final _foregroundService = ForegroundReceptionService();
+  ProviderSubscription<AsyncValue<CryptoPolicyStatus>>? _cryptoStatus;
   ProviderSubscription<AsyncValue<List<Channel>>>? _channelsSubscription;
 
   late final AppLifecycleListener _lifecycleListener;
@@ -203,6 +211,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   void dispose() {
     _channelsSubscription?.close();
+    _cryptoStatus?.close();
     _lifecycleListener.dispose();
     super.dispose();
   }
