@@ -13,7 +13,11 @@ final class PolicyStoreException implements Exception {
 /// Port: the one place where the newest applied signed policy is kept.
 ///
 /// An adapter bounds the time of every call and throws [PolicyStoreException]
-/// when it is up: a call that never completes stops all policy handling.
+/// when it is up: a call that never completes stops all policy handling. Any
+/// other [Exception] counts the same.
+///
+/// Writes must not overtake each other: a [save] that was given up on may not
+/// land after a later one, also not one of an earlier holder of the store.
 abstract interface class PolicyStore {
   /// No policy is larger than this, whatever the limits of a build. An adapter
   /// reads up to here, so that a policy written by a later release with wider

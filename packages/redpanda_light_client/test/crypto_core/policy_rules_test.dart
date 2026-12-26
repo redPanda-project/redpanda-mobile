@@ -100,13 +100,10 @@ void main() {
         slhDsaId,
       );
       verified().clear();
-      for (var i = 0; i < EquivocationWatch.maxFullChecksPerEpoch; i++) {
+      for (var i = 0; i < 4; i++) {
         expect(await accept(service, half), PolicyDecision.badSignature);
       }
-      expect(
-        verified().where((id) => id == slhDsaId),
-        hasLength(EquivocationWatch.maxFullChecksPerEpoch),
-      );
+      expect(verified().where((id) => id == slhDsaId), hasLength(4));
       expect(service.equivocation, const Equivocation(5, proven: false));
 
       verified().clear();
@@ -125,6 +122,14 @@ void main() {
         ),
       );
       expect(verified(), [ed25519Id, ed25519Id, slhDsaId]);
+    });
+
+    test('an earlier epoch gets no full check once a later one is '
+        'seen', () {
+      final watch = EquivocationWatch();
+      expect(watch.suspect(6), isTrue);
+      expect(watch.suspect(5), isFalse);
+      expect(watch.latest, const Equivocation(6, proven: false));
     });
 
     test('a later suspicion keeps the proof of an earlier epoch', () async {
@@ -302,14 +307,181 @@ void main() {
       expect(store.saves, isEmpty);
     });
 
-    test('an older policy found by storeChanged changes nothing', () async {
+    group('a stored policy in effect that the store has lost', () {
+      final losses = <String, Future<Uint8List?> Function()>{
+        'for an older one': () => policies.signed(2),
+        'for nothing': () async => null,
+        'for garbage': () async => Uint8List.fromList([1, 2, 3]),
+        'for another of its epoch': () => policies.signed(3, issuedAt: 1),
+        'for an unusable one of its epoch': () =>
+            policies.wrap(policyBytes(3, sigSets: const [])),
+        'for an unusable older one': () =>
+            policies.wrap(policyBytes(2, sigSets: const [])),
+      };
+      for (final MapEntry(key: name, value: left) in losses.entries) {
+        test('$name is written again and stays in effect', () async {
+          final service = await start();
+          final three = await policies.signed(3);
+          await accept(service, three);
+          final held = service.current;
+          final applied = <int>[];
+          service.changes.listen((policy) => applied.add(policy.epoch));
+          store.content = await left();
+          await service.storeChanged();
+          expect(store.content, three);
+          expect(service.current, same(held));
+          expect(service.storedPolicy, StoredPolicy.inUse);
+          expect(store.saves, hasLength(2));
+          await service.storeChanged();
+          expect(store.saves, hasLength(2));
+          await pumpEventQueue();
+          expect(applied, isEmpty);
+          expect((await start()).current.epoch, 3);
+        });
+      }
+
+      test('is written again at the next call if that fails', () async {
+        final service = await start();
+        final three = await policies.signed(3);
+        final two = await policies.signed(2);
+        await accept(service, three);
+        store
+          ..content = two
+          ..failSave = true;
+        await service.storeChanged();
+        expect(service.storedPolicy, StoredPolicy.outdated);
+        await service.storeChanged();
+        expect(store.content, two);
+        store.failSave = false;
+        await service.storeChanged();
+        expect(store.content, three);
+        expect((await start()).current.epoch, 3);
+      });
+
+      test('is written again before a policy is accepted', () async {
+        final service = await start();
+        final three = await policies.signed(3);
+        await accept(service, three);
+        store.content = null;
+        store.failSave = true;
+        await service.storeChanged();
+        store.failSave = false;
+        store.saves.clear();
+        await accept(service, await policies.signed(4));
+        expect(store.saves.first, three);
+        expect(service.current.epoch, 4);
+      });
+
+      test('after a write that was given up on lands late', () async {
+        final service = await start();
+        final three = await policies.signed(3);
+        store.failSave = true;
+        await accept(service, three);
+        store.failSave = false;
+        final four = await policies.signed(4);
+        await accept(service, four);
+        store.content = three;
+        await service.storeChanged();
+        expect(store.content, four);
+        expect((await start()).current.epoch, 4);
+      });
+
+      test('at start the stored one is taken as it is', () async {
+        await accept(await start(), await policies.signed(3));
+        store.content = await policies.signed(2);
+        final restarted = await start();
+        expect(restarted.current.epoch, 2);
+        expect(store.saves, hasLength(1));
+      });
+
+      test('the baseline is not written', () async {
+        final service = await start(baseline: 3);
+        for (final content in [null, await policies.signed(2)]) {
+          store.content = content;
+          await service.storeChanged();
+          expect(store.content, content);
+        }
+        expect(store.saves, isEmpty);
+      });
+
+      test('not over an unusable one of a higher epoch', () async {
+        final service = await start();
+        await accept(service, await policies.signed(3));
+        final nine = await policies.wrap(policyBytes(9, sigSets: const []));
+        store.content = nine;
+        await service.storeChanged();
+        expect(
+          await accept(service, await policies.signed(4)),
+          PolicyDecision.superseded,
+        );
+        expect(store.content, nine);
+        expect(store.saves, hasLength(1));
+      });
+    });
+
+    test('storeChanged waits for a save that is running', () async {
       final service = await start();
-      final two = await policies.signed(2);
-      await accept(service, await policies.signed(3));
-      store.content = two;
+      store
+        ..hold = Completer()
+        ..failSave = true
+        ..writeBeforeFailing = true;
+      final accepted = service.accept(await policies.signed(2));
+      await store.held.future;
+      final loads = store.loads;
+      final changed = service.storeChanged();
+      await pumpEventQueue();
+      expect(store.loads, loads);
+      store.hold!.complete();
+      expect((await accepted).decision, PolicyDecision.notStored);
+      await changed;
+      expect(service.current.epoch, 2);
+    });
+
+    test('a verified policy that another of its epoch replaces is '
+        'proof', () async {
+      for (final other in [
+        await policies.signed(3, issuedAt: 1),
+        await policies.wrap(policyBytes(3, sigSets: const [])),
+      ]) {
+        store = MemoryPolicyStore();
+        final service = await start();
+        store.failSave = true;
+        await accept(service, await policies.signed(3));
+        store
+          ..failSave = false
+          ..content = other;
+        await service.storeChanged();
+        expect(service.provenEquivocation, const Equivocation(3, proven: true));
+      }
+    });
+
+    test('a store that throws any exception counts as failed', () async {
+      final broken = _BrokenStore()
+        ..broken = true
+        ..error = TimeoutException('store');
+      final service = await PolicyService.create(
+        policies.registry,
+        await policies.root(),
+        broken,
+      );
+      expect(service.storedPolicy, StoredPolicy.unreadable);
       await service.storeChanged();
-      expect(service.current.epoch, 3);
-      expect(service.storedPolicy, StoredPolicy.outdated);
+      broken
+        ..broken = false
+        ..failSave = true;
+      expect(
+        await accept(service, await policies.signed(2)),
+        PolicyDecision.notStored,
+      );
+      expect(service.current.epoch, 1);
+    });
+
+    test('a stored policy is not verified again', () async {
+      final service = await start();
+      await accept(service, await policies.signed(2));
+      verified().clear();
+      await service.storeChanged();
+      expect(verified(), isEmpty);
     });
 
     test('a pending policy stays pending while the store holds an older '
@@ -613,6 +785,40 @@ void main() {
       }
     });
 
+    test('holds nothing back once it is gone', () async {
+      store.content = await beyondTheForm(9);
+      final service = await start();
+      store.content = null;
+      await service.storeChanged();
+      expect(
+        await accept(service, await policies.signed(2)),
+        PolicyDecision.applied,
+      );
+    });
+
+    test('is none of another profile, without an epoch or longer than '
+        'any policy', () async {
+      // an unknown field 15 of this length behind the envelope
+      Future<Uint8List> padded(Future<Uint8List> policy, int length) async =>
+          Uint8List.fromList([
+            ...await policy,
+            0x7a,
+            length & 0x7f | 0x80,
+            (length >> 7) & 0x7f | 0x80,
+            length >> 14,
+            ...Uint8List(length),
+          ]);
+      for (final stored in [
+        await padded(policies.signed(9, profile: mainProfile), 40960),
+        await policies.wrap(policyBytes(0, sigSets: const [])),
+        await padded(policies.signed(9), PolicyStore.maxStoredBytes),
+      ]) {
+        store = MemoryPolicyStore(stored);
+        final service = await start();
+        expect(service.storedPolicy, StoredPolicy.rejected);
+      }
+    });
+
     test('replaces a pending one it is not below', () async {
       final service = await start();
       store.failSave = true;
@@ -696,6 +902,8 @@ void main() {
           SuiteSelector.stillAcceptable(_linkA, view, Layer.link),
           testnet,
         );
+        // sunset is not offered and still accepted
+        expect(SuiteSelector.stillAcceptable(_linkB, view, Layer.link), isTrue);
         expect(
           SuiteSelector.stillAcceptable(_linkB, view, Layer.onion),
           isFalse,
@@ -843,6 +1051,15 @@ void main() {
     }
   });
 
+  test('a sender is never blamed for what this side cannot take', () {
+    for (final decision in [
+      PolicyDecision.superseded,
+      PolicyDecision.notStored,
+    ]) {
+      expect(PolicyResult(decision, 4).countsAgainstSender(5), isFalse);
+    }
+  });
+
   group('the root', () {
     test('the switch is off and nothing is embedded', () {
       expect(EmbeddedRoot.active, isFalse);
@@ -920,6 +1137,19 @@ void main() {
           ...good,
           'publicKeys': [ed, '!'],
         },
+        // the URL alphabet and an escaped padding, which Java refuses
+        {
+          ...good,
+          'publicKeys': [ed.replaceFirst('A', '-'), slh],
+        },
+        {
+          ...good,
+          'publicKeys': [ed.replaceFirst('A', '_'), slh],
+        },
+        {
+          ...good,
+          'publicKeys': [ed.replaceFirst('=', '%3D'), slh],
+        },
         {...good, 'signedBaseline': ''},
         {...good, 'signedBaseline': 1},
       ];
@@ -944,12 +1174,17 @@ void main() {
 /// A store whose adapter has a bug.
 final class _BrokenStore implements PolicyStore {
   bool broken = false;
+  bool failSave = false;
+  Object error = StateError('bug');
 
   @override
-  Future<Uint8List?> load() async => null;
+  Future<Uint8List?> load() async {
+    if (broken && error is Exception) throw error;
+    return null;
+  }
 
   @override
   Future<void> save(Uint8List signedPolicy) async {
-    if (broken) throw StateError('bug');
+    if (broken || failSave) throw error;
   }
 }
