@@ -175,31 +175,78 @@ List<Object> _scoreFields(Object? scores) => [
     ],
 ];
 
-/// The fields of every command class, read from the protocol source (the test
-/// runner has no reflection).
-Map<String, Set<String>> _declaredCommandFields() {
-  final source = File(
-    'lib/src/client/isolate_protocol.dart',
-  ).readAsStringSync();
-  final classes = RegExp(
-    r'^class (\w+) extends IsolateCommand \{$(.*?)^\}',
+/// A source file without its comments (the test runner has no reflection).
+String _source(String path) => File(
+  path,
+).readAsStringSync().replaceAll(RegExp(r'^\s*//.*$', multiLine: true), '');
+
+/// The names of the fields a class body declares. Every member that is no
+/// method, getter or static must be readable as one field, so no spelling of a
+/// declaration goes unnoticed.
+Set<String> _fields(String body) {
+  final member = RegExp(r'^  (?![ @})\]])(.+)$', multiLine: true);
+  final method = RegExp(r'^(?!(?:final|late|var) )(?:[^=;]* get |[^=;]*\()');
+  final field = RegExp(
+    r'^(late final |late |final )?[\w.]+(?:<.*>)?\??\s+(\w+)\s*(;|=)',
+  );
+  final names = <String>{};
+  for (final m in member.allMatches(body)) {
+    final line = m.group(1)!;
+    if (line.startsWith('static ') || method.hasMatch(line)) continue;
+    final f = field.firstMatch(line);
+    if (f == null) fail('unreadable field declaration: $line');
+    // Computed from other fields, so there is nothing to copy.
+    if (f.group(1) == 'late final ' && f.group(3) == '=') continue;
+    names.add(f.group(2)!);
+  }
+  return names;
+}
+
+/// The fields of every command class and of the types that are copied field by
+/// field on the way into the worker.
+Map<String, Set<String>> _declaredFields() {
+  const protocol = 'lib/src/client/isolate_protocol.dart';
+  final source = _source(protocol);
+  final commands = RegExp(
+    r'^class (\w+) (?:extends|implements) (?:IsolateCommand|Cmd\w+) \{$(.*?)^\}',
     multiLine: true,
     dotAll: true,
   ).allMatches(source).toList();
   // A class the pattern above cannot read must not go unnoticed.
   expect(
-    classes,
-    hasLength('extends IsolateCommand'.allMatches(source).length),
+    commands,
+    hasLength(
+      RegExp(
+        r'(?:extends|implements) (?:IsolateCommand\b|Cmd\w+)',
+      ).allMatches(source).length,
+    ),
   );
-  final field = RegExp(
-    r'^  (?:late )?final [^=;]*?(\w+)\s*(?:=[^;]*)?;',
-    multiLine: true,
+  Set<String> fieldsOf(String path, String name) => _fields(
+    RegExp(
+      '^class $name\\b[^{]*\\{\$(.*?)^\\}',
+      multiLine: true,
+      dotAll: true,
+    ).firstMatch(_source(path))!.group(1)!,
   );
   return {
-    for (final c in classes)
-      c.group(1)!: {for (final f in field.allMatches(c.group(2)!)) f.group(1)!},
+    for (final c in commands) c.group(1)!: _fields(c.group(2)!),
+    'OhDescriptorData': fieldsOf(protocol, 'OhDescriptorData'),
+    'OHDescriptor': fieldsOf(
+      'lib/src/domain/oh_descriptor.dart',
+      'OHDescriptor',
+    ),
+    'OHRegistration': fieldsOf(
+      'lib/src/domain/oh_registration.dart',
+      'OHRegistration',
+    ),
   };
 }
+
+Map<String, Object?> _descriptorFields(OHDescriptor d) => {
+  'serverEndpoint': d.serverEndpoint,
+  'handleId': d.handleId,
+  'authPublicKey': d.authPublicKey,
+};
 
 void main() {
   test(
@@ -273,18 +320,22 @@ void main() {
         );
       }
 
-      final created = await next('new');
-      check<CmdInit>(
-        {
-          'nodeId': nodeId,
-          'keyPair': _keys(keys),
-          'seeds': ['seed-a:1', 'seed-b:2'],
-        },
-        {
-          ...created.named,
-          'keyPair': _keys(created.named['keyPair'] as KeyPair),
-        },
-      );
+      Future<void> workerStarts() async {
+        final created = await next('new');
+        check<CmdInit>(
+          {
+            'nodeId': nodeId,
+            'keyPair': _keys(keys),
+            'seeds': ['seed-a:1', 'seed-b:2'],
+          },
+          {
+            ...created.named,
+            'keyPair': _keys(created.named['keyPair'] as KeyPair),
+          },
+        );
+      }
+
+      await workerStarts();
       // Drop what the worker-ready path sent on its own.
       await next('completeStateRestore');
       calls.clear();
@@ -314,19 +365,23 @@ void main() {
         await reaches<CmdSetDiagnostics>('diagnostics', {'enabled': enabled});
       }
 
-      await answers<CmdSendMessage>(
-        client.sendMessage('chan-send', 'text-send', messageId: 'id-send'),
-        'sent-direct',
-      );
-      await reaches<CmdSendMessage>(
-        'sendMessage',
-        {
-          'channelId': 'chan-send',
-          'content': 'text-send',
-          'messageId': 'id-send',
-        },
-        ['channelId', 'content'],
-      );
+      // Optional arguments are sent once with a value and once without. The
+      // first request id is 0, the second one tells a fixed id apart.
+      for (final messageId in ['id-send', null]) {
+        await answers<CmdSendMessage>(
+          client.sendMessage('chan-send', 'text-send', messageId: messageId),
+          'sent-direct',
+        );
+        await reaches<CmdSendMessage>(
+          'sendMessage',
+          {
+            'channelId': 'chan-send',
+            'content': 'text-send',
+            'messageId': messageId,
+          },
+          ['channelId', 'content'],
+        );
+      }
 
       await answers<CmdRunLoopbackTest>(
         client.runLoopbackTest('chan-loop').then((r) => r.roundtripMs),
@@ -349,15 +404,17 @@ void main() {
         ['channelId'],
       );
 
-      await answers<CmdRegisterOutboundHandle>(
-        client
-            .registerOutboundHandle(channelId: 'chan-register')
-            .then((r) => r.expiresAtMs),
-        99,
-      );
-      await reaches<CmdRegisterOutboundHandle>('registerOutboundHandle', {
-        'channelId': 'chan-register',
-      });
+      for (final channelId in ['chan-register', null]) {
+        await answers<CmdRegisterOutboundHandle>(
+          client
+              .registerOutboundHandle(channelId: channelId)
+              .then((r) => r.expiresAtMs),
+          99,
+        );
+        await reaches<CmdRegisterOutboundHandle>('registerOutboundHandle', {
+          'channelId': channelId,
+        });
+      }
 
       const descriptors = [
         OHDescriptor(
@@ -371,38 +428,51 @@ void main() {
           authPublicKey: [14],
         ),
       ];
-      for (final isChannelCreator in [true, false]) {
+      for (final full in [true, false]) {
+        final optional = <String, Object?>{
+          'channelSecret': full ? [2] : null,
+          'ownDisplayName': full ? 'own name' : null,
+          'counterpartOhId': full ? [3] : null,
+          'counterpartOhEndpoint': full ? 'counterpart:3' : null,
+          'counterpartOhSet': full ? descriptors : null,
+          'ratchetState': full ? 'ratchet' : null,
+          'sessionTags': full ? {'aa': 4} : null,
+          'pendingRgbHex': full ? 'bb' : null,
+        };
         client.addChannelKeys(
           'chan-keys',
           [1],
-          channelSecret: [2],
-          ownDisplayName: 'own name',
-          counterpartOhId: [3],
-          counterpartOhEndpoint: 'counterpart:3',
-          counterpartOhSet: descriptors,
-          isChannelCreator: isChannelCreator,
-          ratchetState: 'ratchet',
-          sessionTags: {'aa': 4},
-          pendingRgbHex: 'bb',
+          channelSecret: optional['channelSecret'] as List<int>?,
+          ownDisplayName: optional['ownDisplayName'] as String?,
+          counterpartOhId: optional['counterpartOhId'] as List<int>?,
+          counterpartOhEndpoint: optional['counterpartOhEndpoint'] as String?,
+          counterpartOhSet: optional['counterpartOhSet'] as List<OHDescriptor>?,
+          isChannelCreator: full,
+          ratchetState: optional['ratchetState'] as String?,
+          sessionTags: optional['sessionTags'] as Map<String, int>?,
+          pendingRgbHex: optional['pendingRgbHex'] as String?,
         );
         await reaches<CmdAddChannelKeys>(
           'addChannelKeys',
           {
             'channelId': 'chan-keys',
             'encryptionKey': [1],
-            'channelSecret': [2],
-            'ownDisplayName': 'own name',
-            'counterpartOhId': [3],
-            'counterpartOhEndpoint': 'counterpart:3',
-            'counterpartOhSet': descriptors,
-            'isChannelCreator': isChannelCreator,
-            'ratchetState': 'ratchet',
-            'sessionTags': {'aa': 4},
-            'pendingRgbHex': 'bb',
+            'isChannelCreator': full,
+            ...optional,
           },
           ['channelId', 'encryptionKey'],
         );
       }
+      // Equality of OHDescriptor only covers what its `props` list.
+      checked['OHDescriptor'] = _descriptorFields(
+        descriptors.first,
+      ).keys.toSet();
+      // OhDescriptorData carries the same values under its own names.
+      checked['OhDescriptorData'] = {
+        for (final field in checked['OHDescriptor']!)
+          const {'serverEndpoint': 'endpoint', 'handleId': 'ohId'}[field] ??
+              field,
+      };
 
       await client.ensureOhRedundancy('chan-redundancy');
       await reaches<CmdEnsureOhRedundancy>(
@@ -412,36 +482,43 @@ void main() {
       );
 
       final ohKeys = await OHKeypair.generate();
-      await client.restoreOutboundHandle(
-        OHRegistration(
-          ohId: [21],
-          keypair: ohKeys,
-          expiresAtMs: 22,
-          channelId: 'chan-restore',
-          serverEndpoint: 'host-restore:23',
-          lastCursor: 24,
-        ),
-      );
-      final restore = await next('restoreOutboundHandle');
-      final restored = restore.positional.single as OHRegistration;
-      check<CmdRestoreOutboundHandle>(
-        {
-          'ohId': [21],
-          'privateKeyBytes': ohKeys.privateKeyBytes,
-          'expiresAtMs': 22,
-          'channelId': 'chan-restore',
-          'serverEndpoint': 'host-restore:23',
-          'lastCursor': 24,
-        },
-        {
-          'ohId': restored.ohId,
-          'privateKeyBytes': restored.keypair.privateKeyBytes,
-          'expiresAtMs': restored.expiresAtMs,
-          'channelId': restored.channelId,
-          'serverEndpoint': restored.serverEndpoint,
-          'lastCursor': restored.lastCursor,
-        },
-      );
+      for (final full in [true, false]) {
+        await client.restoreOutboundHandle(
+          OHRegistration(
+            ohId: [21],
+            keypair: ohKeys,
+            expiresAtMs: 22,
+            channelId: full ? 'chan-restore' : null,
+            serverEndpoint: full ? 'host-restore:23' : null,
+            lastCursor: full ? 24 : null,
+          ),
+        );
+        final restore = await next('restoreOutboundHandle');
+        final restored = restore.positional.single as OHRegistration;
+        check<CmdRestoreOutboundHandle>(
+          {
+            'ohId': [21],
+            'privateKeyBytes': ohKeys.privateKeyBytes,
+            'expiresAtMs': 22,
+            'channelId': full ? 'chan-restore' : null,
+            'serverEndpoint': full ? 'host-restore:23' : null,
+            'lastCursor': full ? 24 : 0,
+          },
+          {
+            'ohId': restored.ohId,
+            'privateKeyBytes': restored.keypair.privateKeyBytes,
+            'expiresAtMs': restored.expiresAtMs,
+            'channelId': restored.channelId,
+            'serverEndpoint': restored.serverEndpoint,
+            'lastCursor': restored.lastCursor,
+          },
+        );
+      }
+      // The command carries the key pair as its private key bytes.
+      checked['OHRegistration'] = {
+        for (final field in checked['CmdRestoreOutboundHandle']!)
+          field == 'privateKeyBytes' ? 'keypair' : field,
+      };
 
       client.restoreNodeScores(const [
         NodeScore(
@@ -500,59 +577,65 @@ void main() {
         },
       );
 
-      await answers<CmdSendGroupMessage>(
-        client.sendGroupMessage(
-          'group-send',
-          'text-group',
-          messageId: 'id-group',
-        ),
-        'sent-group',
-      );
-      await reaches<CmdSendGroupMessage>(
-        'sendGroupMessage',
-        {
-          'groupId': 'group-send',
-          'content': 'text-group',
-          'messageId': 'id-group',
-        },
-        ['groupId', 'content'],
-      );
+      for (final messageId in ['id-group', null]) {
+        await answers<CmdSendGroupMessage>(
+          client.sendGroupMessage(
+            'group-send',
+            'text-group',
+            messageId: messageId,
+          ),
+          'sent-group',
+        );
+        await reaches<CmdSendGroupMessage>(
+          'sendGroupMessage',
+          {
+            'groupId': 'group-send',
+            'content': 'text-group',
+            'messageId': messageId,
+          },
+          ['groupId', 'content'],
+        );
+      }
 
       for (final (rotate, deliver) in [
         (client.rotateGroupKey, true),
         (client.rotateGroupKeyDeferred, false),
       ]) {
-        await answers<CmdRotateGroupKey>(
-          rotate(
-            'group-rotate',
-            members: members,
-            label: 'label-rotate',
-          ).then((_) => true),
+        for (final label in ['label-rotate', null]) {
+          await answers<CmdRotateGroupKey>(
+            rotate(
+              'group-rotate',
+              members: members,
+              label: label,
+            ).then((_) => true),
+            true,
+          );
+          await reaches<CmdRotateGroupKey>(
+            'rotateGroupKey',
+            {
+              'groupId': 'group-rotate',
+              'members': members,
+              'label': label,
+              'deliver': deliver,
+            },
+            ['groupId'],
+          );
+        }
+      }
+
+      for (final storedEpoch in [41, null]) {
+        await answers<CmdRetryPendingRotations>(
+          client
+              .retryPendingRotations('group-retry', storedEpoch: storedEpoch)
+              .then((_) => true),
           true,
         );
-        await reaches<CmdRotateGroupKey>(
-          'rotateGroupKey',
-          {
-            'groupId': 'group-rotate',
-            'members': members,
-            'label': 'label-rotate',
-            'deliver': deliver,
-          },
+        await reaches<CmdRetryPendingRotations>(
+          'retryPendingRotations',
+          {'groupId': 'group-retry', 'storedEpoch': storedEpoch},
           ['groupId'],
         );
       }
-
-      await answers<CmdRetryPendingRotations>(
-        client
-            .retryPendingRotations('group-retry', storedEpoch: 41)
-            .then((_) => true),
-        true,
-      );
-      await reaches<CmdRetryPendingRotations>(
-        'retryPendingRotations',
-        {'groupId': 'group-retry', 'storedEpoch': 41},
-        ['groupId'],
-      );
 
       await answers<CmdSendGroupHandshake>(
         client.sendGroupHandshake('chan-shake', [51]).then((_) => true),
@@ -584,6 +667,8 @@ void main() {
       await client.ensureOhRedundancy('publish-rendezvous');
       await published.timeout(const Duration(seconds: 5));
       await client.ensureOhRedundancy('exit');
+      // The respawned worker gets the same identity and seeds.
+      await workerStarts();
       await reaches<CmdRestoreRendezvousState>(
         'restoreRendezvousMergeState',
         {
@@ -595,10 +680,10 @@ void main() {
 
       expect(
         checked,
-        _declaredCommandFields(),
+        _declaredFields(),
         reason:
-            'a command or a field in isolate_protocol.dart has no check above '
-            '(or a check names a field that no longer exists)',
+            'a command or a field has no check above (or a check names a field '
+            'that no longer exists)',
       );
     },
   );

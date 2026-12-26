@@ -39,7 +39,7 @@ enum CommandRecovery {
   queuedUntilWorkerReady,
 }
 
-abstract class IsolateCommand {
+sealed class IsolateCommand {
   /// How the isolate client must treat this command while no worker is
   /// attached. Abstract on purpose — see [CommandRecovery].
   CommandRecovery get recovery;
