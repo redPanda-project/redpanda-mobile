@@ -253,6 +253,9 @@ void main() async {
         bobOwnOhs.firstWhere((oh) => oh.serverEndpoint == nodeB).ohId,
       );
       const after = 'after the node dies';
+      // Measured from before the send: a send that stalls on the dead host
+      // before it reaches node B must fail too.
+      final sinceSend = Stopwatch()..start();
       final afterId = await alice.sendMessage(channel.id, after);
       bool copyInB() {
         final accepted = events.where(
@@ -276,6 +279,19 @@ void main() async {
         timeout: const Duration(seconds: 40),
         interval: const Duration(milliseconds: 100),
         message: () => 'Bob did not fetch the copy from the mailbox on node B',
+      );
+      print('T42: copy from node B after ${sinceSend.elapsedMilliseconds} ms');
+      // Above the 15 s a node may park a deposit, below a fan-out that waits
+      // out the dead host.
+      expect(
+        sinceSend.elapsed,
+        lessThan(const Duration(seconds: 25)),
+        reason: 'the copy for node B must not be held up by the dead host',
+      );
+      // The fetch item is recorded before the message is handed over.
+      await bobInbox.waitUntil(
+        (m) => m.any((x) => x.content == after),
+        timeout: const Duration(seconds: 10),
       );
       expect(
         bobInbox.messages.map((m) => m.content),
