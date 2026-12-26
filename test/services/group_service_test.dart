@@ -1071,6 +1071,84 @@ void main() {
     expect(client.rotations, isEmpty);
   });
 
+  test('leaving unregisters the group, gives up its mailbox and a new invite '
+      'works', () async {
+    final handles = OutboundHandleRepository(db);
+    final leaving = GroupService(client, groups, handles);
+    final groupId = 'c' * 64;
+    Future<void> invitedAndAccepted() async {
+      await groups.insertInvite(
+        groupId: groupId,
+        groupName: 'Runde',
+        adminMemberId: 'b' * 64,
+        conversationId: 'chan-1',
+      );
+      await leaving.acceptInvite(groupId);
+    }
+
+    await invitedAndAccepted();
+    final first = client.registeredGroups.single.myMemberIdHex;
+    final mailbox = await handles.toRegistration(
+      (await handles.getAllByConversationId(groupId)).single,
+    );
+
+    await leaving.leaveGroup(groupId);
+
+    expect(client.unregisteredGroups, [groupId]);
+    expect(await handles.getValidAndRecentlyExpired(), isEmpty);
+    // An update that was still on its way stores nothing.
+    await handles.replaceAllForConversation(groupId, [mailbox]);
+    expect(await handles.getValidAndRecentlyExpired(), isEmpty);
+
+    await invitedAndAccepted();
+    expect(client.registeredGroups.last.myMemberIdHex, isNot(first));
+    expect(await handles.getAllByConversationId(groupId), hasLength(1));
+  });
+
+  for (final admission in [true, false]) {
+    test('${admission ? 'an admission' : 'a removal'} that waited while the '
+        'group was left and joined again rotates nothing', () async {
+      await service.stop();
+      service = GroupService(
+        client,
+        groups,
+        OutboundHandleRepository(db),
+        storeWait: const Duration(seconds: 1),
+      )..start();
+      final groupId = await adminGroupWithMembers(3);
+      // The removal is never stored, so the next change waits for its list.
+      await service.removeMember(groupId, '01' * 32);
+      client.rotations.clear();
+
+      Future<void>? removal;
+      if (admission) {
+        client.stateController.add(joinAccept(groupId));
+      } else {
+        removal = service.removeMember(groupId, '02' * 32);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await service.leaveGroup(groupId);
+      await groups.insertGroup(
+        groupId: groupId,
+        label: 'Runde',
+        isAdmin: false,
+        myMemberId: 'a' * 64,
+        mySignSeed: 'b' * 64,
+        myX25519Priv: 'c' * 64,
+        keyEpoch: 0,
+        members: const [],
+      );
+      // An admission is queued ahead of this one.
+      removal ??= expectLater(
+        service.removeMember(groupId, '02' * 32),
+        throwsStateError,
+      );
+      await removal;
+
+      expect(client.rotations, isEmpty);
+    });
+  }
+
   test('a rename waits for the rotation that is running', () async {
     await service.stop();
     service = GroupService(

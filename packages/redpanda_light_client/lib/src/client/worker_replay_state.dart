@@ -29,6 +29,9 @@ class WorkerReplayState {
   final Map<String, CmdRestoreOutboundHandle> _handles = {};
   final Map<String, CmdRegisterGroup> _groups = {};
 
+  /// Groups that were left; a late update must not bring their mailboxes back.
+  final Set<String> _forgottenGroups = {};
+
   /// T44 rendezvous merge state per channel id (TD117), fed from
   /// [RendezvousStateUpdate] — serialized exactly as the worker exported it.
   final Map<String, String> _rendezvousMergeState = {};
@@ -95,6 +98,7 @@ class WorkerReplayState {
   /// Follows the precedence of `RedPandaLightClient.registerGroup`: a known
   /// group is only replaced while it has no key and the identity differs.
   void recordGroup(CmdRegisterGroup cmd) {
+    _forgottenGroups.remove(cmd.registration.groupId);
     final old = _groups[cmd.registration.groupId]?.registration;
     if (old != null &&
         (old.keyEpoch > 0 ||
@@ -102,6 +106,15 @@ class WorkerReplayState {
       return;
     }
     _groups[cmd.registration.groupId] = cmd;
+  }
+
+  /// Drops a group and its mailboxes, as `unregisterGroup` does in the worker.
+  /// Returns false for an unknown group.
+  bool forgetGroup(String groupId) {
+    if (_groups.remove(groupId) == null) return false;
+    _forgottenGroups.add(groupId);
+    _handles.removeWhere((_, cmd) => cmd.channelId == groupId);
+    return true;
   }
 
   void recordNodeScores(List<NodeScore> scores) => _nodeScores = scores;
@@ -164,6 +177,7 @@ class WorkerReplayState {
         // (No producer emits an empty set today — `_emitOwnOhSet` only fires
         // after a successful registration — but the mirror rule is what makes
         // the cache safe.)
+        if (_forgottenGroups.contains(channelId)) return;
         if (channelId != null) {
           _handles.removeWhere((_, cmd) => cmd.channelId == channelId);
         }

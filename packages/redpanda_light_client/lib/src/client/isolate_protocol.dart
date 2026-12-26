@@ -315,6 +315,15 @@ class CmdRegisterGroup extends IsolateCommand {
   CmdRegisterGroup(this.registration);
 }
 
+/// Forgets a group and its own mailboxes (T250).
+class CmdUnregisterGroup extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+
+  final String groupId;
+  CmdUnregisterGroup(this.groupId);
+}
+
 /// Sends a group message (MS08); answered with [EventMessageSent] /
 /// [EventMessageSendFailed] like a 1:1 send.
 class CmdSendGroupMessage extends IsolateCommand {

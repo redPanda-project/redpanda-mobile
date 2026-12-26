@@ -167,6 +167,12 @@ abstract class RedPandaClient {
   /// applied only on the first registration — live state wins.
   void registerGroup(GroupRegistration registration);
 
+  /// Forgets the group and gives up its own mailboxes: they are no longer
+  /// fetched, renewed or replaced, and nothing more is processed or sent for
+  /// the group. A later [registerGroup] of the same id starts afresh. Does
+  /// nothing for an unknown group.
+  void unregisterGroup(String groupId);
+
   /// Encrypts [content] once with the own sender chain (envelope v5) and
   /// fans it out to every other member's group OH (master spec MS08,
   /// Decisions 1/5/7). Pass the same [messageId] on retries — members that

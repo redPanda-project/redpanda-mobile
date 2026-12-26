@@ -129,6 +129,9 @@ class RedPandaIsolateClient implements RedPandaClient {
   // Pending OH registrations awaiting their isolate response, by requestId.
   final Map<int, Completer<OHRegistration>> _pendingOhRegistrations = {};
 
+  /// Channel id per registration asked for and not yet answered.
+  final Map<int, String> _registrationChannels = {};
+
   // Pending sends awaiting their isolate response, by requestId.
   final Map<int, Completer<String>> _pendingSends = {};
 
@@ -382,15 +385,18 @@ class RedPandaIsolateClient implements RedPandaClient {
       _incomingMessageController.add(event.message);
     } else if (event is EventOhRegistered) {
       // Keep the registration replayable for a respawned worker.
-      _replay.recordOutboundHandle(
-        CmdRestoreOutboundHandle(
-          ohId: event.ohId,
-          privateKeyBytes: event.privateKeyBytes,
-          expiresAtMs: event.expiresAtMs,
-          channelId: event.channelId,
-          serverEndpoint: event.serverEndpoint,
-        ),
-      );
+      if (event.channelId == null ||
+          _registrationChannels.remove(event.requestId) != null) {
+        _replay.recordOutboundHandle(
+          CmdRestoreOutboundHandle(
+            ohId: event.ohId,
+            privateKeyBytes: event.privateKeyBytes,
+            expiresAtMs: event.expiresAtMs,
+            channelId: event.channelId,
+            serverEndpoint: event.serverEndpoint,
+          ),
+        );
+      }
       final completer = _pendingOhRegistrations.remove(event.requestId);
       if (completer != null && !completer.isCompleted) {
         try {
@@ -645,6 +651,7 @@ class RedPandaIsolateClient implements RedPandaClient {
     final requestId = _nextRequestId++;
     final completer = Completer<OHRegistration>();
     _pendingOhRegistrations[requestId] = completer;
+    if (channelId != null) _registrationChannels[requestId] = channelId;
     final cmd = CmdRegisterOutboundHandle(requestId, channelId: channelId);
     _send(cmd);
     return completer.future.timeout(
@@ -780,6 +787,15 @@ class RedPandaIsolateClient implements RedPandaClient {
     final cmd = CmdRegisterGroup(registration);
     _replay.recordGroup(cmd);
     _send(cmd);
+  }
+
+  @override
+  void unregisterGroup(String groupId) {
+    if (_replay.forgetGroup(groupId)) {
+      // Registrations asked for before this are not replayed either.
+      _registrationChannels.removeWhere((_, channelId) => channelId == groupId);
+    }
+    _send(CmdUnregisterGroup(groupId));
   }
 
   @override
@@ -1129,6 +1145,8 @@ void runWorker(
         client!.restoreNodeScores(message.scores);
       } else if (message is CmdRegisterGroup) {
         client!.registerGroup(message.registration);
+      } else if (message is CmdUnregisterGroup) {
+        client!.unregisterGroup(message.groupId);
       } else if (message is CmdSendGroupMessage) {
         try {
           final messageId = await client!.sendGroupMessage(

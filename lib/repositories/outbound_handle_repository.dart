@@ -15,6 +15,18 @@ class OutboundHandleRepository {
 
   OutboundHandleRepository(this._db);
 
+  /// Conversations given up by [forgetConversation], until a mailbox is asked
+  /// for again: an update still on its way must not store one.
+  final Set<String> _forgotten = {};
+
+  /// Deletes the mailboxes of [conversationId], e.g. of a group that was left.
+  Future<void> forgetConversation(String conversationId) async {
+    _forgotten.add(conversationId);
+    await (_db.delete(
+      _db.outboundHandles,
+    )..where((t) => t.conversationId.equals(conversationId))).go();
+  }
+
   /// The newest still-valid own OH for [conversationId] (T42: a channel can hold
   /// more than one own mailbox now, so this returns the freshest non-expired
   /// row instead of asserting a single row).
@@ -94,6 +106,7 @@ class OutboundHandleRepository {
   }
 
   Future<void> save(OHRegistration registration) async {
+    if (_forgotten.contains(registration.channelId)) return;
     await _db
         .into(_db.outboundHandles)
         .insert(
@@ -120,6 +133,7 @@ class OutboundHandleRepository {
     String conversationId,
     List<OHRegistration> registrations,
   ) async {
+    if (_forgotten.contains(conversationId)) return;
     await _db.transaction(() async {
       final existing = await (_db.select(
         _db.outboundHandles,
@@ -164,6 +178,7 @@ class OutboundHandleRepository {
     RedPandaClient client,
     String conversationId,
   ) async {
+    _forgotten.remove(conversationId);
     final valid = await getAllByConversationId(conversationId)
       ..removeWhere((row) => !row.expiresAt.isAfter(DateTime.now()))
       ..sort((a, b) => b.expiresAt.compareTo(a.expiresAt));
@@ -184,6 +199,7 @@ class OutboundHandleRepository {
       // Without a server endpoint the registration never reached a Full Node;
       // don't persist it and let the caller fall back to a v1 QR code.
       if (registration.serverEndpoint == null) return null;
+      if (_forgotten.contains(conversationId)) return null;
 
       await save(registration);
       return OHDescriptor(

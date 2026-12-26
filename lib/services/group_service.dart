@@ -426,7 +426,7 @@ class GroupService {
   Future<void> dismissInvite(String groupId) async {
     final group = await _groups.getGroup(groupId);
     if (group != null && !group.isAdmin && group.keyEpoch == 0) {
-      await _groups.deleteGroup(groupId);
+      await _discardGroup(groupId);
     }
     await _groups.deleteInvite(groupId);
   }
@@ -447,8 +447,13 @@ class GroupService {
         if (member.memberIdHex != memberId) member,
     ];
     if (remaining.length == members.length) return; // not a member
+    if (!await _stillAdmin(groupId)) return;
     await _rotate(groupId, remaining);
   }
+
+  /// Whether the group is still here to be changed, asked again after a wait.
+  Future<bool> _stillAdmin(String groupId) async =>
+      (await _groups.getGroup(groupId))?.isAdmin ?? false;
 
   /// Runs [change] after the earlier ones of [groupId], failed or not.
   Future<void> _inTurn(String groupId, Future<void> Function() change) {
@@ -584,13 +589,21 @@ class GroupService {
   }
 
   /// Leaves the group locally (v1: no leave protocol — the admin removes
-  /// unreachable members; our mailbox simply stops being fetched).
+  /// unreachable members; our mailbox is given up).
   Future<void> leaveGroup(String groupId) {
     _undelivered.remove(groupId);
     _rotated.remove(groupId);
     _installed.remove(groupId);
     _unsure.remove(groupId);
-    return _groups.deleteGroup(groupId);
+    return _discardGroup(groupId);
+  }
+
+  /// Removes the group from the database, then from the network client: what
+  /// registers it after reading its row has done so by then.
+  Future<void> _discardGroup(String groupId) async {
+    await _outboundHandles.forgetConversation(groupId);
+    await _groups.deleteGroup(groupId);
+    _client.unregisterGroup(groupId);
   }
 
   /// Restores persisted groups into the network client on startup and
@@ -671,6 +684,7 @@ class GroupService {
         role: GroupMemberInfo.roleMember,
       ),
     );
+    if (!await _stillAdmin(event.groupIdHex)) return;
     // The rotation distributes the full member list — including the
     // newcomer's "real" invite (Decision 8).
     await _rotate(event.groupIdHex, infos);

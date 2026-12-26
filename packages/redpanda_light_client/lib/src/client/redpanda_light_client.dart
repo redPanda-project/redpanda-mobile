@@ -338,6 +338,15 @@ class RedPandaLightClient implements RedPandaClient {
   /// malicious or broken peer must not grow the buffer unboundedly.
   static const int maxPendingGroupItems = 256;
 
+  /// Mailboxes given up with their group; a running pass may still hold one.
+  final Expando<bool> _givenUp = Expando();
+
+  /// How often [unregisterGroup] was called, by group id.
+  final Map<String, int> _unregistrations = {};
+
+  /// Whether [group] was unregistered while something was working on it.
+  bool _isGone(_GroupState group) => !identical(_groups[group.groupId], group);
+
   RedPandaLightClient({
     required this.selfNodeId,
     required this.selfKeys,
@@ -2174,6 +2183,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// fallback. A NOT_FOUND means the host forgot the handle, so the same
   /// recovery as a NOT_FOUND fetch is triggered.
   Future<void> _subscribe(OHRegistration oh) async {
+    if (_givenUp[oh] == true) return;
     var result = 'error';
     try {
       await _subscribeOnce(oh, (r) => result = r);
@@ -4061,6 +4071,7 @@ class RedPandaLightClient implements RedPandaClient {
     // answer throws) and this still returns true after it.
     bool Function()? takeOverIf,
   }) async {
+    final unregistrations = _unregistrations[channelId];
     final keypair = await OHKeypair.generate();
     final ohId = OhId.derive(keypair.publicKeyBytes);
 
@@ -4181,6 +4192,18 @@ class RedPandaLightClient implements RedPandaClient {
         channelId: channelId,
         serverEndpoint: activePeer?.address,
       );
+
+      // The group this mailbox was for is gone: without a server endpoint
+      // the caller does not keep it.
+      if (_unregistrations[channelId] != unregistrations) {
+        diagResult = 'obsolete';
+        return OHRegistration(
+          ohId: registration.ohId,
+          keypair: keypair,
+          expiresAtMs: expiresAtMs,
+          channelId: channelId,
+        );
+      }
 
       // T234: the awaits above may have changed what is to be replaced.
       if (takeOverIf != null &&
@@ -4527,6 +4550,7 @@ class RedPandaLightClient implements RedPandaClient {
   ///
   /// [reason] (why the fetch failed) is diagnostics only (T180).
   void _noteHostUnreachable(OHRegistration oh, String reason) {
+    if (_givenUp[oh] == true) return;
     _noteSilent(oh);
     // T234: moving an earlier mailbox would drop it with its content.
     if (!oh.isDerived) return;
@@ -5534,6 +5558,7 @@ class RedPandaLightClient implements RedPandaClient {
     _redundancySweepInProgress = true;
     try {
       for (final oh in List.of(_registeredOHs)) {
+        if (_givenUp[oh] == true) continue;
         if (!_isExpired(oh)) {
           _refusedSince.remove(_hexEncode(oh.ohId));
           _expiredAtRestore.remove(_hexEncode(oh.ohId));
@@ -5598,7 +5623,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// One sweep for [group]: give it a derived mailbox if it has none
   /// and tell the other members, admin or not.
   Future<void> _sweepGroupMailbox(_GroupState group) async {
-    if (ignoresGroupMailboxesForTesting) return;
+    if (ignoresGroupMailboxesForTesting || _isGone(group)) return;
     if (_ownGroupMailboxes(group).every(_isReplaceable)) {
       // Without any mailbox: from the second sweep in a row on, like a
       // channel (the first one normally comes from the app layer).
@@ -5615,7 +5640,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// Registers a mailbox for [group], in the place of a replaceable one if
   /// there is one; a refusing node is passed over for the next one.
   Future<bool> _registerGroupMailbox(_GroupState group) async {
-    while (true) {
+    while (!_isGone(group)) {
       final replaceable = _registeredOHs
           .where((oh) => oh.channelId == group.groupId && _isReplaceable(oh))
           .toList();
@@ -5659,6 +5684,7 @@ class RedPandaLightClient implements RedPandaClient {
         );
       }
     }
+    return false;
   }
 
   /// The derived mailboxes of [group].
@@ -5892,6 +5918,7 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// A fetch or renewal of [oh] did not get through to its host.
   void _noteSilent(OHRegistration oh) {
+    if (_givenUp[oh] == true) return;
     final key = _hexEncode(oh.ohId);
     final hosts = _hostAddresses(oh.serverEndpoint);
     if (_sendablePeers.any((p) => !hosts.contains(p.address))) {
@@ -6281,7 +6308,7 @@ class RedPandaLightClient implements RedPandaClient {
   ]) async {
     // T234: a mailbox of an earlier app version only runs out (the guard sits
     // here because the renewal timer, NOT_FOUND and Notify all lead here).
-    if (!oh.isDerived) return false;
+    if (!oh.isDerived || _givenUp[oh] == true) return false;
     var result = 'error';
     try {
       final ok = await _renewOutboundHandle(oh, (r) => result = r);
@@ -6360,6 +6387,7 @@ class RedPandaLightClient implements RedPandaClient {
 
     final response = RegisterOhResponse.fromBuffer(responseBytes);
     _noteNodeAnswer(activePeer, response.status);
+    if (_givenUp[oh] == true) return false;
     _silentSince.remove(key);
     if (response.status == Status.RATE_LIMIT) {
       // MS02b: max 5 registrations/min per connection. The renewal timer
@@ -6449,7 +6477,7 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> _fetchTail = Future.value();
 
   Future<List<DecryptedMessage>> _fetchMessagesInTurn(OHRegistration oh) async {
-    if (_disconnected) return [];
+    if (_disconnected || _givenUp[oh] == true) return [];
     // Phase telemetry (T27): durations only, logged at the end.
     final fetchStarted = DateTime.now();
     Duration sinceStart() => DateTime.now().difference(fetchStarted);
@@ -6625,6 +6653,8 @@ class RedPandaLightClient implements RedPandaClient {
         ? limit
         : doubled;
 
+    if (_givenUp[oh] == true) return [];
+
     // Parse FetchResponse protobuf
     final response = FetchResponse.fromBuffer(responseBytes);
     respondedAt = sinceStart();
@@ -6717,6 +6747,7 @@ class RedPandaLightClient implements RedPandaClient {
     var garlicStateChanged = false;
     if (RpDiag.enabled) _diagFetchStats.items += response.items.length;
     for (final item in response.items) {
+      if (_givenUp[oh] == true) break;
       // T180: exactly one `fetch.item` per item, emitted once its handler
       // returned (or threw) — see [_DiagItem].
       final diag = _DiagItem();
@@ -6963,6 +6994,9 @@ class RedPandaLightClient implements RedPandaClient {
         );
       }
     }
+
+    // The group may have been left while its items were processed.
+    if (_givenUp[oh] == true) return [];
 
     final decryptedAt = sinceStart();
 
@@ -7305,9 +7339,36 @@ class RedPandaLightClient implements RedPandaClient {
     _startPolling();
   }
 
+  @override
+  void unregisterGroup(String groupId) {
+    if (_groups.remove(groupId) == null) return;
+    _unregistrations.update(groupId, (n) => n + 1, ifAbsent: () => 1);
+    _channelsWithoutMailbox.remove(groupId);
+    _lastFetchOkAtMs.remove(groupId);
+    for (final oh in List.of(_registeredOHs)) {
+      if (oh.channelId != groupId) continue;
+      _registeredOHs.remove(oh);
+      _givenUp[oh] = true;
+      final key = _hexEncode(oh.ohId);
+      _fetchFailureCounts.remove(key);
+      _refusalCounts.remove(key);
+      _renewalRefusalCounts.remove(key);
+      _reregisteredAt.remove(key);
+      _earlierRefusals.remove(key);
+      _expiredAtRestore.remove(key);
+      _silentSince.remove(key);
+      _refusedSince.remove(key);
+      _cycleFetchPhase.remove(key);
+      _missedNotifyAt.remove(key);
+      _pollFollowUpOhs.remove(key);
+    }
+  }
+
   /// Publishes the full mutable state of [group] so the app layer can
   /// persist it (on-device only — the crypto state is key material).
   void _emitGroupState(_GroupState group) {
+    // Nothing about a group that was left is stored again.
+    if (_isGone(group)) return;
     _emitState(
       GroupStateUpdate(
         groupId: group.groupId,
@@ -7479,6 +7540,9 @@ class RedPandaLightClient implements RedPandaClient {
       payload: payload,
       returnPath: returnPath,
     );
+    if (_isGone(group)) {
+      throw StateError('group ${group.groupId} was left');
+    }
     submitVia.sendCommand(_cmdFlaschenpostV2, packet);
     return returnPath != null;
   }
@@ -8170,7 +8234,7 @@ class RedPandaLightClient implements RedPandaClient {
           );
           continue;
         }
-        if (!_incomingMessageController.isClosed) {
+        if (!_incomingMessageController.isClosed && !_isGone(group)) {
           // The original server receive time was not buffered; the drain
           // time is close enough (ordering uses the sender timestamp).
           _incomingMessageController.add(
@@ -8207,7 +8271,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// a regular v5 message carrying only ack_message_id, fire-and-forget
   /// and without an own R-ACK request (acks stay lightweight, as in 1:1).
   Future<void> _sendGroupAck(_GroupState group, Uint8List ackedId) async {
-    if (!group.session.hasEpoch) return;
+    if (!group.session.hasEpoch || _isGone(group)) return;
     final ackMessage = ChannelMessage(
       messageId: crypto.random.bytes(16),
       timestampMs: DateTime.now().millisecondsSinceEpoch,
