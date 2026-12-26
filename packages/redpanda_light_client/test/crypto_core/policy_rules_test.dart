@@ -436,6 +436,19 @@ void main() {
       expect(store.content, four);
     });
 
+    test('storeChanged writes a newer policy that is waiting', () async {
+      final service = await start();
+      final three = await policies.signed(3);
+      store.failSave = true;
+      expect(await accept(service, three), PolicyDecision.notStored);
+      store
+        ..failSave = false
+        ..content = await policies.signed(2);
+      await service.storeChanged();
+      expect(service.current.epoch, 3);
+      expect(store.content, three);
+    });
+
     test('storeChanged waits for a save that is running', () async {
       final service = await start();
       store
@@ -507,8 +520,9 @@ void main() {
       await accept(service, await policies.signed(2));
       store.failSave = true;
       await accept(service, await policies.signed(3));
-      store.failSave = false;
+      // writing it fails again
       await service.storeChanged();
+      store.failSave = false;
       expect(service.current.epoch, 2);
       expect(
         await accept(service, await policies.signed(2)),

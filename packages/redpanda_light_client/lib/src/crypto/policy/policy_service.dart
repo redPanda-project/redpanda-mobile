@@ -152,10 +152,10 @@ final class PolicyService {
 
   /// Reads the store again: it changed outside a [PolicyStore.save] that was
   /// waited for, by a late write of this or an earlier holder of the store. A
-  /// newer policy found there takes effect. If the store has lost the stored
-  /// policy in effect, this writes it again.
+  /// newer policy found there takes effect. Then writes, once, what is pending:
+  /// a newer policy, or the effective one if the store has lost it.
   Future<void> storeChanged() => _serialized(() async {
-    if (await _readStore() && _storeLacksEffective) await _commit();
+    if (await _readStore() && _pending != null) await _commit();
   });
 
   /// Whether what was read last has less than the effective policy, which was
