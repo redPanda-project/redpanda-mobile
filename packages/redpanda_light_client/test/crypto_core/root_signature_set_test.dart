@@ -33,6 +33,9 @@ final class _CountingVerifier implements Verifier {
       _inner.publicKeyFromBytes(bytes);
 
   @override
+  bool isValidPublicKey(List<int> bytes) => _inner.isValidPublicKey(bytes);
+
+  @override
   Future<bool> verify(
     PublicKey publicKey,
     List<int> message,

@@ -343,6 +343,23 @@ void main() {
   });
 
   group('the bounded stores', () {
+    test(
+      'a kept value has a buffer of its own, not a view into the input',
+      () async {
+        final f = _Fixture();
+        final content = (await f.verifier.verify(await f.bundle())).content;
+        for (final bytes in [
+          content.bytes,
+          content.powNonce,
+          content.anchor.tlv,
+          for (final key in [...content.sigKeys, ...content.anchor.keys])
+            key.bytes,
+        ]) {
+          expect(bytes.buffer.lengthInBytes, bytes.length);
+        }
+      },
+    );
+
     test('an evicted bundle leaves a tombstone and is taken again', () async {
       final f = _Fixture(cache: 2);
       final one = await f.bundle();

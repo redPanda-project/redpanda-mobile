@@ -90,11 +90,14 @@ final class _Known {
 /// signatures were verified in this run.
 final class _Cached {
   final BundleContent content;
-  final SignedBundle signed;
+
+  /// Not the [SignedBundle]: its `bundle` is a view into a second copy of the
+  /// whole input, and `content.bytes` holds the same.
+  final SignatureBlock anchorSigs;
   final Uint8List signedBundle;
   VerifiedBundle? verified;
 
-  _Cached(this.content, this.signed, this.signedBundle, [this.verified]);
+  _Cached(this.content, this.anchorSigs, this.signedBundle, [this.verified]);
 }
 
 /// Verifies the key bundles of other identities and keeps the verified ones in
@@ -232,7 +235,11 @@ final class BundleVerifier {
       if (!_hasShape(content, signed.anchorSigs)) {
         throw BundleException(BundleReason.anchorSignatureShape);
       }
-      if (!await _anchorSignaturesVerify(wireHash, content, signed)) {
+      if (!await _anchorSignaturesVerify(
+        wireHash,
+        content,
+        signed.anchorSigs,
+      )) {
         _rememberFailed(wireHash);
         throw BundleException(BundleReason.anchorSignature);
       }
@@ -394,7 +401,7 @@ final class BundleVerifier {
           !_hasShape(content, signed.anchorSigs)) {
         return null;
       }
-      return _Cached(content, signed, signed.encode());
+      return _Cached(content, signed.anchorSigs, signed.encode());
     } on BundleException {
       return null;
     }
@@ -406,7 +413,7 @@ final class BundleVerifier {
     final valid = await _anchorSignaturesVerify(
       _hash(cached.signedBundle),
       cached.content,
-      cached.signed,
+      cached.anchorSigs,
     );
     if (valid) {
       cached.verified ??= VerifiedBundle._(cached.content, cached.signedBundle);
@@ -471,14 +478,14 @@ final class BundleVerifier {
   Future<bool> _anchorSignaturesVerify(
     String wireHash,
     BundleContent content,
-    SignedBundle signed,
+    SignatureBlock anchorSigs,
   ) => _running[wireHash] ??= content.anchor.signatureSet
       // ascending by AlgId, which is cheapest first for the anchor sets
       .verify(
         {for (final key in content.anchor.keys) key.alg: key},
         latin1Bytes(SignedBundle.signatureContext),
-        signed.bundle,
-        signed.anchorSigs,
+        content.bytes,
+        anchorSigs,
       )
       // a block body: returning the removed future would wait for itself
       .whenComplete(() {
@@ -512,7 +519,7 @@ final class BundleVerifier {
     _cache.remove(fingerprint);
     _cache[fingerprint] = _Cached(
       content,
-      signed,
+      signed.anchorSigs,
       verified.signedBundle,
       verified,
     );

@@ -66,7 +66,9 @@ final class BundleContent {
       return BundleContent._(
         bytes: copy,
         anchor: anchor,
-        powNonce: message.powNonce,
+        // its own buffer: the parsed field is a view into one as large as
+        // the whole bundle, and a cache keeps this value
+        powNonce: Uint8List.fromList(message.powNonce).asUnmodifiableView(),
         seq: message.seq,
         notAfter: message.notAfter,
         sigKeys: _sigKeys(registry, message.sigKeys),
