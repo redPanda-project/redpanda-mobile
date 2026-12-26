@@ -96,6 +96,8 @@ void main() {
     test('Periodically retries FAILED connections', () async {
       // Create client that fails connections initially
       int callCount = 0;
+      // Its own list: the client of setUp dials the same address.
+      final retried = <String>[];
       client = RedPandaLightClient(
         selfNodeId: NodeId.fromPublicKey(await KeyPair.generate()),
         selfKeys: await KeyPair.generate(),
@@ -105,7 +107,7 @@ void main() {
           if (callCount == 1) {
             throw "Connection Refused";
           }
-          connectionAttempts.add('$h:$p');
+          retried.add('$h:$p');
           return MockSocket();
         },
         connectionCheckInterval: tick,
@@ -113,15 +115,15 @@ void main() {
       addTearDown(client.disconnect);
 
       await client.connect();
-      expect(connectionAttempts, isEmpty);
+      expect(retried, isEmpty);
 
       // Wait for the routine: the first tick after the retry backoff (2 s).
       await waitFor(
-        () => connectionAttempts.isNotEmpty,
+        () => retried.isNotEmpty,
         description: 'the retry',
       );
 
-      expect(connectionAttempts, contains('localhost:1001'));
+      expect(retried, contains('localhost:1001'));
     });
 
     // Test 3: Connects to new peers added to list
