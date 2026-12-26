@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 
 import '../api/api.dart';
+import 'registry_rows.dart';
 import 'suites.dart';
 
 /// A named signature set (MS-CA spec §2.3, for example `S-H`) or anchor set
@@ -73,8 +74,13 @@ final class SignatureSet {
     List<int> message,
   ) async {
     // Both taken before the first await: the caller may reuse its buffers.
-    final signed = signedBytes(context, message);
-    final own = Map.of(keys);
+    return _signBytes(Map.of(keys), signedBytes(context, message));
+  }
+
+  Future<SignatureBlock> _signBytes(
+    Map<AlgId, PrivateKey> own,
+    Uint8List signed,
+  ) async {
     if (own.length != members.length ||
         members.any((member) => own[member.id]?.alg != member.id)) {
       throw ArgumentError(
@@ -110,8 +116,22 @@ final class SignatureSet {
     SignatureBlock block,
   ) async {
     // Both taken before the first await: the caller may reuse its buffers.
-    final signed = signedBytes(context, message);
-    final keys = Map.of(publicKeys);
+    return _verifyBytes(
+      Map.of(publicKeys),
+      signedBytes(context, message),
+      block,
+      members.length,
+    );
+  }
+
+  /// Verifies the first [count] members over [signed]; block and keys must
+  /// still be those of the whole set.
+  Future<bool> _verifyBytes(
+    Map<AlgId, PublicKey> keys,
+    Uint8List signed,
+    SignatureBlock block,
+    int count,
+  ) async {
     final entries = block.entries;
     if (entries.length != members.length || keys.length != members.length) {
       return false;
@@ -120,7 +140,7 @@ final class SignatureSet {
       final id = members[i].id;
       if (entries[i].alg != id || keys[id]?.alg != id) return false;
     }
-    for (var i = 0; i < members.length; i++) {
+    for (var i = 0; i < count; i++) {
       final member = members[i];
       final valid = await member.verifier.verify(
         keys[member.id]!,
@@ -158,4 +178,137 @@ final class SignatureSet {
 
   @override
   String toString() => 'SignatureSet($name, $algIds)';
+}
+
+/// What a root signature is for: the fixed prefix of the signed bytes.
+enum RootPurpose {
+  /// A crypto policy (MS-CA spec §6.1).
+  policy('rp-policy-v1');
+
+  const RootPurpose(this._prefix);
+
+  final String _prefix;
+
+  Uint8List _signedBytes(List<int> message) =>
+      (BytesBuilder()
+            ..add(latin1Bytes(_prefix))
+            ..add(message))
+          .takeBytes();
+}
+
+/// The algorithms of a root profile (MS-CA spec §7). Every member signs, every
+/// signature must verify. Java: `im.redpanda.crypto.suite.RootSignatureSet`.
+///
+/// The signed bytes are the ASCII prefix of the [RootPurpose] followed by the
+/// message, without an id list and without a context: the profile id is part
+/// of the signed message. They differ from those of a [SignatureSet].
+final class RootSignatureSet {
+  final int profileId;
+
+  /// Whether this is a testnet profile.
+  final bool testnet;
+
+  /// Member order and signature mechanics only; never handed out.
+  final SignatureSet _set;
+
+  /// The profile of [row] with its [members]. Throws [ArgumentError] for an id
+  /// outside `1..0xFFFF`, or as [SignatureSet] does.
+  RootSignatureSet(RootProfileRow row, Iterable<SignatureScheme> members)
+    : profileId = row.id,
+      testnet = row.testnet,
+      _set = SignatureSet(name: row.name, members: members) {
+    if (profileId <= 0 || profileId > 0xFFFF) {
+      throw ArgumentError('root profile id out of range: $profileId');
+    }
+  }
+
+  String get name => _set.name;
+
+  /// The algorithms, ascending.
+  List<AlgId> get algIds => _set.algIds;
+
+  /// The key handles of one encoded public key per member, ascending by id.
+  /// Throws [ArgumentError] for another number of keys or a key of the wrong
+  /// length.
+  Map<AlgId, PublicKey> publicKeys(List<List<int>> encodedAscending) {
+    final members = _set.members;
+    if (encodedAscending.length != members.length) {
+      throw ArgumentError(
+        'root profile $name needs ${members.length} public keys',
+      );
+    }
+    for (var i = 0; i < members.length; i++) {
+      if (encodedAscending[i].length != members[i].publicKeyLength) {
+        throw ArgumentError(
+          'root profile $name: a public key of ${members[i].id} has '
+          '${members[i].publicKeyLength} bytes',
+        );
+      }
+    }
+    return Map.unmodifiable({
+      for (var i = 0; i < members.length; i++)
+        members[i].id: members[i].verifier.publicKeyFromBytes(
+          encodedAscending[i],
+        ),
+    });
+  }
+
+  /// Signs with every member; keys as for [SignatureSet.sign].
+  Future<SignatureBlock> sign(
+    Map<AlgId, PrivateKey> keys,
+    RootPurpose purpose,
+    List<int> message,
+  ) => _set._signBytes(Map.of(keys), purpose._signedBytes(message));
+
+  /// Whether [block] has exactly one entry per member, each of the member's
+  /// signature length. No signature is verified.
+  bool hasShape(SignatureBlock block) {
+    final members = _set.members;
+    final entries = block.entries;
+    if (entries.length != members.length) return false;
+    for (var i = 0; i < members.length; i++) {
+      if (entries[i].alg != members[i].id ||
+          entries[i].signature.length != members[i].signatureLength) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Whether every member's signature verifies, Ed25519 (the lowest id) first,
+  /// stopping at the first failure. A block without [hasShape] or a wrong key
+  /// set is `false` before any verifier runs.
+  Future<bool> verify(
+    Map<AlgId, PublicKey> publicKeys,
+    RootPurpose purpose,
+    List<int> message,
+    SignatureBlock block,
+  ) => _verifyFirst(publicKeys, purpose, message, block, _set.members.length);
+
+  /// Like [verify], but runs the first member only. A `true` is not an
+  /// acceptance.
+  Future<bool> verifyCheapest(
+    Map<AlgId, PublicKey> publicKeys,
+    RootPurpose purpose,
+    List<int> message,
+    SignatureBlock block,
+  ) => _verifyFirst(publicKeys, purpose, message, block, 1);
+
+  Future<bool> _verifyFirst(
+    Map<AlgId, PublicKey> publicKeys,
+    RootPurpose purpose,
+    List<int> message,
+    SignatureBlock block,
+    int count,
+  ) async =>
+      hasShape(block) &&
+      await _set._verifyBytes(
+        Map.of(publicKeys),
+        purpose._signedBytes(message),
+        block,
+        count,
+      );
+
+  @override
+  String toString() => 'RootSignatureSet($name, $profileId, $algIds)';
 }
