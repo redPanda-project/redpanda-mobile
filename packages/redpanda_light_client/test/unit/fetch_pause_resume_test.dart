@@ -1,6 +1,6 @@
 // Unanswered fetches pause the asking. A lost connection to the node and
-// opening the app after a while end the pause; the counts stay, so one more
-// unanswered fetch starts it again.
+// opening the app (at most once in a while) end the pause; the counts stay, so
+// one more unanswered fetch starts it again.
 
 import 'dart:io';
 
@@ -81,11 +81,20 @@ Future<OHRegistration> _pause(
 }) async {
   node.answersFetch = false;
   final mailbox = await _mailbox(net, node, endpoint: endpoint);
+  await _leaveUnanswered(net, node, mailbox);
+  return mailbox;
+}
+
+Future<void> _leaveUnanswered(
+  ScriptedNetwork net,
+  ScriptedNode node,
+  OHRegistration mailbox,
+) async {
+  node.answersFetch = false;
   for (var i = 0; i < 3; i++) {
     await _ask(net, mailbox);
   }
   await _connected(net);
-  return mailbox;
 }
 
 /// Asks for [mailbox] and expects the pause to keep the request back.
@@ -200,6 +209,36 @@ void main() {
 
     expect(node.fetches, hasLength(before + 1));
     await _expectPaused(net, node, mailbox);
+  });
+
+  test('opening the app every 30 s ends the pause once a minute', () async {
+    final net = await _network();
+    final node = net.nodes.single;
+    final mailbox = await _pause(net, node);
+
+    for (final (at, ends) in [
+      (0, true),
+      (30, false),
+      (60, true),
+      (90, false),
+      (120, true),
+    ]) {
+      await _expectPaused(net, node, mailbox);
+      final before = node.fetches.length;
+      node.answersFetch = true;
+      if (at > 0) net.clockOffset += const Duration(seconds: 30);
+      net.client.onResume();
+
+      if (ends) {
+        await _fetched(node, before);
+        // The answer ended the count; build up the next pause.
+        if (at < 120) await _leaveUnanswered(net, node, mailbox);
+      } else {
+        // Covers the catch-up poll a second after opening.
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        expect(node.fetches, hasLength(before), reason: 'opened at $at s');
+      }
+    }
   });
 
   // The device slept: the wall clock went on, the monotonic one did not.
