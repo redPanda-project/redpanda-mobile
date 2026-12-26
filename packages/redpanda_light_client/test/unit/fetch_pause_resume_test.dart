@@ -1,6 +1,6 @@
 // Unanswered fetches pause the asking. A lost connection to the node and
-// opening the app end the pause; the counts stay, so one more unanswered
-// fetch starts it again.
+// opening the app after a while end the pause; the counts stay, so one more
+// unanswered fetch starts it again.
 
 import 'dart:io';
 
@@ -9,6 +9,7 @@ import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/crypto/oh_id.dart';
+import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
@@ -158,6 +159,69 @@ void main() {
 
     await _fetched(node, before);
   });
+
+  test('opening the app again soon keeps the pause', () async {
+    final net = await _network();
+    final node = net.nodes.single;
+    net.client.onResume();
+    final mailbox = await _pause(net, node);
+    await _expectPaused(net, node, mailbox);
+
+    final before = node.fetches.length;
+    net.clockOffset += const Duration(seconds: 30);
+    net.client.onResume();
+
+    // Covers the catch-up poll a second after opening.
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    expect(node.fetches, hasLength(before));
+    await _expectPaused(net, node, mailbox);
+  });
+
+  test('opening the app again soon does not spare the connection a '
+      'pause', () async {
+    final net = await _network();
+    final node = net.nodes.single;
+    net.client.onResume();
+    final mailbox = await _pause(net, node);
+
+    net.clockOffset += const Duration(seconds: 30);
+    net.client.onResume();
+    final before = node.fetches.length;
+    final open = node.connections;
+    await _ask(net, mailbox);
+    await waitFor(
+      () => node.connections > open,
+      timeout: _soon,
+      description: 'redialed',
+    );
+    await _connected(net);
+    // Covers the catch-up poll after the reconnect.
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+
+    expect(node.fetches, hasLength(before + 1));
+    await _expectPaused(net, node, mailbox);
+  });
+
+  // The device slept: the wall clock went on, the monotonic one did not.
+  for (final (name, step) in [
+    ('after a while', RedPandaLightClient.resumeLiftInterval),
+    ('after the clock was set back', -const Duration(hours: 1)),
+  ]) {
+    test('opening the app again $name ends the pause', () async {
+      final net = await _network();
+      final node = net.nodes.single;
+      net.client.onResume();
+      final mailbox = await _pause(net, node);
+      await _expectPaused(net, node, mailbox);
+
+      final before = node.fetches.length;
+      node.answersFetch = true;
+      net.clockOffset += step;
+      net.client.onResume();
+
+      await _fetched(node, before);
+    });
+  }
 
   test('a fetch waiting while the app is opened does not pause', () async {
     final net = await _network();

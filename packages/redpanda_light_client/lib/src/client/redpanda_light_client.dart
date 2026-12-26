@@ -244,8 +244,18 @@ class RedPandaLightClient implements RedPandaClient {
   /// Unanswered fetches per node (id, else address), over all its mailboxes.
   final Map<String, _Unanswered> _hostFetches = {};
 
-  /// Connections that were up when the app was last opened (see [onResume]).
+  /// Connections that were up when opening the app last ended the pauses (see
+  /// [onResume]).
   final Expando<bool> _openedBeforeResume = Expando();
+
+  /// How long ago the app must have been opened before for opening it to end
+  /// the pauses: the longest pause, so that opening it again and again does
+  /// not keep them from running their course.
+  static const Duration resumeLiftInterval = _Unanswered.mailboxPauseCap;
+
+  /// When [onResume] was last called, on [_now]: unlike [_elapsed], it goes on
+  /// while the device sleeps.
+  DateTime? _lastResume;
 
   /// Fetches left unanswered so far; numbers them (see [_Unanswered.latest]).
   int _unansweredFetches = 0;
@@ -485,13 +495,20 @@ class RedPandaLightClient implements RedPandaClient {
       (_) => _runConnectionCheck(),
     );
     _runConnectionCheck(); // Immediate
-    // Whoever opens the app does not wait out a pause in asking, nor one that
-    // a connection from before may still cause: it can be half open, or a
-    // fetch on it may have been waiting since before.
-    for (final peer in _sendablePeers) {
-      _openedBeforeResume[peer] = true;
+    // Whoever opens the app after a while does not wait out a pause in asking,
+    // nor one that a connection from before may still cause: it can be half
+    // open, or a fetch on it may have been waiting since before.
+    final now = _now();
+    final last = _lastResume;
+    _lastResume = now;
+    // A negative difference: the clock was set back, so it tells nothing.
+    final since = last == null ? null : now.difference(last);
+    if (since == null || since.isNegative || since >= resumeLiftInterval) {
+      for (final peer in _sendablePeers) {
+        _openedBeforeResume[peer] = true;
+      }
+      _resumeAllFetches();
     }
-    _resumeAllFetches();
     // T26 (iOS foreground-only reception): catch up NOW instead of on the
     // next poll tick — a resume is chat activity (fast cadence for the
     // activity window) and the first mailbox fetch is pulled forward, so
@@ -9057,8 +9074,9 @@ class _PeerResponses {
 /// in asking that follows from the [threshold]th on: 30 s, doubling up to the
 /// cap given (a mailbox also pauses after the second, see
 /// [_MailboxFetches.secondTimeoutPause]). An answer ends both. A lost
-/// connection to the node and opening the app end the pauses but keep the
-/// counts; a fetch left unanswered on a connection from before opening the app
+/// connection to the node and opening the app after a while (see
+/// [RedPandaLightClient.resumeLiftInterval]) end the pauses but keep the
+/// counts; a fetch left unanswered on a connection from before such an opening
 /// counts and does not pause.
 class _Unanswered {
   static const int threshold = 3;
