@@ -215,6 +215,10 @@ class RedPandaLightClient implements RedPandaClient {
   /// How often the connection routine runs. Overridable for tests.
   final Duration connectionCheckInterval;
 
+  /// How long a connection may stay without a finished handshake, see
+  /// [ActivePeer.handshakeTimeout]. Overridable for tests.
+  final Duration handshakeTimeout;
+
   /// How long a registration, renewal or ack waits for the node's answer.
   /// Overridable for tests.
   final Duration ohResponseTimeout;
@@ -345,6 +349,7 @@ class RedPandaLightClient implements RedPandaClient {
     this.fetchResponseTimeout = const Duration(seconds: 10),
     this.ohResponseTimeout = const Duration(seconds: 10),
     this.connectionCheckInterval = const Duration(seconds: 3),
+    this.handshakeTimeout = ActivePeer.handshakeTimeout,
     // T160: hold/pairing-lookup timing (tests pass short durations).
     RendezvousTiming? rendezvousTiming,
     // Extra predicate for garlic hop candidates (tests pin local nodes).
@@ -814,6 +819,7 @@ class RedPandaLightClient implements RedPandaClient {
             selfNodeId: selfNodeId,
             selfKeys: selfKeys,
             socketFactory: _socketFactory,
+            handshakeDeadline: handshakeTimeout,
             onStatusChange: (status) {
               // The client-wide connect edge in [_updateStatus] subscribes
               // every handle; it only fires for the FIRST sendable peer. A
