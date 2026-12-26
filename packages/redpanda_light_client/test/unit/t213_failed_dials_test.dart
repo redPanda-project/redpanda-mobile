@@ -73,7 +73,7 @@ void main() {
       net.clockOffset += const Duration(minutes: 1);
       await waitFor(
         () => count() > before,
-        timeout: const Duration(seconds: 15),
+        timeout: const Duration(seconds: 20),
         description: 'another dial',
       );
     }

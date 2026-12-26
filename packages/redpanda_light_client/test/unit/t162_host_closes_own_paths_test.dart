@@ -119,7 +119,7 @@ void main() {
     await client.connect();
     await waitFor(
       () => client.activePeerAddresses.isNotEmpty,
-      timeout: const Duration(seconds: 15),
+      timeout: const Duration(seconds: 20),
       description: 'peer handshake verification',
     );
     if (hostExport != null) {

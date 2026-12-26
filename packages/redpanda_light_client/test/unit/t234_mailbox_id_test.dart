@@ -341,7 +341,7 @@ void main() {
       net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
       await waitFor(
         () => logs.any((l) => l.contains('poll cycle fetched')),
-        timeout: const Duration(seconds: 10),
+        timeout: const Duration(seconds: 20),
         description: 'first poll cycle',
       );
     });

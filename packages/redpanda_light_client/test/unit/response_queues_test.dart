@@ -86,6 +86,13 @@ void main() {
 
   test('a connection lost mid-wait ends the wait at once, and the next one '
       'starts afresh', () async {
+    // With the client's own answer timeout: the wait has to end long before.
+    await net.client.disconnect();
+    net = await ScriptedNetwork.start(
+      nodeCount: 2,
+      ohResponseTimeout: const Duration(seconds: 10),
+    );
+    [a, b] = net.nodes;
     a.answersRegistration = false;
     final waiting = renew(a);
     await received(a, 1);
