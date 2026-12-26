@@ -5688,6 +5688,651 @@ class MessageReceiptsCompanion extends UpdateCompanion<MessageReceiptRow> {
   }
 }
 
+class $StoredPoliciesTable extends StoredPolicies
+    with TableInfo<$StoredPoliciesTable, StoredPolicyRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $StoredPoliciesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _signedPolicyMeta = const VerificationMeta(
+    'signedPolicy',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> signedPolicy =
+      GeneratedColumn<Uint8List>(
+        'signed_policy',
+        aliasedName,
+        false,
+        type: DriftSqlType.blob,
+        requiredDuringInsert: true,
+      );
+  @override
+  List<GeneratedColumn> get $columns => [id, signedPolicy];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'stored_policies';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<StoredPolicyRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('signed_policy')) {
+      context.handle(
+        _signedPolicyMeta,
+        signedPolicy.isAcceptableOrUnknown(
+          data['signed_policy']!,
+          _signedPolicyMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_signedPolicyMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  StoredPolicyRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return StoredPolicyRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      signedPolicy: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}signed_policy'],
+      )!,
+    );
+  }
+
+  @override
+  $StoredPoliciesTable createAlias(String alias) {
+    return $StoredPoliciesTable(attachedDatabase, alias);
+  }
+}
+
+class StoredPolicyRow extends DataClass implements Insertable<StoredPolicyRow> {
+  /// Always 0.
+  final int id;
+  final Uint8List signedPolicy;
+  const StoredPolicyRow({required this.id, required this.signedPolicy});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['signed_policy'] = Variable<Uint8List>(signedPolicy);
+    return map;
+  }
+
+  StoredPoliciesCompanion toCompanion(bool nullToAbsent) {
+    return StoredPoliciesCompanion(
+      id: Value(id),
+      signedPolicy: Value(signedPolicy),
+    );
+  }
+
+  factory StoredPolicyRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return StoredPolicyRow(
+      id: serializer.fromJson<int>(json['id']),
+      signedPolicy: serializer.fromJson<Uint8List>(json['signedPolicy']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'signedPolicy': serializer.toJson<Uint8List>(signedPolicy),
+    };
+  }
+
+  StoredPolicyRow copyWith({int? id, Uint8List? signedPolicy}) =>
+      StoredPolicyRow(
+        id: id ?? this.id,
+        signedPolicy: signedPolicy ?? this.signedPolicy,
+      );
+  StoredPolicyRow copyWithCompanion(StoredPoliciesCompanion data) {
+    return StoredPolicyRow(
+      id: data.id.present ? data.id.value : this.id,
+      signedPolicy: data.signedPolicy.present
+          ? data.signedPolicy.value
+          : this.signedPolicy,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('StoredPolicyRow(')
+          ..write('id: $id, ')
+          ..write('signedPolicy: $signedPolicy')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, $driftBlobEquality.hash(signedPolicy));
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is StoredPolicyRow &&
+          other.id == this.id &&
+          $driftBlobEquality.equals(other.signedPolicy, this.signedPolicy));
+}
+
+class StoredPoliciesCompanion extends UpdateCompanion<StoredPolicyRow> {
+  final Value<int> id;
+  final Value<Uint8List> signedPolicy;
+  const StoredPoliciesCompanion({
+    this.id = const Value.absent(),
+    this.signedPolicy = const Value.absent(),
+  });
+  StoredPoliciesCompanion.insert({
+    this.id = const Value.absent(),
+    required Uint8List signedPolicy,
+  }) : signedPolicy = Value(signedPolicy);
+  static Insertable<StoredPolicyRow> custom({
+    Expression<int>? id,
+    Expression<Uint8List>? signedPolicy,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (signedPolicy != null) 'signed_policy': signedPolicy,
+    });
+  }
+
+  StoredPoliciesCompanion copyWith({
+    Value<int>? id,
+    Value<Uint8List>? signedPolicy,
+  }) {
+    return StoredPoliciesCompanion(
+      id: id ?? this.id,
+      signedPolicy: signedPolicy ?? this.signedPolicy,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (signedPolicy.present) {
+      map['signed_policy'] = Variable<Uint8List>(signedPolicy.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('StoredPoliciesCompanion(')
+          ..write('id: $id, ')
+          ..write('signedPolicy: $signedPolicy')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $KeyBundlesTable extends KeyBundles
+    with TableInfo<$KeyBundlesTable, KeyBundleRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $KeyBundlesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _fingerprintMeta = const VerificationMeta(
+    'fingerprint',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> fingerprint =
+      GeneratedColumn<Uint8List>(
+        'fingerprint',
+        aliasedName,
+        false,
+        type: DriftSqlType.blob,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _seqMeta = const VerificationMeta('seq');
+  @override
+  late final GeneratedColumn<int> seq = GeneratedColumn<int>(
+    'seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bundleHashMeta = const VerificationMeta(
+    'bundleHash',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> bundleHash = GeneratedColumn<Uint8List>(
+    'bundle_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _keepUntilMeta = const VerificationMeta(
+    'keepUntil',
+  );
+  @override
+  late final GeneratedColumn<int> keepUntil = GeneratedColumn<int>(
+    'keep_until',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _signedBundleMeta = const VerificationMeta(
+    'signedBundle',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> signedBundle =
+      GeneratedColumn<Uint8List>(
+        'signed_bundle',
+        aliasedName,
+        true,
+        type: DriftSqlType.blob,
+        requiredDuringInsert: false,
+      );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    fingerprint,
+    seq,
+    bundleHash,
+    keepUntil,
+    signedBundle,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'key_bundles';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<KeyBundleRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('fingerprint')) {
+      context.handle(
+        _fingerprintMeta,
+        fingerprint.isAcceptableOrUnknown(
+          data['fingerprint']!,
+          _fingerprintMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_fingerprintMeta);
+    }
+    if (data.containsKey('seq')) {
+      context.handle(
+        _seqMeta,
+        seq.isAcceptableOrUnknown(data['seq']!, _seqMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_seqMeta);
+    }
+    if (data.containsKey('bundle_hash')) {
+      context.handle(
+        _bundleHashMeta,
+        bundleHash.isAcceptableOrUnknown(data['bundle_hash']!, _bundleHashMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bundleHashMeta);
+    }
+    if (data.containsKey('keep_until')) {
+      context.handle(
+        _keepUntilMeta,
+        keepUntil.isAcceptableOrUnknown(data['keep_until']!, _keepUntilMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_keepUntilMeta);
+    }
+    if (data.containsKey('signed_bundle')) {
+      context.handle(
+        _signedBundleMeta,
+        signedBundle.isAcceptableOrUnknown(
+          data['signed_bundle']!,
+          _signedBundleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {fingerprint};
+  @override
+  KeyBundleRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return KeyBundleRow(
+      fingerprint: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}fingerprint'],
+      )!,
+      seq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}seq'],
+      )!,
+      bundleHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}bundle_hash'],
+      )!,
+      keepUntil: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}keep_until'],
+      )!,
+      signedBundle: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}signed_bundle'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $KeyBundlesTable createAlias(String alias) {
+    return $KeyBundlesTable(attachedDatabase, alias);
+  }
+}
+
+class KeyBundleRow extends DataClass implements Insertable<KeyBundleRow> {
+  final Uint8List fingerprint;
+  final int seq;
+  final Uint8List bundleHash;
+
+  /// Unix seconds.
+  final int keepUntil;
+  final Uint8List? signedBundle;
+
+  /// Milliseconds since the epoch of the last change; rows are handed back in
+  /// this order.
+  final int updatedAt;
+  const KeyBundleRow({
+    required this.fingerprint,
+    required this.seq,
+    required this.bundleHash,
+    required this.keepUntil,
+    this.signedBundle,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['fingerprint'] = Variable<Uint8List>(fingerprint);
+    map['seq'] = Variable<int>(seq);
+    map['bundle_hash'] = Variable<Uint8List>(bundleHash);
+    map['keep_until'] = Variable<int>(keepUntil);
+    if (!nullToAbsent || signedBundle != null) {
+      map['signed_bundle'] = Variable<Uint8List>(signedBundle);
+    }
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  KeyBundlesCompanion toCompanion(bool nullToAbsent) {
+    return KeyBundlesCompanion(
+      fingerprint: Value(fingerprint),
+      seq: Value(seq),
+      bundleHash: Value(bundleHash),
+      keepUntil: Value(keepUntil),
+      signedBundle: signedBundle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(signedBundle),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory KeyBundleRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return KeyBundleRow(
+      fingerprint: serializer.fromJson<Uint8List>(json['fingerprint']),
+      seq: serializer.fromJson<int>(json['seq']),
+      bundleHash: serializer.fromJson<Uint8List>(json['bundleHash']),
+      keepUntil: serializer.fromJson<int>(json['keepUntil']),
+      signedBundle: serializer.fromJson<Uint8List?>(json['signedBundle']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'fingerprint': serializer.toJson<Uint8List>(fingerprint),
+      'seq': serializer.toJson<int>(seq),
+      'bundleHash': serializer.toJson<Uint8List>(bundleHash),
+      'keepUntil': serializer.toJson<int>(keepUntil),
+      'signedBundle': serializer.toJson<Uint8List?>(signedBundle),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  KeyBundleRow copyWith({
+    Uint8List? fingerprint,
+    int? seq,
+    Uint8List? bundleHash,
+    int? keepUntil,
+    Value<Uint8List?> signedBundle = const Value.absent(),
+    int? updatedAt,
+  }) => KeyBundleRow(
+    fingerprint: fingerprint ?? this.fingerprint,
+    seq: seq ?? this.seq,
+    bundleHash: bundleHash ?? this.bundleHash,
+    keepUntil: keepUntil ?? this.keepUntil,
+    signedBundle: signedBundle.present ? signedBundle.value : this.signedBundle,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  KeyBundleRow copyWithCompanion(KeyBundlesCompanion data) {
+    return KeyBundleRow(
+      fingerprint: data.fingerprint.present
+          ? data.fingerprint.value
+          : this.fingerprint,
+      seq: data.seq.present ? data.seq.value : this.seq,
+      bundleHash: data.bundleHash.present
+          ? data.bundleHash.value
+          : this.bundleHash,
+      keepUntil: data.keepUntil.present ? data.keepUntil.value : this.keepUntil,
+      signedBundle: data.signedBundle.present
+          ? data.signedBundle.value
+          : this.signedBundle,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KeyBundleRow(')
+          ..write('fingerprint: $fingerprint, ')
+          ..write('seq: $seq, ')
+          ..write('bundleHash: $bundleHash, ')
+          ..write('keepUntil: $keepUntil, ')
+          ..write('signedBundle: $signedBundle, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    $driftBlobEquality.hash(fingerprint),
+    seq,
+    $driftBlobEquality.hash(bundleHash),
+    keepUntil,
+    $driftBlobEquality.hash(signedBundle),
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is KeyBundleRow &&
+          $driftBlobEquality.equals(other.fingerprint, this.fingerprint) &&
+          other.seq == this.seq &&
+          $driftBlobEquality.equals(other.bundleHash, this.bundleHash) &&
+          other.keepUntil == this.keepUntil &&
+          $driftBlobEquality.equals(other.signedBundle, this.signedBundle) &&
+          other.updatedAt == this.updatedAt);
+}
+
+class KeyBundlesCompanion extends UpdateCompanion<KeyBundleRow> {
+  final Value<Uint8List> fingerprint;
+  final Value<int> seq;
+  final Value<Uint8List> bundleHash;
+  final Value<int> keepUntil;
+  final Value<Uint8List?> signedBundle;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const KeyBundlesCompanion({
+    this.fingerprint = const Value.absent(),
+    this.seq = const Value.absent(),
+    this.bundleHash = const Value.absent(),
+    this.keepUntil = const Value.absent(),
+    this.signedBundle = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  KeyBundlesCompanion.insert({
+    required Uint8List fingerprint,
+    required int seq,
+    required Uint8List bundleHash,
+    required int keepUntil,
+    this.signedBundle = const Value.absent(),
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : fingerprint = Value(fingerprint),
+       seq = Value(seq),
+       bundleHash = Value(bundleHash),
+       keepUntil = Value(keepUntil),
+       updatedAt = Value(updatedAt);
+  static Insertable<KeyBundleRow> custom({
+    Expression<Uint8List>? fingerprint,
+    Expression<int>? seq,
+    Expression<Uint8List>? bundleHash,
+    Expression<int>? keepUntil,
+    Expression<Uint8List>? signedBundle,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (fingerprint != null) 'fingerprint': fingerprint,
+      if (seq != null) 'seq': seq,
+      if (bundleHash != null) 'bundle_hash': bundleHash,
+      if (keepUntil != null) 'keep_until': keepUntil,
+      if (signedBundle != null) 'signed_bundle': signedBundle,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  KeyBundlesCompanion copyWith({
+    Value<Uint8List>? fingerprint,
+    Value<int>? seq,
+    Value<Uint8List>? bundleHash,
+    Value<int>? keepUntil,
+    Value<Uint8List?>? signedBundle,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return KeyBundlesCompanion(
+      fingerprint: fingerprint ?? this.fingerprint,
+      seq: seq ?? this.seq,
+      bundleHash: bundleHash ?? this.bundleHash,
+      keepUntil: keepUntil ?? this.keepUntil,
+      signedBundle: signedBundle ?? this.signedBundle,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (fingerprint.present) {
+      map['fingerprint'] = Variable<Uint8List>(fingerprint.value);
+    }
+    if (seq.present) {
+      map['seq'] = Variable<int>(seq.value);
+    }
+    if (bundleHash.present) {
+      map['bundle_hash'] = Variable<Uint8List>(bundleHash.value);
+    }
+    if (keepUntil.present) {
+      map['keep_until'] = Variable<int>(keepUntil.value);
+    }
+    if (signedBundle.present) {
+      map['signed_bundle'] = Variable<Uint8List>(signedBundle.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KeyBundlesCompanion(')
+          ..write('fingerprint: $fingerprint, ')
+          ..write('seq: $seq, ')
+          ..write('bundleHash: $bundleHash, ')
+          ..write('keepUntil: $keepUntil, ')
+          ..write('signedBundle: $signedBundle, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -5708,6 +6353,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $MessageReceiptsTable messageReceipts = $MessageReceiptsTable(
     this,
   );
+  late final $StoredPoliciesTable storedPolicies = $StoredPoliciesTable(this);
+  late final $KeyBundlesTable keyBundles = $KeyBundlesTable(this);
   late final Index idxMessagesConvMessageId = Index(
     'idx_messages_conv_message_id',
     'CREATE UNIQUE INDEX idx_messages_conv_message_id ON messages (conversation_id, message_id)',
@@ -5729,6 +6376,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     groupPendingItems,
     groupInvites,
     messageReceipts,
+    storedPolicies,
+    keyBundles,
     idxMessagesConvMessageId,
   ];
 }
@@ -9536,6 +10185,373 @@ typedef $$MessageReceiptsTableProcessedTableManager =
       MessageReceiptRow,
       PrefetchHooks Function()
     >;
+typedef $$StoredPoliciesTableCreateCompanionBuilder =
+    StoredPoliciesCompanion Function({
+      Value<int> id,
+      required Uint8List signedPolicy,
+    });
+typedef $$StoredPoliciesTableUpdateCompanionBuilder =
+    StoredPoliciesCompanion Function({
+      Value<int> id,
+      Value<Uint8List> signedPolicy,
+    });
+
+class $$StoredPoliciesTableFilterComposer
+    extends Composer<_$AppDatabase, $StoredPoliciesTable> {
+  $$StoredPoliciesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get signedPolicy => $composableBuilder(
+    column: $table.signedPolicy,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$StoredPoliciesTableOrderingComposer
+    extends Composer<_$AppDatabase, $StoredPoliciesTable> {
+  $$StoredPoliciesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get signedPolicy => $composableBuilder(
+    column: $table.signedPolicy,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$StoredPoliciesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $StoredPoliciesTable> {
+  $$StoredPoliciesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get signedPolicy => $composableBuilder(
+    column: $table.signedPolicy,
+    builder: (column) => column,
+  );
+}
+
+class $$StoredPoliciesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $StoredPoliciesTable,
+          StoredPolicyRow,
+          $$StoredPoliciesTableFilterComposer,
+          $$StoredPoliciesTableOrderingComposer,
+          $$StoredPoliciesTableAnnotationComposer,
+          $$StoredPoliciesTableCreateCompanionBuilder,
+          $$StoredPoliciesTableUpdateCompanionBuilder,
+          (
+            StoredPolicyRow,
+            BaseReferences<
+              _$AppDatabase,
+              $StoredPoliciesTable,
+              StoredPolicyRow
+            >,
+          ),
+          StoredPolicyRow,
+          PrefetchHooks Function()
+        > {
+  $$StoredPoliciesTableTableManager(
+    _$AppDatabase db,
+    $StoredPoliciesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$StoredPoliciesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$StoredPoliciesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$StoredPoliciesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<Uint8List> signedPolicy = const Value.absent(),
+              }) => StoredPoliciesCompanion(id: id, signedPolicy: signedPolicy),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required Uint8List signedPolicy,
+              }) => StoredPoliciesCompanion.insert(
+                id: id,
+                signedPolicy: signedPolicy,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$StoredPoliciesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $StoredPoliciesTable,
+      StoredPolicyRow,
+      $$StoredPoliciesTableFilterComposer,
+      $$StoredPoliciesTableOrderingComposer,
+      $$StoredPoliciesTableAnnotationComposer,
+      $$StoredPoliciesTableCreateCompanionBuilder,
+      $$StoredPoliciesTableUpdateCompanionBuilder,
+      (
+        StoredPolicyRow,
+        BaseReferences<_$AppDatabase, $StoredPoliciesTable, StoredPolicyRow>,
+      ),
+      StoredPolicyRow,
+      PrefetchHooks Function()
+    >;
+typedef $$KeyBundlesTableCreateCompanionBuilder =
+    KeyBundlesCompanion Function({
+      required Uint8List fingerprint,
+      required int seq,
+      required Uint8List bundleHash,
+      required int keepUntil,
+      Value<Uint8List?> signedBundle,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$KeyBundlesTableUpdateCompanionBuilder =
+    KeyBundlesCompanion Function({
+      Value<Uint8List> fingerprint,
+      Value<int> seq,
+      Value<Uint8List> bundleHash,
+      Value<int> keepUntil,
+      Value<Uint8List?> signedBundle,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$KeyBundlesTableFilterComposer
+    extends Composer<_$AppDatabase, $KeyBundlesTable> {
+  $$KeyBundlesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<Uint8List> get fingerprint => $composableBuilder(
+    column: $table.fingerprint,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get seq => $composableBuilder(
+    column: $table.seq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get bundleHash => $composableBuilder(
+    column: $table.bundleHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get keepUntil => $composableBuilder(
+    column: $table.keepUntil,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get signedBundle => $composableBuilder(
+    column: $table.signedBundle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$KeyBundlesTableOrderingComposer
+    extends Composer<_$AppDatabase, $KeyBundlesTable> {
+  $$KeyBundlesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<Uint8List> get fingerprint => $composableBuilder(
+    column: $table.fingerprint,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get seq => $composableBuilder(
+    column: $table.seq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get bundleHash => $composableBuilder(
+    column: $table.bundleHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get keepUntil => $composableBuilder(
+    column: $table.keepUntil,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get signedBundle => $composableBuilder(
+    column: $table.signedBundle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$KeyBundlesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $KeyBundlesTable> {
+  $$KeyBundlesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<Uint8List> get fingerprint => $composableBuilder(
+    column: $table.fingerprint,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get seq =>
+      $composableBuilder(column: $table.seq, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get bundleHash => $composableBuilder(
+    column: $table.bundleHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get keepUntil =>
+      $composableBuilder(column: $table.keepUntil, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get signedBundle => $composableBuilder(
+    column: $table.signedBundle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$KeyBundlesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $KeyBundlesTable,
+          KeyBundleRow,
+          $$KeyBundlesTableFilterComposer,
+          $$KeyBundlesTableOrderingComposer,
+          $$KeyBundlesTableAnnotationComposer,
+          $$KeyBundlesTableCreateCompanionBuilder,
+          $$KeyBundlesTableUpdateCompanionBuilder,
+          (
+            KeyBundleRow,
+            BaseReferences<_$AppDatabase, $KeyBundlesTable, KeyBundleRow>,
+          ),
+          KeyBundleRow,
+          PrefetchHooks Function()
+        > {
+  $$KeyBundlesTableTableManager(_$AppDatabase db, $KeyBundlesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$KeyBundlesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$KeyBundlesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$KeyBundlesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<Uint8List> fingerprint = const Value.absent(),
+                Value<int> seq = const Value.absent(),
+                Value<Uint8List> bundleHash = const Value.absent(),
+                Value<int> keepUntil = const Value.absent(),
+                Value<Uint8List?> signedBundle = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => KeyBundlesCompanion(
+                fingerprint: fingerprint,
+                seq: seq,
+                bundleHash: bundleHash,
+                keepUntil: keepUntil,
+                signedBundle: signedBundle,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required Uint8List fingerprint,
+                required int seq,
+                required Uint8List bundleHash,
+                required int keepUntil,
+                Value<Uint8List?> signedBundle = const Value.absent(),
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => KeyBundlesCompanion.insert(
+                fingerprint: fingerprint,
+                seq: seq,
+                bundleHash: bundleHash,
+                keepUntil: keepUntil,
+                signedBundle: signedBundle,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$KeyBundlesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $KeyBundlesTable,
+      KeyBundleRow,
+      $$KeyBundlesTableFilterComposer,
+      $$KeyBundlesTableOrderingComposer,
+      $$KeyBundlesTableAnnotationComposer,
+      $$KeyBundlesTableCreateCompanionBuilder,
+      $$KeyBundlesTableUpdateCompanionBuilder,
+      (
+        KeyBundleRow,
+        BaseReferences<_$AppDatabase, $KeyBundlesTable, KeyBundleRow>,
+      ),
+      KeyBundleRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -9564,4 +10580,8 @@ class $AppDatabaseManager {
       $$GroupInvitesTableTableManager(_db, _db.groupInvites);
   $$MessageReceiptsTableTableManager get messageReceipts =>
       $$MessageReceiptsTableTableManager(_db, _db.messageReceipts);
+  $$StoredPoliciesTableTableManager get storedPolicies =>
+      $$StoredPoliciesTableTableManager(_db, _db.storedPolicies);
+  $$KeyBundlesTableTableManager get keyBundles =>
+      $$KeyBundlesTableTableManager(_db, _db.keyBundles);
 }
