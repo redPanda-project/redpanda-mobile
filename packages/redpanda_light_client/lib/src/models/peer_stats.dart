@@ -43,11 +43,11 @@ class PeerStats {
     double decayFactor = 1.0;
     if (lastSeen != null) {
       final hoursSinceSeen = DateTime.now().difference(lastSeen!).inHours;
-      if (hoursSinceSeen > 24) {
-        decayFactor = 0.5; // Halve score if not seen in a day
-      } else if (hoursSinceSeen > 168) {
+      if (hoursSinceSeen > 168) {
         // 1 week
         decayFactor = 0.1;
+      } else if (hoursSinceSeen > 24) {
+        decayFactor = 0.5; // Halve score if not seen in a day
       }
     }
 
