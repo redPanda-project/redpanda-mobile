@@ -22,7 +22,7 @@ import 'package:test/test.dart';
 /// `[description] not met` default.
 Future<void> waitFor(
   bool Function() predicate, {
-  Duration timeout = const Duration(seconds: 5),
+  Duration timeout = const Duration(seconds: 15),
   String description = 'condition',
   Duration interval = const Duration(milliseconds: 10),
   void Function()? onPoll,

@@ -80,8 +80,8 @@ void main() async {
       );
 
       // Register OH for both
-      final aliceOH = await alice.registerOutboundHandle();
-      final bobOH = await bob.registerOutboundHandle();
+      final aliceOH = await registerConfirmed(alice);
+      final bobOH = await registerConfirmed(bob);
 
       expect(aliceOH.ohId.length, 20);
       expect(bobOH.ohId.length, 20);
@@ -116,7 +116,7 @@ void main() async {
         expect(await waitForEncryption(bob), isTrue);
 
         // Bob registers his OH
-        final bobOH = await bob.registerOutboundHandle();
+        final bobOH = await registerConfirmed(bob);
 
         // Bob creates an OH descriptor to share via QR
         final bobDescriptor = OHDescriptor(
@@ -164,7 +164,7 @@ void main() async {
       expect(await waitForEncryption(bob), isTrue);
 
       // 1. Bob registers OH
-      final bobOH = await bob.registerOutboundHandle();
+      final bobOH = await registerConfirmed(bob);
 
       // 2. Bob creates channel + shares via QR v4 (secret only)
       final sharedChannel = await Channel.generate('Shared Channel');

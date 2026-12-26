@@ -68,12 +68,39 @@ Future<void> redialed(ScriptedNetwork net) async {
   await Future<void>.delayed(const Duration(milliseconds: 100));
 }
 
+/// Waits until the client has given up on an unanswered request to each of
+/// [nodes] (it drops the connection after the answer timeout), is connected
+/// again, and then a further half timeout for work that follows at once. The
+/// poll and the connection check may not have run again by then: a test about
+/// what happens later has to move the client's clock and ask again. [before]
+/// are the connection counts of [nodes] before.
+Future<void> gaveUp(
+  ScriptedNetwork net,
+  List<ScriptedNode> nodes,
+  List<int> before,
+) async {
+  await waitFor(
+    () => [
+      for (var i = 0; i < nodes.length; i++) nodes[i].connections > before[i],
+    ].every((dropped) => dropped),
+    description: 'the client gave up',
+  );
+  await redialed(net);
+  await Future<void>.delayed(net.answerTimeout ~/ 2);
+}
+
 bool holds(RedPandaLightClient client, OHRegistration oh) => client
     .registeredOutboundHandles
     .any((h) => HEX.encode(h.ohId) == HEX.encode(oh.ohId));
 
-Future<ScriptedNetwork> network({int nodes = 1}) async {
-  final net = await ScriptedNetwork.start(nodeCount: nodes);
+Future<ScriptedNetwork> network({
+  int nodes = 1,
+  Duration ohResponseTimeout = const Duration(seconds: 1),
+}) async {
+  final net = await ScriptedNetwork.start(
+    nodeCount: nodes,
+    ohResponseTimeout: ohResponseTimeout,
+  );
   addTearDown(net.client.disconnect);
   return net;
 }
