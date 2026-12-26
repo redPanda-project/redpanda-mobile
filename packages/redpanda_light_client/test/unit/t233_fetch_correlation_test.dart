@@ -30,7 +30,7 @@ import '../helpers/wait_for.dart';
 const _channel = 'chan';
 final _channelKey = List<int>.generate(32, (i) => i + 1);
 
-/// Real timeouts of the client are 10 s.
+/// For tests that wait out several of the client's timeouts and redials.
 const _longTimeout = Timeout(Duration(seconds: 90));
 
 Future<OHRegistration> _mailbox(
@@ -53,10 +53,12 @@ Future<OHRegistration> _mailbox(
 Future<ScriptedNetwork> _network({
   int nodes = 1,
   Duration fetchTimeout = const Duration(milliseconds: 500),
+  Duration ohResponseTimeout = const Duration(seconds: 1),
 }) async {
   final net = await ScriptedNetwork.start(
     nodeCount: nodes,
     fetchResponseTimeout: fetchTimeout,
+    ohResponseTimeout: ohResponseTimeout,
   );
   addTearDown(net.client.disconnect);
   return net;
@@ -189,7 +191,12 @@ void main() {
   });
 
   test('ack answers are matched per connection', () async {
-    final net = await _network(nodes: 2);
+    // With the client's own answer timeout: the lost connection has to end the
+    // wait long before.
+    final net = await _network(
+      nodes: 2,
+      ohResponseTimeout: const Duration(seconds: 10),
+    );
     final [first, other] = net.nodes;
     final a = await _mailbox(first);
     final b = await _mailbox(other);
@@ -650,6 +657,10 @@ void main() {
         expect(first.fetches, hasLength(1));
         other.held.single.answer(_answer());
 
+        await waitFor(
+          () => first.fetches.length >= 1 + again,
+          description: 'the follow-up fetch of A',
+        );
         await Future<void>.delayed(const Duration(milliseconds: 1500));
         expect(first.fetches, hasLength(1 + again));
       },
