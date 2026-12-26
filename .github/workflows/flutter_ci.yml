@@ -147,14 +147,14 @@ jobs:
           flutter analyze
 
       # Fast, parallel: everything except the node-backed E2E suites and the
-      # opt-in conversation lab (tag `lab`, see dart_test.yaml). Four files at a
-      # time on the runner's 4 cores instead of the default of two: these tests
-      # mostly wait for timeouts and compute little.
+      # opt-in conversation lab (tag `lab`, see dart_test.yaml). Eight files at
+      # a time on the runner's 4 cores instead of the default of two: these
+      # tests mostly wait for timeouts and compute little.
       - name: Run Unit Tests (Light Client)
         timeout-minutes: 8
         run: |
           cd packages/redpanda_light_client
-          flutter test --exclude-tags 'e2e || lab' --concurrency=4
+          flutter test --exclude-tags 'e2e || lab' --concurrency=8
 
       # E2E serially (--concurrency=1): each suite spawns 2-4 java nodes, so
       # running several files at once starves the CI runner's 2 cores and the
