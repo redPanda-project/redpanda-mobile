@@ -193,16 +193,9 @@ Future<(RedPandaLightClient, ScriptedNode, List<TestHop>)> connectedClient({
 }) async {
   final node = ScriptedNode();
   final repo = InMemoryPeerRepository();
-  final relays = <TestHop>[];
-  for (var i = 0; i < hopCount; i++) {
-    final hop = await TestHop.generate(i + 1);
-    relays.add(hop);
-    repo.updatePeer(
-      '10.3.0.$i:5000',
-      nodeId: HEX.encode(hop.nodeId),
-      encryptionPublicKey: HEX.encode(hop.keys.publicKey),
-    );
-  }
+  final relays = <TestHop>[
+    for (var i = 0; i < hopCount; i++) await TestHop.generate(i + 1),
+  ];
   final keys = await KeyPair.generate();
   final client = RedPandaLightClient(
     selfNodeId: NodeId.fromPublicKey(keys),
@@ -221,6 +214,16 @@ Future<(RedPandaLightClient, ScriptedNode, List<TestHop>)> connectedClient({
   while (client.activePeerAddresses.isEmpty) {
     if (DateTime.now().isAfter(deadline)) fail('node never became verified');
     await Future.delayed(const Duration(milliseconds: 10));
+  }
+  // Only now the relays: the client dials at most five addresses per
+  // connection check, so known earlier they would take dial slots from the
+  // node, which would then wait for a later check.
+  for (var i = 0; i < hopCount; i++) {
+    repo.updatePeer(
+      '10.3.0.$i:5000',
+      nodeId: HEX.encode(relays[i].nodeId),
+      encryptionPublicKey: HEX.encode(relays[i].keys.publicKey),
+    );
   }
   return (client, node, relays);
 }
