@@ -193,9 +193,9 @@ class OutboxService {
   int get trackedAckStates => _immediateAckRetries.length;
 
   /// Every attempt this outbox makes, in order, plus the full-mailbox reports
-  /// of [onRoutingAck]. Broadcast and lossy by design — a listener that
-  /// subscribes late has missed nothing that is not already in the message
-  /// row's status.
+  /// of [onRoutingAck]. Broadcast and lossy by design: a report is for who
+  /// listens when it is made and is not kept. The message row holds the
+  /// status, not the reason.
   Stream<DeliveryAttempt> get attempts => _attemptController.stream;
 
   /// The pass currently running (including a rerun it may still trigger), or
@@ -697,7 +697,8 @@ class OutboxService {
           update.messageIdHex,
         );
         // Only when this R-ACK re-queued the message (not a late or repeated
-        // one), numbered like the send it answers.
+        // one). The R-ACK carries no attempt number: it is taken from the
+        // row's current backoff step.
         if (sent != null) {
           _report(sent, sent.retryCount + 1, DeliveryFailure.mailboxFull);
         }
@@ -761,10 +762,4 @@ final outboxServiceProvider = Provider<OutboxService>((ref) {
   // nothing: when the scope goes, so do they.
   ref.onDispose(() => unawaited(outbox.dispose()));
   return outbox;
-});
-
-/// Delivery attempts made by the outbox; the chat UI surfaces the ones the
-/// user just triggered.
-final deliveryAttemptProvider = StreamProvider<DeliveryAttempt>((ref) {
-  return ref.watch(outboxServiceProvider).attempts;
 });

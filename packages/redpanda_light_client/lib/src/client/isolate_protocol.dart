@@ -578,7 +578,7 @@ class EventGroupOpDone extends IsolateEvent {
   /// Set when the failure was a partial fan-out ([GroupSendException]).
   final List<String>? failedMemberIds;
 
-  /// Proto Status name when a node rejected a deposit (DepositException).
+  /// [DepositException.statusName] when the deposit was not made.
   final String? statusCode;
 
   /// Set when a rotation was too large ([GroupTooLargeException]).

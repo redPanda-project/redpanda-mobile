@@ -77,14 +77,18 @@ void main() {
         );
   }
 
-  Widget app() {
+  /// [chatOpen] false replaces the screen while the app, with its providers,
+  /// keeps running.
+  Widget app({bool chatOpen = true}) {
     return ProviderScope(
       overrides: [
         dbProvider.overrideWithValue(db),
         redPandaClientProvider.overrideWithValue(client),
       ],
-      child: const MaterialApp(
-        home: ChatScreen(conversationId: conversationUuid),
+      child: MaterialApp(
+        home: chatOpen
+            ? const ChatScreen(conversationId: conversationUuid)
+            : const Scaffold(),
       ),
     );
   }
@@ -442,6 +446,72 @@ void main() {
       expect(client.sentMessages, hasLength(2));
       expect((await db.select(db.messages).getSingle()).retryCount, equals(2));
       expect(find.byType(SnackBar), findsNothing);
+
+      await unmount(tester);
+    });
+
+    testWidgets('a MAILBOX_FULL R-ACK that arrives while the chat is closed '
+        'is not shown when it is opened again', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      ).read(messageSyncServiceProvider).start();
+
+      await tester.enterText(find.byType(TextField), 'Mailbox full later');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      await tester.pump();
+
+      await tester.pumpWidget(app(chatOpen: false));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsNothing);
+      await receiveMailboxFull(tester);
+      // The report was made: the R-ACK re-queued the message.
+      expect(
+        (await db.select(db.messages).getSingle()).status,
+        equals(MessageStatus.pending),
+      );
+
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await unmount(tester);
+    });
+
+    testWidgets('a MAILBOX_FULL R-ACK after "send again" warns again', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      container.read(messageSyncServiceProvider).start();
+
+      await tester.enterText(find.byType(TextField), 'Try once more');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      await tester.pump();
+      await receiveMailboxFull(tester);
+      expect(find.text(mailboxFullHint), findsOneWidget);
+      tester
+          .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+          .removeCurrentSnackBar();
+      await tester.pump();
+
+      final outbox = container.read(outboxServiceProvider);
+      final row = await db.select(db.messages).getSingle();
+      expect(await outbox.retryNow(row.id), isTrue);
+      await outbox.settled;
+      expect(client.sentMessages, hasLength(2));
+      // The re-send carries the same network id.
+      await receiveMailboxFull(tester);
+
+      expect(find.text(mailboxFullHint), findsOneWidget);
 
       await unmount(tester);
     });

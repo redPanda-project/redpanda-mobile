@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter/material.dart';
@@ -108,9 +109,23 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _messageController = TextEditingController();
+  late final StreamSubscription<DeliveryAttempt> _attemptSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    // Subscribed here rather than through a provider, so that a report made
+    // while this chat is closed is dropped, not delivered when it is opened
+    // again.
+    _attemptSubscription = ref
+        .read(outboxServiceProvider)
+        .attempts
+        .listen(_reportAttempt);
+  }
 
   @override
   void dispose() {
+    unawaited(_attemptSubscription.cancel());
     _messageController.dispose();
     super.dispose();
   }
@@ -130,6 +145,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     await ref
         .read(outboxServiceProvider)
         .enqueue(conversationId: widget.conversationId, content: content);
+  }
+
+  /// T112: the outbox reports what became of the message the user just sent.
+  /// Only the FIRST attempt of a message of THIS conversation is surfaced —
+  /// that is exactly the attempt the composer used to make inline and report
+  /// on; the queue's later retries stay silent. A full mailbox is reported
+  /// seconds later, when the R-ACK of that attempt arrives.
+  ///
+  /// "First" means `retryCount == 0`: a message whose first try failed for
+  /// another reason does not report a full mailbox later, and one re-queued
+  /// by the restart recovery before its first R-ACK can report it.
+  void _reportAttempt(DeliveryAttempt attempt) {
+    if (attempt.conversationId != widget.conversationId) return;
+    if (attempt.attempt != 1 || attempt.succeeded) return;
+    final message = _failureMessage(attempt);
+    if (message == null) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// Snackbar text for a failed FIRST attempt, i.e. the send the user just
@@ -346,24 +380,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ),
         ),
       );
-    });
-
-    // T112: the outbox reports what became of the message the user just
-    // sent. Only the FIRST attempt of a message of THIS conversation is
-    // surfaced — that is exactly the attempt the composer used to make
-    // inline and report on; the queue's later retries stay silent. A full
-    // mailbox is reported seconds later, when the R-ACK of that attempt
-    // arrives.
-    ref.listen(deliveryAttemptProvider, (_, next) {
-      final attempt = next.value;
-      if (attempt == null) return;
-      if (attempt.conversationId != widget.conversationId) return;
-      if (attempt.attempt != 1 || attempt.succeeded) return;
-      final message = _failureMessage(attempt);
-      if (message == null) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
     });
 
     // T111: no network orchestration here. `build()` used to re-register the
