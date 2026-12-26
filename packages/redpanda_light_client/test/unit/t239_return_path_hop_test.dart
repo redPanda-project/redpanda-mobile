@@ -1,6 +1,7 @@
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/return_path.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
@@ -30,6 +31,15 @@ void main() {
     final net = await ScriptedNetwork.start(
       nodeCount: nodes,
       relayCount: relays,
+      // Lookups are asked again soon.
+      rendezvousTiming: RendezvousTiming(
+        prePublishHoldMax: const Duration(milliseconds: 400),
+        pairingLookupDelays: List.filled(8, const Duration(milliseconds: 250)),
+        jitter: 0,
+        firstRetryFloor: Duration.zero,
+        yesterdayOffsetMin: const Duration(milliseconds: 40),
+        yesterdayOffsetMax: const Duration(milliseconds: 40),
+      ),
     );
     addTearDown(net.client.disconnect);
     return net;

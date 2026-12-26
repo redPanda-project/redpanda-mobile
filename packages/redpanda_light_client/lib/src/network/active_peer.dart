@@ -215,7 +215,8 @@ class ActivePeer {
     this.onNodeIdDiscovered,
   }) : _handshakeDeadline = handshakeDeadline ?? handshakeTimeout;
 
-  /// [handshakeTimeout] unless overridden (tests only).
+  /// [handshakeTimeout] unless overridden (tests only, directly or through the
+  /// client's parameter of the same name).
   final Duration _handshakeDeadline;
 
   Future<void> connect() async {

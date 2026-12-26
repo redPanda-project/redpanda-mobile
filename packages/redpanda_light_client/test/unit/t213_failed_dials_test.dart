@@ -61,6 +61,9 @@ void main() {
     });
   });
 
+  // Each dial waits for a tick of the connection routine (3 s in production).
+  const checkInterval = Duration(milliseconds: 300);
+
   /// Lets the client dial [address] again until it was dialled [times] more.
   Future<void> redials(ScriptedNetwork net, String address, int times) async {
     int count() => net.dialled.where((a) => a == address).length;
@@ -70,7 +73,7 @@ void main() {
       net.clockOffset += const Duration(minutes: 1);
       await waitFor(
         () => count() > before,
-        timeout: const Duration(seconds: 15),
+        timeout: const Duration(seconds: 20),
         description: 'another dial',
       );
     }
@@ -78,7 +81,10 @@ void main() {
   }
 
   test('failed dials count while another connection is up', () async {
-    final net = await ScriptedNetwork.start(relayCount: 1);
+    final net = await ScriptedNetwork.start(
+      relayCount: 1,
+      connectionCheckInterval: checkInterval,
+    );
     addTearDown(net.client.disconnect);
 
     await redials(net, relay, 3);
@@ -87,7 +93,10 @@ void main() {
   });
 
   test('failed dials without any connection are not counted', () async {
-    final net = await ScriptedNetwork.start(relayCount: 1);
+    final net = await ScriptedNetwork.start(
+      relayCount: 1,
+      connectionCheckInterval: checkInterval,
+    );
     addTearDown(net.client.disconnect);
     net.nodes.single
       ..reachable = false
@@ -100,7 +109,11 @@ void main() {
 
   test('a relay whose dials keep failing is left out of a route', () async {
     // Three connected nodes besides the submitting one, and one relay.
-    final net = await ScriptedNetwork.start(nodeCount: 4, relayCount: 1);
+    final net = await ScriptedNetwork.start(
+      nodeCount: 4,
+      relayCount: 1,
+      connectionCheckInterval: checkInterval,
+    );
     addTearDown(net.client.disconnect);
     net.client.addChannelKeys(
       'chan',
@@ -129,7 +142,11 @@ void main() {
   });
 
   test('a dropped connection is not a failed dial', () async {
-    final net = await ScriptedNetwork.start(nodeCount: 2, relayCount: 0);
+    final net = await ScriptedNetwork.start(
+      nodeCount: 2,
+      relayCount: 0,
+      connectionCheckInterval: checkInterval,
+    );
     addTearDown(net.client.disconnect);
     final dropped = net.nodes.last;
     dropped

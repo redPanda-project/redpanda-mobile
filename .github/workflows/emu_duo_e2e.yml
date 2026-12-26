@@ -120,9 +120,19 @@ jobs:
       # Unlike the build CI this is a hard requirement: the harness starts a
       # local node from this jar and dies without it.
       - name: Download RedPanda JAR (Backend)
+        timeout-minutes: 5
         run: |
           mkdir -p references/redPandaj/target
-          gh release download latest --repo redPanda-project/redpandaj --pattern 'redpanda.jar' --dir references/redPandaj/target
+          # The release is briefly without assets while it is re-uploaded.
+          for attempt in 1 2 3 4 5 6; do
+            if timeout 40 gh release download latest --repo redPanda-project/redpandaj --pattern 'redpanda.jar' --dir references/redPandaj/target --clobber; then
+              exit 0
+            fi
+            echo "::warning::JAR download failed (attempt $attempt of 6)"
+            if [ "$attempt" -lt 6 ]; then sleep 10; fi
+          done
+          rm -f references/redPandaj/target/redpanda.jar
+          exit 1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

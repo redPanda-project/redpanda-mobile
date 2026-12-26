@@ -172,8 +172,8 @@ final channelSecret = List<int>.generate(32, (i) => 200 - i);
 /// events, not the production durations (those are pinned in
 /// `rendezvous_timing_test.dart`).
 const testHold = Duration(milliseconds: 400);
-RendezvousTiming testTiming() => RendezvousTiming(
-  prePublishHoldMax: testHold,
+RendezvousTiming testTiming({Duration hold = testHold}) => RendezvousTiming(
+  prePublishHoldMax: hold,
   pairingLookupDelays: const [
     Duration(milliseconds: 250),
     Duration(milliseconds: 250),
@@ -193,16 +193,9 @@ Future<(RedPandaLightClient, ScriptedNode, List<TestHop>)> connectedClient({
 }) async {
   final node = ScriptedNode();
   final repo = InMemoryPeerRepository();
-  final relays = <TestHop>[];
-  for (var i = 0; i < hopCount; i++) {
-    final hop = await TestHop.generate(i + 1);
-    relays.add(hop);
-    repo.updatePeer(
-      '10.3.0.$i:5000',
-      nodeId: HEX.encode(hop.nodeId),
-      encryptionPublicKey: HEX.encode(hop.keys.publicKey),
-    );
-  }
+  final relays = <TestHop>[
+    for (var i = 0; i < hopCount; i++) await TestHop.generate(i + 1),
+  ];
   final keys = await KeyPair.generate();
   final client = RedPandaLightClient(
     selfNodeId: NodeId.fromPublicKey(keys),
@@ -221,6 +214,16 @@ Future<(RedPandaLightClient, ScriptedNode, List<TestHop>)> connectedClient({
   while (client.activePeerAddresses.isEmpty) {
     if (DateTime.now().isAfter(deadline)) fail('node never became verified');
     await Future.delayed(const Duration(milliseconds: 10));
+  }
+  // Only now the relays: the client dials at most five addresses per
+  // connection check, so known earlier they would take dial slots from the
+  // node, which would then wait for a later check.
+  for (var i = 0; i < hopCount; i++) {
+    repo.updatePeer(
+      '10.3.0.$i:5000',
+      nodeId: HEX.encode(relays[i].nodeId),
+      encryptionPublicKey: HEX.encode(relays[i].keys.publicKey),
+    );
   }
   return (client, node, relays);
 }
@@ -303,19 +306,24 @@ class Submitted {
   };
 }
 
+// Polls peel the same packets again and again: each is peeled once.
+final _peeled = Expando<Submitted>();
+
 Future<List<Submitted>> peelAll(ScriptedNode node, List<TestHop> relays) async {
   final out = <Submitted>[];
   for (final packet in List.of(node.garlic)) {
-    final peeled = await peelGarlicToExit(packet, relays);
-    out.add(
-      Submitted(
+    var submitted = _peeled[packet];
+    if (submitted == null) {
+      final peeled = await peelGarlicToExit(packet, relays);
+      submitted = _peeled[packet] = Submitted(
         peeled.inner[0],
         peeled.inner,
         peeled.exitNodeIdHex,
         peeled.hopCount,
         peeled.routeNodeIdsHex,
-      ),
-    );
+      );
+    }
+    out.add(submitted);
   }
   return out;
 }
@@ -1163,7 +1171,11 @@ void main() {
 
     test('P6: the first round asks yesterday\'s key on its own route and '
         'later; the pairing lookups ask only today\'s', () async {
-      final (client, node, relays) = await connectedClient();
+      // Long hold: an unanswered publish asks again when it times out, which
+      // would make up for pairing lookups that never went out.
+      final (client, node, relays) = await connectedClient(
+        timing: testTiming(hold: const Duration(seconds: 20)),
+      );
       addTearDown(client.disconnect);
       final keys = await recordKeysHex();
       client.addChannelKeys(
@@ -1180,6 +1192,12 @@ void main() {
             !client.pairingLookupsActive(chan),
         reason: 'the pairing sequence did not run out',
       );
+      // The last lookups may still be on their way out.
+      await pumpUntil(() async {
+        final sent = (await peelAll(node, relays)).where((s) => s.isLookup);
+        return sent.any((s) => s.lookupKeyHex == keys[1]) &&
+            sent.where((s) => s.lookupKeyHex == keys[0]).length >= 4;
+      });
       await Future.delayed(const Duration(milliseconds: 100));
       final lookups = (await peelAll(
         node,
@@ -1195,8 +1213,7 @@ void main() {
         isNot(lookups.first.exitNodeIdHex),
         reason: 'no node may execute both keys of the round',
       );
-      // initial + 3 pairing rounds of today's key (a read-before-write of the
-      // timed-out hold's publish adds none: it is the same initial lookup).
+      // initial + 3 pairing rounds of today's key.
       expect(
         lookups.where((s) => s.lookupKeyHex == keys[0]).length,
         greaterThanOrEqualTo(4),

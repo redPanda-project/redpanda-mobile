@@ -386,6 +386,9 @@ void main() {
         seeds: seeds,
         peerRepository: repo,
         socketFactory: net.dial,
+        // What is checked here happens in some connection check, not in a
+        // particular one: run them more often than every 3 s.
+        connectionCheckInterval: const Duration(milliseconds: 500),
       );
       for (final oh in restored) {
         await client.restoreOutboundHandle(oh);
@@ -393,7 +396,7 @@ void main() {
       await client.connect();
       await _pumpUntil(
         () => client.activePeerAddresses.length == expectConnected,
-        timeout: const Duration(seconds: 10),
+        timeout: const Duration(seconds: 20),
         reason: '$expectConnected scripted nodes connected',
       );
     }
@@ -418,7 +421,7 @@ void main() {
         }
         final others = five.where((n) => n != host).toList();
 
-        // Rotation candidates need 10 s of age; the check runs every 3 s.
+        // Rotation candidates need 10 s of age.
         await _pumpUntil(
           () => others.any(net.everClosed),
           timeout: const Duration(seconds: 18),
@@ -499,9 +502,8 @@ void main() {
         repo.updatePeer(n7);
 
         // The extra slot must be used, rotate, and be refilled. Which new
-        // node the refill picks is the random slot filling's choice (the
-        // rotated node's 2 s backoff is shorter than the 3 s check, so it
-        // may be picked again) — not asserted.
+        // node the refill picks is the random slot filling's choice — not
+        // asserted.
         final fresh = [n6, n7];
         int dials() =>
             fresh.fold(0, (n, a) => n + (net.sockets[a]?.length ?? 0));

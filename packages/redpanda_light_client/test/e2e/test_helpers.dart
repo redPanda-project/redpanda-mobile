@@ -1,7 +1,11 @@
 import 'dart:async';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
+import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
+import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:test/test.dart';
 
 import '../helpers/wait_for.dart';
 
@@ -147,4 +151,43 @@ const Duration ohAnnounceBound = Duration(seconds: 3);
 Future<void> waitForOhAnnounce(Stopwatch sinceRegistration) async {
   final rest = ohAnnounceBound - sinceRegistration.elapsed;
   if (rest > Duration.zero) await Future.delayed(rest);
+}
+
+/// Registers a mailbox and fails unless the node confirmed it.
+///
+/// `registerOutboundHandle` returns an unconfirmed handle after 10 s when the
+/// node never answers, so a returned handle proves nothing. The `oh.register`
+/// event of this mailbox must carry the result `ok`.
+Future<OHRegistration> registerConfirmed(
+  RedPandaLightClient client, {
+  String? channelId,
+}) async {
+  final events = <DiagEvent>[];
+  final previousSink = RpDiag.sink;
+  final wasEnabled = RpDiag.enabled;
+  RpDiag.sink = events.add;
+  RpDiag.setEnabled(true);
+  try {
+    final oh = await client.registerOutboundHandle(channelId: channelId);
+    final mailbox = oh.ohId
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    final results = events
+        .where(
+          (e) =>
+              e.name == DiagEvt.ohRegister &&
+              e.attrs[DiagKey.mailbox] == mailbox,
+        )
+        .map((e) => e.attrs[DiagKey.result])
+        .toList();
+    expect(
+      results,
+      equals(['ok']),
+      reason: 'the node must confirm the registration',
+    );
+    return oh;
+  } finally {
+    RpDiag.setEnabled(wasEnabled);
+    RpDiag.sink = previousSink;
+  }
 }

@@ -143,17 +143,29 @@ class Fixture {
   Future<void> sweep({Duration after = const Duration(minutes: 2)}) async {
     net.clockOffset += after;
     await client.sweepOhRedundancy();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // The sweep awaits its requests and deposits; this lets the answers in.
+    await Future<void>.delayed(const Duration(milliseconds: 20));
   }
 
-  /// The deposits whose envelope has [version], in the order sent.
-  Future<List<PeeledPacket>> deposits(int version) async => [
-    for (final p in await net.peeled())
-      if (p.payload.isNotEmpty && p.payload.first == version) p,
-  ];
+  /// The deposits whose envelope has [version], in the order sent. Waits for
+  /// [atLeast] of them, for those the client sends on its own.
+  Future<List<PeeledPacket>> deposits(int version, {int atLeast = 0}) async {
+    final watch = Stopwatch()..start();
+    while (true) {
+      final found = [
+        for (final p in await net.peeled())
+          if (p.payload.isNotEmpty && p.payload.first == version) p,
+      ];
+      if (found.length >= atLeast ||
+          watch.elapsed > const Duration(seconds: 15)) {
+        return found;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
 
-  Future<List<PeeledPacket>> notices() =>
-      deposits(GroupCryptoSession.versionGroupMessage);
+  Future<List<PeeledPacket>> notices({int atLeast = 0}) =>
+      deposits(GroupCryptoSession.versionGroupMessage, atLeast: atLeast);
 
   Future<List<PeeledPacket>> boxes() =>
       deposits(GroupCryptoSession.versionSealedControl);
@@ -556,11 +568,16 @@ void main() {
       final f = await Fixture.start(asAdmin: false);
       await f.sweep();
       var sent = (await f.notices()).length;
+      // Peeling every packet on every sweep is slow: look only after one left.
+      int packets() => f.net.nodes.fold(0, (sum, n) => sum + n.garlic.length);
+      var seen = packets();
       final pauses = <int>[];
       var minutes = 0;
       while (pauses.length < 7) {
         await f.sweep(after: const Duration(seconds: 61));
         minutes++;
+        if (packets() == seen) continue;
+        seen = packets();
         final now = (await f.notices()).length;
         if (now > sent) {
           pauses.add(minutes);
@@ -628,7 +645,7 @@ void main() {
       expect(f.entry(f.carol).ohId, fill(9));
       expect(f.entry(f.admin).ohId, f.admin.ohId);
       expect(f.entry(f.me).ohId, f.me.ohId);
-      var sent = await f.notices();
+      var sent = await f.notices(atLeast: announced.length + 1);
       expect(sent, hasLength(announced.length + 1));
       expect(sent.last.ohId, fill(9));
       expect((await f.read(sent.last)).ohId, f.own.ohId);

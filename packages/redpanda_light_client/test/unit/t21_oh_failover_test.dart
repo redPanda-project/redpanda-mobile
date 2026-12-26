@@ -83,7 +83,12 @@ class ScriptedSocket implements Socket {
     }
     while (_outBuffer.isNotEmpty) {
       final command = _outBuffer[0];
-      if (command == 141 ||
+      if (command == 3) {
+        // ACTIVATE_ENCRYPTION carries 32 random bytes without a length; read
+        // as commands they would swallow the ones that follow.
+        if (_outBuffer.length < 33) return;
+        _outBuffer.removeRange(0, 33);
+      } else if (command == 141 ||
           command == 142 ||
           command == 150 ||
           command == 152 ||
