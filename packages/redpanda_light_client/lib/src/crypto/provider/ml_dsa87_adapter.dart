@@ -44,6 +44,9 @@ final class MlDsa87Adapter implements Signer, Verifier {
   }
 
   @override
+  bool isValidPublicKey(List<int> bytes) => bytes.length == _publicKeyLength;
+
+  @override
   PrivateKey privateKeyFromBytes(List<int> bytes) {
     checkLength(bytes, _seedLength, 'ML-DSA-87 seed');
     return PrivateKey(algId, Uint8List.fromList(bytes));

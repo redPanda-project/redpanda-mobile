@@ -423,6 +423,12 @@ final class _RecordingVerifier implements Verifier {
   }
 
   @override
+  bool isValidPublicKey(List<int> bytes) {
+    _log('isValidPublicKey');
+    return _inner.isValidPublicKey(bytes);
+  }
+
+  @override
   Future<bool> verify(
     PublicKey publicKey,
     List<int> message,
