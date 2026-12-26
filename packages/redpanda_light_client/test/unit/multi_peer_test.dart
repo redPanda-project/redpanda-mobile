@@ -118,10 +118,7 @@ void main() {
       expect(retried, isEmpty);
 
       // Wait for the routine: the first tick after the retry backoff (2 s).
-      await waitFor(
-        () => retried.isNotEmpty,
-        description: 'the retry',
-      );
+      await waitFor(() => retried.isNotEmpty, description: 'the retry');
 
       expect(retried, contains('localhost:1001'));
     });
