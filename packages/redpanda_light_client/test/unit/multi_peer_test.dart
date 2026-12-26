@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
+import '../helpers/wait_for.dart';
+
 // Mock Socket
 class MockSocket implements Socket {
   final StreamController<Uint8List> _controller = StreamController<Uint8List>();
@@ -55,6 +57,8 @@ class MockSocket implements Socket {
 }
 
 void main() {
+  const tick = Duration(milliseconds: 300);
+
   group('Multi-Peer Connection Routine', () {
     late RedPandaLightClient client;
     final List<String> connectionAttempts = [];
@@ -73,6 +77,7 @@ void main() {
         seeds: ['localhost:1001', 'localhost:1002'],
         socketFactory:
             mockSocketFactory, // Does not exist yet, will fail compilation
+        connectionCheckInterval: tick,
       );
     });
 
@@ -103,13 +108,18 @@ void main() {
           connectionAttempts.add('$h:$p');
           return MockSocket();
         },
+        connectionCheckInterval: tick,
       );
+      addTearDown(client.disconnect);
 
       await client.connect();
       expect(connectionAttempts, isEmpty);
 
-      // Wait for routine (3s+)
-      await Future.delayed(Duration(milliseconds: 3500));
+      // Wait for the routine: the first tick after the retry backoff (2 s).
+      await waitFor(
+        () => connectionAttempts.isNotEmpty,
+        description: 'the retry',
+      );
 
       expect(connectionAttempts, contains('localhost:1001'));
     });
@@ -127,8 +137,11 @@ void main() {
       // Add new peer
       await client.addPeer('localhost:1003');
 
-      // Wait for next tick (max 3s)
-      await Future.delayed(Duration(milliseconds: 3500));
+      // Wait for the next tick
+      await waitFor(
+        () => connectionAttempts.contains('localhost:1003'),
+        description: 'the dial of the new peer',
+      );
 
       expect(connectionAttempts, contains('localhost:1003'));
     });

@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
+import '../helpers/wait_for.dart';
+
 // Mock Socket
 class MockSocket implements Socket {
   final StreamController<Uint8List> _controller = StreamController<Uint8List>();
@@ -52,6 +54,8 @@ class MockSocket implements Socket {
 }
 
 void main() {
+  const tick = Duration(milliseconds: 300);
+
   group('Peer Deduplication', () {
     late RedPandaLightClient client;
     final List<String> connectionAttempts = [];
@@ -80,12 +84,17 @@ void main() {
         selfKeys: keys,
         seeds: ['localhost:5000'], // Start with localhost
         socketFactory: mockSocketFactory,
+        connectionCheckInterval: tick,
       );
+      addTearDown(client.disconnect);
 
       await client.connect();
 
       // Allow initial connection (async seed loading needs time + timer tick)
-      await Future.delayed(Duration(milliseconds: 3500));
+      await waitFor(
+        () => connectionAttempts.contains('localhost:5000'),
+        description: 'the first dial',
+      );
       expect(connectionAttempts, contains('localhost:5000'));
       connectionAttempts.length;
 
@@ -93,7 +102,7 @@ void main() {
       await client.addPeer('127.0.0.1:5000');
 
       // Wait for routine tick (if active) or immediate reaction
-      // Routine runs every 3s, but we can't wait that long easily in unit test without FakeAsync.
+      // The routine runs every [tick].
       // However, addPeer might trigger check?
       // Let's assume the routine runs eventually.
       // Current impl: addPeer adds to _knownAddresses. Routine iterates _knownAddresses.
@@ -112,10 +121,8 @@ void main() {
       // Force a manual triggering of the connection check if possible?
       // No public API for that. define short timer? No param.
 
-      // Wait for 3.5s (Test might be slow)
-      // Or we can rely on immediate behavior if refactored.
-      // Let's wait.
-      await Future.delayed(Duration(milliseconds: 3500));
+      // Wait for several ticks of the routine.
+      await Future.delayed(tick * 3.5);
 
       // If deduplication works, we should NOT see '127.0.0.1:5000' in attempts if map already has 'localhost:5000'
       // AND we resolved them to same IP.

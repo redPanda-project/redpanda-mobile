@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:test/test.dart';
 
+import '../helpers/wait_for.dart';
+
 /// T89(b): a client that fails to connect used to say nothing at all.
 ///
 /// Everything the connection routine logs about a dial goes through
@@ -27,7 +29,9 @@ void main() {
 
   tearDown(() => RpLog.sink = originalSink);
 
-  Future<RedPandaLightClient> deadClient() async {
+  const tick = Duration(milliseconds: 100);
+
+  Future<RedPandaLightClient> deadClient({DateTime Function()? now}) async {
     final keys = await KeyPair.generate();
     return RedPandaLightClient(
       selfNodeId: NodeId.fromPublicKey(keys),
@@ -37,6 +41,8 @@ void main() {
       // re-running the check, which is the situation the line exists for.
       socketFactory: (host, port) async =>
           throw const SocketException('refused'),
+      connectionCheckInterval: now == null ? const Duration(seconds: 3) : tick,
+      now: now,
     );
   }
 
@@ -58,14 +64,22 @@ void main() {
   });
 
   test('the report is throttled to one line per 15 s', () async {
-    final client = await deadClient();
+    // The client's clock stands still unless the test moves it.
+    var clock = DateTime.now();
+    final client = await deadClient(now: () => clock);
     addTearDown(client.disconnect);
     await client.addPeer('127.0.0.1:5302');
     await client.connect();
-    // Four connection-check ticks (every 3 s) inside one throttle window, well
-    // inside the 30 s default test timeout.
-    await Future<void>.delayed(const Duration(seconds: 13));
+    Iterable<String> reports() => lines.where((l) => l.contains('still '));
+    await waitFor(() => reports().isNotEmpty, description: 'the first report');
 
-    expect(lines.where((l) => l.contains('still ')), hasLength(1));
+    // 13 s later, over several connection checks: still inside one window.
+    clock = clock.add(const Duration(seconds: 13));
+    await Future<void>.delayed(tick * 5);
+    expect(reports(), hasLength(1));
+
+    // Past the window the checks do report again.
+    clock = clock.add(const Duration(seconds: 3));
+    await waitFor(() => reports().length == 2, description: 'the next report');
   });
 }
