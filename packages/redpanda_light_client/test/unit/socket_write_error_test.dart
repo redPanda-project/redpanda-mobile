@@ -63,7 +63,6 @@ void main() {
 
     var disconnected = 0;
     final peer = ActivePeer(
-      protocol24: false,
       address: 'localhost:1234',
       selfNodeId: selfNodeId,
       selfKeys: selfKeys,
