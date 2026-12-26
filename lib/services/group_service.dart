@@ -470,7 +470,9 @@ class GroupService {
       }
     }
 
-    final before = (await _groups.getGroup(groupId))?.keyEpoch ?? 0;
+    final group = await _groups.getGroup(groupId);
+    if (group == null) return; // the group was left while this one waited
+    final before = group.keyEpoch;
     // The boxes are sent only after the database has the new epoch: a restart
     // in between would otherwise rotate to the same epoch with another secret.
     try {
@@ -572,7 +574,13 @@ class GroupService {
       throw StateError('only the group admin can rename the group');
     }
     _checkName(label);
-    await _client.sendGroupInfoUpdate(groupId, label);
+    // In turn, so it never overlaps a rotation that seals with the old name.
+    await _inTurn(groupId, () async {
+      // The group may have been left while this one waited.
+      final current = await _groups.getGroup(groupId);
+      if (current == null || !current.isAdmin) return;
+      await _client.sendGroupInfoUpdate(groupId, label);
+    });
   }
 
   /// Leaves the group locally (v1: no leave protocol — the admin removes
