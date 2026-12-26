@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
+import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_mailbox_update.dart';
@@ -33,6 +36,44 @@ class WorkerReplayState {
   /// [RendezvousStateUpdate] — serialized exactly as the worker exported it.
   final Map<String, String> _rendezvousMergeState = {};
   List<NodeScore>? _nodeScores;
+
+  /// The crypto state as the app holds it: what it handed over, the policy
+  /// writes it confirmed since and the bundle changes. Bundles least recently
+  /// changed first.
+  bool _cryptoRestored = false;
+  Uint8List? _signedPolicy;
+  bool _policyUnreadable = false;
+  final Map<String, StoredBundle> _bundles = {};
+
+  /// A later call adds to what is known, as the client does: the app repeats
+  /// it after reading failed.
+  void recordCryptoState(StoredCryptoState state) {
+    if (!state.policyUnreadable) {
+      _signedPolicy = state.signedPolicy;
+      _policyUnreadable = false;
+    } else if (!_cryptoRestored) {
+      _policyUnreadable = true;
+    }
+    _cryptoRestored = true;
+    final known = Map.of(_bundles);
+    _bundles.clear();
+    for (final bundle in state.bundles) {
+      _bundles[HEX.encode(bundle.fingerprint)] = bundle;
+    }
+    for (final MapEntry(:key, :value) in known.entries) {
+      final handed = _bundles[key];
+      if (handed == null || value.seq >= handed.seq) {
+        _bundles.remove(key);
+        _bundles[key] = value;
+      }
+    }
+  }
+
+  /// A policy the app confirmed to have written.
+  void recordStoredPolicy(Uint8List signedPolicy) {
+    _signedPolicy = signedPolicy;
+    _policyUnreadable = false;
+  }
 
   void recordPeer(String address) => _peers.add(address);
 
@@ -109,6 +150,15 @@ class WorkerReplayState {
   /// Folds one state update into the cached restore commands.
   void apply(StateUpdate update) {
     switch (update) {
+      case BundleCacheUpdate(:final upserts, :final removed):
+        for (final fingerprint in removed) {
+          _bundles.remove(HEX.encode(fingerprint));
+        }
+        for (final bundle in upserts) {
+          final key = HEX.encode(bundle.fingerprint);
+          _bundles.remove(key);
+          _bundles[key] = bundle;
+        }
       case RatchetStateUpdate(:final channelId, :final stateJson):
         _patchChannel(channelId, ratchetState: stateJson);
       case GarlicSessionUpdate(
@@ -221,6 +271,14 @@ class WorkerReplayState {
   List<IsolateCommand> replayCommands() {
     final scores = _nodeScores;
     return [
+      if (_cryptoRestored)
+        CmdRestoreCryptoState(
+          StoredCryptoState(
+            signedPolicy: _signedPolicy,
+            policyUnreadable: _policyUnreadable,
+            bundles: List.of(_bundles.values),
+          ),
+        ),
       for (final address in _peers) CmdAddPeer(address),
       ..._channels.values,
       for (final entry in _rendezvousMergeState.entries)

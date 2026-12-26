@@ -115,6 +115,14 @@ root).
     are constants of the format (`ChannelRendezvous`), not suite lengths;
     `test/crypto_core/channel_format_v4_suites_test.dart` fails if a suite no
     longer fits them.
+- **Protocol 24 crypto state**: the signed policy and the verified key
+  bundles live in the app's database (schema 20, `stored_policies`,
+  `key_bundles`), the judging in the network worker
+  (`client/crypto_state.dart`). The worker asks for a write with
+  `PolicyStoreRequest`; the policy takes effect only after
+  `confirmPolicyPersisted` (`CmdPolicyPersisted`), and the app never writes
+  over anything but what the request names in `replaces`. None of this exists
+  unless `RedPandaClient.keepsCryptoState`.
 - **Frozen bytes**: `test/golden/**` (package and app) and
   `test/golden/fixtures/replay_vectors.json` pin today's wire and stored bytes
   and the order and size of every random draw. Do not edit them in passing and

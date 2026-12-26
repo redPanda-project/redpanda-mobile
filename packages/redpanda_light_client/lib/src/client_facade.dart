@@ -1,7 +1,10 @@
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
+import 'dart:typed_data';
+
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
+import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/loopback_result.dart';
@@ -154,6 +157,22 @@ abstract class RedPandaClient {
 
   /// Restores persisted node scores on startup. Live in-memory scores win.
   void restoreNodeScores(List<NodeScore> scores);
+
+  // -----------------------------------------------------------------------
+  // Crypto state of protocol 24
+  // -----------------------------------------------------------------------
+
+  /// Whether the client keeps a signed crypto policy and identity bundles,
+  /// which the app stores for it. Only with protocol 24 switched on and a
+  /// root to trust; otherwise the app neither reads nor writes them.
+  bool get keepsCryptoState;
+
+  /// Hands over what the app has stored. No policy is in effect before.
+  Future<void> restoreCryptoState(StoredCryptoState state);
+
+  /// Answers a [PolicyStoreRequest]: whether [signedPolicy] is now durably
+  /// stored.
+  void confirmPolicyPersisted(Uint8List signedPolicy, {required bool stored});
 
   // -----------------------------------------------------------------------
   // Groups (Frontend MS08)

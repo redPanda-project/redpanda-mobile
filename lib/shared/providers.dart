@@ -14,6 +14,14 @@ final redPandaClientProvider = Provider<RedPandaClient>((ref) {
   );
 });
 
+/// The crypto policy in effect; nothing without
+/// [RedPandaClient.keepsCryptoState]. The app listens from its start on, as
+/// the status is published once and then on changes only.
+final cryptoPolicyStatusProvider = StreamProvider<CryptoPolicyStatus>((ref) {
+  final client = ref.watch(redPandaClientProvider);
+  return client.stateUpdates.of<CryptoPolicyStatus>();
+});
+
 final connectionStatusProvider = StreamProvider<ConnectionStatus>((ref) {
   final client = ref.watch(redPandaClientProvider);
   return client.connectionStatus;

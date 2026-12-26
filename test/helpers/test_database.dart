@@ -13,7 +13,7 @@ bool _overrideApplied = false;
 /// On Linux the sqlite3 package only tries `libsqlite3.so`, which requires
 /// the dev package; fall back to the runtime library `libsqlite3.so.0`.
 AppDatabase createTestDatabase() {
-  _ensureSqlite3();
+  ensureSqlite3();
   return AppDatabase.forTesting(NativeDatabase.memory());
 }
 
@@ -33,7 +33,7 @@ AppDatabase createTestDatabaseAtVersion(
   List<String> ddl, {
   void Function(Database raw)? onRawDatabase,
 }) {
-  _ensureSqlite3();
+  ensureSqlite3();
   return AppDatabase.forTesting(
     NativeDatabase.memory(
       setup: (rawDb) {
@@ -47,7 +47,8 @@ AppDatabase createTestDatabaseAtVersion(
   );
 }
 
-void _ensureSqlite3() {
+/// For a test that opens a database itself.
+void ensureSqlite3() {
   if (!_overrideApplied && Platform.isLinux) {
     open.overrideFor(OperatingSystem.linux, _openSqliteOnLinux);
     _overrideApplied = true;
