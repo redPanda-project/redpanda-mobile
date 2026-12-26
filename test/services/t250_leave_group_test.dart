@@ -181,17 +181,19 @@ void main() {
     },
   );
 
+  Future<void> insertChannel() => db
+      .into(db.channels)
+      .insert(
+        ChannelsCompanion.insert(
+          conversationId: groupId,
+          label: 'Bob',
+          encryptionKey: '01' * 32,
+          authPublicKey: '02' * 32,
+        ),
+      );
+
   test('dismissing an invite never touches a 1:1 channel', () async {
-    await db
-        .into(db.channels)
-        .insert(
-          ChannelsCompanion.insert(
-            conversationId: groupId,
-            label: 'Bob',
-            encryptionKey: '01' * 32,
-            authPublicKey: '02' * 32,
-          ),
-        );
+    await insertChannel();
     await insertInvite();
     await handles.save(await registration(groupId));
 
@@ -199,6 +201,109 @@ void main() {
 
     expect(await handles.getAllByConversationId(groupId), hasLength(1));
     expect(client.unregisteredGroups, isEmpty);
+  });
+
+  test('an invite naming a 1:1 channel as its group is not stored', () async {
+    await insertChannel();
+    service.start();
+    addTearDown(service.stop);
+
+    for (final id in [groupId, 'd' * 64]) {
+      client.stateController.add(
+        GroupHandshakeEvent(
+          channelId: 'chan-1',
+          isProposal: true,
+          groupIdHex: id,
+          adminMemberIdHex: 'b' * 64,
+        ),
+      );
+    }
+    await pumpEventQueue();
+
+    expect((await db.select(db.groupInvites).get()).map((i) => i.groupId), [
+      'd' * 64,
+    ]);
+  });
+
+  test('an invite naming a 1:1 channel as its group is not accepted', () async {
+    await insertChannel();
+    await insertInvite();
+
+    await expectLater(service.acceptInvite(groupId), throwsStateError);
+
+    expect(await groups.getGroup(groupId), isNull);
+    expect(client.registeredGroups, isEmpty);
+    expect(client.sentHandshakes, isEmpty);
+  });
+
+  for (final dismiss in [true, false]) {
+    test('${dismiss ? 'dismissing' : 'leaving'} a group stored under the id of '
+        'a 1:1 channel removes only the group', () async {
+      await insertChannel();
+      await insertInvite();
+      await groups.insertGroup(
+        groupId: groupId,
+        label: 'Runde',
+        isAdmin: false,
+        myMemberId: 'a' * 64,
+        mySignSeed: 'b' * 64,
+        myX25519Priv: 'c' * 64,
+        keyEpoch: 0,
+        members: const [],
+      );
+      await handles.save(await registration(groupId));
+      final id = await outgoing(MessageStatus.sent);
+
+      await (dismiss
+          ? service.dismissInvite(groupId)
+          : service.leaveGroup(groupId));
+
+      expect(await groups.getGroup(groupId), isNull);
+      expect(client.unregisteredGroups, [groupId]);
+      expect(await handles.getAllByConversationId(groupId), hasLength(1));
+      expect(await statusOf(id), MessageStatus.sent);
+    });
+  }
+
+  test('a failed second leave keeps what the first one gave up', () async {
+    await handles.forgetConversation(groupId);
+    await expectLater(
+      handles.forgetConversation(
+        groupId,
+        alsoDelete: () async => throw StateError('no'),
+      ),
+      throwsStateError,
+    );
+
+    await handles.save(await registration(groupId));
+
+    expect(await handles.getAllByConversationId(groupId), isEmpty);
+  });
+
+  test('a group joined anew while the groups are restored is not registered '
+      'with its old identity', () async {
+    final other = 'd' * 64;
+    await insertGroup(groupId);
+    await insertGroup(other);
+    final leaving = _LeaveWhileRestoring(db);
+    service = GroupService(client, leaving, handles);
+    leaving.leave = () async {
+      await service.leaveGroup(other);
+      await groups.insertGroup(
+        groupId: other,
+        label: 'Runde',
+        isAdmin: false,
+        myMemberId: 'e' * 64,
+        mySignSeed: 'b' * 64,
+        myX25519Priv: 'c' * 64,
+        keyEpoch: 0,
+        members: const [],
+      );
+    };
+
+    await service.restorePersistedGroups();
+
+    expect(client.registeredGroups.map((g) => g.groupId), [groupId]);
   });
 
   test(

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
@@ -6,6 +8,7 @@ import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
+import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
@@ -145,6 +148,46 @@ void main() {
     expect(states, hasLength(1));
   });
 
+  for (final (name, command) in [('fetch', 152), ('subscribe', 159)]) {
+    test('a $name still signing is not sent', () async {
+      await register();
+      final plain = await derivedRegistration(
+        channelId: groupId,
+        serverEndpoint: node.endpoint,
+      );
+      final keypair = _ObservedKeypair(plain.keypair);
+      final oh = OHRegistration(
+        ohId: plain.ohId,
+        keypair: keypair,
+        expiresAtMs: plain.expiresAtMs,
+        channelId: groupId,
+        serverEndpoint: node.endpoint,
+      );
+      await client.restoreOutboundHandle(oh);
+      await pumpEventQueue();
+      final fetches = fetchesOf(oh);
+      final subscribes = node.subscribes.length;
+
+      var left = false;
+      keypair.onSign = (signed) {
+        if (signed != command || left) return;
+        left = true;
+        client.unregisterGroup(groupId);
+      };
+      if (command == 152) {
+        expect(await client.fetchMessages(oh), isEmpty);
+      } else {
+        // A renewal subscribes the mailbox again.
+        await client.renewOutboundHandle(oh);
+      }
+      await pumpEventQueue();
+
+      expect(left, isTrue);
+      expect(fetchesOf(oh), fetches);
+      expect(node.subscribes, hasLength(subscribes));
+    });
+  }
+
   test('a renewal under way is not sent', () async {
     await register();
     final oh = await mailbox();
@@ -192,6 +235,27 @@ void main() {
     expect(client.registeredOutboundHandles, hasLength(1));
   });
 
+  test('a group under the id of a 1:1 channel is removed, the mailboxes of '
+      'the channel stay', () async {
+    await register();
+    client.addChannelKeys(groupId, List.filled(32, 1), isChannelCreator: true);
+    await mailbox();
+
+    client.unregisterGroup(groupId);
+
+    expect(client.registeredOutboundHandles, hasLength(1));
+    await expectLater(
+      client.sendGroupMessage(groupId, 'hi'),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('not registered'),
+        ),
+      ),
+    );
+  });
+
   test('a registration under way does not bring a mailbox back', () async {
     await register();
     node.hold.add(150);
@@ -224,4 +288,29 @@ void main() {
       ),
     );
   });
+}
+
+/// Reports the command byte of every signature while it is being computed.
+class _ObservedKeypair implements OHKeypair {
+  _ObservedKeypair(this._inner);
+
+  final OHKeypair _inner;
+  void Function(int command)? onSign;
+
+  @override
+  Future<Uint8List> sign(Uint8List signingBytes) {
+    final signature = _inner.sign(signingBytes);
+    onSign?.call(signingBytes.first);
+    return signature;
+  }
+
+  @override
+  Future<bool> verify(Uint8List signingBytes, Uint8List signature) =>
+      _inner.verify(signingBytes, signature);
+
+  @override
+  Uint8List get publicKeyBytes => _inner.publicKeyBytes;
+
+  @override
+  Uint8List get privateKeyBytes => _inner.privateKeyBytes;
 }

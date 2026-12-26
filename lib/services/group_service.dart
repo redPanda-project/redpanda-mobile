@@ -298,6 +298,9 @@ class GroupService {
     if (invite == null) {
       throw StateError('no pending invite for group $groupId');
     }
+    if (await _channelLabel(groupId) != null) {
+      throw StateError('the id of this invite is the one of a 1:1 channel');
+    }
 
     // The group is already there if an earlier attempt could not send the
     // answer: send it again with the same identity, the one the network
@@ -604,10 +607,15 @@ class GroupService {
   /// Removes the group from the database, then from the network client: what
   /// registers it after reading its row has done so by then.
   Future<void> _discardGroup(String groupId) async {
-    await _outboundHandles.forgetConversation(
-      groupId,
-      alsoDelete: () => _groups.deleteGroup(groupId),
-    );
+    if (await _channelLabel(groupId) != null) {
+      // Mailboxes and messages under this id are the channel's.
+      await _groups.deleteGroup(groupId, keepMessages: true);
+    } else {
+      await _outboundHandles.forgetConversation(
+        groupId,
+        alsoDelete: () => _groups.deleteGroup(groupId),
+      );
+    }
     _client.unregisterGroup(groupId);
   }
 
@@ -644,6 +652,8 @@ class GroupService {
     if (event.isProposal) {
       // Ignore proposals for groups we are already in (re-sent invites).
       if (await _groups.getGroup(event.groupIdHex) != null) return;
+      // A group id is never the id of a 1:1 channel.
+      if (await _channelLabel(event.groupIdHex) != null) return;
       await _groups.insertInvite(
         groupId: event.groupIdHex,
         groupName: event.groupName ?? 'Group',

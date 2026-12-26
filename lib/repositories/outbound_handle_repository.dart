@@ -26,7 +26,7 @@ class OutboundHandleRepository {
     Future<void> Function()? alsoDelete,
   }) async {
     // Before the transaction: a save asked for from now on runs after it.
-    _forgotten.add(conversationId);
+    final added = _forgotten.add(conversationId);
     try {
       await _db.transaction(() async {
         await (_db.delete(
@@ -35,7 +35,7 @@ class OutboundHandleRepository {
         await alsoDelete?.call();
       });
     } catch (_) {
-      _forgotten.remove(conversationId);
+      if (added) _forgotten.remove(conversationId);
       rethrow;
     }
   }

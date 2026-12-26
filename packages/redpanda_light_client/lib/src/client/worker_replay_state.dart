@@ -153,10 +153,11 @@ class WorkerReplayState {
   }
 
   /// Drops a group and its mailboxes, as `unregisterGroup` does in the worker.
-  /// Returns false for a 1:1 channel, which is left alone.
+  /// Returns false if the id is the one of a 1:1 channel, whose mailboxes are
+  /// left alone.
   bool forgetGroup(String groupId) {
-    if (_channels.containsKey(groupId)) return false;
     _groups.remove(groupId);
+    if (_channels.containsKey(groupId)) return false;
     _forgottenGroups.add(groupId);
     _handles.removeWhere((_, cmd) => cmd.channelId == groupId);
     return true;

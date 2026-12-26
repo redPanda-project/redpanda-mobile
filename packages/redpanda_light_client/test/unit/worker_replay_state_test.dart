@@ -625,9 +625,25 @@ void main() {
       ..recordOutboundHandle(restore(oh))
       ..recordOutboundHandle(restore(other));
 
+    replay.recordGroup(
+      CmdRegisterGroup(
+        const GroupRegistration(
+          groupId: 'c1',
+          label: 'group',
+          isAdmin: false,
+          myMemberIdHex: 'aa',
+          mySignSeed: [],
+          myX25519Priv: [],
+          keyEpoch: 0,
+          members: [],
+        ),
+      ),
+    );
+
     expect(replay.forgetGroup('c1'), isFalse);
     expect(replay.forgetGroup('g'), isTrue);
 
+    expect(replay.replayCommands().whereType<CmdRegisterGroup>(), isEmpty);
     expect(handles(replay).map((cmd) => cmd.channelId), ['c1']);
   });
 

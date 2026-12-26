@@ -218,16 +218,23 @@ class GroupRepository {
 
   /// Removes the group. Its messages stay; those not yet confirmed are
   /// `failed` afterwards, so joining again does not send them by itself.
-  Future<void> deleteGroup(String groupId) async {
+  /// With [keepMessages] they are left as they are.
+  Future<void> deleteGroup(String groupId, {bool keepMessages = false}) async {
     await _db.transaction(() async {
-      await (_db.update(_db.messages)..where(
-            (t) =>
-                t.conversationId.equals(groupId) &
-                t.status.isIn(MessageLifecycle.sourcesOf(MessageStatus.failed)),
-          ))
-          .write(
-            const MessagesCompanion(status: drift.Value(MessageStatus.failed)),
-          );
+      if (!keepMessages) {
+        await (_db.update(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(groupId) &
+                  t.status.isIn(
+                    MessageLifecycle.sourcesOf(MessageStatus.failed),
+                  ),
+            ))
+            .write(
+              const MessagesCompanion(
+                status: drift.Value(MessageStatus.failed),
+              ),
+            );
+      }
       await (_db.delete(
         _db.groupMembers,
       )..where((t) => t.groupId.equals(groupId))).go();

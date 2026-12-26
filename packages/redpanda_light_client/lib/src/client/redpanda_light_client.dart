@@ -2293,6 +2293,12 @@ class RedPandaLightClient implements RedPandaClient {
       Uint8List.fromList(signingBuffer.toBytes()),
     );
 
+    // Given up while signing: not to be subscribed.
+    if (_givenUp[oh] == true) {
+      diagResult('obsolete');
+      return;
+    }
+
     final request = SubscribeRequest()
       ..ohId = oh.ohId
       ..timestampMs = _toInt64(now.millisecondsSinceEpoch)
@@ -6589,6 +6595,8 @@ class RedPandaLightClient implements RedPandaClient {
     final signature = await oh.keypair.sign(
       Uint8List.fromList(signingBuffer.toBytes()),
     );
+    // Given up while signing: not to be fetched.
+    if (_givenUp[oh] == true) return [];
     signedAt = sinceStart();
 
     final request = FetchRequest()
@@ -7418,10 +7426,11 @@ class RedPandaLightClient implements RedPandaClient {
 
   @override
   void unregisterGroup(String groupId) {
-    if (_channelEncryptionKeys.containsKey(groupId)) return; // a 1:1 channel
+    _groups.remove(groupId);
+    // Mailboxes under the id of a 1:1 channel are the channel's.
+    if (_channelEncryptionKeys.containsKey(groupId)) return;
     // Also without the group: a join that did not finish may have left a
     // mailbox behind.
-    _groups.remove(groupId);
     _unregistrations.update(groupId, (n) => n + 1, ifAbsent: () => 1);
     _channelsWithoutMailbox.remove(groupId);
     _lastFetchOkAtMs.remove(groupId);
