@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -52,7 +53,10 @@ void main() {
         T pick<T>(List<T> list) => list[random.nextInt(list.length)];
         final store = _ModelStore(random);
         // everything that was ever written: nothing else may take effect
-        final held = <String>{'${root.signedBaseline}'};
+        final held = HashSet<Uint8List>(
+          equals: sameBytes,
+          hashCode: Object.hashAll,
+        )..add(root.signedBaseline);
         late PolicyService service;
         late AppliedPolicy seen;
         var running = <Future<void>>[];
@@ -63,8 +67,8 @@ void main() {
           if (identical(next, seen)) return;
           final replacesBaseline =
               next.epoch == seen.epoch &&
-              '${seen.signedPolicy}' == '${root.signedBaseline}' &&
-              '${next.content.bytes}' != '${seen.content.bytes}';
+              sameBytes(seen.signedPolicy, root.signedBaseline) &&
+              !sameBytes(next.content.bytes, seen.content.bytes);
           expect(
             next.epoch > seen.epoch || replacesBaseline,
             isTrue,
@@ -105,7 +109,7 @@ void main() {
                   ? pick(store.lost)
                   : pick([...offered, ...unsupported, ...hopeless]);
               store.content = late;
-              held.add('$late');
+              held.add(late);
               // not every change is announced
               if (random.nextBool()) running.add(service.storeChanged());
             case 2:
@@ -121,9 +125,16 @@ void main() {
                     .complete();
               }
           }
-          await pumpEventQueue();
-          held.addAll(store.written.map((bytes) => '$bytes'));
-          expect(held, contains('${service.current.signedPolicy}'));
+          // the service waits for no timer, so two turns are as good as more
+          await pumpEventQueue(times: 2);
+          held.addAll(store.written);
+          store.written.clear();
+          // not expect(held, contains(..)), which compares one by one
+          expect(
+            held.contains(service.current.signedPolicy),
+            isTrue,
+            reason: why,
+          );
           follows(service.current, why);
           if (!foreign) {
             expect(store.lowered, isFalse, reason: why);
@@ -173,7 +184,7 @@ void _expectStored(
   TrustedRoot root,
   String why,
 ) {
-  if ('${service.current.signedPolicy}' == '${root.signedBaseline}') return;
+  if (sameBytes(service.current.signedPolicy, root.signedBaseline)) return;
   if (service.storedPolicy == StoredPolicy.unsupported &&
       _epoch(store.content!) > service.current.epoch) {
     return;
@@ -204,6 +215,7 @@ final class _ModelStore implements PolicyStore {
   /// The calls that have stopped.
   final List<Completer<void>> waiting = [];
 
+  /// What has been written since the test last took note.
   final List<Uint8List> written = [];
 
   /// Writes that were given up on.

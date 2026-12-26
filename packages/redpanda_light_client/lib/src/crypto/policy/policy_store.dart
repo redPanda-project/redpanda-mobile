@@ -36,5 +36,10 @@ abstract interface class PolicyStore {
   /// Replaces the stored policy as a whole, durably when the future completes.
   /// Throws [PolicyStoreException] if that is not confirmed; the old or the new
   /// policy is then stored, never a mixture.
+  ///
+  /// Another holder of the store may have written since the last [load]. A
+  /// newer policy of it must not be lost: in the transaction that writes,
+  /// compare with what was last handed over as stored, and throw if something
+  /// else is there. Where nothing is stored, writing loses nothing.
   Future<void> save(Uint8List signedPolicy);
 }
