@@ -60,7 +60,7 @@ void main() {
   );
   final policies = _objects(file['policies']);
   final cases = _objects(file['cases']);
-  final provider = RecordingProvider();
+  final provider = recordingProvider();
   final registry = SuiteRegistry.standard(provider);
   final roots = [
     for (final root in _objects(file['roots']))

@@ -1,5 +1,5 @@
 /// A [CryptoProvider] whose verifiers count their signature verifications and
-/// can be held back, for the tests of the bundle verification.
+/// can be held back, for the tests of the bundle and policy verification.
 library;
 
 import 'dart:async';
@@ -11,8 +11,8 @@ final class CountingProvider implements CryptoProvider {
 
   final CryptoProvider _inner;
 
-  /// Replaces the signature algorithms of [_inner].
-  final (Signer, Verifier) Function(AlgId id)? fake;
+  /// Replaces the signature algorithms of [_inner] for which it answers.
+  final (Signer, Verifier)? Function(AlgId id)? fake;
 
   /// The algorithms of the signatures verified so far.
   final List<AlgId> verified = [];
@@ -20,12 +20,15 @@ final class CountingProvider implements CryptoProvider {
   /// While set, a verification that starts now answers only after it.
   Completer<void>? gate;
 
+  /// Called when a verification starts.
+  void Function()? onVerify;
+
   @override
-  Signer signer(AlgId id) => fake?.call(id).$1 ?? _inner.signer(id);
+  Signer signer(AlgId id) => fake?.call(id)?.$1 ?? _inner.signer(id);
 
   @override
   Verifier verifier(AlgId id) =>
-      _CountingVerifier(this, fake?.call(id).$2 ?? _inner.verifier(id));
+      _CountingVerifier(this, fake?.call(id)?.$2 ?? _inner.verifier(id));
 
   @override
   RandomSource get random => _inner.random;
@@ -75,6 +78,7 @@ final class _CountingVerifier implements Verifier {
     List<int> signature,
   ) async {
     _provider.verified.add(id);
+    _provider.onVerify?.call();
     final gate = _provider.gate;
     if (gate != null) await gate.future;
     return _inner.verify(publicKey, message, signature);

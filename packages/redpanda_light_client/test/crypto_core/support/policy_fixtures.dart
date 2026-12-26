@@ -14,6 +14,8 @@ import 'package:redpanda_light_client/src/crypto/proto/proto.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
 import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
 
+import 'counting_provider.dart';
+
 const ed25519Id = AlgId(0x0201);
 const slhDsaId = AlgId(0x0210);
 const mlDsaId = AlgId(0x0203);
@@ -21,70 +23,13 @@ const mlDsaId = AlgId(0x0203);
 const testnetProfile = 0x8001;
 const mainProfile = 0x0001;
 
-/// Records every signature verification and, if asked, fakes SLH-DSA.
-final class RecordingProvider implements CryptoProvider {
-  RecordingProvider({this.fakeSlhDsa = false});
-
-  final bool fakeSlhDsa;
-  final CryptoProvider _inner = StandardCryptoProvider();
-  final _FakeSlhDsa _fake = _FakeSlhDsa();
-
-  /// The algorithms of the verifications, in the order they started.
-  final List<AlgId> verified = [];
-
-  /// Called when a verification starts.
-  void Function()? onVerify;
-
-  @override
-  Signer signer(AlgId id) =>
-      fakeSlhDsa && id == slhDsaId ? _fake : _inner.signer(id);
-
-  @override
-  Verifier verifier(AlgId id) => _Recording(
-    this,
-    fakeSlhDsa && id == slhDsaId ? _fake : _inner.verifier(id),
+/// Counts signature verifications and, with [fakeSlhDsa], fakes SLH-DSA.
+CountingProvider recordingProvider({bool fakeSlhDsa = false}) {
+  final fake = _FakeSlhDsa();
+  return CountingProvider(
+    StandardCryptoProvider(),
+    fake: (id) => fakeSlhDsa && id == slhDsaId ? (fake, fake) : null,
   );
-
-  @override
-  DiffieHellman diffieHellman(AlgId id) => _inner.diffieHellman(id);
-  @override
-  Aead aead(AlgId id) => _inner.aead(id);
-  @override
-  Kdf kdf(AlgId id) => _inner.kdf(id);
-  @override
-  Digest digest(AlgId id) => _inner.digest(id);
-  @override
-  Kem kem(AlgId id) => _inner.kem(id);
-  @override
-  RandomSource get random => _inner.random;
-}
-
-final class _Recording implements Verifier {
-  _Recording(this._provider, this._inner);
-
-  final RecordingProvider _provider;
-  final Verifier _inner;
-
-  @override
-  AlgId get id => _inner.id;
-  @override
-  int get publicKeyLength => _inner.publicKeyLength;
-  @override
-  int get signatureLength => _inner.signatureLength;
-  @override
-  PublicKey publicKeyFromBytes(List<int> bytes) =>
-      _inner.publicKeyFromBytes(bytes);
-
-  @override
-  Future<bool> verify(
-    PublicKey publicKey,
-    List<int> message,
-    List<int> signature,
-  ) {
-    _provider.verified.add(id);
-    _provider.onVerify?.call();
-    return _inner.verify(publicKey, message, signature);
-  }
 }
 
 /// The signature is a digest over key and message, padded to the real length.
@@ -117,6 +62,9 @@ final class _FakeSlhDsa implements Signer, Verifier {
   @override
   Future<Uint8List> sign(PrivateKey privateKey, List<int> message) async =>
       _signature(privateKey.bytes, message);
+
+  @override
+  bool isValidPublicKey(List<int> bytes) => bytes.length == publicKeyLength;
 
   @override
   Future<bool> verify(
@@ -166,13 +114,13 @@ Uint8List policyBytes(
 final class TestPolicies {
   TestPolicies._(this.provider, this.registry, this._keys, this._publicKeys);
 
-  final RecordingProvider provider;
+  final CountingProvider provider;
   final SuiteRegistry registry;
   final Map<AlgId, PrivateKey> _keys;
   final List<Uint8List> _publicKeys;
 
   static Future<TestPolicies> create({int seed = 7}) async {
-    final provider = RecordingProvider(fakeSlhDsa: true);
+    final provider = recordingProvider(fakeSlhDsa: true);
     final ed = await provider
         .signer(ed25519Id)
         .deriveKeyPair(List.filled(32, seed), '');
