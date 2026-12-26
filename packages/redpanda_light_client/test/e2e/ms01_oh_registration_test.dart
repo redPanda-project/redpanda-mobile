@@ -9,6 +9,9 @@ import 'package:test/test.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
+import 'package:redpanda_light_client/src/domain/oh_fetch_status.dart';
+import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'redpanda_node_launcher.dart';
@@ -55,13 +58,32 @@ void main() async {
       );
 
       // Register outbound handle
-      final oh = await client.registerOutboundHandle();
+      final oh = await registerConfirmed(client);
       expect(oh.ohId.length, 20);
       expect(oh.keypair.publicKeyBytes.length, 32); // Ed25519 verify key
 
-      // Fetch messages (empty since no backend OH support yet)
-      final messages = await client.fetchMessages(oh);
+      // An empty list also comes from a timeout, and the poll loop asks the
+      // same mailbox. So fetch through a handle with a marker channel id and
+      // require an OK answer that carries it.
+      const marker = 'explicit-fetch';
+      final marked = OHRegistration(
+        ohId: oh.ohId,
+        keypair: oh.keypair,
+        expiresAtMs: oh.expiresAtMs,
+        channelId: marker,
+        serverEndpoint: oh.serverEndpoint,
+      );
+      final answers = <OhFetchStatus>[];
+      final sub = client.stateUpdates.of<OhFetchStatus>().listen(answers.add);
+      addTearDown(sub.cancel);
+      final messages = await client.fetchMessages(marked);
       expect(messages, isEmpty);
+      await Future.delayed(const Duration(milliseconds: 100));
+      expect(
+        answers.where((a) => a.success && a.channelId == marker),
+        isNotEmpty,
+        reason: 'the node must answer the fetch',
+      );
     }, skip: jarAvailable ? null : 'RedPanda JAR not found');
 
     test(
@@ -73,7 +95,7 @@ void main() async {
         // sendMessage requires a verified peer since MS02.
         expect(await waitForEncryption(client), isTrue);
 
-        final oh = await client.registerOutboundHandle();
+        final oh = await registerConfirmed(client);
 
         // Build OHDescriptor from registration
         final descriptor = OHDescriptor(
@@ -119,7 +141,7 @@ void main() async {
         reason: 'Encryption should be active before registering',
       );
 
-      final oh = await client.registerOutboundHandle();
+      final oh = await registerConfirmed(client);
 
       // Test signing
       final data = Uint8List.fromList(List.generate(64, (i) => i));

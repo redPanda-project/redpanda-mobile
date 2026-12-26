@@ -70,8 +70,10 @@ jobs:
     # Hard ceiling: a hung E2E node (leaked java subprocess keeping the test
     # runner alive) must never sit on GitHub's 6h default. A healthy full run
     # is ~20-25 min since the MS08 suite (3 clients, 4 nodes) joined; retries
-    # on a flaky suite push it toward 30.
-    timeout-minutes: 40
+    # on a flaky suite push it toward 30. The limit lies above the sum of the
+    # step limits (5 + 12 + 30 + 8) plus the remaining steps, so that a step
+    # that hangs is stopped by its own limit.
+    timeout-minutes: 65
 
     steps:
       - uses: actions/checkout@v7
@@ -106,9 +108,19 @@ jobs:
 
       - name: Download RedPanda JAR (Backend)
         continue-on-error: true
+        timeout-minutes: 5
         run: |
           mkdir -p references/redPandaj/target
-          gh release download latest --repo redPanda-project/redpandaj --pattern 'redpanda.jar' --dir references/redPandaj/target
+          # The release is briefly without assets while it is re-uploaded.
+          for attempt in 1 2 3 4 5 6; do
+            if timeout 40 gh release download latest --repo redPanda-project/redpandaj --pattern 'redpanda.jar' --dir references/redPandaj/target --clobber; then
+              exit 0
+            fi
+            echo "::warning::JAR download failed (attempt $attempt of 6)"
+            if [ "$attempt" -lt 6 ]; then sleep 10; fi
+          done
+          rm -f references/redPandaj/target/redpanda.jar
+          exit 1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -147,14 +159,14 @@ jobs:
           flutter analyze
 
       # Fast, parallel: everything except the node-backed E2E suites and the
-      # opt-in conversation lab (tag `lab`, see dart_test.yaml). Four files at a
-      # time on the runner's 4 cores instead of the default of two: these tests
-      # mostly wait for timeouts and compute little.
+      # opt-in conversation lab (tag `lab`, see dart_test.yaml). Eight files at
+      # a time on the runner's 4 cores instead of the default of two: these
+      # tests mostly wait for timeouts and compute little.
       - name: Run Unit Tests (Light Client)
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: |
           cd packages/redpanda_light_client
-          flutter test --exclude-tags 'e2e || lab' --concurrency=4
+          flutter test --exclude-tags 'e2e || lab' --concurrency=8
 
       # E2E serially (--concurrency=1): each suite spawns 2-4 java nodes, so
       # running several files at once starves the CI runner's 2 cores and the

@@ -22,6 +22,8 @@ import 'package:test/test.dart';
 /// dead connection is dropped, the address goes back into the normal retry
 /// backoff and the client keeps trying.
 void main() {
+  const handshakeTimeout = Duration(seconds: 2);
+
   test(
     'a node that never sends its handshake does not wedge the client',
     () async {
@@ -45,15 +47,21 @@ void main() {
         selfNodeId: NodeId.fromPublicKey(keys),
         selfKeys: keys,
         seeds: const [],
+        // Shorter than the default, which the second test pins.
+        handshakeTimeout: handshakeTimeout,
       );
       addTearDown(client.disconnect);
       await client.addPeer('127.0.0.1:${server.port}');
       await client.connect();
 
-      // One handshake timeout plus the retry backoff and a connection-check tick.
-      await Future<void>.delayed(
-        ActivePeer.handshakeTimeout + const Duration(seconds: 10),
-      );
+      // Needed: one handshake timeout, the retry backoff (2 s) and a
+      // connection-check tick (3 s). The budget leaves room for a loaded host,
+      // the test ends as soon as the client re-dials.
+      const budget = Duration(seconds: 25);
+      final watch = Stopwatch()..start();
+      while (accepted.length < 2 && watch.elapsed < budget) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
 
       expect(
         accepted.length,
@@ -63,10 +71,11 @@ void main() {
             'exactly one accepted connection is the T89b wedge',
       );
     },
-    timeout: const Timeout(Duration(seconds: 120)),
+    timeout: const Timeout(Duration(seconds: 60)),
   );
 
-  test('the timeout is looser than the node-side handshake reaper', () {
+  test('the timeout is looser than the node-side handshake reaper', () async {
+    // Also pins the client's other defaults that tests shorten.
     // PeerJobs.HANDSHAKE_TIMEOUT_MS = 10 s: the node should be the one to end a
     // handshake it cannot finish, this is only the backstop for when its close
     // never reaches us.
@@ -74,5 +83,17 @@ void main() {
       ActivePeer.handshakeTimeout,
       greaterThan(const Duration(seconds: 10)),
     );
+    // And it is the one a client uses.
+    final keys = await KeyPair.generate();
+    final client = RedPandaLightClient(
+      selfNodeId: NodeId.fromPublicKey(keys),
+      selfKeys: keys,
+      seeds: const [],
+    );
+    addTearDown(client.disconnect);
+    expect(client.handshakeTimeout, ActivePeer.handshakeTimeout);
+    expect(client.ohResponseTimeout, const Duration(seconds: 10));
+    expect(client.fetchResponseTimeout, const Duration(seconds: 10));
+    expect(client.connectionCheckInterval, const Duration(seconds: 3));
   });
 }

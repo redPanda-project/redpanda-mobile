@@ -8,6 +8,8 @@ import 'dart:async';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
+import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
@@ -28,9 +30,10 @@ import 'test_helpers.dart';
 /// node B, the third of the k=3 set on node C; Alice's mailbox is on node C. Bob announces the whole set to Alice as an
 /// in-band `oh_update` JSON array. Node A is then killed:
 ///
-///  1. Alice already knows BOTH of Bob's mailboxes, so her next send deposits
-///     into both in parallel — the copy for node B lands immediately.
-///  2. Bob receives it over his production poll loop from the node-B mailbox.
+///  1. Alice already knows Bob's whole mailbox set, so her next send deposits
+///     into all of them in parallel — the copy for node B lands immediately.
+///  2. Bob fetches it over his production poll loop from the node-B mailbox
+///     (checked in the raw fetch items, as node C could deliver it too).
 ///
 /// No failover, no oh_update round-trip, no multi-cycle wait is needed for the
 /// message to get through.
@@ -227,28 +230,77 @@ void main() async {
             'alice=${alice.activePeerAddresses} bob=${bob.activePeerAddresses}',
       );
 
-      // Alice's next send fans out to BOTH of Bob's mailboxes. The copy for
-      // node A is lost, the copy for node B lands immediately — Bob receives
-      // it over his poll loop from the node-B mailbox. This must succeed
-      // WITHOUT a failover: Bob still holds exactly the two original OHs.
+      // Alice's next send fans out to all of Bob's mailboxes. The copy for
+      // node A is lost; the copies for B and C land. C is normally also
+      // Alice's own node, so the message can reach Bob without B. To show the
+      // second OH works, wait until Bob's poll fetched the copy in B's
+      // mailbox. Every mailbox gets the same bytes and the client accepts
+      // whichever copy it fetches first; the other one is dropped as a
+      // duplicate without a message id. So match the copy by its item hash.
+      // This must succeed WITHOUT a failover.
+      // One send only: a re-send could be rescued by a failover.
+      final events = <DiagEvent>[];
+      RpDiag.sink = events.add;
+      RpDiag.setEnabled(true);
+      addTearDown(() {
+        RpDiag.setEnabled(false);
+        RpDiag.sink = null;
+      });
+      String hex(List<int> bytes) =>
+          bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      final bobMailboxes = bobOwnOhs.map((oh) => hex(oh.ohId)).toSet();
+      final mailboxB = hex(
+        bobOwnOhs.firstWhere((oh) => oh.serverEndpoint == nodeB).ohId,
+      );
       const after = 'after the node dies';
-      String? afterId;
-      for (var attempt = 0; attempt < 6; attempt++) {
-        afterId = await alice.sendMessage(
-          channel.id,
-          after,
-          messageId: afterId,
+      // Measured from before the send: a send that stalls on the dead host
+      // before it reaches node B must fail too.
+      final sinceSend = Stopwatch()..start();
+      final afterId = await alice.sendMessage(channel.id, after);
+      expect(
+        sinceSend.elapsed,
+        lessThan(const Duration(seconds: 5)),
+        reason: 'the fan-out must not wait for the dead host',
+      );
+      bool copyInB() {
+        final accepted = events.where(
+          (e) =>
+              e.name == DiagEvt.fetchItem &&
+              bobMailboxes.contains(e.attrs[DiagKey.mailbox]) &&
+              e.attrs[DiagKey.msg] == afterId,
         );
-        await bobInbox.waitUntil(
-          (m) => m.any((x) => x.content == after),
-          timeout: const Duration(seconds: 10),
+        if (accepted.isEmpty) return false;
+        final hash = accepted.first.attrs[DiagKey.itemHash];
+        return events.any(
+          (e) =>
+              e.name == DiagEvt.fetchItem &&
+              e.attrs[DiagKey.mailbox] == mailboxB &&
+              e.attrs[DiagKey.itemHash] == hash,
         );
-        if (bobInbox.messages.any((x) => x.content == after)) break;
       }
+
+      await waitFor(
+        copyInB,
+        timeout: const Duration(seconds: 40),
+        interval: const Duration(milliseconds: 100),
+        message: () => 'Bob did not fetch the copy from the mailbox on node B',
+      );
+      print('copy from node B after ${sinceSend.elapsedMilliseconds} ms');
+      // Above the 15 s a node may park a deposit.
+      expect(
+        sinceSend.elapsed,
+        lessThan(const Duration(seconds: 25)),
+        reason: 'the copy for node B must not be held up by the dead host',
+      );
+      // The fetch item is recorded before the message is handed over.
+      await bobInbox.waitUntil(
+        (m) => m.any((x) => x.content == after),
+        timeout: const Duration(seconds: 10),
+      );
       expect(
         bobInbox.messages.map((m) => m.content),
         contains(after),
-        reason: 'the message must arrive over the surviving second OH',
+        reason: 'the message must be delivered to Bob',
       );
     }, skip: jarAvailable ? null : 'RedPanda JAR not found');
   });

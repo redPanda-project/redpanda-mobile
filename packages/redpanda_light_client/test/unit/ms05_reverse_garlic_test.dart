@@ -86,7 +86,13 @@ class ScriptedSocket implements Socket {
     // commands are reported to the test.
     while (_outBuffer.isNotEmpty) {
       final command = _outBuffer[0];
-      if (_framedCommands.contains(command)) {
+      if (command == 3) {
+        // ACTIVATE_ENCRYPTION carries 32 random bytes without a length. They
+        // are consumed here, or some of them would be read as a frame start
+        // and swallow the commands that follow.
+        if (_outBuffer.length < 33) return;
+        _outBuffer.removeRange(0, 33);
+      } else if (_framedCommands.contains(command)) {
         if (_outBuffer.length < 5) return;
         final len = ByteData.sublistView(
           Uint8List.fromList(_outBuffer.sublist(1, 5)),

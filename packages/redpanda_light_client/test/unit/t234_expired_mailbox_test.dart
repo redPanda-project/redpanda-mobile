@@ -26,8 +26,12 @@ void main() {
       bool coupled = false,
       // Expired already when restored; else it expires while the client runs.
       bool atRestore = false,
+      Duration ohResponseTimeout = const Duration(seconds: 1),
     }) async {
-      final net = await network(nodes: nodes);
+      final net = await network(
+        nodes: nodes,
+        ohResponseTimeout: ohResponseTimeout,
+      );
       net.client.addChannelKeys(
         'chan',
         channelKey,
@@ -540,6 +544,8 @@ void main() {
         ['node0:5000'],
         nodes: 2,
         coupled: coupled,
+        // node1 answers only after [meanwhile]: it must not time out before.
+        ohResponseTimeout: const Duration(seconds: 10),
       );
       final host = net.nodes.first..registerStatus = Status.RATE_LIMIT;
       final other = net.nodes.last..registerStatus = Status.RATE_LIMIT;

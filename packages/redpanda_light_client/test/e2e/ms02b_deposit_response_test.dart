@@ -8,16 +8,19 @@ import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
+import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
+import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/wait_for.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
 
 void main() async {
   final jarAvailable = e2eJarAvailable();
 
-  group('E2E MS02b: deposit responses (want_response) against a real node', () {
+  group('E2E MS02b: deposit answers against a real node', () {
     late RedPandaNodeLauncher launcher;
     late RedPandaLightClient alice;
     late RedPandaLightClient bob;
@@ -83,58 +86,80 @@ void main() async {
     }
 
     test(
-      'a deposit is confirmed with OK before the response timeout',
+      'a deposit through the connected node is confirmed by an R-ACK with status stored',
       () async {
-        final sharedChannel = await Channel.generate('MS02b OK');
+        final sharedChannel = await Channel.generate('MS02b R-ACK');
         await setupExchange(sharedChannel);
+        // An own mailbox on the channel is what makes the send ask for an
+        // R-ACK.
+        await registerConfirmed(alice, channelId: sharedChannel.id);
 
-        // sendMessage now awaits the FlaschenpostPutResponse (158). A return
-        // well below the 10s fallback timeout proves the node answered.
-        final stopwatch = Stopwatch()..start();
+        final acks = <RoutingAckUpdate>[];
+        final sub = alice.stateUpdates.of<RoutingAckUpdate>().listen(acks.add);
+        addTearDown(sub.cancel);
+
+        final inbox = DeliveryCollector(bob);
+        addTearDown(inbox.cancel);
+
+        final sending = Stopwatch()..start();
         final messageId = await alice.sendMessage(sharedChannel.id, 'Hello!');
-        stopwatch.stop();
 
         expect(messageId, hasLength(32));
         expect(
-          stopwatch.elapsed,
+          sending.elapsed,
           lessThan(const Duration(seconds: 5)),
-          reason:
-              'node must confirm the deposit, not run into the '
-              'fire-and-forget fallback',
+          reason: 'a send waits for no answer and must not block',
+        );
+        expect(alice.lastSendAckRequested, isTrue);
+        await waitFor(
+          () => acks.any((a) => a.messageIdHex == messageId && !a.timedOut),
+          timeout: const Duration(seconds: 30),
+          interval: const Duration(milliseconds: 100),
+          message: () => 'no R-ACK for the deposit, got: $acks',
+        );
+        final ack = acks.firstWhere((a) => a.messageIdHex == messageId);
+        expect(ack.status, RoutingAck.statusStored);
+        // "stored" is the default value of an empty R-ACK, so check the
+        // mailbox too.
+        await inbox.waitUntil((m) => m.any((x) => x.id == messageId));
+        expect(inbox.messages.map((m) => m.id), contains(messageId));
+      },
+      skip: jarAvailable ? null : 'RedPanda JAR not found',
+    );
+
+    test(
+      'an oversize item (> 64 KiB) is refused by the client with BAD_REQUEST',
+      () async {
+        final sharedChannel = await Channel.generate('MS02b Oversize');
+        await setupExchange(sharedChannel);
+
+        // 70_000 ASCII chars encrypt to > 64 KiB ciphertext.
+        final oversize = 'x' * 70000;
+
+        await expectLater(
+          alice.sendMessage(sharedChannel.id, oversize),
+          throwsA(
+            isA<DepositException>().having(
+              (e) => e.isBadRequest,
+              'isBadRequest',
+              isTrue,
+            ),
+          ),
         );
       },
       skip: jarAvailable ? null : 'RedPanda JAR not found',
     );
 
-    test('an oversize item (> 64 KiB) is rejected with BAD_REQUEST', () async {
-      final sharedChannel = await Channel.generate('MS02b Oversize');
-      await setupExchange(sharedChannel);
-
-      // 70_000 ASCII chars encrypt to > 64 KiB ciphertext.
-      final oversize = 'x' * 70000;
-
-      await expectLater(
-        alice.sendMessage(sharedChannel.id, oversize),
-        throwsA(
-          isA<DepositException>().having(
-            (e) => e.isBadRequest,
-            'isBadRequest',
-            isTrue,
-          ),
-        ),
-      );
-    }, skip: jarAvailable ? null : 'RedPanda JAR not found');
-
     test(
-      'a deposit to a non-local oh_id is accepted best-effort (OK)',
+      'a send to an oh_id unknown to the node returns a message id without error',
       () async {
         final sharedChannel = await Channel.generate('MS02b Unknown OH');
         await setupExchange(sharedChannel);
 
-        // Point the channel at an oh_id not registered on this node. Per the
-        // MS02b contract, OK means "deposited OR accepted for forwarding
-        // toward the OH host node (best-effort)" — the sender must NOT see an
-        // error for a recipient whose OH lives elsewhere.
+        // Point the channel at an oh_id not registered on this node. The
+        // sender must NOT see an error for a recipient whose OH lives
+        // elsewhere. Only the return value is checked, not what the node
+        // does with the item.
         final bogusChannel = await Channel.generate('MS02b Bogus');
         alice.addChannelKeys(
           bogusChannel.id,
