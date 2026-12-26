@@ -9,6 +9,7 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/services/crypto_state_store.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -70,6 +71,8 @@ class MessageSyncService {
   /// (channel id), not back into per-kind chains.
   Future<void> _persistPending = Future.value();
 
+  late final _cryptoState = CryptoStateStore(_client, _db);
+
   MessageSyncService(
     this._client,
     this._messages,
@@ -81,6 +84,12 @@ class MessageSyncService {
 
   /// Mailbox overflow warnings; the chat UI surfaces these to the user.
   Stream<OhMailboxUpdate> get overflowEvents => _overflowController.stream;
+
+  /// Hands the stored crypto state to the client; see [CryptoStateStore].
+  Future<void> restoreCryptoState() => _cryptoState.restore();
+
+  /// Ends the retries of [restoreCryptoState].
+  void disposeCryptoState() => _cryptoState.dispose();
 
   void start() {
     // Guard the async handlers: a persistence failure for one event must
@@ -170,9 +179,14 @@ class MessageSyncService {
         }
       case GroupStateUpdate():
         await _groups.applyStateUpdate(update);
+      case PolicyStoreRequest():
+        await _cryptoState.storePolicy(update);
+      case BundleCacheUpdate():
+        await _cryptoState.storeBundles(update);
       default:
         // Not persisted here: OhFetchStatus (UI-only, channel_health),
-        // GroupHandshakeEvent (owned by GroupService) and
+        // GroupHandshakeEvent (owned by GroupService), CryptoPolicyStatus
+        // (UI-only) and
         // RendezvousStateUpdate (consumed by the isolate client's worker
         // -restore projection, TD117 — it never needs to outlive the app).
         break;
@@ -180,6 +194,7 @@ class MessageSyncService {
   }
 
   Future<void> stop() async {
+    disposeCryptoState();
     await _messageSub?.cancel();
     await _stateSub?.cancel();
     await _conversationIdsSub?.cancel();
@@ -429,7 +444,7 @@ class MessageSyncService {
 }
 
 final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
-  return MessageSyncService(
+  final service = MessageSyncService(
     ref.watch(redPandaClientProvider),
     ref.watch(messageRepositoryProvider),
     ref.watch(outboundHandleRepositoryProvider),
@@ -437,6 +452,8 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     ref.watch(groupRepositoryProvider),
     ref.watch(outboxServiceProvider),
   );
+  ref.onDispose(service.disposeCryptoState);
+  return service;
 });
 
 /// Mailbox overflow warnings for the UI.

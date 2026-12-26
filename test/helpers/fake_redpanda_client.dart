@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -28,6 +29,19 @@ class FakeRedPandaClient implements RedPandaClient {
   final Map<String, Map<String, int>> restoredSessionTags = {};
   final Map<String, String> restoredPendingRgbs = {};
   final List<NodeScore> restoredNodeScores = [];
+
+  @override
+  bool keepsCryptoState = false;
+  final List<StoredCryptoState> restoredCryptoStates = [];
+  final List<({Uint8List signedPolicy, bool stored})> policyConfirmations = [];
+
+  @override
+  Future<void> restoreCryptoState(StoredCryptoState state) async =>
+      restoredCryptoStates.add(state);
+
+  @override
+  void confirmPolicyPersisted(Uint8List signedPolicy, {required bool stored}) =>
+      policyConfirmations.add((signedPolicy: signedPolicy, stored: stored));
 
   /// Every [addChannelKeys] call verbatim (T111) — the maps above only keep
   /// the non-null values, which cannot tell a COMPLETE registration from one

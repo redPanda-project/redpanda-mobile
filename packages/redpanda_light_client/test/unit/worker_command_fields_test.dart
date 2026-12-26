@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
+import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/loopback_result.dart';
@@ -106,6 +108,7 @@ class _RecordingClient implements RedPandaLightClient {
             expiresAtMs: 99,
           ),
         );
+      case 'restoreCryptoState':
       case 'connect':
       case 'disconnect':
       case 'addPeer':
@@ -129,12 +132,16 @@ void _recordingWorker(SendPort mainSendPort) {
           required selfNodeId,
           required selfKeys,
           List<String> seeds = const [],
+          bool protocol24 = false,
+          String? testRootJson,
         }) {
           final client = _RecordingClient()
             ..record('new', const [], {
               'nodeId': selfNodeId,
               'keyPair': selfKeys,
               'seeds': seeds,
+              'protocol24': protocol24,
+              'testRootJson': testRootJson,
             });
           RpDiag.addListener(
             (enabled) =>
@@ -258,6 +265,8 @@ void main() {
         selfNodeId: nodeId,
         selfKeys: keys,
         seeds: const ['seed-a:1', 'seed-b:2'],
+        protocol24: true,
+        testRootJson: '{"root":1}',
         workerEntryPoint: _recordingWorker,
       );
       addTearDown(client.dispose);
@@ -327,6 +336,8 @@ void main() {
             'nodeId': nodeId,
             'keyPair': _keys(keys),
             'seeds': ['seed-a:1', 'seed-b:2'],
+            'protocol24': true,
+            'testRootJson': '{"root":1}',
           },
           {
             ...created.named,
@@ -538,6 +549,62 @@ void main() {
         },
         {'scores': _scoreFields(scores.positional.single)},
       );
+
+      client.restoreCryptoState(
+        StoredCryptoState(
+          signedPolicy: Uint8List.fromList([41]),
+          policyUnreadable: true,
+          bundles: [
+            StoredBundle(
+              fingerprint: Uint8List.fromList([42]),
+              seq: 43,
+              bundleHash: Uint8List.fromList([44]),
+              keepUntil: 45,
+              signedBundle: Uint8List.fromList([46]),
+            ),
+          ],
+        ),
+      );
+      final state =
+          (await next('restoreCryptoState')).positional.single
+              as StoredCryptoState;
+      final bundle = state.bundles.single;
+      check<CmdRestoreCryptoState>(
+        {
+          'state': [
+            [41],
+            true,
+            [42],
+            43,
+            [44],
+            45,
+            [46],
+          ],
+        },
+        {
+          'state': [
+            state.signedPolicy,
+            state.policyUnreadable,
+            bundle.fingerprint,
+            bundle.seq,
+            bundle.bundleHash,
+            bundle.keepUntil,
+            bundle.signedBundle,
+          ],
+        },
+      );
+
+      for (final stored in [true, false]) {
+        client.confirmPolicyPersisted(Uint8List.fromList([47]), stored: stored);
+        await reaches<CmdPolicyPersisted>(
+          'confirmPolicyPersisted',
+          {
+            'signedPolicy': [47],
+            'stored': stored,
+          },
+          ['signedPolicy'],
+        );
+      }
 
       const members = [
         GroupMemberInfo(

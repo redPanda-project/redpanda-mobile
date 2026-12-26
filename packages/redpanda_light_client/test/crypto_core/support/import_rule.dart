@@ -388,26 +388,37 @@ enum Violation {
   /// code as a value is by design (that is what the override does).
   testingOnly,
 
-  /// A library of the crypto core (`api/`, `suite/`, `crypto_root.dart`)
-  /// is exported from a file other than the barrel, `crypto_testing.dart`
-  /// (both with checked `show` lists), a file in `api/` exporting `api/`, or
-  /// a file in `suite/` exporting `suite/`. The barrel re-exports protocol
+  /// A library of the crypto core ([CryptoImportRule.coreDirs],
+  /// `crypto_root.dart`) is exported from a file other than the barrel,
+  /// `crypto_testing.dart` (both with checked `show` lists) or a file of the
+  /// same directory exporting it. The barrel re-exports protocol
   /// files under `src/crypto/` in full; an `export 'api/api.dart';` in one
   /// of them would bypass its `show` lists (review finding r1-0506 F1).
   coreExport,
 
   /// `api/` imports something other than `dart:` and `api/`; `suite/`
-  /// something other than `dart:`, `package:meta`, `api/` and `suite/`; or
-  /// `provider/` something other than `dart:`, packages, `api/` and
+  /// something other than `dart:`, `package:meta`, `api/` and `suite/`;
+  /// `proto/`, `policy/` or `identity/` something outside their list (see
+  /// [CryptoImportRule.coreDirs]: besides `dart:` and `package:meta`,
+  /// `proto/` sees `api/`, `policy/` also `suite/` and `proto/`, `identity/`
+  /// also `policy/`); or `provider/` something other than `dart:`, packages, `api/` and
   /// `provider/`.
   layering,
+
+  /// A file under `lib/` of the package or of the app, outside
+  /// `src/generated/`, imports or exports the generated messages of
+  /// `crypto.proto`. `proto/` is the one reader of these messages: the
+  /// generated code reads signed bytes differently from the node.
+  generatedCrypto,
 
   /// `StandardSuites` is used outside `suite/` and the composition root, or
   /// an id is made from a literal outside `api/`, `suite/`, `provider/` and
   /// the root: `AlgId(…)`/`SuiteId(…)`, the tear-offs of `new`, `fromWire`
-  /// and `readFrom`, `readFrom(` with a list literal, or `fromWire(` with a
-  /// number literal (MS-CA spec §8.2: protocol code gets ids from codecs and suites
-  /// from the registry).
+  /// and `readFrom`, `readFrom(` with a list literal, or `fromWire(`,
+  /// `algId(` or `suiteId(` with a number literal (MS-CA spec §8.2: protocol
+  /// code gets ids from codecs and suites from the registry). Also
+  /// `algIdValue`/`suiteIdValue`, the numbers of ids, used outside the
+  /// crypto core.
   ///
   /// This is a text check for the obvious forms, not a proof. It does not
   /// see an id decoded from bytes or a number that are constant elsewhere
@@ -415,6 +426,7 @@ enum Violation {
   /// literal wrapped in another expression
   /// (`SuiteId.readFrom(Uint8List.fromList([1, 0x11]))`,
   /// `SuiteId.fromWire(-(-0x0111))`, `SuiteId.fromWire(true ? 0x0111 : 0)`),
+  /// a tear-off of `algId`/`suiteId` (common variable names),
   /// an alias of the id class (`typedef S = SuiteId;`), nor a branch on an
   /// id's printed or encoded form (`id.toString() == '0x0181'`,
   /// `id.toBytes()[1] == 1`). Those need review.
@@ -471,6 +483,40 @@ final class CryptoImportRule {
   static const String providerDir = '${cryptoDir}provider/';
   static const String apiDir = '${cryptoDir}api/';
   static const String suiteDir = '${cryptoDir}suite/';
+  static const String protoDir = '${cryptoDir}proto/';
+  static const String policyDir = '${cryptoDir}policy/';
+  static const String identityDir = '${cryptoDir}identity/';
+
+  /// The directories of the crypto core besides `provider/`. A library of
+  /// one of them is exported only inside it, by the barrel and by
+  /// [testingLibrary].
+  static const List<String> coreDirs = [
+    apiDir,
+    suiteDir,
+    protoDir,
+    policyDir,
+    identityDir,
+  ];
+
+  /// Where the generated messages of `crypto.proto` live
+  /// (`crypto.pb.dart` and its companions).
+  static const String generatedCrypto = '${generatedDir}crypto.pb';
+  static const String generatedDir = '${packageLib}src/generated/';
+
+  /// `proto/`, `policy/` and `identity/`: directory → the directories of the
+  /// crypto core it may import. All three may also import `dart:` and
+  /// `package:meta`.
+  static const Map<String, List<String>> _upperLayers = {
+    protoDir: [apiDir, protoDir],
+    policyDir: [apiDir, suiteDir, protoDir, policyDir],
+    identityDir: [apiDir, suiteDir, protoDir, policyDir, identityDir],
+  };
+
+  static bool _mayImport(String layer, String to) =>
+      to == 'dart:' ||
+      to == 'package:meta' ||
+      _upperLayers[layer]!.any(to.startsWith);
+
   static const String compositionRoot = '${cryptoDir}crypto_root.dart';
 
   /// The public library that re-exports the testing-only entry points for
@@ -554,6 +600,15 @@ final class CryptoImportRule {
   static final RegExp _idFromLiteralNumber = RegExp(
     r'(?<![A-Za-z0-9_$])(AlgId|SuiteId)\s*\.\s*fromWire\s*\(\s*(?:\(\s*)*[0-9]',
   );
+
+  /// `algId(0x0181)` or `suiteId((0x0111))`, the translations of `proto/`,
+  /// with a number literal.
+  static final RegExp _idTranslatedFromLiteral = RegExp(
+    r'(?<![A-Za-z0-9_$])(algId|suiteId)\s*\(\s*(?:\(\s*)*[0-9]',
+  );
+
+  /// The translations of an id back to its number.
+  static const Set<String> idValueFunctions = {'algIdValue', 'suiteIdValue'};
 
   /// The names of the classes, mixins, enums and extensions [source]
   /// declares.
@@ -852,13 +907,12 @@ final class CryptoImportRule {
         }
 
         if (directive.keyword == 'export' &&
-            (to.startsWith(apiDir) ||
-                to.startsWith(suiteDir) ||
-                to == compositionRoot) &&
+            (coreDirs.any(to.startsWith) || to == compositionRoot) &&
             !(path == barrel ||
                 path == testingLibrary ||
-                (path.startsWith(apiDir) && to.startsWith(apiDir)) ||
-                (path.startsWith(suiteDir) && to.startsWith(suiteDir)))) {
+                coreDirs.any(
+                  (dir) => path.startsWith(dir) && to.startsWith(dir),
+                ))) {
           findings.add(Finding(Violation.coreExport, where));
         }
 
@@ -876,6 +930,17 @@ final class CryptoImportRule {
                 to.startsWith(apiDir) ||
                 to.startsWith(suiteDir))) {
           findings.add(Finding(Violation.layering, 'suite/: $where'));
+        }
+        if ((path.startsWith(packageLib) || path.startsWith(appLib)) &&
+            !path.startsWith(generatedDir) &&
+            to.startsWith(generatedCrypto)) {
+          findings.add(Finding(Violation.generatedCrypto, where));
+        }
+        for (final layer in _upperLayers.keys) {
+          if (path.startsWith(layer) && !_mayImport(layer, to)) {
+            final name = layer.substring(cryptoDir.length);
+            findings.add(Finding(Violation.layering, '$name: $where'));
+          }
         }
         if (inProvider &&
             !(to == 'dart:' ||
@@ -939,7 +1004,25 @@ final class CryptoImportRule {
     if (!inSuite && !isRoot && scanned.usesIdentifier(registryMirror)) {
       findings.add(Finding(Violation.registryAccess, registryMirror));
     }
+    if (!isRoot &&
+        !inProvider &&
+        ![suiteDir, ..._upperLayers.keys].any(path.startsWith)) {
+      for (final name in idValueFunctions) {
+        if (scanned.usesIdentifier(name)) {
+          findings.add(Finding(Violation.registryAccess, name));
+        }
+      }
+    }
     if (!inSuite && !isRoot && !inProvider && !path.startsWith(apiDir)) {
+      final translated = _idTranslatedFromLiteral.firstMatch(scanned.code);
+      if (translated != null) {
+        findings.add(
+          Finding(
+            Violation.registryAccess,
+            '${translated.group(1)}(…) literal',
+          ),
+        );
+      }
       final literal = _idConstruction.firstMatch(scanned.code);
       if (literal != null) {
         findings.add(

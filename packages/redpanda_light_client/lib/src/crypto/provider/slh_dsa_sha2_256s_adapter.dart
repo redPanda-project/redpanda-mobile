@@ -48,6 +48,9 @@ final class SlhDsaSha2256sAdapter implements Signer, Verifier {
   }
 
   @override
+  bool isValidPublicKey(List<int> bytes) => bytes.length == _publicKeyLength;
+
+  @override
   PrivateKey privateKeyFromBytes(List<int> bytes) {
     checkLength(bytes, _seedLength, 'SLH-DSA-SHA2-256s seed');
     return PrivateKey(algId, Uint8List.fromList(bytes));

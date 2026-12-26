@@ -11,12 +11,13 @@
 /// only one side has, and any key or format version this test does not know
 /// (so that an upstream schema extension cannot pass unnoticed).
 ///
-/// Every row and value of the registry is either implemented in Dart (the
-/// rows of `StandardSuites`, compared and, for the algorithms, exercised
-/// through the ports) or listed below as "not implemented in Dart yet" with
-/// its complete expected content, so a changed number there is red as well.
-/// A registry row in neither place is red. Nothing is skipped silently: when
-/// Dart implements a row, it moves from the list to `StandardSuites`.
+/// Every row of the registry is either implemented in Dart (the rows of
+/// `StandardSuites`, compared and, for the algorithms, exercised through the
+/// ports) or listed below as "not implemented in Dart yet" with its complete
+/// expected content, so a changed number there is red as well. A registry row
+/// in neither place is red. Nothing is skipped silently: when Dart implements
+/// a row, it moves from the list to `StandardSuites`. Every value of the
+/// `values` section is computed from `StandardSuites`.
 ///
 /// Not compared — the registry's own prose, listed in the `_ignored…`
 /// constants below. Every other key must be known here, so a new field is
@@ -41,8 +42,7 @@ import 'vectors/generated_vectors.dart';
 /// The `formatVersion` whose schema the key sets below describe.
 const _understoodFormatVersion = 2;
 
-/// The MS-CA phase whose registry this test knows. The rows Dart does not
-/// implement are in the lists "not implemented in Dart yet" below.
+/// The MS-CA phase whose registry this test knows.
 const _mirroredPhase = 2;
 
 /// The redpandaj class that generates the registry and that the Dart rows
@@ -150,60 +150,52 @@ const _suiteOrder = [
 /// Signature scheme rows without a Dart implementation (none).
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
-/// The `values` not implemented in Dart: the limits and lifetimes of the
-/// identity key bundles and the signed crypto policy of protocol 24, and the
-/// root profiles of that policy. The light client reads neither yet. They are
-/// compared exactly, so a new, changed or removed one makes the test red. A
-/// value moves to `StandardSuites` and [_dartValues] together with the first
-/// Dart code that uses it. No other section may be listed here (see the test
-/// 'only limits, lifetimes and root profiles are listed as not implemented').
-const Map<String, Object?> _notImplementedValues = {
-  'limits': <String, Object?>{
-    'signedKeyBundleMaxBytes': 57344,
-    'powNonceBytes': 8,
-    'powLeadingZeroBits': 8,
-    'bundleMaxKemKeys': 8,
-    'bundleMaxSigKeys': 8,
-    'bundleMaxAnchorSigs': 8,
-    'bundleMaxSuites': 16,
-    'nodeBundleCacheMaxEntries': 256,
-    'nodeBundleTombstoneMaxEntries': 65536,
-    'nodeBundleNegativeCacheMaxEntries': 4096,
-    'signedPolicyMaxBytes': 40960,
-    'policyMaxRules': 64,
-    'policyMaxSigSets': 8,
-    'policyMaxSigSetAlgorithms': 8,
-  },
-  'lifetimes': <String, Object?>{
-    'bundleMaxLifetimeSeconds': 2592000,
-    'bundleNotAfterToleranceSeconds': 86400,
-    'bundleRenewAfterSeconds': 1296000,
-    'nodeBundleNegativeCacheSeconds': 600,
-  },
-  'rootProfiles': <String, Object?>{
-    'root-v1': <String, Object?>{
-      'id': '0x0001',
-      'algorithms': ['0x0201', '0x0210'],
-      'use': 'rotation',
-    },
-    'root-testnet': <String, Object?>{
-      'id': '0x8001',
-      'algorithms': ['0x0201', '0x0210'],
-      'use': 'testnet',
-    },
-  },
-};
+Map<String, int> _limits() {
+  final bundle = StandardSuites.bundleLimits;
+  final policy = StandardSuites.policyLimits;
+  return {
+    'signedKeyBundleMaxBytes': bundle.maxSignedBundleBytes,
+    'powNonceBytes': bundle.powNonceLength,
+    'powLeadingZeroBits': bundle.powLeadingZeroBits,
+    'bundleMaxKemKeys': bundle.maxKemKeys,
+    'bundleMaxSigKeys': bundle.maxSigKeys,
+    'bundleMaxAnchorSigs': bundle.maxAnchorSigs,
+    'bundleMaxSuites': bundle.maxSuites,
+    'nodeBundleCacheMaxEntries': bundle.bundleCacheEntries,
+    'nodeBundleTombstoneMaxEntries': bundle.tombstoneEntries,
+    'nodeBundleNegativeCacheMaxEntries': bundle.negativeCacheEntries,
+    'signedPolicyMaxBytes': policy.maxSignedPolicyBytes,
+    'policyMaxRules': policy.maxRules,
+    'policyMaxSigSets': policy.maxSigSets,
+    'policyMaxSigSetAlgorithms': policy.maxSigSetAlgorithms,
+  };
+}
+
+Map<String, int> _lifetimes() {
+  final bundle = StandardSuites.bundleLimits;
+  return {
+    'bundleMaxLifetimeSeconds': bundle.maxLifetimeSeconds,
+    'bundleNotAfterToleranceSeconds': bundle.notAfterToleranceSeconds,
+    'bundleRenewAfterSeconds': bundle.renewAfterSeconds,
+    'nodeBundleNegativeCacheSeconds': bundle.negativeCacheSeconds,
+  };
+}
 
 Map<String, List<String>> _setsJson(Map<String, List<AlgId>> sets) => {
   for (final MapEntry(key: name, value: ids) in sets.entries)
     name: [for (final id in ids) '0x${hex(id.toBytes()).toUpperCase()}'],
 };
 
-/// The `values` Dart implements, computed from `StandardSuites`. The
+/// The `values`, computed from `StandardSuites`. The
 /// `rp-sig-v1` encoding of the sets is described only in the registry's
 /// `notes`, which this test ignores; `signature_block_vectors_test.dart` pins
 /// it.
 final Map<String, Object?> _dartValues = {
+  'limits': _limits(),
+  'lifetimes': _lifetimes(),
+  'rootProfiles': {
+    for (final row in StandardSuites.rootProfiles) row.name: row.toJson(),
+  },
   'signatureSets': _setsJson(StandardSuites.signatureSets),
   'anchorSets': _setsJson(StandardSuites.anchorSets),
   'fixedPurpose': {
@@ -369,13 +361,8 @@ void _expectSameRows(
   }
 }
 
-/// The `values` section: every key is either a Dart value ([dartValues]) or
-/// listed in [notInDart]; compared exactly, deeply.
-void _expectSameValues(
-  _Json registry,
-  Map<String, Object?> dartValues,
-  Map<String, Object?> notInDart,
-) {
+/// The `values` section, compared exactly and deeply.
+void _expectSameValues(_Json registry, Map<String, Object?> dartValues) {
   final values = registry['values'];
   expect(
     values,
@@ -385,16 +372,11 @@ void _expectSameValues(
   final json = values as _Json;
   _expectKeys(json, _valuesKeys, 'values');
   expect(
-    dartValues.keys.toSet().intersection(notInDart.keys.toSet()),
-    isEmpty,
-    reason: 'a value is both implemented in Dart and listed as not implemented',
-  );
-  expect(
     json,
-    {...dartValues, ...notInDart},
+    dartValues,
     reason:
         'crypto-registry.json values (actual) differ from the Dart values '
-        'plus the not-implemented list (expected) in registry_mirror_test.dart',
+        '(expected)',
   );
 }
 
@@ -411,7 +393,6 @@ void _checkMirror(
   List<Map<String, Object?>> notImplementedSignatureSchemes =
       _notImplementedSignatureSchemes,
   Map<String, Object?>? dartValues,
-  Map<String, Object?> notImplementedValues = _notImplementedValues,
   List<String> algorithmOrder = _algorithmOrder,
   List<String> suiteOrder = _suiteOrder,
 }) {
@@ -537,7 +518,7 @@ void _checkMirror(
     jsonSchemes,
     _ignoredSignatureSchemeKeys,
   );
-  _expectSameValues(registry, dartValues ?? _dartValues, notImplementedValues);
+  _expectSameValues(registry, dartValues ?? _dartValues);
 
   // --- test-only range = SuiteId.isTestOnly -----------------------------
   final testOnly = registry['testOnlySuiteIds'] as _Json;
@@ -1090,6 +1071,31 @@ void main() {
       }
     });
 
+    test('limits and root profiles: the registry hands out what the vendored '
+        'registry lists, and no other profile', () {
+      final suites = SuiteRegistry.standard(provider);
+      final values = registry['values'] as _Json;
+      expect(suites.bundleLimits, same(StandardSuites.bundleLimits));
+      expect(suites.policyLimits, same(StandardSuites.policyLimits));
+      final listed = values['rootProfiles'] as Map<String, dynamic>;
+      final ids = <int>{};
+      for (final MapEntry(key: name, value: row) in listed.entries) {
+        final json = row as _Json;
+        final id = _id(json['id'], name);
+        ids.add(id);
+        final profile = suites.rootProfile(id)!;
+        expect(profile.name, name);
+        expect(profile.testnet, json['use'] == 'testnet', reason: name);
+        expect(profile.algIds, [
+          for (final alg in json['algorithms'] as List<dynamic>)
+            AlgId(_id(alg, name)),
+        ], reason: name);
+      }
+      for (var id = -1; id <= 0x10000; id++) {
+        if (!ids.contains(id)) expect(suites.rootProfile(id), isNull);
+      }
+    });
+
     test('signature schemes: the registry resolves every name to the listed '
         'algorithms; "raw" = the RFC 8032 signature over the message as '
         'given', () async {
@@ -1292,7 +1298,7 @@ void main() {
     );
     expectRed('changed generatedFrom', (c) => c['generatedFrom'] = 'x');
 
-    // The signature rows, and the values Dart does not implement yet.
+    // The signature rows and the values.
     expectRed(
       'changed signature length of ML-DSA',
       (c) =>
@@ -1437,10 +1443,7 @@ void main() {
       expect(
         () => _checkMirror(
           registry,
-          notImplementedValues: {
-            for (final entry in _notImplementedValues.entries)
-              if (entry.key != 'limits') entry.key: entry.value,
-          },
+          dartValues: {..._dartValues}..remove('limits'),
         ),
         red,
       );
@@ -1450,33 +1453,6 @@ void main() {
           dartValues: {..._dartValues}..remove('anchorSets'),
         ),
         red,
-      );
-    });
-
-    // Sets and fixed purposes are implemented and compared through
-    // `_dartValues`, not copied into the not-implemented list.
-    test('only limits, lifetimes and root profiles are listed as not '
-        'implemented', () {
-      expect(_notImplementedValues.keys, {
-        'limits',
-        'lifetimes',
-        'rootProfiles',
-      });
-    });
-
-    test('a value listed as not implemented and implemented is red', () {
-      expect(
-        () => _checkMirror(
-          registry,
-          notImplementedValues: {..._notImplementedValues, ..._dartValues},
-        ),
-        throwsA(
-          isA<TestFailure>().having(
-            (f) => f.message,
-            'message',
-            contains('both implemented in Dart and listed'),
-          ),
-        ),
       );
     });
 

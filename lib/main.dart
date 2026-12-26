@@ -119,6 +119,23 @@ ThemeData _buildTheme(Brightness brightness) {
   );
 }
 
+/// The first connection of a start. A client that keeps a crypto state is
+/// handed the stored one before, and its policy status is watched from before
+/// that; otherwise neither is touched.
+void connectAtStart(
+  RedPandaClient client, {
+  required void Function() watchPolicyStatus,
+  required Future<void> Function() restoreCryptoState,
+}) {
+  if (!client.keepsCryptoState) {
+    // Synchronous connection trigger (KeyPair gen is now fast)
+    client.connect();
+    return;
+  }
+  watchPolicyStatus();
+  unawaited(restoreCryptoState().then((_) => client.connect()));
+}
+
 class MyApp extends ConsumerStatefulWidget {
   const MyApp({super.key});
 
@@ -130,8 +147,15 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   void initState() {
     super.initState();
-    // Synchronous connection trigger (KeyPair gen is now fast)
-    ref.read(redPandaClientProvider).connect();
+    connectAtStart(
+      ref.read(redPandaClientProvider),
+      watchPolicyStatus: () => _cryptoStatus = ref.listenManual(
+        cryptoPolicyStatusProvider,
+        (_, _) {},
+      ),
+      restoreCryptoState: () =>
+          ref.read(messageSyncServiceProvider).restoreCryptoState(),
+    );
     // T180: net.ifaces snapshots on every connected/disconnected change.
     ref
         .read(fieldDiagnosticsServiceProvider)
@@ -177,6 +201,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   }
 
   final _foregroundService = ForegroundReceptionService();
+  ProviderSubscription<AsyncValue<CryptoPolicyStatus>>? _cryptoStatus;
   ProviderSubscription<AsyncValue<List<Channel>>>? _channelsSubscription;
 
   late final AppLifecycleListener _lifecycleListener;
@@ -203,6 +228,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   void dispose() {
     _channelsSubscription?.close();
+    _cryptoStatus?.close();
     _lifecycleListener.dispose();
     super.dispose();
   }

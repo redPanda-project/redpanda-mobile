@@ -253,6 +253,38 @@ class NodeScores extends Table {
   Set<Column> get primaryKey => {nodeId};
 }
 
+// The newest signed crypto policy (protocol 24): one row. The bytes are
+// verified by the network isolate when it gets them; nothing here is trusted.
+@DataClassName('StoredPolicyRow')
+class StoredPolicies extends Table {
+  /// Always 0.
+  IntColumn get id => integer()();
+  BlobColumn get signedPolicy => blob()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+// What the network isolate knows about other identities (protocol 24): a
+// verified key bundle or, without its bytes, a tombstone.
+@DataClassName('KeyBundleRow')
+class KeyBundles extends Table {
+  BlobColumn get fingerprint => blob()();
+  IntColumn get seq => integer()();
+  BlobColumn get bundleHash => blob()();
+
+  /// Unix seconds.
+  IntColumn get keepUntil => integer()();
+  BlobColumn get signedBundle => blob().nullable()();
+
+  /// Milliseconds since the epoch of the last change; rows are handed back in
+  /// this order.
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {fingerprint};
+}
+
 class Peers extends Table {
   TextColumn get address => text()();
   TextColumn get nodeId => text().nullable()();
@@ -303,6 +335,8 @@ class OutboundHandles extends Table {
     GroupPendingItems,
     GroupInvites,
     MessageReceipts,
+    StoredPolicies,
+    KeyBundles,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -314,7 +348,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 19;
+  static const int currentSchemaVersion = 20;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -570,6 +604,12 @@ class AppDatabase extends _$AppDatabase {
             );
             await m.dropColumn(messages, 'sender_id');
           }
+        }
+        if (from < 20 && to >= 20) {
+          // Protocol 24: stored policy and bundle cache, two new tables —
+          // non-destructive.
+          await m.createTable(storedPolicies);
+          await m.createTable(keyBundles);
         }
       }),
     );

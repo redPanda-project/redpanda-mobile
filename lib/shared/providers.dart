@@ -7,7 +7,19 @@ final dbProvider = Provider<AppDatabase>((ref) {
 });
 
 final redPandaClientProvider = Provider<RedPandaClient>((ref) {
-  return RedPandaIsolateClient(seeds: RedPandaLightClient.defaultSeeds);
+  return RedPandaIsolateClient(
+    seeds: RedPandaLightClient.defaultSeeds,
+    // --dart-define=RP_PROTOCOL24=true; nothing on the wire depends on it yet.
+    protocol24: const bool.fromEnvironment('RP_PROTOCOL24'),
+  );
+});
+
+/// The crypto policy in effect; nothing without
+/// [RedPandaClient.keepsCryptoState]. The app listens from its start on, as
+/// the status is published once and then on changes only.
+final cryptoPolicyStatusProvider = StreamProvider<CryptoPolicyStatus>((ref) {
+  final client = ref.watch(redPandaClientProvider);
+  return client.stateUpdates.of<CryptoPolicyStatus>();
 });
 
 final connectionStatusProvider = StreamProvider<ConnectionStatus>((ref) {

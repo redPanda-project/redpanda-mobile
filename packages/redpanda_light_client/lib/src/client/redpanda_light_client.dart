@@ -15,7 +15,11 @@ import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
+import 'package:redpanda_light_client/src/client/crypto_state.dart';
 import 'package:redpanda_light_client/src/client/failed_dials.dart';
+import 'package:redpanda_light_client/src/crypto/identity/bundle_verifier.dart';
+import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
+import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
@@ -172,8 +176,8 @@ class RedPandaLightClient implements RedPandaClient {
   // bool _isBackgrounded = false; // To be set by flutter lifecycle
 
   /// Clock behind the retry-backoff and not-connected-log decisions —
-  /// exactly [_waitInBackoff], [_handleBackoff] and [_logNotConnected], and
-  /// nothing else.
+  /// exactly [_waitInBackoff], [_handleBackoff] and [_logNotConnected] — and
+  /// the age of identity bundles.
   ///
   /// Injectable (constructor parameter `now`, default [DateTime.now]) because
   /// the retry backoff is otherwise only testable by wall-clock waiting: the
@@ -347,10 +351,74 @@ class RedPandaLightClient implements RedPandaClient {
   /// Whether [group] was unregistered while something was working on it.
   bool _isGone(_GroupState group) => !identical(_groups[group.groupId], group);
 
+  /// Runtime switch for protocol 24, off by default. On means the client is
+  /// meant to speak protocol 24 only, off protocol 23 only. So far it is only
+  /// handed through: nothing on the wire depends on it.
+  final bool protocol24;
+
+  /// Content of a `redpanda-policy-root` file naming a test root for the
+  /// signed crypto policy, or null. For tests and the lab only; the app never
+  /// sets it. Read only with [protocol24] on.
+  final String? testRootJson;
+
+  /// The signed policy and the identity bundles; null without [protocol24] or
+  /// without a root to trust.
+  ClientCryptoState? _cryptoState;
+
+  @override
+  bool get keepsCryptoState => _cryptoState != null;
+
+  /// Completes once the crypto policy in effect is known, which needs
+  /// [restoreCryptoState]; at once if [keepsCryptoState] is false.
+  Future<void> get cryptoReady => _cryptoState?.ready ?? Future.value();
+
+  @visibleForTesting
+  BundleVerifier? get bundleVerifier => _cryptoState?.bundles;
+
+  @override
+  Future<void> restoreCryptoState(StoredCryptoState state) async =>
+      _cryptoState?.restore(state);
+
+  @override
+  void confirmPolicyPersisted(Uint8List signedPolicy, {required bool stored}) {
+    final confirmed = _cryptoState?.confirmPersisted(
+      signedPolicy,
+      stored: stored,
+    );
+    if (confirmed != null) unawaited(confirmed);
+  }
+
+  /// Hands in a `SignedPolicy` from anybody, see [PolicyService.accept].
+  Future<PolicyResult> acceptPolicy(List<int> signedPolicy) async =>
+      await _cryptoState?.accept(signedPolicy) ??
+      const PolicyResult(PolicyDecision.notStored, 0);
+
+  ClientCryptoState? _createCryptoState(Duration persistTimeout) {
+    if (!protocol24) return null;
+    final registry = crypto.registry;
+    final text = testRootJson;
+    final root = EmbeddedRoot.choose(
+      () => EmbeddedRoot.embedded(registry),
+      () => text == null ? null : parsePolicyRoot(registry, text),
+    );
+    if (root == null) return null;
+    return ClientCryptoState(
+      registry,
+      root,
+      _emitState,
+      unixSeconds: () => _now().millisecondsSinceEpoch ~/ 1000,
+      persistTimeout: persistTimeout,
+    );
+  }
+
   RedPandaLightClient({
     required this.selfNodeId,
     required this.selfKeys,
     List<String> seeds = defaultSeeds,
+    this.protocol24 = false,
+    this.testRootJson,
+    // How long the app has to confirm that it stored a crypto policy.
+    Duration policyPersistTimeout = const Duration(seconds: 10),
     SocketFactory? socketFactory,
     // Injectable repository for testing? For now we create it.
     PeerRepository? peerRepository,
@@ -395,6 +463,7 @@ class RedPandaLightClient implements RedPandaClient {
       },
     );
     _rgbBuilder = RgbBuilder(_hopSelector);
+    _cryptoState = _createCryptoState(policyPersistTimeout);
     _peerRepository.load().then((_) {
       _peerRepository.addAll(seeds);
       // Fast boot: Trigger immediate check after load
@@ -813,6 +882,7 @@ class RedPandaLightClient implements RedPandaClient {
             address: address,
             selfNodeId: selfNodeId,
             selfKeys: selfKeys,
+            protocol24: protocol24,
             socketFactory: _socketFactory,
             handshakeDeadline: handshakeTimeout,
             onStatusChange: (status) {
@@ -1094,6 +1164,10 @@ class RedPandaLightClient implements RedPandaClient {
       _failedDials.failed(address);
     }
   }
+
+  /// The peer built for [address], if any (tests).
+  @visibleForTesting
+  ActivePeer? peerForTesting(String address) => _peers[address];
 
   /// The relay scores, to seed round trips (tests).
   @visibleForTesting
@@ -1840,6 +1914,7 @@ class RedPandaLightClient implements RedPandaClient {
     if (_disconnected) return; // idempotent: the teardown runs exactly once
     _disconnected = true;
     _connectionTimer?.cancel();
+    _cryptoState?.close();
     _pollingEnabled = false; // stop the self-rescheduling poll loop (T27)
     _nextPollAt = null;
     _pollFollowUpOhs.clear();
