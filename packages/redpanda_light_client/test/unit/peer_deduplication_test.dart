@@ -77,76 +77,43 @@ void main() {
     });
 
     // Test: Adding duplicate IP (localhost vs 127.0.0.1) should not trigger new connection
-    test('Does not connect to same peer twice via alias (localhost/127.0.0.1)', () async {
-      final keys = await KeyPair.generate();
-      client = RedPandaLightClient(
-        selfNodeId: NodeId.fromPublicKey(keys),
-        selfKeys: keys,
-        seeds: ['localhost:5000'], // Start with localhost
-        socketFactory: mockSocketFactory,
-        connectionCheckInterval: tick,
-      );
-      addTearDown(client.disconnect);
+    test(
+      'Does not connect to same peer twice via alias (localhost/127.0.0.1)',
+      () async {
+        final keys = await KeyPair.generate();
+        client = RedPandaLightClient(
+          selfNodeId: NodeId.fromPublicKey(keys),
+          selfKeys: keys,
+          seeds: ['localhost:5000'], // Start with localhost
+          socketFactory: mockSocketFactory,
+          connectionCheckInterval: tick,
+        );
+        addTearDown(client.disconnect);
 
-      await client.connect();
+        await client.connect();
 
-      // Allow initial connection (async seed loading needs time + timer tick)
-      await waitFor(
-        () => connectionAttempts.contains('localhost:5000'),
-        description: 'the first dial',
-      );
-      expect(connectionAttempts, contains('localhost:5000'));
-      connectionAttempts.length;
+        // Allow initial connection (async seed loading needs time + timer tick)
+        await waitFor(
+          () => connectionAttempts.contains('localhost:5000'),
+          description: 'the first dial',
+        );
+        expect(connectionAttempts, contains('localhost:5000'));
+        connectionAttempts.length;
 
-      // Add alias
-      await client.addPeer('127.0.0.1:5000');
+        // Add alias
+        await client.addPeer('127.0.0.1:5000');
 
-      // Wait for routine tick (if active) or immediate reaction
-      // The routine runs every [tick].
-      // However, addPeer might trigger check?
-      // Let's assume the routine runs eventually.
-      // Current impl: addPeer adds to _knownAddresses. Routine iterates _knownAddresses.
+        // Several ticks of the connection routine: without alias detection the
+        // client would dial 127.0.0.1 although localhost is already connected.
+        await Future.delayed(tick * 3.5);
 
-      // We manually simulate the problem:
-      // If we wait 3.1 seconds, the routine WILL run.
-      // But let's check if the logic supports deduplication at all.
-      // We expect the client to resolve localhost -> 127.0.0.1 and realize it's already connected.
-
-      // Since we mock socket, we can't easily rely on real DNS resolution inside the client unless we mock that too.
-      // But standard `InternetAddress.lookup` is static.
-      // We might need to abstract DNS resolution or use `InternetAddress.loopbackIPv4` logic.
-
-      // For this test, let's see if it blindly tries to connect to 127.0.0.1 even if localhost is connected.
-
-      // Force a manual triggering of the connection check if possible?
-      // No public API for that. define short timer? No param.
-
-      // Wait for several ticks of the routine.
-      await Future.delayed(tick * 3.5);
-
-      // If deduplication works, we should NOT see '127.0.0.1:5000' in attempts if map already has 'localhost:5000'
-      // AND we resolved them to same IP.
-
-      // FAILURE CONDITION: functionality NOT implemented yet.
-      // It currently compares Strings. 'localhost:5000' != '127.0.0.1:5000'.
-      // It will assume 127.0.0.1 is not connected.
-      // It will try to connect.
-
-      // If logic works effectively, we should NOT see duplicates.
-      // However, we are writing a TDD test that confirms the BUG exists first (RED), then we fix it (GREEN).
-      // The bug is: it connects to 127.0.0.1 even if localhost connected.
-      // So we expect connectionAttempts TO contain 127.0.0.1:5000.
-
-      // NOTE: For TDD, I will assert that it DOES contain it (proving the bug),
-      // then I will FLIP the assertion to 'does NOT contain' when I implement the fix.
-      // OR even better: I write the "correct" test (should NOT contain) and see it FAIL.
-
-      expect(
-        connectionAttempts,
-        isNot(contains('127.0.0.1:5000')),
-        reason:
-            "Should not connect to 127.0.0.1 if localhost is already connected",
-      );
-    });
+        expect(
+          connectionAttempts,
+          isNot(contains('127.0.0.1:5000')),
+          reason:
+              "Should not connect to 127.0.0.1 if localhost is already connected",
+        );
+      },
+    );
   });
 }
