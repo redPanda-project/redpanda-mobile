@@ -15,7 +15,6 @@ export 'src/logging/logger.dart';
 export 'src/diagnostics/diag_catalogue.dart';
 export 'src/diagnostics/rp_diag.dart';
 export 'src/diagnostics/rp_network.dart';
-export 'src/mock/mock_redpanda_client.dart';
 export 'src/peer_repository.dart';
 export 'src/models/peer_stats.dart';
 export 'src/models/peer_stats_snapshot.dart';

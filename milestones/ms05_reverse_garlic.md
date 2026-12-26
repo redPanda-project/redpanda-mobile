@@ -136,7 +136,7 @@ wiederbeleben). Enthaltene `reply_path`-RGBs werden als neue pending RGB überno
 | `crypto/channel_message.dart` | `reply_path`-Feld (5) |
 | `generated/commands.pb.dart` | `MailItem.sessionTag` (Feld 5, hand-erweitert) |
 | `client/redpanda_light_client.dart` | RGB in `sendMessage()`, Tag-Korrelation in `fetchMessages()`, Cleanup |
-| `client_facade.dart`, `isolate_*.dart`, `mock_redpanda_client.dart` | `garlicSessionUpdates`-Stream (seit T110: `GarlicSessionUpdate` auf `stateUpdates`) + Restore-Parameter |
+| `client_facade.dart`, `isolate_*.dart` | `garlicSessionUpdates`-Stream (seit T110: `GarlicSessionUpdate` auf `stateUpdates`) + Restore-Parameter |
 | `database/database.dart` | Migration v12: `session_tags` + `Channels.pendingRgb` |
 | `services/message_sync_service.dart` | Snapshot-Persistenz + Restore |
 

@@ -59,8 +59,6 @@ class RendezvousManager {
     );
   }
 
-  void remove(String channelId) => _states.remove(channelId);
-
   bool knows(String channelId) => _states.containsKey(channelId);
 
   /// All channel ids with rendezvous state (used by the daily republish).
@@ -69,9 +67,6 @@ class RendezvousManager {
   /// The display name currently advertised for [channelId] in the rendezvous
   /// record (read-only view, for tests and diagnostics).
   String? ownNameOf(String channelId) => _states[channelId]?.ownName;
-
-  List<int>? channelSecretOf(String channelId) =>
-      _states[channelId]?.channelSecret;
 
   /// Whether the local side created [channelId] (null for an unknown
   /// channel).
