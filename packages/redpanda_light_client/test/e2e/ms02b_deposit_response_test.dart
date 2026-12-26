@@ -98,9 +98,18 @@ void main() async {
         final sub = alice.stateUpdates.of<RoutingAckUpdate>().listen(acks.add);
         addTearDown(sub.cancel);
 
+        final inbox = DeliveryCollector(bob);
+        addTearDown(inbox.cancel);
+
+        final sending = Stopwatch()..start();
         final messageId = await alice.sendMessage(sharedChannel.id, 'Hello!');
 
         expect(messageId, hasLength(32));
+        expect(
+          sending.elapsed,
+          lessThan(const Duration(seconds: 5)),
+          reason: 'a send waits for no answer and must not block',
+        );
         expect(alice.lastSendAckRequested, isTrue);
         await waitFor(
           () => acks.any((a) => a.messageIdHex == messageId && !a.timedOut),
@@ -110,6 +119,10 @@ void main() async {
         );
         final ack = acks.firstWhere((a) => a.messageIdHex == messageId);
         expect(ack.status, RoutingAck.statusStored);
+        // "stored" is the default value of an empty R-ACK, so check the
+        // mailbox too.
+        await inbox.waitUntil((m) => m.any((x) => x.id == messageId));
+        expect(inbox.messages.map((m) => m.id), contains(messageId));
       },
       skip: jarAvailable ? null : 'RedPanda JAR not found',
     );
