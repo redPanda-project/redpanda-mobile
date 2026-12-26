@@ -130,6 +130,7 @@ void main() {
       final socket = StalledKeyExchangeSocket(await KeyPair.generate());
       final keys = await KeyPair.generate();
       final peer = ActivePeer(
+        protocol24: false,
         address: 'scripted:23',
         selfNodeId: NodeId.fromPublicKey(keys),
         selfKeys: keys,
@@ -155,6 +156,7 @@ void main() {
         final keys = await KeyPair.generate();
         final statuses = <ConnectionStatus>[];
         final peer = ActivePeer(
+          protocol24: false,
           address: 'scripted:23',
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,
@@ -193,6 +195,7 @@ void main() {
       final keys = await KeyPair.generate();
       var disconnected = false;
       final peer = ActivePeer(
+        protocol24: false,
         address: 'scripted:23',
         selfNodeId: NodeId.fromPublicKey(keys),
         selfKeys: keys,

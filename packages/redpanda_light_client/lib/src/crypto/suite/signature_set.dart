@@ -228,8 +228,8 @@ final class RootSignatureSet {
   List<AlgId> get algIds => _set.algIds;
 
   /// The key handles of one encoded public key per member, ascending by id.
-  /// Throws [ArgumentError] for another number of keys or a key of the wrong
-  /// length.
+  /// Throws [ArgumentError] for another number of keys, a key of the wrong
+  /// length or one its [Verifier.isValidPublicKey] refuses.
   Map<AlgId, PublicKey> publicKeys(List<List<int>> encodedAscending) {
     final members = _set.members;
     if (encodedAscending.length != members.length) {
@@ -242,6 +242,11 @@ final class RootSignatureSet {
         throw ArgumentError(
           'root profile $name: a public key of ${members[i].id} has '
           '${members[i].publicKeyLength} bytes',
+        );
+      }
+      if (!members[i].verifier.isValidPublicKey(encodedAscending[i])) {
+        throw ArgumentError(
+          'root profile $name: not a public key of ${members[i].id}',
         );
       }
     }

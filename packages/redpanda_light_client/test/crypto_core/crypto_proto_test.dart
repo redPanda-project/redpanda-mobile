@@ -2,6 +2,8 @@
 /// canonical writer and a fuzz run.
 library;
 
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -39,6 +41,38 @@ List<int> _groups(int depth) => [
   for (var i = 0; i < depth; i++) ..._tag(9, 3),
   for (var i = 0; i < depth; i++) ..._tag(9, 4),
 ];
+
+Map<String, dynamic> _vectors(String name) =>
+    jsonDecode(
+          File('test/crypto_core/vectors/redpandaj/$name').readAsStringSync(),
+        )
+        as Map<String, dynamic>;
+
+/// The `{offset, delete, insert}` edits of a case, offsets into [input].
+Uint8List _edited(List<int> input, List<dynamic> edits) {
+  final out = <int>[];
+  var at = 0;
+  for (final edit in edits.cast<Map<String, dynamic>>()) {
+    final offset = edit['offset'] as int;
+    out
+      ..addAll(input.sublist(at, offset))
+      ..addAll(unhex(edit['insert'] as String));
+    at = offset + edit['delete'] as int;
+  }
+  return Uint8List.fromList(out..addAll(input.sublist(at)));
+}
+
+/// Everything the codec judges of a `SignedKeyBundle`: envelope, block,
+/// content and ids.
+void _readSignedBundle(List<int> input) {
+  final signed = WireSignedKeyBundle.parse(input);
+  signatureBlock(signed.anchorSigs);
+  final bundle = WireKeyBundle.parse(signed.bundle);
+  for (final key in [...bundle.sigKeys, ...bundle.kemKeys]) {
+    algId(key.algId);
+  }
+  bundle.suites.forEach(suiteId);
+}
 
 final _malformed = throwsA(isA<MalformedCryptoMessageException>());
 
@@ -383,6 +417,81 @@ void main() {
       final value = WireTypedKey(1, key);
       key[0] = 2;
       expect(value.key, [1]);
+    });
+  });
+
+  group('vectors of the Java node', () {
+    test('key bundles and policies are written back byte-equal', () {
+      final bundles = _vectors('key-bundle.json')['bundles'] as List;
+      for (final bundle in bundles) {
+        final input = unhex(bundle['signedBundle'] as String);
+        final signed = WireSignedKeyBundle.parse(input);
+        expect(signed.encode(), input);
+        // The second bundle holds an unknown field, which is not written.
+        final content = WireKeyBundle.parse(signed.bundle).encode();
+        expect(
+          content,
+          bundle == bundles.first
+              ? signed.bundle
+              : hasLength(lessThan(signed.bundle.length)),
+        );
+      }
+      for (final policy in _vectors('policy.json')['policies'] as List) {
+        final name = policy['name'] as String;
+        final input = unhex(policy['signedPolicy'] as String);
+        final signed = WireSignedPolicy.parse(input);
+        expect(signed.encode(), input, reason: name);
+        // These two carry unknown or repeated fields in their content.
+        if (name != 'everything' && name != 'encoding') {
+          expect(
+            WireCryptoPolicy.parse(signed.policy).encode(),
+            signed.policy,
+            reason: name,
+          );
+        }
+      }
+    });
+
+    test('the key bundle cases: the codec refuses exactly the MALFORMED '
+        'ones', () {
+      final file = _vectors('key-bundle.json');
+      for (final entry in file['cases'] as List) {
+        final bundle = (file['bundles'] as List)[entry['bundle'] as int];
+        final input = _edited(
+          unhex(bundle['signedBundle'] as String),
+          entry['edits'] as List,
+        );
+        expect(
+          () => _readSignedBundle(input),
+          entry['reason'] == 'MALFORMED' ? _malformed : returnsNormally,
+          reason: entry['name'] as String,
+        );
+      }
+    });
+
+    test('the envelope cases of the policy', () {
+      final file = _vectors('policy.json');
+      var cases = 0;
+      for (final entry in file['cases'] as List) {
+        final name = entry['name'] as String;
+        // A missing policy is read as an empty one and refused later.
+        if (!name.startsWith('envelope-') ||
+            name == 'envelope-without-policy') {
+          continue;
+        }
+        cases++;
+        final base = (file['policies'] as List)[entry['policy'] as int];
+        final input = _edited(
+          unhex(base['signedPolicy'] as String),
+          entry['edits'] as List,
+        );
+        expect(
+          () => signatureBlock(WireSignedPolicy.parse(input).rootSigs),
+          entry['expect'] == 'reject' ? _malformed : returnsNormally,
+          reason: name,
+        );
+      }
+      expect(cases, greaterThan(10));
     });
   });
 

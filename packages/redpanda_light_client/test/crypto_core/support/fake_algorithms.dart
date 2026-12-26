@@ -411,6 +411,9 @@ final class FakeSigner implements Signer, Verifier {
   }
 
   @override
+  bool isValidPublicKey(List<int> bytes) => bytes.length == publicKeyLength;
+
+  @override
   Future<bool> verify(
     PublicKey publicKey,
     List<int> message,

@@ -4,14 +4,12 @@ import 'dart:io';
 /// process. It drives both sides together: the clients get [protocol24] and
 /// [testRootJson], the launched nodes get [nodeEnvironment].
 ///
-/// - `RP_PROTOCOL24=1` (or `true`) switches protocol 24 on.
+/// - `RP_PROTOCOL24=true` (or `1`) switches protocol 24 on; empty, `false` and
+///   `0` leave it off, anything else is an [ArgumentError].
 /// - `RP_TEST_ROOT=<path>` names a test root file for the crypto policy.
 class Protocol24Env {
   Protocol24Env(Map<String, String> environment)
-    : protocol24 = const {
-        '1',
-        'true',
-      }.contains(environment['RP_PROTOCOL24']?.trim().toLowerCase()),
+    : protocol24 = _switch(environment['RP_PROTOCOL24']),
       testRootPath = _absolute(environment['RP_TEST_ROOT']);
 
   final bool protocol24;
@@ -38,6 +36,17 @@ class Protocol24Env {
     else if (inherited.containsKey('REDPANDA_TEST_ROOT'))
       'REDPANDA_TEST_ROOT': '',
   };
+
+  static bool _switch(String? value) =>
+      switch (value?.trim().toLowerCase() ?? '') {
+        'true' || '1' => true,
+        '' || 'false' || '0' => false,
+        _ => throw ArgumentError.value(
+          value,
+          'RP_PROTOCOL24',
+          'expected true or false',
+        ),
+      };
 
   static String? _absolute(String? path) => path == null || path.trim().isEmpty
       ? null

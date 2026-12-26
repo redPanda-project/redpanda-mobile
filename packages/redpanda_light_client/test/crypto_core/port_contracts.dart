@@ -458,6 +458,18 @@ void signatureContract(
       expect(verifier.signatureLength, signer.signatureLength);
     });
 
+    test('accepts its own public keys and no other length', () async {
+      final pair = await signer.generateKeyPair();
+      final bytes = pair.publicKey.bytes;
+      expect(verifier.isValidPublicKey(bytes), isTrue);
+      expect(verifier.isValidPublicKey(const []), isFalse);
+      expect(
+        verifier.isValidPublicKey(bytes.sublist(0, bytes.length - 1)),
+        isFalse,
+      );
+      expect(verifier.isValidPublicKey([...bytes, 0]), isFalse);
+    });
+
     test('generated keys have the declared lengths and algorithm', () async {
       final pair = await signer.generateKeyPair();
       expect(pair.publicKey.alg, signer.id);
