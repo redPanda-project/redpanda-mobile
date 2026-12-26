@@ -18,6 +18,7 @@ import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 
 import '../e2e/redpanda_node_launcher.dart';
+import '../helpers/protocol24_env.dart';
 
 /// Conversation lab: can two light clients hold a short back-and-forth
 /// conversation over a multi-node network within a wall-clock budget?
@@ -215,10 +216,14 @@ Future<_Party> _newParty(
   final keys = await KeyPair.generate();
   final client = seeds == null
       ? RedPandaLightClient(
+          protocol24: testProtocol24,
+          testRootJson: testRootJson,
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,
         )
       : RedPandaLightClient(
+          protocol24: testProtocol24,
+          testRootJson: testRootJson,
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,
           seeds: seeds,

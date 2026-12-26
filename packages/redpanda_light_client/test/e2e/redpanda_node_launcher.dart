@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:path/path.dart' as p;
 
+import '../helpers/protocol24_env.dart';
 import '../helpers/wait_for.dart';
 
 /// Environment variable that lets a CI run continue without the backend JAR.
@@ -336,6 +337,7 @@ class RedPandaNodeLauncher {
     final env = {
       'PORT': port.toString(),
       'REDPANDA_KNOWN_NODES': seeds.isNotEmpty ? seeds.join(',') : 'none',
+      ...testProtocol24Env.nodeEnvironment(Platform.environment),
     };
 
     final args = [

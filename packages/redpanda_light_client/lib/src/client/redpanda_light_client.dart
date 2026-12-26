@@ -338,10 +338,22 @@ class RedPandaLightClient implements RedPandaClient {
   /// malicious or broken peer must not grow the buffer unboundedly.
   static const int maxPendingGroupItems = 256;
 
+  /// Runtime switch for protocol 24, off by default. On means the client is
+  /// meant to speak protocol 24 only, off protocol 23 only. So far it is only
+  /// handed through: nothing on the wire depends on it.
+  final bool protocol24;
+
+  /// Content of a `redpanda-policy-root` file naming a test root for the
+  /// signed crypto policy, or null. For tests and the lab only; the app never
+  /// sets it. Held here, not evaluated yet.
+  final String? testRootJson;
+
   RedPandaLightClient({
     required this.selfNodeId,
     required this.selfKeys,
     List<String> seeds = defaultSeeds,
+    this.protocol24 = false,
+    this.testRootJson,
     SocketFactory? socketFactory,
     // Injectable repository for testing? For now we create it.
     PeerRepository? peerRepository,
@@ -804,6 +816,7 @@ class RedPandaLightClient implements RedPandaClient {
             address: address,
             selfNodeId: selfNodeId,
             selfKeys: selfKeys,
+            protocol24: protocol24,
             socketFactory: _socketFactory,
             handshakeDeadline: handshakeTimeout,
             onStatusChange: (status) {

@@ -200,6 +200,10 @@ class ActivePeer {
   /// ([_finalizeEncryption]) and by [_shutdown]. See [handshakeTimeout].
   Timer? _handshakeTimer;
 
+  /// The client's protocol 24 switch (`RedPandaLightClient.protocol24`). Not
+  /// read yet: the handshake is protocol 23 either way.
+  final bool protocol24;
+
   ActivePeer({
     required this.address,
     required this.selfNodeId,
@@ -213,6 +217,7 @@ class ActivePeer {
     this.onLatencyUpdate,
     this.onHandshakeComplete,
     this.onNodeIdDiscovered,
+    this.protocol24 = false,
   }) : _handshakeDeadline = handshakeDeadline ?? handshakeTimeout;
 
   /// [handshakeTimeout] unless overridden (tests only, directly or through the

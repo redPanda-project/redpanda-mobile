@@ -7,7 +7,11 @@ final dbProvider = Provider<AppDatabase>((ref) {
 });
 
 final redPandaClientProvider = Provider<RedPandaClient>((ref) {
-  return RedPandaIsolateClient(seeds: RedPandaLightClient.defaultSeeds);
+  return RedPandaIsolateClient(
+    seeds: RedPandaLightClient.defaultSeeds,
+    // --dart-define=RP_PROTOCOL24=true; nothing on the wire depends on it yet.
+    protocol24: const bool.fromEnvironment('RP_PROTOCOL24'),
+  );
 });
 
 final connectionStatusProvider = StreamProvider<ConnectionStatus>((ref) {

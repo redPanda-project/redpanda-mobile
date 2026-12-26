@@ -16,6 +16,7 @@ import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/protocol24_env.dart';
 import '../helpers/wait_for.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
@@ -36,6 +37,8 @@ void main() async {
 
       final aliceKeys = await KeyPair.generate();
       alice = RedPandaLightClient(
+        protocol24: testProtocol24,
+        testRootJson: testRootJson,
         selfNodeId: NodeId.fromPublicKey(aliceKeys),
         selfKeys: aliceKeys,
         seeds: ['127.0.0.1:$nodePort'],
@@ -48,6 +51,8 @@ void main() async {
 
       final bobKeys = await KeyPair.generate();
       bob = RedPandaLightClient(
+        protocol24: testProtocol24,
+        testRootJson: testRootJson,
         selfNodeId: NodeId.fromPublicKey(bobKeys),
         selfKeys: bobKeys,
         seeds: ['127.0.0.1:$nodePort'],
