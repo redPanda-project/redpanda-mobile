@@ -106,8 +106,9 @@ The light client includes tests for encryption handshakes, peer deduplication, c
 
 ### Main App – Integration Tests
 
-The tests in `integration_test/` drive two app instances and need a harness,
-see [`tool/emu_duo_e2e/README.md`](tool/emu_duo_e2e/README.md).
+The tests in `integration_test/` drive two app instances; the header of each file
+describes how to run it. The emulator tests have a harness, see
+[`tool/emu_duo_e2e/README.md`](tool/emu_duo_e2e/README.md).
 
 ## ⚙️ CI/CD
 

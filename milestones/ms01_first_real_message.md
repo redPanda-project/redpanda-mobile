@@ -25,6 +25,7 @@
 | Chat screen | `chat_screen.dart` | Mock auto-reply |
 | Database | `database.dart` | Done — schema v5 |
 | Providers | `providers.dart` | Done |
+| Mock client | `mock/mock_redpanda_client.dart` | Fake message ID, 500ms delay |
 
 ## Spec
 
