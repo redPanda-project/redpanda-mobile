@@ -213,6 +213,7 @@ Future<(ActivePeer, ScriptedV23Server, List<ConnectionStatus>)> connect({
   final keys = await KeyPair.generate();
   final statuses = <ConnectionStatus>[];
   final peer = ActivePeer(
+    protocol24: false,
     address: 'scripted:23',
     selfNodeId: NodeId.fromPublicKey(keys),
     selfKeys: keys,

@@ -1,7 +1,8 @@
 /// The messages of `crypto.proto` that identity and policy read and write, as
 /// plain values. `parse` follows [WireReader]; `encode` writes the canonical
-/// form, byte-equal to the Java node: ascending field numbers, default values
-/// left out, repeated numbers packed.
+/// form: ascending field numbers, default values left out, repeated numbers
+/// packed. It is byte-equal to the Java node's for the rule states 0 to 4 of
+/// `crypto.proto`.
 ///
 /// Numbers are the raw values of the wire. A `uint32` is in `0..2^32-1`, a
 /// `uint64` has the bits of the Java `long`: negative from 2^63. Whether a

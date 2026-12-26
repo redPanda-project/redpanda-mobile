@@ -174,6 +174,11 @@ Future<void> stopNodes(Iterable<RedPandaNodeLauncher> nodes) async {
 /// stores loaded, listeners set and permanent jobs started.
 const String _readyLine = 'stdin closed, disabling interactive console';
 
+/// The line redpandaj's `OwnIdentityStartup` logs before the ready line when
+/// the node runs with protocol 24 on. A JAR without the switch ignores the
+/// variable without a word.
+const String _switchOnLine = 'protocol 24 switch on:';
+
 /// How long [RedPandaNodeLauncher.start] waits for a node to be ready.
 const Duration _startTimeout = Duration(seconds: 60);
 
@@ -339,6 +344,22 @@ class RedPandaNodeLauncher {
       'REDPANDA_KNOWN_NODES': seeds.isNotEmpty ? seeds.join(',') : 'none',
       ...testProtocol24Env.nodeEnvironment(Platform.environment),
     };
+    for (final MapEntry(:key, :value)
+        in testProtocol24Env.nodeEnvironment(Platform.environment).entries) {
+      final inherited = Platform.environment[key];
+      if (inherited != null && inherited != value) {
+        print(
+          'Node $port: overriding the inherited $key="$inherited" with '
+          '"$value"; set ${key.replaceFirst('REDPANDA_', 'RP_')} instead.',
+        );
+      }
+    }
+    if (testProtocol24) {
+      print(
+        'Node $port: protocol 24 on, '
+        '${testRootJson == null ? 'no test root' : 'test root set'}.',
+      );
+    }
 
     final args = [
       // C1 only: this changes when and how far the JIT compiles, not what the
@@ -367,10 +388,12 @@ class RedPandaNodeLauncher {
     _process = process;
 
     final ready = Completer<void>();
+    var switchReported = false;
     final lastLines = <String>[];
     void onLine(String line) {
       lastLines.add(line);
       if (lastLines.length > _quotedLines) lastLines.removeAt(0);
+      if (line.contains(_switchOnLine)) switchReported = true;
       if (line.contains(_readyLine) && !ready.isCompleted) ready.complete();
     }
 
@@ -433,6 +456,14 @@ class RedPandaNodeLauncher {
     ]).timeout(_startTimeout, onTimeout: () {});
     if (!ready.isCompleted || exitCode != null) {
       await fail('waiting for the line "$_readyLine"');
+    }
+
+    if (testProtocol24 && !switchReported) {
+      await stop();
+      throw Exception(
+        'Node on port $port did not log "$_switchOnLine" although protocol 24 '
+        'is on: $jarPath does not know the switch.',
+      );
     }
 
     var connected = false;
