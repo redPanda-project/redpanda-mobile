@@ -140,9 +140,6 @@ class ChannelAckUpdate extends StateUpdate {
   /// Network-level message id (hex) of the acknowledged message.
   final String messageIdHex;
 
-  /// The partner's receive timestamp (their clock).
-  final int timestampMs;
-
   /// MS08: the group member that confirmed receipt (hex member id).
   /// Null for 1:1 acks.
   final String? memberIdHex;
@@ -150,7 +147,6 @@ class ChannelAckUpdate extends StateUpdate {
   const ChannelAckUpdate({
     required this.channelId,
     required this.messageIdHex,
-    required this.timestampMs,
     this.memberIdHex,
   });
 }

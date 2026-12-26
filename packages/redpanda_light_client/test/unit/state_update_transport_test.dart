@@ -142,7 +142,6 @@ Future<void> buildUpdates(SendPort port) async {
     const ChannelAckUpdate(
       channelId: 'c1',
       messageIdHex: 'ab12',
-      timestampMs: 1000,
       memberIdHex: 'member-1',
     ),
     const NodeScoreUpdate([

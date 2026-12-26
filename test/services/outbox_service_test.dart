@@ -434,11 +434,7 @@ void main() {
       final id = await insertPending(messageId: 'net-1');
       await outbox.runPass();
       await outbox.onChannelAck(
-        const ChannelAckUpdate(
-          channelId: 'channel-1',
-          messageIdHex: 'net-1',
-          timestampMs: 1,
-        ),
+        const ChannelAckUpdate(channelId: 'channel-1', messageIdHex: 'net-1'),
       );
       final sentBefore = client.sentMessages.length;
 
@@ -458,11 +454,7 @@ void main() {
       final id = await insertPending(messageId: 'net-1');
       client.beforeSend = () async {
         await outbox.onChannelAck(
-          const ChannelAckUpdate(
-            channelId: 'channel-1',
-            messageIdHex: 'net-1',
-            timestampMs: 1,
-          ),
+          const ChannelAckUpdate(channelId: 'channel-1', messageIdHex: 'net-1'),
         );
         throw StateError('no active peer');
       };
@@ -597,11 +589,7 @@ void main() {
       await outbox.runPass();
 
       await outbox.onChannelAck(
-        const ChannelAckUpdate(
-          channelId: 'channel-1',
-          messageIdHex: 'net-1',
-          timestampMs: 1,
-        ),
+        const ChannelAckUpdate(channelId: 'channel-1', messageIdHex: 'net-1'),
       );
 
       expect((await messageById(id)).status, equals(MessageStatus.delivered));
@@ -611,11 +599,7 @@ void main() {
       final id = await insertPending(messageId: 'net-1');
       await outbox.runPass();
       await outbox.onChannelAck(
-        const ChannelAckUpdate(
-          channelId: 'channel-1',
-          messageIdHex: 'net-1',
-          timestampMs: 1,
-        ),
+        const ChannelAckUpdate(channelId: 'channel-1', messageIdHex: 'net-1'),
       );
 
       await outbox.onRoutingAck(
@@ -639,11 +623,7 @@ void main() {
       final id = await insertPending(messageId: 'net-1');
       client.beforeSend = () async {
         await outbox.onChannelAck(
-          const ChannelAckUpdate(
-            channelId: 'channel-1',
-            messageIdHex: 'net-1',
-            timestampMs: 1,
-          ),
+          const ChannelAckUpdate(channelId: 'channel-1', messageIdHex: 'net-1'),
         );
       };
 

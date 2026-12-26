@@ -127,10 +127,7 @@ void main() {
 
     test('never-checked mailbox with a failing attempt degrades', () {
       final health = _health(
-        fetchInfo: ChannelFetchInfo(
-          lastAttemptAt: now.subtract(const Duration(seconds: 5)),
-          lastError: 'timeout',
-        ),
+        fetchInfo: const ChannelFetchInfo(lastError: 'timeout'),
       );
       expect(health.level, ChannelHealthLevel.degraded);
       expect(health.reasons.single, contains('timeout'));

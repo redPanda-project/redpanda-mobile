@@ -6863,7 +6863,6 @@ class RedPandaLightClient implements RedPandaClient {
               ChannelAckUpdate(
                 channelId: oh.channelId!,
                 messageIdHex: _hexEncode(channelMessage.ackMessageId!),
-                timestampMs: channelMessage.timestampMs,
               ),
             );
             diag.accept();
@@ -6880,7 +6879,6 @@ class RedPandaLightClient implements RedPandaClient {
               id: _hexEncode(channelMessage.messageId),
               content: channelMessage.content,
               receivedAtMs: item.receivedAtMs.toInt(),
-              senderTimestampMs: channelMessage.timestampMs,
               channelId: oh.channelId,
               viaSessionTag: viaSessionTag,
             ),
@@ -7855,7 +7853,6 @@ class RedPandaLightClient implements RedPandaClient {
           ChannelAckUpdate(
             channelId: group.groupId,
             messageIdHex: _hexEncode(channelMessage.ackMessageId!),
-            timestampMs: channelMessage.timestampMs,
             memberIdHex: result.senderMemberIdHex,
           ),
         );
@@ -7873,7 +7870,6 @@ class RedPandaLightClient implements RedPandaClient {
           id: _hexEncode(channelMessage.messageId),
           content: channelMessage.content,
           receivedAtMs: item.receivedAtMs.toInt(),
-          senderTimestampMs: channelMessage.timestampMs,
           channelId: group.groupId,
           senderMemberIdHex: result.senderMemberIdHex,
         ),
@@ -8120,7 +8116,6 @@ class RedPandaLightClient implements RedPandaClient {
             ChannelAckUpdate(
               channelId: group.groupId,
               messageIdHex: _hexEncode(channelMessage.ackMessageId!),
-              timestampMs: channelMessage.timestampMs,
               memberIdHex: result.senderMemberIdHex,
             ),
           );
@@ -8142,7 +8137,6 @@ class RedPandaLightClient implements RedPandaClient {
               id: _hexEncode(channelMessage.messageId),
               content: channelMessage.content,
               receivedAtMs: DateTime.now().millisecondsSinceEpoch,
-              senderTimestampMs: channelMessage.timestampMs,
               channelId: group.groupId,
               senderMemberIdHex: result.senderMemberIdHex,
             ),

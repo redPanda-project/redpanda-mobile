@@ -201,11 +201,7 @@ void main() {
       const RatchetStateUpdate(channelId: 'channel-1', stateJson: 'boom'),
     );
     client.stateController.add(
-      const ChannelAckUpdate(
-        channelId: 'channel-1',
-        messageIdHex: 'ab12',
-        timestampMs: 1700000000000,
-      ),
+      const ChannelAckUpdate(channelId: 'channel-1', messageIdHex: 'ab12'),
     );
     await waitForLog(4);
 
@@ -236,11 +232,7 @@ void main() {
       ),
     );
     client.stateController.add(
-      const ChannelAckUpdate(
-        channelId: 'channel-1',
-        messageIdHex: 'cd34',
-        timestampMs: 1700000000000,
-      ),
+      const ChannelAckUpdate(channelId: 'channel-1', messageIdHex: 'cd34'),
     );
     await waitForLog(4);
 
