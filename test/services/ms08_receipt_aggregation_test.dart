@@ -125,7 +125,6 @@ void main() {
       ChannelAckUpdate(
         channelId: groupId,
         messageIdHex: messageIdHex,
-        timestampMs: 1,
         memberIdHex: bob,
       ),
     );
@@ -135,7 +134,6 @@ void main() {
       ChannelAckUpdate(
         channelId: groupId,
         messageIdHex: messageIdHex,
-        timestampMs: 2,
         memberIdHex: carol,
       ),
     );
@@ -178,7 +176,6 @@ void main() {
       ChannelAckUpdate(
         channelId: groupId,
         messageIdHex: 'ffee' * 8,
-        timestampMs: 3,
         memberIdHex: carol,
       ),
     );
@@ -186,7 +183,6 @@ void main() {
       ChannelAckUpdate(
         channelId: groupId,
         messageIdHex: 'ffee' * 8,
-        timestampMs: 4,
         memberIdHex: me,
       ),
     );

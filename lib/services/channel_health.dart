@@ -13,13 +13,10 @@ class ChannelFetchInfo {
   /// Last time the node confirmed a mailbox check (fetch answered OK).
   final DateTime? lastOkAt;
 
-  /// Last fetch attempt, successful or not.
-  final DateTime? lastAttemptAt;
-
   /// Failure reason of the last attempt; null when it succeeded.
   final String? lastError;
 
-  const ChannelFetchInfo({this.lastOkAt, this.lastAttemptAt, this.lastError});
+  const ChannelFetchInfo({this.lastOkAt, this.lastError});
 }
 
 /// conversationId → latest [ChannelFetchInfo], fed by the client's per-attempt
@@ -45,7 +42,6 @@ class ChannelFetchInfoNotifier extends Notifier<Map<String, ChannelFetchInfo>> {
       ...state,
       conversationId: ChannelFetchInfo(
         lastOkAt: status.success ? at : previous?.lastOkAt,
-        lastAttemptAt: at,
         lastError: status.success ? null : (status.detail ?? 'failed'),
       ),
     };

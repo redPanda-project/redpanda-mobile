@@ -21,32 +21,6 @@ class PeerStats {
     this.lastSeen,
   });
 
-  Map<String, dynamic> toJson() {
-    return {
-      'address': address,
-      'nodeId': nodeId,
-      'encryptionPublicKey': encryptionPublicKey,
-      'averageLatencyMs': averageLatencyMs,
-      'successCount': successCount,
-      'failureCount': failureCount,
-      'lastSeen': lastSeen?.toIso8601String(),
-    };
-  }
-
-  factory PeerStats.fromJson(Map<String, dynamic> json) {
-    return PeerStats(
-      address: json['address'] as String,
-      nodeId: json['nodeId'] as String?,
-      encryptionPublicKey: json['encryptionPublicKey'] as String?,
-      averageLatencyMs: json['averageLatencyMs'] as int? ?? 9999,
-      successCount: json['successCount'] as int? ?? 0,
-      failureCount: json['failureCount'] as int? ?? 0,
-      lastSeen: json['lastSeen'] != null
-          ? DateTime.parse(json['lastSeen'] as String)
-          : null,
-    );
-  }
-
   /// Calculates a score for the peer. Higher is better.
   ///
   /// Score factors:

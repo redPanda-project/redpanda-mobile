@@ -9,10 +9,6 @@ class DecryptedMessage {
   /// When the Full Node received this item (server clock), in ms since epoch.
   final int receivedAtMs;
 
-  /// Sender-chosen send time (from the decrypted ChannelMessage), in ms since
-  /// epoch. 0 if the sender did not set one.
-  final int senderTimestampMs;
-
   /// The channel this message belongs to (derived from the OH the message
   /// was fetched from). Null if the OH has no channel association.
   final String? channelId;
@@ -29,7 +25,6 @@ class DecryptedMessage {
     required this.id,
     required this.content,
     required this.receivedAtMs,
-    this.senderTimestampMs = 0,
     this.channelId,
     this.viaSessionTag = false,
     this.senderMemberIdHex,

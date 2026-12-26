@@ -114,7 +114,6 @@ class RedPandaLightClient implements RedPandaClient {
   final Future<List<InternetAddress>> Function(String host) _lookup;
 
   final SocketFactory _socketFactory;
-  // final Set<String> _knownAddresses = {}; // Replaced by PeerRepository
   final PeerRepository _peerRepository;
   final Map<String, ActivePeer> _peers = {};
 
@@ -165,7 +164,6 @@ class RedPandaLightClient implements RedPandaClient {
   static const int maxConnections = 5;
   static const int coreSlots = 3;
   static const int roamingSlots = 2;
-  static const Duration backoffDuration = Duration(seconds: 10);
 
   /// TCP dial timeout for the default socket factory (see constructor).
   static const Duration connectTimeout = Duration(seconds: 10);
@@ -202,8 +200,6 @@ class RedPandaLightClient implements RedPandaClient {
   final Map<String, DateTime> _nextRetryTime = {};
   final Map<String, int> _retryCounts = {}; // Restored
   final Set<String> _intentionalDisconnects = {};
-  // static const Duration _initialBackoff = Duration(seconds: 2);
-  // static const Duration _maxBackoff = Duration(minutes: 5);
 
   bool get isEncryptionActive => _peers.values.any((p) => p.isEncryptionActive);
   bool get isPongSent => _peers.values.any((p) => p.isPongSent);
@@ -444,26 +440,6 @@ class RedPandaLightClient implements RedPandaClient {
   @override
   Stream<int> get peerCountStream =>
       seededStream(() => [_sendablePeers.length], _peerCountController.stream);
-
-  /// PROVISIONAL: Stream of currently connected peer addresses.
-  Stream<List<String>> get activePeersStream => seededStream(
-    () => [_verifiedAddresses(true)],
-    // The peer-count controller is the change trigger; the addresses are read
-    // fresh on every tick.
-    _peerCountController.stream.map((_) => _verifiedAddresses(true)),
-  );
-
-  Stream<List<String>> get connectingPeersStream => seededStream(
-    () => [_verifiedAddresses(false)],
-    _peerCountController.stream.map((_) => _verifiedAddresses(false)),
-  );
-
-  // "Active" = can carry commands (encryption up, T156), matching the
-  // aggregate status: ActivePeer reports "connected" only at that point.
-  List<String> _verifiedAddresses(bool verified) => _peers.values
-      .where((p) => p.canSendCommands == verified)
-      .map((p) => p.address)
-      .toList();
 
   /// Currently active peer addresses: handshake done AND transport
   /// encryption active ([ActivePeer.canSendCommands], T156).
@@ -6928,7 +6904,6 @@ class RedPandaLightClient implements RedPandaClient {
               ChannelAckUpdate(
                 channelId: oh.channelId!,
                 messageIdHex: _hexEncode(channelMessage.ackMessageId!),
-                timestampMs: channelMessage.timestampMs,
               ),
             );
             diag.accept();
@@ -6945,7 +6920,6 @@ class RedPandaLightClient implements RedPandaClient {
               id: _hexEncode(channelMessage.messageId),
               content: channelMessage.content,
               receivedAtMs: item.receivedAtMs.toInt(),
-              senderTimestampMs: channelMessage.timestampMs,
               channelId: oh.channelId,
               viaSessionTag: viaSessionTag,
             ),
@@ -7920,7 +7894,6 @@ class RedPandaLightClient implements RedPandaClient {
           ChannelAckUpdate(
             channelId: group.groupId,
             messageIdHex: _hexEncode(channelMessage.ackMessageId!),
-            timestampMs: channelMessage.timestampMs,
             memberIdHex: result.senderMemberIdHex,
           ),
         );
@@ -7938,7 +7911,6 @@ class RedPandaLightClient implements RedPandaClient {
           id: _hexEncode(channelMessage.messageId),
           content: channelMessage.content,
           receivedAtMs: item.receivedAtMs.toInt(),
-          senderTimestampMs: channelMessage.timestampMs,
           channelId: group.groupId,
           senderMemberIdHex: result.senderMemberIdHex,
         ),
@@ -8185,7 +8157,6 @@ class RedPandaLightClient implements RedPandaClient {
             ChannelAckUpdate(
               channelId: group.groupId,
               messageIdHex: _hexEncode(channelMessage.ackMessageId!),
-              timestampMs: channelMessage.timestampMs,
               memberIdHex: result.senderMemberIdHex,
             ),
           );
@@ -8207,7 +8178,6 @@ class RedPandaLightClient implements RedPandaClient {
               id: _hexEncode(channelMessage.messageId),
               content: channelMessage.content,
               receivedAtMs: DateTime.now().millisecondsSinceEpoch,
-              senderTimestampMs: channelMessage.timestampMs,
               channelId: group.groupId,
               senderMemberIdHex: result.senderMemberIdHex,
             ),

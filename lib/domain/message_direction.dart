@@ -31,10 +31,4 @@ abstract final class MessageDirection {
 
   /// Fetched from our own mailbox.
   static const int incoming = 1;
-
-  static String name(int direction) => switch (direction) {
-    outgoing => 'outgoing',
-    incoming => 'incoming',
-    _ => 'unknown($direction)',
-  };
 }

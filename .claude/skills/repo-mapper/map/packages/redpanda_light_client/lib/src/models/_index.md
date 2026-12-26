@@ -9,9 +9,6 @@
 
 * 📄 **connection_status.dart** — Enum: `disconnected`, `connecting`, `connected`, `offline`.
 
-* 📄 **peer.dart** — Datenmodell für einen Remote-Node (`Peer`): nodeId, IP,
-  Port, optionales KeyPair, Verbindungsstatus, lastSeen. Enthält `copyWith()`.
-
 * 📄 **peer_stats.dart** — Peer-Metriken (`PeerStats`): Adresse, Latenz,
   Success/Failure-Counts, lastSeen. Scoring-Formel balanciert Latenz,
   Zuverlässigkeit und Zeit-Decay (halbiert nach 24h, 90% nach 1 Woche).

@@ -162,7 +162,6 @@ void main() {
         const ChannelAckUpdate(
           channelId: channelId,
           messageIdHex: messageIdHex,
-          timestampMs: 1,
         ),
       );
       await pump();

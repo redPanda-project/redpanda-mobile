@@ -9,8 +9,7 @@
 * 📁 **[domain/](domain/_index.md)** — Domain-Objekte (Channel, OH-Deskriptoren, ACKs, StateUpdate-Events).
 * 📁 **[garlic/](garlic/_index.md)** — Garlic-Builder, Hop-Auswahl, Node-Scoring, Reverse-Garlic-Blocks, Tag-Stores.
 * 📁 **[generated/](generated/_index.md)** — Generierter Protobuf-Code.
-* 📁 **[mock/](mock/_index.md)** — Mock-Client für Tests.
-* 📁 **[models/](models/_index.md)** — Datenmodelle (NodeId, Peer, KeyPair, ConnectionStatus).
+* 📁 **[models/](models/_index.md)** — Datenmodelle (NodeId, KeyPair, ConnectionStatus).
 * 📁 **[logging/](logging/_index.md)** — `RpLog`-Logger.
 * 📁 **[network/](network/_index.md)** — TCP-Peer-Verbindungen und Protokoll.
 * 📁 **[security/](security/_index.md)** — Transport-Verschlüsselung (AES-256-GCM-Framing).

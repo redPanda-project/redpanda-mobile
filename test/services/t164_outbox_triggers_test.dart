@@ -581,11 +581,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       // 'first' is in flight; the partner confirms 'second' meanwhile.
       client.stateController.add(
-        const ChannelAckUpdate(
-          timestampMs: 0,
-          channelId: channelId,
-          messageIdHex: 'net-b',
-        ),
+        const ChannelAckUpdate(channelId: channelId, messageIdHex: 'net-b'),
       );
       await Future<void>.delayed(const Duration(milliseconds: 50));
       release.complete();
@@ -648,11 +644,7 @@ void main() {
         're-send', () async {
       final (id, netId) = await sentMessage();
       client.stateController.add(
-        ChannelAckUpdate(
-          timestampMs: 0,
-          channelId: channelId,
-          messageIdHex: netId,
-        ),
+        ChannelAckUpdate(channelId: channelId, messageIdHex: netId),
       );
       client.stateController.add(negativeAck(netId));
       await settle();

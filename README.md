@@ -27,7 +27,6 @@ redpanda-mobile/
 ├── packages/
 │   └── redpanda_light_client/     # P2P networking & crypto library
 ├── integration_test/              # Flutter integration tests
-├── assets/                        # Images & static resources
 └── android/ ios/ web/ linux/ macos/ windows/   # Platform runners
 ```
 
@@ -107,9 +106,9 @@ The light client includes tests for encryption handshakes, peer deduplication, c
 
 ### Main App – Integration Tests
 
-```bash
-flutter test integration_test
-```
+The tests in `integration_test/` drive two app instances; the header of each file
+describes how to run it. The emulator tests have a harness, see
+[`tool/emu_duo_e2e/README.md`](tool/emu_duo_e2e/README.md).
 
 ## ⚙️ CI/CD
 

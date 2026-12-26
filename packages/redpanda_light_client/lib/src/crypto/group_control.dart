@@ -225,21 +225,11 @@ class GroupInfoUpdate {
 
   const GroupInfoUpdate({required this.name});
 
-  Uint8List encode() => _toProto().writeToBuffer();
-
   client_pb.GroupInfoUpdate _toProto() {
     final pb = client_pb.GroupInfoUpdate();
     if (name.isNotEmpty) pb.name = name;
     return pb;
   }
-
-  factory GroupInfoUpdate.decode(List<int> bytes) => GroupInfoUpdate(
-    name: decodeClientProto(
-      bytes,
-      client_pb.GroupInfoUpdate.fromBuffer,
-      'GroupInfoUpdate',
-    ).name,
-  );
 }
 
 /// The two-way join handshake over an existing 1:1 channel (Decision 8),

@@ -408,17 +408,4 @@ class DiagCatalogue {
       DiagKey.ringDropped,
     ],
   };
-
-  /// `fetch.item` kinds.
-  static const itemKinds = [
-    'message',
-    'r-ack',
-    'channel-ack',
-    'lookup-answer',
-    'loopback',
-    'oh-update',
-    'group-handshake',
-    'group',
-    'unknown',
-  ];
 }

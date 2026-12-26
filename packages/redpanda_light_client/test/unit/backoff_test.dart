@@ -4,38 +4,8 @@ import 'dart:typed_data';
 
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:test/test.dart';
-import 'package:mocktail/mocktail.dart';
 
 import '../helpers/wait_for.dart';
-
-class FakeSocket extends Fake implements Socket {
-  @override
-  bool setOption(SocketOption option, bool enabled) => true;
-
-  @override
-  StreamSubscription<Uint8List> listen(
-    void Function(Uint8List event)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) {
-    return StreamController<Uint8List>().stream.listen(
-      onData,
-      onError: onError,
-      onDone: onDone,
-      cancelOnError: cancelOnError,
-    );
-  }
-
-  @override
-  void add(List<int> data) {}
-
-  @override
-  void destroy() {}
-
-  @override
-  Future<void> close() async {}
-}
 
 void main() {
   group('RedPandaLightClient Backoff', () {

@@ -49,15 +49,6 @@ class ScriptedSocket implements Socket {
     }
   }
 
-  void replyCommand(int command, List<int> protobufBytes) {
-    final b = BytesBuilder();
-    b.addByte(command);
-    final len = ByteData(4)..setInt32(0, protobufBytes.length, Endian.big);
-    b.add(len.buffer.asUint8List());
-    b.add(protobufBytes);
-    reply(b.toBytes());
-  }
-
   @override
   void add(List<int> data) {
     _outBuffer.addAll(data);
