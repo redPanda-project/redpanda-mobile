@@ -51,7 +51,10 @@ void main() {
     addTearDown(client.disconnect);
     await client.addPeer('127.0.0.1:5301');
     await client.connect();
-    await Future<void>.delayed(const Duration(seconds: 1));
+    await waitFor(
+      () => lines.any((l) => l.contains('still ')),
+      description: 'a connectivity report',
+    );
 
     final reports = lines.where((l) => l.contains('still ')).toList();
     expect(reports, isNotEmpty, reason: 'expected a connectivity report');

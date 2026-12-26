@@ -85,7 +85,12 @@ void main() {
     test('Connects to all seeds initially', () async {
       await client.connect();
       // Allow async loop to trigger
-      await Future.delayed(Duration(milliseconds: 100));
+      await waitFor(
+        () =>
+            connectionAttempts.contains('localhost:1001') &&
+            connectionAttempts.contains('localhost:1002'),
+        description: 'the dials of both seeds',
+      );
 
       expect(connectionAttempts, contains('localhost:1001'));
       expect(connectionAttempts, contains('localhost:1002'));

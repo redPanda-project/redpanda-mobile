@@ -147,14 +147,25 @@ class Fixture {
     await Future<void>.delayed(const Duration(milliseconds: 20));
   }
 
-  /// The deposits whose envelope has [version], in the order sent.
-  Future<List<PeeledPacket>> deposits(int version) async => [
-    for (final p in await net.peeled())
-      if (p.payload.isNotEmpty && p.payload.first == version) p,
-  ];
+  /// The deposits whose envelope has [version], in the order sent. Waits for
+  /// [atLeast] of them, for those the client sends on its own.
+  Future<List<PeeledPacket>> deposits(int version, {int atLeast = 0}) async {
+    final watch = Stopwatch()..start();
+    while (true) {
+      final found = [
+        for (final p in await net.peeled())
+          if (p.payload.isNotEmpty && p.payload.first == version) p,
+      ];
+      if (found.length >= atLeast ||
+          watch.elapsed > const Duration(seconds: 15)) {
+        return found;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
 
-  Future<List<PeeledPacket>> notices() =>
-      deposits(GroupCryptoSession.versionGroupMessage);
+  Future<List<PeeledPacket>> notices({int atLeast = 0}) =>
+      deposits(GroupCryptoSession.versionGroupMessage, atLeast: atLeast);
 
   Future<List<PeeledPacket>> boxes() =>
       deposits(GroupCryptoSession.versionSealedControl);
@@ -634,7 +645,7 @@ void main() {
       expect(f.entry(f.carol).ohId, fill(9));
       expect(f.entry(f.admin).ohId, f.admin.ohId);
       expect(f.entry(f.me).ohId, f.me.ohId);
-      var sent = await f.notices();
+      var sent = await f.notices(atLeast: announced.length + 1);
       expect(sent, hasLength(announced.length + 1));
       expect(sent.last.ohId, fill(9));
       expect((await f.read(sent.last)).ohId, f.own.ohId);

@@ -1188,6 +1188,12 @@ void main() {
             !client.pairingLookupsActive(chan),
         reason: 'the pairing sequence did not run out',
       );
+      // The last lookups may still be on their way out.
+      await pumpUntil(() async {
+        final sent = (await peelAll(node, relays)).where((s) => s.isLookup);
+        return sent.any((s) => s.lookupKeyHex == keys[1]) &&
+            sent.where((s) => s.lookupKeyHex == keys[0]).length >= 4;
+      });
       await Future.delayed(const Duration(milliseconds: 100));
       final lookups = (await peelAll(
         node,
