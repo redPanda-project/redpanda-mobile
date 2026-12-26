@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/client/pending_command_queue.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
@@ -95,7 +96,7 @@ class RedPandaIsolateClient implements RedPandaClient {
   /// `isolate_command_recovery_test.dart` holds every
   /// [CommandRecovery.reestablishedOnWorkerReady] command against exactly
   /// that union, so a command cannot merely CLAIM to be replayed. Public for
-  /// that test only (`package:meta` is not a dependency of this package).
+  /// that test only.
   static const Set<Type> flagOrInitReestablishedCommands = {
     CmdInit,
     CmdConnect,
@@ -918,12 +919,24 @@ void _isolateEntryPoint(SendPort mainSendPort) {
   // "connection reset by peer") so a single bad connection can never take
   // down the whole network worker. The supervision in
   // [RedPandaIsolateClient] remains as the last line of defense.
-  runZonedGuarded(() => _runWorker(mainSendPort), (error, stack) {
+  runZonedGuarded(() => runWorker(mainSendPort), (error, stack) {
     mainSendPort.send(EventLog('RedPandaWorker: uncaught error: $error'));
   });
 }
 
-void _runWorker(SendPort mainSendPort) {
+/// The command loop of the worker. Visible only so that a test worker can run
+/// it with a substitute client ([createClient]); the barrel hides it.
+@visibleForTesting
+void runWorker(
+  SendPort mainSendPort, {
+  RedPandaLightClient Function({
+        required NodeId selfNodeId,
+        required KeyPair selfKeys,
+        List<String> seeds,
+      })
+      createClient =
+      RedPandaLightClient.new,
+}) {
   final receivePort = ReceivePort();
   mainSendPort.send(receivePort.sendPort);
 
@@ -943,7 +956,7 @@ void _runWorker(SendPort mainSendPort) {
       final KeyPair keyPair = message.keyPair ?? await KeyPair.generate();
       final NodeId nodeId = message.nodeId ?? NodeId.fromPublicKey(keyPair);
 
-      client = RedPandaLightClient(
+      client = createClient(
         selfNodeId: nodeId,
         selfKeys: keyPair,
         seeds: message.seeds,

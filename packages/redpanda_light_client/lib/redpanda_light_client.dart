@@ -7,7 +7,7 @@ library;
 
 export 'src/client_facade.dart';
 export 'src/client/redpanda_light_client.dart';
-export 'src/client/isolate_client.dart';
+export 'src/client/isolate_client.dart' hide runWorker;
 export 'src/models/connection_status.dart';
 export 'src/models/node_id.dart';
 export 'src/models/key_pair.dart';
