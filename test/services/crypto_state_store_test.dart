@@ -8,7 +8,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show LazyDatabase, Value;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, LazyDatabase, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,6 +75,31 @@ class _Timer implements Timer {
   int get tick => 0;
   @override
   void cancel() => isActive = false;
+}
+
+/// Delays the reads of the key bundles. With [oneAtATime] every read waits for
+/// the one before, as on one connection.
+class _SlowBundles extends QueryInterceptor {
+  final bool oneAtATime;
+  _SlowBundles({this.oneAtATime = false});
+
+  Future<void> Function()? delay;
+  Future<void> idle = Future.value();
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    final before = oneAtATime ? idle : Future<void>.value();
+    final result = before.then((_) async {
+      if (statement.contains('key_bundles')) await delay?.call();
+      return executor.runSelect(statement, args);
+    });
+    idle = result.then<void>((_) {}, onError: (_) {});
+    return result;
+  }
 }
 
 void main() {
@@ -261,17 +287,18 @@ void main() {
     final store = CryptoStateStore(FakeRedPandaClient(), db);
     Future<void> write(StoredBundle bundle) =>
         store.storeBundles(BundleCacheUpdate(upserts: [bundle]));
-    const later = 1 << 41;
+    // ahead of now in seconds, far behind it in milliseconds
+    final later = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
 
     await write(entry(1, seq: 9, keepUntil: later, signed: _bytes(9)));
     await write(entry(1, seq: 3, keepUntil: later + 1, signed: _bytes(3)));
     expect(await rows(), {1: (9, later, 9)});
 
     // of the same seq the new one, with the longer retention
-    await write(entry(1, seq: 9, signed: _bytes(8)));
+    await write(entry(1, seq: 9, keepUntil: later - 1, signed: _bytes(8)));
     expect(await rows(), {1: (9, later, 8)});
 
-    await write(entry(1, seq: 10));
+    await write(entry(1, seq: 10, keepUntil: later - 1));
     expect(await rows(), {1: (10, later, null)});
 
     // one that has run out binds nothing
@@ -402,6 +429,76 @@ void main() {
     expect(timers.waits, hasLength(1));
     store.dispose();
     expect(timers.last.isActive, isFalse);
+  });
+
+  Future<void> reopen(_SlowBundles slow) async {
+    await db.close();
+    db = AppDatabase.forTesting(
+      NativeDatabase(File('${directory.path}/app.sqlite')).interceptWith(slow),
+    );
+  }
+
+  test('a policy written while the bundles are read is handed over', () async {
+    final slow = _SlowBundles();
+    await reopen(slow);
+    Future<void> write(Uint8List policy) => db
+        .into(db.storedPolicies)
+        .insertOnConflictUpdate(
+          StoredPoliciesCompanion.insert(
+            id: const Value(0),
+            signedPolicy: policy,
+          ),
+        );
+    await write(switched);
+    final reading = Completer<void>();
+    final release = Completer<void>();
+    slow.delay = () {
+      reading.complete();
+      return release.future;
+    };
+    final fake = FakeRedPandaClient()..keepsCryptoState = true;
+
+    final restored = CryptoStateStore(fake, db).restore();
+    await reading.future;
+    await write(_policy('everything'));
+    release.complete();
+    await restored;
+
+    expect(
+      fake.restoredCryptoStates.single.signedPolicy,
+      _policy('everything'),
+    );
+  });
+
+  test('slow bundles do not keep the policy unreadable', () async {
+    final slow = _SlowBundles(oneAtATime: true);
+    await reopen(slow);
+    final fake = FakeRedPandaClient()..keepsCryptoState = true;
+    final timers = _Timers();
+    final store = CryptoStateStore(
+      fake,
+      db,
+      readTimeout: const Duration(milliseconds: 50),
+      createTimer: timers.create,
+    );
+    addTearDown(store.dispose);
+    await store.storePolicy(PolicyStoreRequest(signedPolicy: switched));
+    await store.storeBundles(BundleCacheUpdate(upserts: [entry(1)]));
+    slow.delay = () => Future<void>.delayed(const Duration(milliseconds: 200));
+    final handed = fake.restoredCryptoStates;
+
+    await store.restore();
+    expect(handed.single.bundles, isEmpty);
+    for (var i = 0; i < 6 && handed.last.bundles.isEmpty; i++) {
+      // the read given up on still holds the connection until here
+      await slow.idle;
+      final count = handed.length;
+      timers.last.callback();
+      await until(() => handed.length > count);
+    }
+
+    expect(handed.last.bundles, hasLength(1));
+    expect(handed.last.signedPolicy, switched);
   });
 
   test('a retry ends with the store', () async {

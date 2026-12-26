@@ -12,12 +12,17 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 class CryptoStateStore {
   static const firstRetry = Duration(seconds: 5);
   static const maxRetry = Duration(minutes: 5);
+  static const _maxBundleTimeout = Duration(minutes: 1);
 
   final RedPandaClient _client;
   final AppDatabase _db;
 
   /// How long [restore] waits for a read.
   final Duration _readTimeout;
+
+  /// The bundles can be large: each attempt that fails to read them waits
+  /// longer for the next.
+  late Duration _bundleTimeout = _readTimeout;
   final Timer Function(Duration, void Function()) _createTimer;
 
   Timer? _retry;
@@ -39,12 +44,14 @@ class CryptoStateStore {
   /// after longer and longer waits, and handed over once more.
   Future<void> restore() async {
     if (!_client.keepsCryptoState || _disposed) return;
-    // The policy last: nothing may be written between its read and the
-    // handover that the client would not hear of.
-    final bundlesRead = _read('key bundles', _bundles);
-    final policyRead = _read('stored policy', _storedPolicy);
-    final bundles = await bundlesRead;
-    final policy = await policyRead;
+    // One after the other, as both use one connection. The policy last, so
+    // that a write during a long read of the bundles is not missed.
+    final bundles = await _read('key bundles', _bundles, _bundleTimeout);
+    if (bundles == null) {
+      final longer = _bundleTimeout * 2;
+      _bundleTimeout = longer < _maxBundleTimeout ? longer : _maxBundleTimeout;
+    }
+    final policy = await _read('stored policy', _storedPolicy, _readTimeout);
     if (_disposed) return;
     try {
       await _client.restoreCryptoState(
@@ -70,9 +77,13 @@ class CryptoStateStore {
   }
 
   /// Null if [read] fails or takes too long.
-  Future<({T value})?> _read<T>(String what, Future<T> Function() read) async {
+  Future<({T value})?> _read<T>(
+    String what,
+    Future<T> Function() read,
+    Duration timeout,
+  ) async {
     try {
-      return (value: await read().timeout(_readTimeout));
+      return (value: await read().timeout(timeout));
     } catch (e) {
       debugPrint('CryptoStateStore: failed to read the $what: $e');
       return null;
@@ -145,8 +156,9 @@ class CryptoStateStore {
     await _db.transaction(() async {
       for (final (:fingerprint, :bundle) in _unwritten.values) {
         if (bundle == null) {
-          // The client says which identity, not which seq. It drops only what
-          // has expired or no longer fits its bounds.
+          // The client says which identity, not which seq. It drops what has
+          // expired or no longer fits its bounds, judged by what it knows: a
+          // row it could not read may be newer.
           await (_db.delete(
             _db.keyBundles,
           )..where((row) => row.fingerprint.equals(fingerprint))).go();

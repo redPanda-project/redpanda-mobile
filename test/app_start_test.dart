@@ -1,15 +1,27 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/main.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda/shared/providers.dart';
 
 import 'helpers/fake_redpanda_client.dart';
+import 'helpers/test_database.dart';
 
 class _Client extends FakeRedPandaClient {
   final List<String> calls = [];
 
+  /// How often a state had been handed over at each connect.
+  final List<int> handedAtConnect = [];
+
   @override
-  Future<void> connect() async => calls.add('connect');
+  Future<void> connect() async {
+    calls.add('connect');
+    handedAtConnect.add(restoredCryptoStates.length);
+  }
 }
 
 void main() {
@@ -44,4 +56,43 @@ void main() {
     await pumpEventQueue();
     expect(client.calls, ['watch', 'restore', 'connect']);
   });
+
+  for (final keeps in [true, false]) {
+    testWidgets(
+      'the app ${keeps ? 'hands the stored state over before it '
+                'connects' : 'connects without handing a state over'}',
+      (tester) async {
+        final db = createTestDatabase();
+        final client = _Client()..keepsCryptoState = keeps;
+        addTearDown(() async {
+          await client.disconnect();
+          await db.close();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              dbProvider.overrideWithValue(db),
+              redPandaClientProvider.overrideWithValue(client),
+              channelsProvider.overrideWith((ref) => Stream.value(const [])),
+            ],
+            child: const MyApp(),
+          ),
+        );
+        await tester.pump();
+
+        expect(client.handedAtConnect, [keeps ? 1 : 0]);
+        expect(client.restoredCryptoStates, hasLength(keeps ? 1 : 0));
+
+        // the app has no end of its own for the group retries
+        final groups = ProviderScope.containerOf(
+          tester.element(find.byType(MyApp)),
+        ).read(groupServiceProvider);
+        // outside the fake clock, where cancelling a subscription ends
+        await tester.runAsync(groups.stop);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 3));
+      },
+    );
+  }
 }
