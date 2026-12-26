@@ -122,8 +122,9 @@ LOGCAT_PIDS=()
 # may have an unrelated emulator sitting on 5554/5556.
 kill_our_emulator() { # serial avd_name
   local name
-  name="$(adb -s "$1" emu avd name 2>/dev/null | head -1 | tr -d '\r')"
-  [[ "$name" == "$2" ]] && adb -s "$1" emu kill >/dev/null 2>&1
+  # Bounded: this runs in the EXIT trap, also after adb stopped answering.
+  name="$(timeout -k 1 10 adb -s "$1" emu avd name </dev/null 2>/dev/null | head -1 | tr -d '\r')"
+  [[ "$name" == "$2" ]] && timeout -k 1 10 adb -s "$1" emu kill </dev/null >/dev/null 2>&1
 }
 
 cleanup() {

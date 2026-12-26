@@ -25,13 +25,18 @@ mkdir -p "$TMP/bin"
 PASSED=0
 FAILED=0
 
-# Modes (file $FAKE_DIR/<serial>.mode): ok | after_wifi | never | silent |
-# hang | hang_ignoring_term. Every call is appended to $FAKE_DIR/calls.
+# Modes (file $FAKE_DIR/<serial>.mode): ok | slow (reachable after 3 s) |
+# slow_nc (every probe takes 2 s and fails) | after_wifi | flaky (after_wifi,
+# but the second connect fails) | never (and `svc wifi disable` hangs) |
+# silent | hang | hang_ignoring_term. Only an nc or wget command for the right
+# host and port can connect. Every call is appended to $FAKE_DIR/calls.
 cat >"$TMP/bin/adb" <<'ADB'
 #!/usr/bin/env bash
 serial="$2"
 shift 3
 echo "$serial $*" >>"$FAKE_DIR/calls"
+# The real `adb shell` reads stdin; the gate must not hand it the caller's.
+if read -r _; then echo "$serial read stdin" >>"$FAKE_DIR/calls"; fi
 mode="$(cat "$FAKE_DIR/$serial.mode")"
 case "$mode" in
   silent) exit 1 ;;
@@ -39,10 +44,28 @@ case "$mode" in
   hang) exec sleep 600 ;;
   hang_ignoring_term) trap '' TERM; exec sleep 600 ;;
 esac
+probe='^(toybox )?(nc -w 2 10\.0\.2\.2 8123 |wget .* http://10\.0\.2\.2:8123/)'
+connects() {
+  case "$mode" in
+    ok) true ;;
+    slow) (( $(date +%s) - $(cat "$FAKE_DIR/start") >= 3 )) ;;
+    slow_nc) sleep 2; false ;;
+    after_wifi) [[ -f "$FAKE_DIR/$serial.wifi" ]] ;;
+    flaky)
+      [[ -f "$FAKE_DIR/$serial.wifi" ]] || return 1
+      echo >>"$FAKE_DIR/$serial.tries"
+      # The second round after the switch fails with all three commands.
+      local n
+      n="$(wc -l <"$FAKE_DIR/$serial.tries")"
+      (( n < 2 || n > 4 )) ;;
+    *) false ;;
+  esac
+}
 case "$*" in
+  "svc wifi disable") [[ "$mode" != never ]] || exec sleep 600 ;;
   "svc wifi enable") touch "$FAKE_DIR/$serial.wifi" ;;
   *"echo rc="*)
-    if [[ "$mode" == ok || ( "$mode" == after_wifi && -f "$FAKE_DIR/$serial.wifi" ) ]]; then
+    if [[ "$*" =~ $probe ]] && connects; then
       printf 'rc=0\r\n'
     else
       printf 'rc=1\r\n'
@@ -52,12 +75,13 @@ esac
 ADB
 chmod +x "$TMP/bin/adb"
 
-# run_gate <alice mode> <bob mode> <budget sec> -> sets OUT, RC, ELAPSED, CALLS
+# run_gate <alice mode> <bob mode> <budget sec> [grace sec] -> sets OUT, RC, ELAPSED, CALLS
 run_gate() {
   export FAKE_DIR="$TMP/case"
   rm -rf "$FAKE_DIR"
   mkdir -p "$FAKE_DIR"
   : >"$FAKE_DIR/calls"
+  date +%s >"$FAKE_DIR/start"
   echo "$1" >"$FAKE_DIR/emulator-5554.mode"
   echo "$2" >"$FAKE_DIR/emulator-5556.mode"
   local start=$SECONDS
@@ -65,7 +89,8 @@ run_gate() {
   # Same shell options as run.sh; the outer timeout keeps a broken gate from
   # hanging the test.
   # shellcheck disable=SC2016 # expanded by the inner shell
-  OUT="$(PATH="$TMP/bin:$PATH" RP_HOST_GATE_SEC="$3" SUT="$SUT" timeout -k 1 40 bash -c '
+  OUT="$(PATH="$TMP/bin:$PATH" RP_HOST_GATE_SEC="$3" \
+    RP_HOST_GATE_GRACE_SEC="${4:-}" SUT="$SUT" timeout -k 1 40 bash -c '
     set -euo pipefail
     log() { echo "$*"; }
     die() { echo "ERROR: $*" >&2; exit 1; }
@@ -75,7 +100,7 @@ run_gate() {
     SERIAL_BOB=emulator-5556
     source "$SUT"
     require_host_reachable
-    echo LAUNCH' 2>&1)" || RC=$?
+    echo LAUNCH' 2>&1 <<<"from the terminal")" || RC=$?
   ELAPSED=$(( SECONDS - start ))
   CALLS="$(cat "$FAKE_DIR/calls")"
 }
@@ -93,25 +118,48 @@ check() { # description command...
 
 has() { [[ "$1" == *"$2"* ]]; }
 lacks() { [[ "$1" != *"$2"* ]]; }
+count() { grep -c "^$1\$" "$FAKE_DIR/calls" || true; }
 
 # --- both guests reach the host ---------------------------------------------
 run_gate ok ok 20
 check "both ok: passes" test "$RC" -eq 0
 check "both ok: alice logged" has "$OUT" "rp_alice (emulator-5554) reaches 10.0.2.2:8123"
 check "both ok: bob logged" has "$OUT" "rp_bob (emulator-5556) reaches 10.0.2.2:8123"
+check "both ok: alice probed by TCP" has "$CALLS" "emulator-5554 nc -w 2 10.0.2.2 8123"
+check "both ok: bob probed by TCP" has "$CALLS" "emulator-5556 nc -w 2 10.0.2.2 8123"
 check "both ok: Wi-Fi untouched" lacks "$CALLS" "svc wifi"
+check "both ok: adb gets no stdin" lacks "$CALLS" "read stdin"
 
-# --- one guest reaches the host only after its Wi-Fi was switched ------------
-for late in 5554 5556; do
-  if [[ $late == 5554 ]]; then run_gate after_wifi ok 20; other=5556; else run_gate ok after_wifi 20; other=5554; fi
-  check "late $late: passes" test "$RC" -eq 0
-  check "late $late: its Wi-Fi off" has "$CALLS" "emulator-$late svc wifi disable"
-  check "late $late: its Wi-Fi on" has "$CALLS" "emulator-$late svc wifi enable"
-  check "late $late: other Wi-Fi untouched" lacks "$CALLS" "emulator-$other svc wifi"
-  check "late $late: logged as reachable" has "$OUT" "(emulator-$late) reaches"
-done
+# --- a slow network comes up within the default grace period -----------------
+run_gate ok slow 30
+check "slow: passes" test "$RC" -eq 0
+check "slow: Wi-Fi untouched" lacks "$CALLS" "svc wifi"
+
+# --- guests that reach the host only after their Wi-Fi was switched ----------
+# For bob one success is not enough: the next connect fails.
+run_gate after_wifi flaky 30 0
+check "late: passes" test "$RC" -eq 0
+check "late: Wi-Fi off" has "$CALLS" "emulator-5554 svc wifi disable"
+check "late: Wi-Fi on" has "$CALLS" "emulator-5554 svc wifi enable"
+check "late: connected three times" \
+  test "$(count "emulator-5554 nc .*")" -eq 4
+check "late: three in a row after the failure" \
+  test "$(count "emulator-5556 nc .*")" -eq 6
+check "late: no stdin for svc wifi" lacks "$CALLS" "read stdin"
 
 # --- a guest never reaches the host, or adb fails for it ---------------------
+# Also: a hanging `disable` is still followed by `enable`, one switch only, and
+# none for the guest whose adb is silent.
+run_gate silent never 15 0
+check "never: fails" test "$RC" -eq 1
+check "never: app not launched" lacks "$OUT" "LAUNCH"
+check "never: names both reasons" has "$OUT" \
+  "not reachable within 15s from emulator rp_alice (emulator-5554): adb did not answer, emulator rp_bob (emulator-5556): TCP connect fails"
+check "never: switched once" test "$(count "emulator-5556 svc wifi disable")" -eq 1
+check "never: enabled again" test "$(count "emulator-5556 svc wifi enable")" -eq 1
+check "never: silent adb not switched" lacks "$CALLS" "emulator-5554 svc wifi"
+check "never: within the budget" test "$ELAPSED" -le 17
+
 expect_abort() { # label budget reason
   check "$1: fails" test "$RC" -eq 1
   check "$1: app not launched" lacks "$OUT" "LAUNCH"
@@ -121,29 +169,18 @@ expect_abort() { # label budget reason
   # 1 s clock granularity, 1 s `timeout -k`, 1 s slack for a loaded runner.
   check "$1: within the budget" test "$ELAPSED" -le $(($2 + 3))
 }
-run_gate ok never 4
-expect_abort "never" 4 "TCP connect fails"
-run_gate ok silent 4
-expect_abort "adb silent" 4 "adb did not answer"
-run_gate ok hang 4
-expect_abort "adb hangs" 4 "adb did not answer"
-run_gate ok hang_ignoring_term 4
-expect_abort "adb ignores TERM" 4 "adb did not answer"
-
-# The Wi-Fi is switched again while the guest stays cut off.
-export RP_HOST_GATE_RETOGGLE_SEC=2
-run_gate ok never 7
-unset RP_HOST_GATE_RETOGGLE_SEC
-check "retoggle: fails" test "$RC" -eq 1
-check "retoggle: switched more than once" \
-  test "$(grep -c '^emulator-5556 svc wifi disable$' "$FAKE_DIR/calls")" -ge 2
+# A probe that takes its time is not mistaken for a silent adb at the end.
+run_gate ok slow_nc 5
+expect_abort "slow nc" 5 "TCP connect fails"
+run_gate ok hang_ignoring_term 6
+expect_abort "adb ignores TERM" 6 "adb did not answer"
 
 # One budget for both guests, not one each.
-run_gate hang hang 4
+run_gate hang hang 6
 check "both hang: fails" test "$RC" -eq 1
 check "both hang: names alice" has "$OUT" "emulator rp_alice (emulator-5554)"
 check "both hang: names bob" has "$OUT" "emulator rp_bob (emulator-5556)"
-check "both hang: within one budget" test "$ELAPSED" -le 7
+check "both hang: within one budget" test "$ELAPSED" -le 9
 
 # --- run.sh runs the gate before it launches the app -------------------------
 OUT="" RC=0 ELAPSED=0
