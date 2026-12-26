@@ -111,11 +111,13 @@ final class ClientCryptoState {
   BundleVerifier? get bundles => _bundles;
 
   /// The app's stored content. The first call puts a policy into effect; a
-  /// later one only updates the stored policy.
+  /// later one adds what could be read since: the stored policy, and bundles
+  /// next to those already known.
   Future<void> restore(StoredCryptoState state) async {
     _store.restore(state.signedPolicy, unreadable: state.policyUnreadable);
     if (_restoring) {
       await ready;
+      _bundles!.restore(_entries(state.bundles));
       await _storeChanged();
       return;
     }
@@ -123,22 +125,12 @@ final class ClientCryptoState {
     try {
       final service = await PolicyService.create(_registry, _root, _store);
       _changes = service.changes.listen(_applied);
-      _bundles =
-          BundleVerifier(
-            registry: _registry,
-            unixSeconds: _unixSeconds,
-            acceptsSigSet: (ids) => service.current.acceptsSigSet(ids),
-            onChanged: _bundlesChanged,
-          )..restore([
-            for (final bundle in state.bundles)
-              BundleCacheEntry(
-                fingerprint: bundle.fingerprint,
-                seq: bundle.seq,
-                bundleHash: bundle.bundleHash,
-                keepUntil: bundle.keepUntil,
-                signedBundle: bundle.signedBundle,
-              ),
-          ]);
+      _bundles = BundleVerifier(
+        registry: _registry,
+        unixSeconds: _unixSeconds,
+        acceptsSigSet: (ids) => service.current.acceptsSigSet(ids),
+        onChanged: _bundlesChanged,
+      )..restore(_entries(state.bundles));
       _service = service;
       final origin = service.storedPolicy == StoredPolicy.inUse
           ? 'the stored policy'
@@ -156,6 +148,17 @@ final class ClientCryptoState {
       _ready.completeError(e, stack);
     }
   }
+
+  static List<BundleCacheEntry> _entries(List<StoredBundle> bundles) => [
+    for (final bundle in bundles)
+      BundleCacheEntry(
+        fingerprint: bundle.fingerprint,
+        seq: bundle.seq,
+        bundleHash: bundle.bundleHash,
+        keepUntil: bundle.keepUntil,
+        signedBundle: bundle.signedBundle,
+      ),
+  ];
 
   /// See [AppPolicyStore.confirm].
   Future<void> confirmPersisted(
@@ -256,25 +259,31 @@ final class ClientCryptoState {
     }
   }
 
+  /// Must not throw: the verifier would report the same identities again with
+  /// every call.
   void _bundlesChanged(Map<Fingerprint, BundleCacheEntry?> changes) {
-    _emit(
-      BundleCacheUpdate(
-        upserts: [
-          for (final entry in changes.values)
-            if (entry != null)
-              StoredBundle(
-                fingerprint: entry.fingerprint,
-                seq: entry.seq,
-                bundleHash: entry.bundleHash,
-                keepUntil: entry.keepUntil,
-                signedBundle: entry.signedBundle,
-              ),
-        ],
-        removed: [
-          for (final MapEntry(:key, :value) in changes.entries)
-            if (value == null) key.bytes,
-        ],
-      ),
-    );
+    try {
+      _emit(
+        BundleCacheUpdate(
+          upserts: [
+            for (final entry in changes.values)
+              if (entry != null)
+                StoredBundle(
+                  fingerprint: entry.fingerprint,
+                  seq: entry.seq,
+                  bundleHash: entry.bundleHash,
+                  keepUntil: entry.keepUntil,
+                  signedBundle: entry.signedBundle,
+                ),
+          ],
+          removed: [
+            for (final MapEntry(:key, :value) in changes.entries)
+              if (value == null) key.bytes,
+          ],
+        ),
+      );
+    } catch (e) {
+      RpLog.info('changed key bundles cannot be handed to the app: $e');
+    }
   }
 }

@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show LazyDatabase, Value;
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
@@ -19,6 +20,7 @@ import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/crypto_state_store.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
@@ -41,6 +43,38 @@ Uint8List _policy(String name) {
 
 Uint8List _bytes(int value, [int length = 32]) =>
     Uint8List(length)..fillRange(0, length, value);
+
+/// Timers that fire when the test says so.
+class _Timers {
+  final List<Duration> waits = [];
+  late _Timer last;
+
+  Timer create(Duration wait, void Function() callback) {
+    waits.add(wait);
+    return last = _Timer(callback);
+  }
+
+  Future<void> fire() async {
+    final count = waits.length;
+    last.callback();
+    // until the reads it started are through
+    for (var i = 0; i < 100 && waits.length == count; i++) {
+      await pumpEventQueue();
+    }
+  }
+}
+
+class _Timer implements Timer {
+  final void Function() callback;
+  _Timer(this.callback);
+
+  @override
+  bool isActive = true;
+  @override
+  int get tick => 0;
+  @override
+  void cancel() => isActive = false;
+}
 
 void main() {
   final switched = _policy('switch');
@@ -204,6 +238,227 @@ void main() {
       expect(fake.policyConfirmations.single.stored, isTrue);
     },
   );
+
+  StoredBundle entry(
+    int id, {
+    int seq = 1,
+    int keepUntil = 1 << 40,
+    Uint8List? signed,
+  }) => StoredBundle(
+    fingerprint: _bytes(id),
+    seq: seq,
+    bundleHash: _bytes(seq % 256),
+    keepUntil: keepUntil,
+    signedBundle: signed,
+  );
+
+  Future<Map<int, (int, int, int?)>> rows() async => {
+    for (final row in await db.select(db.keyBundles).get())
+      row.fingerprint.first: (row.seq, row.keepUntil, row.signedBundle?.first),
+  };
+
+  test('a write never lowers the seq of a kept identity', () async {
+    final store = CryptoStateStore(FakeRedPandaClient(), db);
+    Future<void> write(StoredBundle bundle) =>
+        store.storeBundles(BundleCacheUpdate(upserts: [bundle]));
+    const later = 1 << 41;
+
+    await write(entry(1, seq: 9, keepUntil: later, signed: _bytes(9)));
+    await write(entry(1, seq: 3, keepUntil: later + 1, signed: _bytes(3)));
+    expect(await rows(), {1: (9, later, 9)});
+
+    // of the same seq the new one, with the longer retention
+    await write(entry(1, seq: 9, signed: _bytes(8)));
+    expect(await rows(), {1: (9, later, 8)});
+
+    await write(entry(1, seq: 10));
+    expect(await rows(), {1: (10, later, null)});
+
+    // one that has run out binds nothing
+    await write(entry(2, seq: 9, keepUntil: 5));
+    await write(entry(2, seq: 3));
+    expect((await rows())[2], (3, 1 << 40, null));
+  });
+
+  test('a failed write of bundles goes with the next one', () async {
+    final store = CryptoStateStore(FakeRedPandaClient(), db);
+    await store.storeBundles(BundleCacheUpdate(upserts: [entry(3)]));
+    for (final change in ['INSERT', 'DELETE']) {
+      await db.customStatement(
+        'CREATE TRIGGER full_$change BEFORE $change ON key_bundles '
+        "BEGIN SELECT RAISE(FAIL, 'disk full'); END",
+      );
+    }
+    await expectLater(
+      store.storeBundles(BundleCacheUpdate(upserts: [entry(1)])),
+      throwsA(anything),
+    );
+    await expectLater(
+      store.storeBundles(BundleCacheUpdate(removed: [_bytes(3)])),
+      throwsA(anything),
+    );
+    await db.customStatement('DROP TRIGGER full_INSERT');
+    await db.customStatement('DROP TRIGGER full_DELETE');
+    await store.storeBundles(BundleCacheUpdate(upserts: [entry(2)]));
+    expect((await rows()).keys, unorderedEquals([1, 2]));
+  });
+
+  test('a row that cannot be deleted costs no other one', () async {
+    final fake = FakeRedPandaClient()..keepsCryptoState = true;
+    final store = CryptoStateStore(fake, db);
+    await store.storeBundles(BundleCacheUpdate(upserts: [entry(1)]));
+    await db
+        .into(db.keyBundles)
+        .insert(
+          KeyBundlesCompanion.insert(
+            fingerprint: _bytes(4, 5),
+            seq: 1,
+            bundleHash: _bytes(104),
+            keepUntil: 1,
+            updatedAt: 0,
+          ),
+        );
+    await db.customStatement(
+      'CREATE TRIGGER kept BEFORE DELETE ON key_bundles '
+      "BEGIN SELECT RAISE(FAIL, 'read only'); END",
+    );
+    await store.restore();
+    expect(fake.restoredCryptoStates.single.bundles.single.fingerprint, [
+      ..._bytes(1),
+    ]);
+  });
+
+  test('where nothing is stored, a request is written', () async {
+    final fake = FakeRedPandaClient();
+    await CryptoStateStore(fake, db).storePolicy(
+      PolicyStoreRequest(
+        signedPolicy: _policy('everything'),
+        replaces: switched,
+      ),
+    );
+    expect(await stored(), _policy('everything'));
+    expect(fake.policyConfirmations.single.stored, isTrue);
+  });
+
+  test('what cannot be read is read again with growing waits', () async {
+    await CryptoStateStore(
+      FakeRedPandaClient(),
+      db,
+    ).storePolicy(PolicyStoreRequest(signedPolicy: switched));
+    Future<void> rename(String from, String to) =>
+        db.customStatement('ALTER TABLE $from RENAME TO $to');
+    await rename('stored_policies', 'gone');
+
+    final timers = _Timers();
+    final (first, updates) = await client();
+    final store = CryptoStateStore(first, db, createTimer: timers.create);
+    addTearDown(store.dispose);
+    await store.restore();
+    await until(() => epoch(updates) == 1);
+    while (timers.waits.length < 9) {
+      await timers.fire();
+    }
+    expect(
+      [for (final wait in timers.waits) wait.inSeconds],
+      [5, 10, 20, 40, 80, 160, 300, 300, 300],
+    );
+
+    await rename('gone', 'stored_policies');
+    await timers.fire();
+    await until(() => epoch(updates) == 2);
+    expect(timers.waits, hasLength(9));
+  });
+
+  test('unreadable bundles are handed over later', () async {
+    final fake = FakeRedPandaClient()..keepsCryptoState = true;
+    final timers = _Timers();
+    final store = CryptoStateStore(fake, db, createTimer: timers.create);
+    await store.storeBundles(BundleCacheUpdate(upserts: [entry(1)]));
+    await db.customStatement('ALTER TABLE key_bundles RENAME TO gone');
+    await store.restore();
+    expect(fake.restoredCryptoStates.single.bundles, isEmpty);
+    expect(fake.restoredCryptoStates.single.policyUnreadable, isFalse);
+
+    await db.customStatement('ALTER TABLE gone RENAME TO key_bundles');
+    await timers.fire();
+    expect(fake.restoredCryptoStates.last.bundles, hasLength(1));
+    expect(timers.waits, hasLength(1));
+  });
+
+  test('a read that hangs does not hold the start up', () async {
+    final hanging = AppDatabase.forTesting(
+      LazyDatabase(() => Completer<NativeDatabase>().future),
+    );
+    final fake = FakeRedPandaClient()..keepsCryptoState = true;
+    final timers = _Timers();
+    final store = CryptoStateStore(
+      fake,
+      hanging,
+      readTimeout: const Duration(milliseconds: 20),
+      createTimer: timers.create,
+    );
+    await store.restore();
+    expect(fake.restoredCryptoStates.single.policyUnreadable, isTrue);
+    expect(timers.waits, hasLength(1));
+    store.dispose();
+    expect(timers.last.isActive, isFalse);
+  });
+
+  test('a retry ends with the store', () async {
+    final fake = FakeRedPandaClient()..keepsCryptoState = true;
+    final timers = _Timers();
+    final store = CryptoStateStore(fake, db, createTimer: timers.create);
+    await db.customStatement('ALTER TABLE key_bundles RENAME TO gone');
+    await store.restore();
+    store.dispose();
+    expect(timers.last.isActive, isFalse);
+    // one that had fired already
+    await timers.fire();
+    expect(fake.restoredCryptoStates, hasLength(1));
+  });
+
+  for (final (name, end) in [
+    (
+      'stop',
+      (MessageSyncService service, ProviderContainer _) {
+        unawaited(service.stop());
+      },
+    ),
+    (
+      'the provider going',
+      (MessageSyncService _, ProviderContainer scope) {
+        scope.dispose();
+      },
+    ),
+  ]) {
+    // a timer that is left fails a widget test
+    testWidgets('$name ends the retries', (tester) async {
+      final broken = AppDatabase.forTesting(
+        LazyDatabase(() => throw const FileSystemException('gone')),
+      );
+      final fake = FakeRedPandaClient()..keepsCryptoState = true;
+      final scope = ProviderContainer(
+        overrides: [
+          redPandaClientProvider.overrideWithValue(fake),
+          dbProvider.overrideWithValue(broken),
+        ],
+      );
+      final service = scope.read(messageSyncServiceProvider);
+      await service.restoreCryptoState();
+      expect(fake.restoredCryptoStates, hasLength(1));
+      end(service, scope);
+    });
+  }
+
+  test('the sync service writes what the client reports', () async {
+    final fake = FakeRedPandaClient();
+    sync(fake);
+    fake.stateController.add(BundleCacheUpdate(upserts: [entry(1)]));
+    fake.stateController.add(PolicyStoreRequest(signedPolicy: switched));
+    await until(() => fake.policyConfirmations.isNotEmpty);
+    expect((await rows()).keys, [1]);
+    expect(await stored(), switched);
+  });
 
   test('bundles are written, deleted and handed back in order', () async {
     StoredBundle bundle(int id, {Uint8List? signed, int seq = 1}) =>

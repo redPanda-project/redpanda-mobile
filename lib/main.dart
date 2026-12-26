@@ -119,6 +119,23 @@ ThemeData _buildTheme(Brightness brightness) {
   );
 }
 
+/// The first connection of a start. A client that keeps a crypto state is
+/// handed the stored one before, and its policy status is watched from before
+/// that; otherwise neither is touched.
+void connectAtStart(
+  RedPandaClient client, {
+  required void Function() watchPolicyStatus,
+  required Future<void> Function() restoreCryptoState,
+}) {
+  if (!client.keepsCryptoState) {
+    // Synchronous connection trigger (KeyPair gen is now fast)
+    client.connect();
+    return;
+  }
+  watchPolicyStatus();
+  unawaited(restoreCryptoState().then((_) => client.connect()));
+}
+
 class MyApp extends ConsumerStatefulWidget {
   const MyApp({super.key});
 
@@ -130,16 +147,15 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   void initState() {
     super.initState();
-    final client = ref.read(redPandaClientProvider);
-    final syncService = ref.read(messageSyncServiceProvider);
-    if (client.keepsCryptoState) {
-      _cryptoStatus = ref.listenManual(cryptoPolicyStatusProvider, (_, _) {});
-      // The stored policy is handed over before the first connection.
-      unawaited(syncService.restoreCryptoState().then((_) => client.connect()));
-    } else {
-      // Synchronous connection trigger (KeyPair gen is now fast)
-      client.connect();
-    }
+    connectAtStart(
+      ref.read(redPandaClientProvider),
+      watchPolicyStatus: () => _cryptoStatus = ref.listenManual(
+        cryptoPolicyStatusProvider,
+        (_, _) {},
+      ),
+      restoreCryptoState: () =>
+          ref.read(messageSyncServiceProvider).restoreCryptoState(),
+    );
     // T180: net.ifaces snapshots on every connected/disconnected change.
     ref
         .read(fieldDiagnosticsServiceProvider)
@@ -148,6 +164,7 @@ class _MyAppState extends ConsumerState<MyApp> {
         );
 
     // MS02: persist incoming messages/cursors, restore OHs, retry sends
+    final syncService = ref.read(messageSyncServiceProvider);
     syncService.start();
     unawaited(
       syncService.restorePersistedState().catchError(

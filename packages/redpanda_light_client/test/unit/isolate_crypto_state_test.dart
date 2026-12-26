@@ -99,6 +99,39 @@ class _App {
 void main() {
   final switched = vectorPolicy('switch');
 
+  test('keeps a crypto state with the switch on and a root only', () {
+    for (final (protocol24, root, keeps) in [
+      (false, null, false),
+      (false, testnetRootJson, false),
+      (true, null, false),
+      (true, testnetRootJson, true),
+    ]) {
+      final client = RedPandaIsolateClient(
+        seeds: const [],
+        protocol24: protocol24,
+        testRootJson: root,
+        workerEntryPoint: _worker,
+      );
+      addTearDown(client.dispose);
+      expect(client.keepsCryptoState, keeps, reason: '$protocol24 $root');
+    }
+  });
+
+  test('a policy read late is in effect, also in the next worker', () async {
+    final app = _App();
+    await app.client.restoreCryptoState(
+      const StoredCryptoState(policyUnreadable: true),
+    );
+    await waitFor(() => app.epochs.length == 1);
+    await app.client.restoreCryptoState(
+      StoredCryptoState(signedPolicy: switched),
+    );
+    await waitFor(() => app.epochs.length == 2);
+    await app.respawn();
+    expect(app.epochs, [1, 2, 2]);
+    expect(app.requests, isEmpty);
+  });
+
   test('the worker dies before it asks for the write', () async {
     final app = _App();
     await app.start();

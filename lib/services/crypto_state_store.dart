@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:redpanda/database/database.dart';
@@ -7,52 +10,88 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 /// the start and writes what the client asks for. Nothing here judges a policy
 /// or a bundle; the network isolate does.
 class CryptoStateStore {
+  static const firstRetry = Duration(seconds: 5);
+  static const maxRetry = Duration(minutes: 5);
+
   final RedPandaClient _client;
   final AppDatabase _db;
 
-  CryptoStateStore(this._client, this._db);
+  /// How long [restore] waits for a read.
+  final Duration _readTimeout;
+  final Timer Function(Duration, void Function()) _createTimer;
+
+  Timer? _retry;
+  Duration _retryDelay = firstRetry;
+  bool _disposed = false;
+
+  CryptoStateStore(
+    this._client,
+    this._db, {
+    this._readTimeout = const Duration(seconds: 5),
+    this._createTimer = Timer.new,
+  });
 
   /// Hands the stored state to the client. Never throws; does nothing, and
   /// reads nothing, without [RedPandaClient.keepsCryptoState].
+  ///
+  /// What cannot be read in time is handed over as unreadable or left out, so
+  /// that the start does not depend on the database. It is then read again,
+  /// after longer and longer waits, and handed over once more.
   Future<void> restore() async {
-    if (!_client.keepsCryptoState) return;
-    Uint8List? policy;
-    var unreadable = false;
-    try {
-      policy = await _storedPolicy();
-    } catch (e) {
-      debugPrint('CryptoStateStore: failed to read the stored policy: $e');
-      unreadable = true;
-    }
-    var bundles = const <StoredBundle>[];
-    try {
-      bundles = await _bundles();
-    } catch (e) {
-      debugPrint('CryptoStateStore: failed to read the key bundles: $e');
-    }
+    if (!_client.keepsCryptoState || _disposed) return;
+    // The policy last: nothing may be written between its read and the
+    // handover that the client would not hear of.
+    final bundlesRead = _read('key bundles', _bundles);
+    final policyRead = _read('stored policy', _storedPolicy);
+    final bundles = await bundlesRead;
+    final policy = await policyRead;
+    if (_disposed) return;
     try {
       await _client.restoreCryptoState(
         StoredCryptoState(
-          signedPolicy: policy,
-          policyUnreadable: unreadable,
-          bundles: bundles,
+          signedPolicy: policy?.value,
+          policyUnreadable: policy == null,
+          bundles: bundles?.value ?? const [],
         ),
       );
     } catch (e) {
       debugPrint('CryptoStateStore: failed to hand over the crypto state: $e');
     }
+    if (_disposed || (policy != null && bundles != null)) return;
+    _retry = _createTimer(_retryDelay, () => unawaited(restore()));
+    final doubled = _retryDelay * 2;
+    _retryDelay = doubled < maxRetry ? doubled : maxRetry;
+  }
+
+  /// Ends the retries of [restore].
+  void dispose() {
+    _disposed = true;
+    _retry?.cancel();
+  }
+
+  /// Null if [read] fails or takes too long.
+  Future<({T value})?> _read<T>(String what, Future<T> Function() read) async {
+    try {
+      return (value: await read().timeout(_readTimeout));
+    } catch (e) {
+      debugPrint('CryptoStateStore: failed to read the $what: $e');
+      return null;
+    }
   }
 
   /// Writes the policy and tells the client whether it is stored. It is not
   /// written over anything else than what the client knew: a request of an
-  /// earlier network worker may have been written in between.
+  /// earlier network worker may have been written in between. Where nothing is
+  /// stored, writing loses nothing.
   Future<void> storePolicy(PolicyStoreRequest request) async {
     var stored = false;
     try {
       stored = await _db.transaction(() async {
         final current = await _storedPolicy();
         if (listEquals(current, request.signedPolicy)) return true;
-        if (!listEquals(current, request.replaces)) return false;
+        if (current != null && !listEquals(current, request.replaces)) {
+          return false;
+        }
         await _db
             .into(_db.storedPolicies)
             .insertOnConflictUpdate(
@@ -83,35 +122,76 @@ class CryptoStateStore {
     }
   }
 
-  Future<void> storeBundles(BundleCacheUpdate update) {
+  /// Changes whose write failed wait for the next one, as the client reports
+  /// each only once; null deletes. Keyed by fingerprint.
+  final Map<String, ({Uint8List fingerprint, StoredBundle? bundle})>
+  _unwritten = {};
+
+  /// Calls must not overlap.
+  Future<void> storeBundles(BundleCacheUpdate update) async {
+    void queue(Uint8List fingerprint, StoredBundle? bundle) {
+      final key = base64.encode(fingerprint);
+      _unwritten.remove(key);
+      _unwritten[key] = (fingerprint: fingerprint, bundle: bundle);
+    }
+
+    for (final fingerprint in update.removed) {
+      queue(fingerprint, null);
+    }
+    for (final bundle in update.upserts) {
+      queue(bundle.fingerprint, bundle);
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
-    return _db.transaction(() async {
-      for (final fingerprint in update.removed) {
-        await (_db.delete(
-          _db.keyBundles,
-        )..where((row) => row.fingerprint.equals(fingerprint))).go();
-      }
-      for (final bundle in update.upserts) {
-        await _db
-            .into(_db.keyBundles)
-            .insertOnConflictUpdate(
-              KeyBundlesCompanion.insert(
-                fingerprint: bundle.fingerprint,
-                seq: bundle.seq,
-                bundleHash: bundle.bundleHash,
-                keepUntil: bundle.keepUntil,
-                signedBundle: Value(bundle.signedBundle),
-                updatedAt: now,
-              ),
-            );
+    await _db.transaction(() async {
+      for (final (:fingerprint, :bundle) in _unwritten.values) {
+        if (bundle == null) {
+          // The client says which identity, not which seq. It drops only what
+          // has expired or no longer fits its bounds.
+          await (_db.delete(
+            _db.keyBundles,
+          )..where((row) => row.fingerprint.equals(fingerprint))).go();
+        } else {
+          await _upsert(bundle, now);
+        }
       }
     });
+    _unwritten.clear();
   }
+
+  /// Never lowers the stored seq of an identity that is still kept: the client
+  /// may not know the row, if it could not be read.
+  Future<void> _upsert(StoredBundle bundle, int now) => _db
+      .into(_db.keyBundles)
+      .insert(
+        KeyBundlesCompanion.insert(
+          fingerprint: bundle.fingerprint,
+          seq: bundle.seq,
+          bundleHash: bundle.bundleHash,
+          keepUntil: bundle.keepUntil,
+          signedBundle: Value(bundle.signedBundle),
+          updatedAt: now,
+        ),
+        onConflict: DoUpdate.withExcluded(
+          (old, excluded) => KeyBundlesCompanion.custom(
+            seq: excluded.seq,
+            bundleHash: excluded.bundleHash,
+            keepUntil: FunctionCallExpression<int>('max', [
+              old.keepUntil,
+              excluded.keepUntil,
+            ]),
+            signedBundle: excluded.signedBundle,
+            updatedAt: excluded.updatedAt,
+          ),
+          where: (old, excluded) =>
+              excluded.seq.isBiggerOrEqual(old.seq) |
+              old.keepUntil.isSmallerOrEqualValue(now ~/ 1000),
+        ),
+      );
 
   Future<Uint8List?> _storedPolicy() async =>
       (await _db.select(_db.storedPolicies).getSingleOrNull())?.signedPolicy;
 
-  /// Least recently changed first. Rows of no use are deleted.
+  /// Least recently changed first. Rows of no use are left out and deleted.
   Future<List<StoredBundle>> _bundles() async {
     final rows =
         await (_db.select(_db.keyBundles)..orderBy([
@@ -131,9 +211,13 @@ class CryptoStateStore {
       if (bundle.hasUsableLengths) {
         bundles.add(bundle);
       } else {
-        await (_db.delete(
-          _db.keyBundles,
-        )..where((r) => r.fingerprint.equals(row.fingerprint))).go();
+        try {
+          await (_db.delete(
+            _db.keyBundles,
+          )..where((r) => r.fingerprint.equals(row.fingerprint))).go();
+        } catch (e) {
+          debugPrint('CryptoStateStore: failed to delete a key bundle: $e');
+        }
       }
     }
     return bundles;

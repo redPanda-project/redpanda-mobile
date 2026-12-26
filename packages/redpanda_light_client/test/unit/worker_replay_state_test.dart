@@ -646,4 +646,34 @@ void main() {
       [(3, 1), (1, 2)],
     );
   });
+
+  test('a second handover of the crypto state adds to the first', () {
+    StoredBundle bundle(int id, {int seq = 1}) => StoredBundle(
+      fingerprint: Uint8List(32)..[0] = id,
+      seq: seq,
+      bundleHash: Uint8List(32),
+      keepUntil: 10,
+    );
+    final replay = WorkerReplayState()
+      ..recordCryptoState(const StoredCryptoState(policyUnreadable: true))
+      ..apply(
+        BundleCacheUpdate(upserts: [bundle(1, seq: 3), bundle(2, seq: 3)]),
+      )
+      ..recordCryptoState(
+        StoredCryptoState(
+          signedPolicy: Uint8List.fromList([2]),
+          bundles: [bundle(2, seq: 9), bundle(1), bundle(4)],
+        ),
+      )
+      ..recordCryptoState(const StoredCryptoState(policyUnreadable: true));
+
+    final state =
+        (replay.replayCommands().first as CmdRestoreCryptoState).state;
+    expect(state.signedPolicy, [2]);
+    expect(state.policyUnreadable, isFalse);
+    expect(
+      {for (final b in state.bundles) b.fingerprint[0]: b.seq},
+      {1: 3, 2: 9, 4: 1},
+    );
+  });
 }

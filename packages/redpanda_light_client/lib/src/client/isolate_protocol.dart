@@ -309,8 +309,6 @@ class CmdRestoreOutboundHandle extends IsolateCommand {
   });
 }
 
-/// Feeds persisted node scores (MS06) back into the isolate on startup.
-/// [NodeScore] carries only primitives and is isolate-sendable.
 /// See `RedPandaClient.restoreCryptoState`. A respawned worker gets the
 /// confirmed policy and the current bundles.
 class CmdRestoreCryptoState extends IsolateCommand {
@@ -333,6 +331,8 @@ class CmdPolicyPersisted extends IsolateCommand {
   CmdPolicyPersisted(this.signedPolicy, {required this.stored});
 }
 
+/// Feeds persisted node scores (MS06) back into the isolate on startup.
+/// [NodeScore] carries only primitives and is isolate-sendable.
 class CmdRestoreNodeScores extends IsolateCommand {
   @override
   CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;

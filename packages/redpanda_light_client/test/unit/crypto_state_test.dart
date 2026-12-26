@@ -6,13 +6,17 @@ import 'dart:typed_data';
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/client/crypto_state.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
 import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
+import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
 import 'package:test/test.dart';
 
+import '../crypto_core/support/counting_provider.dart';
 import '../helpers/policy_vectors.dart';
 import '../helpers/wait_for.dart';
 
@@ -186,6 +190,74 @@ void main() {
       expect(c.requests, isEmpty);
     });
 
+    test(
+      'one that could not be read is taken over once it is handed in',
+      () async {
+        final c = await _client();
+        await c.client.restoreCryptoState(
+          const StoredCryptoState(policyUnreadable: true),
+        );
+        await waitFor(() => c.epoch == 1);
+        await c.client.restoreCryptoState(
+          StoredCryptoState(signedPolicy: switched),
+        );
+        await waitFor(() => c.epoch == 2);
+        expect(c.requests, isEmpty);
+      },
+    );
+
+    test('a newer one that waits is asked for again once what is stored is '
+        'known', () async {
+      final c = await _restored();
+      final newer = vectorPolicy('everything');
+      final result = c.client.acceptPolicy(newer);
+      await c.requested();
+      // an earlier worker has written in between
+      c.client.confirmPolicyPersisted(switched, stored: true);
+      c.client.confirmPolicyPersisted(newer, stored: false);
+      expect((await result).decision, PolicyDecision.notStored);
+      await c.requested(2);
+      expect(c.requests.last.signedPolicy, newer);
+      expect(c.requests.last.replaces, switched);
+      // once only: a second failure is not retried by itself
+      c.client.confirmPolicyPersisted(newer, stored: false);
+      await pumpEventQueue();
+      expect(c.requests, hasLength(2));
+      expect(c.epoch, 2);
+    });
+
+    test('a confirmation while the client is being set up counts', () async {
+      final provider = CountingProvider(StandardCryptoProvider());
+      final registry = SuiteRegistry.standard(provider);
+      final updates = <StateUpdate>[];
+      final state = ClientCryptoState(
+        registry,
+        parsePolicyRoot(registry, testnetRootJson),
+        updates.add,
+        unixSeconds: () => 1800000000,
+      );
+      addTearDown(state.close);
+      // two root signatures of the baseline; the third verification is of the
+      // stored policy, which has been read by then
+      provider.onVerify = () {
+        if (provider.verified.length == 3) {
+          unawaited(
+            state.confirmPersisted(vectorPolicy('everything'), stored: true),
+          );
+        }
+      };
+      await state.restore(StoredCryptoState(signedPolicy: switched));
+      expect(state.policy!.current.epoch, 3);
+    });
+
+    test('closing fails a save that waits for the app', () async {
+      final c = await _restored(persistTimeout: const Duration(hours: 1));
+      final result = c.client.acceptPolicy(switched);
+      await c.requested();
+      await c.client.disconnect();
+      expect((await result).decision, PolicyDecision.notStored);
+    });
+
     test('the stored one is in effect from the start', () async {
       final c = await _restored(stored: switched);
       await waitFor(() => c.epoch == 2);
@@ -234,6 +306,84 @@ void main() {
     final now = DateTime.fromMillisecondsSinceEpoch(
       (valid['now'] as int) * 1000,
     );
+
+    Future<StoredBundle> verified() async {
+      final c = await _client(now: () => now);
+      await c.client.restoreCryptoState(const StoredCryptoState());
+      await c.client.bundleVerifier!.verify(signed);
+      await waitFor(() => c.updates.whereType<BundleCacheUpdate>().isNotEmpty);
+      return c.updates.whereType<BundleCacheUpdate>().single.upserts.single;
+    }
+
+    test('a later handover adds bundles and keeps the known ones', () async {
+      final stored = await verified();
+      final other = StoredBundle(
+        fingerprint: Uint8List(32)..[0] = 1,
+        seq: 7,
+        bundleHash: Uint8List(32),
+        keepUntil: 1 << 40,
+      );
+
+      final c = await _client(now: () => now);
+      await c.client.restoreCryptoState(const StoredCryptoState());
+      await c.client.restoreCryptoState(StoredCryptoState(bundles: [stored]));
+      await c.client.restoreCryptoState(StoredCryptoState(bundles: [other]));
+      await c.client.restoreCryptoState(const StoredCryptoState());
+      final fingerprint = Fingerprint(stored.fingerprint);
+      expect(
+        (await c.client.bundleVerifier!.find(fingerprint))?.signedBundle,
+        stored.signedBundle,
+      );
+      expect(c.client.bundleVerifier!.sizes.known, 2);
+    });
+
+    test('a key set the policy in effect does not accept is refused', () async {
+      final refused = (vectors['cases'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((c) => c['name'] == 'sig-set-refused');
+      final bytes = signed.toList();
+      for (final edit in (refused['edits'] as List).reversed) {
+        final offset = (edit as Map<String, dynamic>)['offset'] as int;
+        bytes.replaceRange(
+          offset,
+          offset + (edit['delete'] as int),
+          HEX.decode(edit['insert'] as String),
+        );
+      }
+      final c = await _client(now: () => now);
+      await c.client.restoreCryptoState(const StoredCryptoState());
+      await expectLater(
+        c.client.bundleVerifier!.verify(bytes),
+        throwsA(
+          isA<BundleException>().having(
+            (e) => e.reason,
+            'reason',
+            BundleReason.sigSet,
+          ),
+        ),
+      );
+    });
+
+    test('a handover to the app that fails does not fail the call', () async {
+      final registry = SuiteRegistry.standard(StandardCryptoProvider());
+      var reports = 0;
+      final state = ClientCryptoState(
+        registry,
+        parsePolicyRoot(registry, testnetRootJson),
+        (update) {
+          if (update is! BundleCacheUpdate) return;
+          reports++;
+          throw StateError('closed');
+        },
+        unixSeconds: () => valid['now'] as int,
+      );
+      addTearDown(state.close);
+      await state.restore(const StoredCryptoState());
+      final bundle = await state.bundles!.verify(signed);
+      await state.bundles!.find(bundle.fingerprint);
+      // swallowed here, so the verifier does not report it again and again
+      expect(reports, 1);
+    });
 
     test('changes are handed to the app and come back at the start', () async {
       final first = await _client(now: () => now);

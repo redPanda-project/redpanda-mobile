@@ -45,13 +45,27 @@ class WorkerReplayState {
   bool _policyUnreadable = false;
   final Map<String, StoredBundle> _bundles = {};
 
+  /// A later call adds to what is known, as the client does: the app repeats
+  /// it after reading failed.
   void recordCryptoState(StoredCryptoState state) {
+    if (!state.policyUnreadable) {
+      _signedPolicy = state.signedPolicy;
+      _policyUnreadable = false;
+    } else if (!_cryptoRestored) {
+      _policyUnreadable = true;
+    }
     _cryptoRestored = true;
-    _signedPolicy = state.signedPolicy;
-    _policyUnreadable = state.policyUnreadable;
+    final known = Map.of(_bundles);
     _bundles.clear();
     for (final bundle in state.bundles) {
       _bundles[HEX.encode(bundle.fingerprint)] = bundle;
+    }
+    for (final MapEntry(:key, :value) in known.entries) {
+      final handed = _bundles[key];
+      if (handed == null || value.seq >= handed.seq) {
+        _bundles.remove(key);
+        _bundles[key] = value;
+      }
     }
   }
 

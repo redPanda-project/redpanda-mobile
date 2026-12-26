@@ -88,6 +88,9 @@ class MessageSyncService {
   /// Hands the stored crypto state to the client; see [CryptoStateStore].
   Future<void> restoreCryptoState() => _cryptoState.restore();
 
+  /// Ends the retries of [restoreCryptoState].
+  void disposeCryptoState() => _cryptoState.dispose();
+
   void start() {
     // Guard the async handlers: a persistence failure for one event must
     // not become an unhandled zone error or kill the subscription.
@@ -191,6 +194,7 @@ class MessageSyncService {
   }
 
   Future<void> stop() async {
+    disposeCryptoState();
     await _messageSub?.cancel();
     await _stateSub?.cancel();
     await _conversationIdsSub?.cancel();
@@ -440,7 +444,7 @@ class MessageSyncService {
 }
 
 final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
-  return MessageSyncService(
+  final service = MessageSyncService(
     ref.watch(redPandaClientProvider),
     ref.watch(messageRepositoryProvider),
     ref.watch(outboundHandleRepositoryProvider),
@@ -448,6 +452,8 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     ref.watch(groupRepositoryProvider),
     ref.watch(outboxServiceProvider),
   );
+  ref.onDispose(service.disposeCryptoState);
+  return service;
 });
 
 /// Mailbox overflow warnings for the UI.
