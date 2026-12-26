@@ -26,8 +26,8 @@ final class SignatureBlockEntry {
 ///
 /// Immutable, and never reordered or deduplicated. Whether its entries are the
 /// right ones is not a property of the block: the required set comes from the
-/// signer's identity, and `SignatureSet.verify` (`suite/`) checks it. There
-/// is no wire encoding yet.
+/// signer's identity, and `SignatureSet.verify` (`suite/`) checks it. The
+/// wire encoding is in `proto/`.
 final class SignatureBlock {
   /// The components, ascending by id; unmodifiable.
   final List<SignatureBlockEntry> entries;
