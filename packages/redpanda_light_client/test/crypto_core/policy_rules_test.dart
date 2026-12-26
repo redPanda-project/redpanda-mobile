@@ -274,6 +274,8 @@ void main() {
       expect(service.current.epoch, 8);
       expect(store.content, eight);
       expect(store.saves, isEmpty);
+      // the very policy that was waiting is no second one of its epoch
+      expect(service.equivocation, isNull);
     });
 
     test('a late confirmation reported by storeChanged', () async {
@@ -417,6 +419,21 @@ void main() {
         expect(store.content, nine);
         expect(store.saves, hasLength(1));
       });
+    });
+
+    test('a pending policy is not given up for one that has to be written '
+        'again', () async {
+      final service = await start();
+      await accept(service, await policies.signed(3));
+      final four = await policies.signed(4);
+      store.failSave = true;
+      expect(await accept(service, four), PolicyDecision.notStored);
+      store
+        ..failSave = false
+        ..content = await policies.signed(2);
+      await service.storeChanged();
+      expect(service.current.epoch, 4);
+      expect(store.content, four);
     });
 
     test('storeChanged waits for a save that is running', () async {
