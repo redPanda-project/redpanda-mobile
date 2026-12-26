@@ -212,6 +212,17 @@ class RedPandaLightClient implements RedPandaClient {
   /// Overridable for tests.
   final Duration fetchResponseTimeout;
 
+  /// How often the connection routine runs. Overridable for tests.
+  final Duration connectionCheckInterval;
+
+  /// How long a connection may stay without a finished handshake, see
+  /// [ActivePeer.handshakeTimeout]. Overridable for tests.
+  final Duration handshakeTimeout;
+
+  /// How long a registration, renewal or ack waits for the node's answer.
+  /// Overridable for tests.
+  final Duration ohResponseTimeout;
+
   /// T160: timing of the rendezvous read-before-write and pairing lookups.
   final RendezvousTiming _rendezvousTiming;
 
@@ -336,6 +347,9 @@ class RedPandaLightClient implements RedPandaClient {
     // Injectable repository for testing? For now we create it.
     PeerRepository? peerRepository,
     this.fetchResponseTimeout = const Duration(seconds: 10),
+    this.ohResponseTimeout = const Duration(seconds: 10),
+    this.connectionCheckInterval = const Duration(seconds: 3),
+    this.handshakeTimeout = ActivePeer.handshakeTimeout,
     // T160: hold/pairing-lookup timing (tests pass short durations).
     RendezvousTiming? rendezvousTiming,
     // Extra predicate for garlic hop candidates (tests pin local nodes).
@@ -569,7 +583,7 @@ class RedPandaLightClient implements RedPandaClient {
   void _startConnectionRoutine() {
     _runConnectionCheck();
     _connectionTimer?.cancel();
-    _connectionTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+    _connectionTimer = Timer.periodic(connectionCheckInterval, (_) {
       _runConnectionCheck();
     });
   }
@@ -805,6 +819,7 @@ class RedPandaLightClient implements RedPandaClient {
             selfNodeId: selfNodeId,
             selfKeys: selfKeys,
             socketFactory: _socketFactory,
+            handshakeDeadline: handshakeTimeout,
             onStatusChange: (status) {
               // The client-wide connect edge in [_updateStatus] subscribes
               // every handle; it only fires for the FIRST sendable peer. A
@@ -4077,9 +4092,7 @@ class RedPandaLightClient implements RedPandaClient {
 
         List<int>? responseBytes;
         try {
-          responseBytes = await completer.future.timeout(
-            const Duration(seconds: 10),
-          );
+          responseBytes = await completer.future.timeout(ohResponseTimeout);
         } on TimeoutException {
           unawaited(_forceReconnect(activePeer, 'registration'));
           diagResult = 'no_response';
@@ -6309,9 +6322,7 @@ class RedPandaLightClient implements RedPandaClient {
 
     final List<int> responseBytes;
     try {
-      responseBytes = await completer.future.timeout(
-        const Duration(seconds: 10),
-      );
+      responseBytes = await completer.future.timeout(ohResponseTimeout);
     } on TimeoutException {
       unawaited(_forceReconnect(activePeer, 'renewal'));
       RpLog.info('RedPandaLightClient: renewOutboundHandle() timed out');
@@ -8270,9 +8281,7 @@ class RedPandaLightClient implements RedPandaClient {
 
     final List<int> responseBytes;
     try {
-      responseBytes = await completer.future.timeout(
-        const Duration(seconds: 10),
-      );
+      responseBytes = await completer.future.timeout(ohResponseTimeout);
     } on TimeoutException {
       responses.abandon(completer);
       RpLog.info(

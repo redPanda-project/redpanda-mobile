@@ -7,6 +7,7 @@ import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
@@ -262,6 +263,7 @@ class ScriptedNetwork {
     this.relays,
     this.dialled,
     this.directory,
+    this.answerTimeout,
   );
 
   final RedPandaLightClient client;
@@ -274,6 +276,10 @@ class ScriptedNetwork {
   /// Every address the client tried to dial.
   final List<String> dialled;
 
+  /// How long the client waits for a node's answer to a registration,
+  /// renewal or ack. A test that waits for such a timeout waits this long.
+  final Duration answerTimeout;
+
   /// Added to the client clock.
   Duration clockOffset = Duration.zero;
 
@@ -282,13 +288,18 @@ class ScriptedNetwork {
 
   static Future<ScriptedNetwork> start({
     int nodeCount = 1,
-    Duration fetchResponseTimeout = const Duration(seconds: 10),
+    // Real answers come at once from a scripted node, so a second is plenty
+    // (the client's own default is 10 s).
+    Duration fetchResponseTimeout = const Duration(seconds: 1),
+    Duration ohResponseTimeout = const Duration(seconds: 1),
+    Duration connectionCheckInterval = const Duration(seconds: 3),
     // Relay candidates in the peer directory.
     int relayCount = 3,
     bool announcesKey = true,
     // Fewer than [nodeCount] beyond the client's connection limit.
     int? connected,
     Future<List<InternetAddress>> Function(String host)? lookup,
+    RendezvousTiming? rendezvousTiming,
   }) async {
     final nodes = [
       for (var i = 0; i < nodeCount; i++)
@@ -296,16 +307,9 @@ class ScriptedNetwork {
           ..announcesKey = announcesKey,
     ];
     final repo = InMemoryPeerRepository();
-    final relays = <TestHop>[];
-    for (var i = 0; i < relayCount; i++) {
-      final hop = await TestHop.generate(i + 1);
-      relays.add(hop);
-      repo.updatePeer(
-        '10.7.0.$i:5000',
-        nodeId: HEX.encode(hop.nodeId),
-        encryptionPublicKey: HEX.encode(hop.keys.publicKey),
-      );
-    }
+    final relays = <TestHop>[
+      for (var i = 0; i < relayCount; i++) await TestHop.generate(i + 1),
+    ];
     final keys = await KeyPair.generate();
     final dialled = <String>[];
     final watch = Stopwatch()..start();
@@ -316,7 +320,10 @@ class ScriptedNetwork {
       seeds: [for (final node in nodes) node.endpoint],
       peerRepository: repo,
       fetchResponseTimeout: fetchResponseTimeout,
+      ohResponseTimeout: ohResponseTimeout,
+      connectionCheckInterval: connectionCheckInterval,
       lookup: lookup,
+      rendezvousTiming: rendezvousTiming,
       now: () => DateTime.now().add(network.clockOffset),
       elapsed: () => watch.elapsed + network.elapsedOffset,
       socketFactory: (host, port) async {
@@ -329,7 +336,14 @@ class ScriptedNetwork {
         throw const SocketException('unreachable in this test');
       },
     );
-    network = ScriptedNetwork._(client, nodes, relays, dialled, repo);
+    network = ScriptedNetwork._(
+      client,
+      nodes,
+      relays,
+      dialled,
+      repo,
+      ohResponseTimeout,
+    );
     await client.connect();
     await waitFor(
       () => client.activePeerAddresses.length == (connected ?? nodeCount),
@@ -337,19 +351,44 @@ class ScriptedNetwork {
       description: 'all scripted nodes connected',
     );
     // The public keys arrive right after the magic.
-    await Future.delayed(const Duration(milliseconds: 200));
+    await waitFor(
+      () => client.activePeerAddresses.every(
+        (address) =>
+            !announcesKey || repo.getPeer(address)?.encryptionPublicKey != null,
+      ),
+      timeout: const Duration(seconds: 15),
+      description: 'the public keys of the scripted nodes',
+    );
+    // A node that announces no key leaves nothing to wait for.
+    if (!announcesKey) {
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
+    // Only now the relays: the client dials at most five addresses per
+    // connection check, so known earlier they would take dial slots from the
+    // nodes, which would then wait for a later check.
+    for (var i = 0; i < relayCount; i++) {
+      repo.updatePeer(
+        '10.7.0.$i:5000',
+        nodeId: HEX.encode(relays[i].nodeId),
+        encryptionPublicKey: HEX.encode(relays[i].keys.publicKey),
+      );
+    }
     return network;
   }
 
   int get registrationCount =>
       nodes.fold(0, (sum, node) => sum + node.registrations.length);
 
+  // Tests ask again and again: each packet is peeled once.
+  final _peeled = Expando<PeeledPacket>();
+
   /// Every garlic packet sent so far, peeled to its delivery.
   Future<List<PeeledPacket>> peeled() async {
     final keyring = [...relays, for (final node in nodes) node.hop];
     return [
       for (final node in nodes)
-        for (final packet in List.of(node.garlic)) await peel(packet, keyring),
+        for (final packet in List.of(node.garlic))
+          _peeled[packet] ??= await peel(packet, keyring),
     ];
   }
 }

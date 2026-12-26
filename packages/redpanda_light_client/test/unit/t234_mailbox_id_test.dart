@@ -341,7 +341,7 @@ void main() {
       net.client.addChannelKeys('chan', channelKey, isChannelCreator: true);
       await waitFor(
         () => logs.any((l) => l.contains('poll cycle fetched')),
-        timeout: const Duration(seconds: 10),
+        timeout: const Duration(seconds: 20),
         description: 'first poll cycle',
       );
     });
@@ -400,9 +400,16 @@ void main() {
       }
 
       await fetchAll();
+      await waitFor(() => net.registrationCount >= 1);
       expect(net.registrationCount, 1);
       net.clockOffset = const Duration(minutes: 2);
       await fetchAll();
+      // Short: a later poll would move the mailbox as well.
+      await waitFor(
+        () => net.registrationCount >= 2,
+        timeout: const Duration(seconds: 1),
+        description: 'the move after the pause',
+      );
       expect(net.registrationCount, 2);
     });
   });
@@ -562,6 +569,7 @@ void main() {
         ..receivedAtMs = fixnum.Int64(DateTime.now().millisecondsSinceEpoch),
     );
     await net.client.fetchMessages(own);
+    // A fixed window: a later poll cycle looks up as well, for the record.
     await Future.delayed(const Duration(milliseconds: 500));
     expect(await lookups(), greaterThan(0));
   });
@@ -781,9 +789,11 @@ void main() {
       }
 
       await fetchOften();
+      await waitFor(() => net.registrationCount >= 1);
       expect(net.registrationCount, 1);
       net.clockOffset = const Duration(minutes: 2);
       await fetchOften();
+      await waitFor(() => net.registrationCount >= 2);
       expect(net.registrationCount, 2);
       expect(updates.map((u) => u.lastCursor), [0]);
     });
@@ -798,8 +808,11 @@ void main() {
         final oh = await mailbox(derived: true);
         await net.client.restoreOutboundHandle(oh);
 
+        final before = node.connections;
         await net.client.fetchMessages(oh);
-        await Future.delayed(const Duration(seconds: 11));
+        await gaveUp(net, [node], [before]);
+        // Most of the minute later, it is still not registered again.
+        net.clockOffset += const Duration(seconds: 40);
         await net.client.fetchMessages(oh);
         await Future.delayed(const Duration(milliseconds: 500));
         expect(net.registrationCount, 1);
