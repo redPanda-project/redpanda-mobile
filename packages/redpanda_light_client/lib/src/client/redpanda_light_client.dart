@@ -229,6 +229,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// Unanswered fetches per node (id, else address), over all its mailboxes.
   final Map<String, _Unanswered> _hostFetches = {};
 
+  /// Connections that were up when the app was last opened (see [onResume]).
+  final Expando<bool> _openedBeforeResume = Expando();
+
   /// Fetches left unanswered so far; numbers them (see [_Unanswered.latest]).
   int _unansweredFetches = 0;
 
@@ -399,7 +402,12 @@ class RedPandaLightClient implements RedPandaClient {
       (_) => _runConnectionCheck(),
     );
     _runConnectionCheck(); // Immediate
-    // Whoever opens the app does not wait out a pause in asking.
+    // Whoever opens the app does not wait out a pause in asking, nor one that
+    // a connection from before may still cause: it can be half open, or a
+    // fetch on it may have been waiting since before.
+    for (final peer in _sendablePeers) {
+      _openedBeforeResume[peer] = true;
+    }
     _resumeAllFetches();
     // T26 (iOS foreground-only reception): catch up NOW instead of on the
     // next poll tick — a resume is chat activity (fast cadence for the
@@ -1397,8 +1405,13 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// The established connection to [peer] was lost (not dropped by us):
   /// [_resumeAllFetches] for its node and the mailboxes it hosts.
+  /// The mailboxes whose pause ends here are fetched once it is back: a
+  /// running cycle may have passed them over already.
   void _resumeFetchesOf(ActivePeer peer) {
-    _hostFetches[_hostKey(peer)]?.resume();
+    final now = _elapsed();
+    final host = _hostFetches[_hostKey(peer)];
+    final hostPaused = host?.isPaused(now) ?? false;
+    host?.resume();
     // Not [_livePeerFor]: it passes over [peer], which is disconnected.
     final names = _resolvedEndpoints[peer.address] ?? const <String>{};
     for (final oh in _registeredOHs) {
@@ -1409,7 +1422,11 @@ class RedPandaLightClient implements RedPandaClient {
           _literalEndpoint(endpoint) ??
           const {};
       if (endpoint == peer.address || wanted.any(names.contains)) {
-        _mailboxFetches[oh]?.resume();
+        final state = _mailboxFetches[oh];
+        if (state != null && (hostPaused || state.isPaused(now))) {
+          state.resume();
+          state.awaitsHost = true;
+        }
       }
     }
   }
@@ -6552,14 +6569,20 @@ class RedPandaLightClient implements RedPandaClient {
           state.ceiling = limit;
           state.ceilingUntil = _elapsed() + _MailboxFetches.ceilingLifetime;
         }
-        final host = _hostFetches[hostKey] ??= _Unanswered();
-        host.note(_elapsed(), _Unanswered.hostPauseCap);
-        host.latest = state.countedFetch = ++_unansweredFetches;
+        // A mailbox that was left unanswered twice before does not start a
+        // count for its node: several such mailboxes of a node that answers
+        // others would pause them all once their pauses end together.
+        final host = state.count < 2
+            ? _hostFetches[hostKey] ??= _Unanswered()
+            : _hostFetches[hostKey];
+        state.countedFetch = ++_unansweredFetches;
+        host?.note(_elapsed(), _Unanswered.hostPauseCap);
+        host?.latest = state.countedFetch;
         // While the whole host is silent the mailbox is not the odd one out:
         // it is asked again as soon as the host would be.
         state.note(
           _elapsed(),
-          host.count >= _Unanswered.threshold
+          host != null && host.count >= _Unanswered.threshold
               ? _Unanswered.hostPauseCap
               : _Unanswered.mailboxPauseCap,
         );
@@ -6567,8 +6590,14 @@ class RedPandaLightClient implements RedPandaClient {
         if (state.count == 2) {
           state.pauseFor(_elapsed(), _MailboxFetches.secondTimeoutPause);
         }
+        // Counted, but no pause: this connection predates opening the app.
+        if (_openedBeforeResume[activePeer] ?? false) {
+          host?.resume();
+          state.resume();
+        }
         // Asked again soon after the reconnect, unless that has to wait.
-        if (!state.isPaused(_elapsed()) && !host.isPaused(_elapsed())) {
+        if (!state.isPaused(_elapsed()) &&
+            !(host?.isPaused(_elapsed()) ?? false)) {
           state.awaitsHost = true;
         }
         // Fire and forget: the caller already waited a full
@@ -8944,7 +8973,8 @@ class _PeerResponses {
 /// cap given (a mailbox also pauses after the second, see
 /// [_MailboxFetches.secondTimeoutPause]). An answer ends both. A lost
 /// connection to the node and opening the app end the pauses but keep the
-/// counts.
+/// counts; a fetch left unanswered on a connection from before opening the app
+/// counts and does not pause.
 class _Unanswered {
   static const int threshold = 3;
   static const Duration hostPauseCap = Duration(seconds: 60);
