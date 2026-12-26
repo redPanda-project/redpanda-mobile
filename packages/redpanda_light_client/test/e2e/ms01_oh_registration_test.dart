@@ -10,6 +10,7 @@ import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/oh_fetch_status.dart';
+import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
@@ -61,17 +62,25 @@ void main() async {
       expect(oh.ohId.length, 20);
       expect(oh.keypair.publicKeyBytes.length, 32); // Ed25519 verify key
 
-      // An empty list also comes from a timeout, so require an OK answer.
+      // An empty list also comes from a timeout, and the poll loop asks the
+      // same mailbox. So fetch through a handle with a marker channel id and
+      // require an OK answer that carries it.
+      const marker = 'explicit-fetch';
+      final marked = OHRegistration(
+        ohId: oh.ohId,
+        keypair: oh.keypair,
+        expiresAtMs: oh.expiresAtMs,
+        channelId: marker,
+        serverEndpoint: oh.serverEndpoint,
+      );
       final answers = <OhFetchStatus>[];
       final sub = client.stateUpdates.of<OhFetchStatus>().listen(answers.add);
       addTearDown(sub.cancel);
-      final messages = await client.fetchMessages(oh);
+      final messages = await client.fetchMessages(marked);
       expect(messages, isEmpty);
       await Future.delayed(const Duration(milliseconds: 100));
       expect(
-        answers.where(
-          (a) => a.success && a.ohId.toString() == oh.ohId.toString(),
-        ),
+        answers.where((a) => a.success && a.channelId == marker),
         isNotEmpty,
         reason: 'the node must answer the fetch',
       );
