@@ -257,6 +257,11 @@ void main() async {
       // before it reaches node B must fail too.
       final sinceSend = Stopwatch()..start();
       final afterId = await alice.sendMessage(channel.id, after);
+      expect(
+        sinceSend.elapsed,
+        lessThan(const Duration(seconds: 5)),
+        reason: 'the fan-out must not wait for the dead host',
+      );
       bool copyInB() {
         final accepted = events.where(
           (e) =>
@@ -281,8 +286,7 @@ void main() async {
         message: () => 'Bob did not fetch the copy from the mailbox on node B',
       );
       print('copy from node B after ${sinceSend.elapsedMilliseconds} ms');
-      // Above the 15 s a node may park a deposit, below a fan-out that waits
-      // out the dead host.
+      // Above the 15 s a node may park a deposit.
       expect(
         sinceSend.elapsed,
         lessThan(const Duration(seconds: 25)),
