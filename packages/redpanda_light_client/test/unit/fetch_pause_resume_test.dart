@@ -255,6 +255,29 @@ void main() {
     );
   });
 
+  test('a Notify of a node that stays silent does not stop it from being '
+      'paused', () async {
+    final net = await _network();
+    final node = net.nodes.single;
+    node.answersFetch = false;
+    final silent = [for (var i = 0; i < 4; i++) await _mailbox(net, node)];
+    for (var i = 0; i < 2; i++) {
+      for (final mailbox in silent) {
+        await _ask(net, mailbox);
+      }
+    }
+    await _connected(net);
+
+    node.sendNotify(silent.first.ohId);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    for (final mailbox in silent.take(3)) {
+      await _ask(net, mailbox);
+    }
+    await _connected(net);
+
+    await _expectPaused(net, node, silent.last);
+  });
+
   test('a dial that fails does not end the pause', () async {
     final net = await _network();
     final node = net.nodes.single;
