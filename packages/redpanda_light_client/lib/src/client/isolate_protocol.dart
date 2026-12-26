@@ -68,7 +68,18 @@ class CmdInit extends IsolateCommand {
   // We might want to pass seeds here too if they are dynamic
   final List<String> seeds;
 
-  CmdInit({this.nodeId, this.keyPair, this.seeds = const []});
+  /// See `RedPandaLightClient.protocol24` and
+  /// `RedPandaLightClient.testRootJson`.
+  final bool protocol24;
+  final String? testRootJson;
+
+  CmdInit({
+    this.nodeId,
+    this.keyPair,
+    this.seeds = const [],
+    this.protocol24 = false,
+    this.testRootJson,
+  });
 }
 
 class CmdConnect extends IsolateCommand {

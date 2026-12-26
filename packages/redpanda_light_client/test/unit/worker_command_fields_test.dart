@@ -129,12 +129,16 @@ void _recordingWorker(SendPort mainSendPort) {
           required selfNodeId,
           required selfKeys,
           List<String> seeds = const [],
+          bool protocol24 = false,
+          String? testRootJson,
         }) {
           final client = _RecordingClient()
             ..record('new', const [], {
               'nodeId': selfNodeId,
               'keyPair': selfKeys,
               'seeds': seeds,
+              'protocol24': protocol24,
+              'testRootJson': testRootJson,
             });
           RpDiag.addListener(
             (enabled) =>
@@ -258,6 +262,8 @@ void main() {
         selfNodeId: nodeId,
         selfKeys: keys,
         seeds: const ['seed-a:1', 'seed-b:2'],
+        protocol24: true,
+        testRootJson: '{"root":1}',
         workerEntryPoint: _recordingWorker,
       );
       addTearDown(client.dispose);
@@ -327,6 +333,8 @@ void main() {
             'nodeId': nodeId,
             'keyPair': _keys(keys),
             'seeds': ['seed-a:1', 'seed-b:2'],
+            'protocol24': true,
+            'testRootJson': '{"root":1}',
           },
           {
             ...created.named,

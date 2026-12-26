@@ -19,6 +19,7 @@ import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 
+import '../helpers/protocol24_env.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
 
@@ -93,6 +94,8 @@ void main() async {
 
       final keys = await KeyPair.generate();
       final client = RedPandaLightClient(
+        protocol24: testProtocol24,
+        testRootJson: testRootJson,
         selfNodeId: NodeId.fromPublicKey(keys),
         selfKeys: keys,
         seeds: [entryAddress],

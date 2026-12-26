@@ -146,10 +146,18 @@ class RedPandaIsolateClient implements RedPandaClient {
   ConnectionStatus _currentStatus = ConnectionStatus.disconnected;
   int _currentPeerCount = 0;
 
+  /// See [RedPandaLightClient.protocol24]; handed to every worker.
+  final bool protocol24;
+
+  /// See [RedPandaLightClient.testRootJson]; handed to every worker.
+  final String? testRootJson;
+
   RedPandaIsolateClient({
     NodeId? selfNodeId,
     KeyPair? selfKeys,
     this.seeds = const [],
+    this.protocol24 = false,
+    this.testRootJson,
     void Function(SendPort)? workerEntryPoint,
   }) : _explicitNodeId = selfNodeId,
        _explicitKeys = selfKeys,
@@ -249,7 +257,15 @@ class RedPandaIsolateClient implements RedPandaClient {
     // T180: ahead of CmdInit, so the new client's first connection events
     // are already captured.
     if (RpDiag.enabled) port.send(CmdSetDiagnostics(true));
-    port.send(CmdInit(nodeId: _initNodeId, keyPair: _initKeys, seeds: seeds));
+    port.send(
+      CmdInit(
+        nodeId: _initNodeId,
+        keyPair: _initKeys,
+        seeds: seeds,
+        protocol24: protocol24,
+        testRootJson: testRootJson,
+      ),
+    );
     _replayState(port);
     if (!_isolateReady.isCompleted) {
       _isolateReady.complete();
@@ -933,6 +949,8 @@ void runWorker(
         required NodeId selfNodeId,
         required KeyPair selfKeys,
         List<String> seeds,
+        bool protocol24,
+        String? testRootJson,
       })
       createClient =
       RedPandaLightClient.new,
@@ -960,6 +978,8 @@ void runWorker(
         selfNodeId: nodeId,
         selfKeys: keyPair,
         seeds: message.seeds,
+        protocol24: message.protocol24,
+        testRootJson: message.testRootJson,
       );
 
       // Listen to client streams and forward to main isolate
