@@ -65,6 +65,10 @@ jobs:
       - name: Tests of the crypto registry sync script (offline)
         run: tool/test_sync_crypto_registry.sh
 
+      # The emulator harness's host gate, run against a fake adb (no emulator).
+      - name: Tests of the emulator duo host gate (offline)
+        run: tool/test_emu_duo_host_gate.sh
+
   build:
     runs-on: ubuntu-latest
     # Hard ceiling: a hung E2E node (leaked java subprocess keeping the test

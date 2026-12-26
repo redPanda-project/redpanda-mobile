@@ -198,6 +198,10 @@ step "0b2. vendored crypto registry equals its pinned redpandaj commit and main 
 step "0c. repo map has no dead paths (T130)"
 "$REPO_ROOT/tool/check_repo_map.sh"
 
+# The emulator harness's host gate, run against a fake adb (no emulator).
+step "0d. emulator duo host gate (T250)"
+"$REPO_ROOT/tool/test_emu_duo_host_gate.sh"
+
 TREE_BEFORE="$(git -C "$REPO_ROOT" status --porcelain --untracked-files=no)"
 
 # --- Light client package ---------------------------------------------------
