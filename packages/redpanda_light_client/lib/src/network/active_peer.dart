@@ -241,6 +241,9 @@ class ActivePeer {
   /// The node's authenticated identity, once a protocol-24 connection stands.
   Fingerprint? identity;
 
+  /// The registry name of the LINK suite of a standing protocol-24 connection.
+  String? linkSuite;
+
   /// Why a protocol-24 handshake or link gave the connection up; null if none
   /// of its rules did.
   HandshakeFailure? get handshakeFailure => _link24?.failure;
@@ -357,6 +360,7 @@ class ActivePeer {
       createTimer: dial.createTimer,
       write: (frame) => _socket?.add(frame),
       onConnected: (channel) {
+        linkSuite = channel.suiteName;
         final found = identity = channel.fingerprint;
         // the node id of the identity, as far as the rest of the client goes
         final nodeId = HEX.encode(found.bytes.sublist(0, NodeId.length));

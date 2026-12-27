@@ -179,6 +179,47 @@ const String _readyLine = 'stdin closed, disabling interactive console';
 /// variable without a word.
 const String _switchOnLine = 'protocol 24 switch on:';
 
+/// [RedPandaNodeLauncher.start] was to start a node with protocol 24 on a JAR
+/// that does not know the switch.
+class Protocol24Unsupported implements Exception {
+  final String jar;
+
+  Protocol24Unsupported(this.jar);
+
+  @override
+  String toString() =>
+      'Protocol24Unsupported: $jar did not log "$_switchOnLine" although '
+      'protocol 24 is on';
+}
+
+/// Environment variable that lets a CI run skip the protocol-24 suites for a
+/// JAR that is known to be older than the switch.
+const String kAllowOldJarEnv = 'E2E_ALLOW_OLD_JAR';
+
+/// Why the protocol-24 suites are skipped, or null if the JAR speaks it: a
+/// node is started once to find out. In CI an older JAR is an error, unless
+/// [kAllowOldJarEnv] says it is meant to be one.
+Future<String?> protocol24Skip({
+  required int port,
+  required String testRootJson,
+}) async {
+  if (!e2eJarAvailable()) return 'no backend JAR';
+  final probe = RedPandaNodeLauncher(
+    port: port,
+    protocol24: true,
+    testRootJson: testRootJson,
+  );
+  try {
+    await probe.start();
+    return null;
+  } on Protocol24Unsupported catch (e) {
+    if (_ciSignal() != null && !_envFlag(kAllowOldJarEnv)) rethrow;
+    return '$e';
+  } finally {
+    await probe.stop();
+  }
+}
+
 /// How long [RedPandaNodeLauncher.start] waits for a node to be ready.
 const Duration _startTimeout = Duration(seconds: 60);
 
@@ -249,13 +290,23 @@ class RedPandaNodeLauncher {
   /// [stop] that keeps the data and the next [start].
   String? jar;
 
+  /// The protocol 24 switch and the test root of this node; null takes what
+  /// the run's environment says for both.
+  final bool? protocol24;
+  final String? testRootJson;
+
   /// Throws [ArgumentError] when [port] is not in [minNodePort]–
   /// [maxNodePort] — checked before anything is created on disk.
-  RedPandaNodeLauncher({required int port, this.seeds = const [], this.jar})
-    : port = checkNodePort(port),
-      _workingDir = Directory.systemTemp
-          .createTempSync('redpanda_node_$port')
-          .path;
+  RedPandaNodeLauncher({
+    required int port,
+    this.seeds = const [],
+    this.jar,
+    this.protocol24,
+    this.testRootJson,
+  }) : port = checkNodePort(port),
+       _workingDir = Directory.systemTemp
+           .createTempSync('redpanda_node_$port')
+           .path;
 
   /// Lowest port a test node may bind: below it the ports are privileged.
   static const int minNodePort = 1025;
@@ -339,27 +390,45 @@ class RedPandaNodeLauncher {
     // long-running foreign node on this host contaminates deterministic
     // tests. Explicit seeds when given, otherwise "none" (T29,
     // redpandaj#262): start with no bootstrap peers at all.
+    // stop() and kill() remove it; a node started again gets a fresh one.
+    final workingDir = Directory(_workingDir);
+    if (!workingDir.existsSync()) {
+      print('Node $port starts with a new identity and empty stores.');
+      workingDir.createSync(recursive: true);
+    }
+
+    final on = protocol24 ?? testProtocol24;
+    final Map<String, String> switchEnv;
+    if (protocol24 == null && testRootJson == null) {
+      switchEnv = testProtocol24Env.nodeEnvironment(Platform.environment);
+      for (final MapEntry(:key, :value) in switchEnv.entries) {
+        final inherited = Platform.environment[key];
+        if (inherited != null && inherited != value) {
+          print(
+            'Node $port: overriding the inherited $key="$inherited" with '
+            '"$value"; set ${key.replaceFirst('REDPANDA_', 'RP_')} instead.',
+          );
+        }
+      }
+    } else {
+      // the launch says it all: nothing of the run's environment
+      var root = testProtocol24Env.testRootPath ?? '';
+      if (testRootJson case final json?) {
+        root = '$_workingDir/test-root.json';
+        File(root).writeAsStringSync(json);
+      }
+      switchEnv = {
+        'REDPANDA_PROTOCOL24': '$on',
+        'REDPANDA_TEST_ROOT': root,
+        'REDPANDA_SEED_PINS': '',
+      };
+    }
     final env = {
       'PORT': port.toString(),
       'REDPANDA_KNOWN_NODES': seeds.isNotEmpty ? seeds.join(',') : 'none',
-      ...testProtocol24Env.nodeEnvironment(Platform.environment),
+      ...switchEnv,
     };
-    for (final MapEntry(:key, :value)
-        in testProtocol24Env.nodeEnvironment(Platform.environment).entries) {
-      final inherited = Platform.environment[key];
-      if (inherited != null && inherited != value) {
-        print(
-          'Node $port: overriding the inherited $key="$inherited" with '
-          '"$value"; set ${key.replaceFirst('REDPANDA_', 'RP_')} instead.',
-        );
-      }
-    }
-    if (testProtocol24) {
-      print(
-        'Node $port: protocol 24 on, '
-        '${testRootJson == null ? 'no test root' : 'test root set'}.',
-      );
-    }
+    if (on) print('Node $port: protocol 24 on.');
 
     final args = [
       // C1 only: this changes when and how far the JIT compiles, not what the
@@ -369,13 +438,6 @@ class RedPandaNodeLauncher {
       jarPath,
       // '--headless', // Not supported yet based on App.java source, but "headless" is default behavior essentially (console only)
     ];
-
-    // stop() and kill() remove it; a node started again gets a fresh one.
-    final workingDir = Directory(_workingDir);
-    if (!workingDir.existsSync()) {
-      print('Node $port starts with a new identity and empty stores.');
-      workingDir.createSync(recursive: true);
-    }
 
     print('Starting Node on port $port...');
     final elapsed = Stopwatch()..start();
@@ -458,12 +520,9 @@ class RedPandaNodeLauncher {
       await fail('waiting for the line "$_readyLine"');
     }
 
-    if (testProtocol24 && !switchReported) {
+    if (on && !switchReported) {
       await stop();
-      throw Exception(
-        'Node on port $port did not log "$_switchOnLine" although protocol 24 '
-        'is on: $jarPath does not know the switch.',
-      );
+      throw Protocol24Unsupported(jarPath);
     }
 
     var connected = false;
