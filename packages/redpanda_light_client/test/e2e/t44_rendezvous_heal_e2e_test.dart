@@ -19,6 +19,7 @@ import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/logging/logger.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 import '../helpers/wait_for.dart';
 import 'redpanda_node_launcher.dart';
@@ -67,7 +68,7 @@ void main() async {
       RendezvousTiming? rendezvousTiming,
     }) async {
       final keys = await KeyPair.generate();
-      return RedPandaLightClient(
+      final client = RedPandaLightClient(
         protocol24: testProtocol24,
         testRootJson: testRootJson,
         selfNodeId: NodeId.fromPublicKey(keys),
@@ -75,6 +76,8 @@ void main() async {
         seeds: [seed],
         rendezvousTiming: rendezvousTiming,
       );
+      await useMemoryCryptoStore(client);
+      return client;
     }
 
     setUp(() async {

@@ -14,6 +14,7 @@ import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
@@ -87,6 +88,7 @@ void main() async {
         socketFactory: entryOnly,
         hopCandidateFilter: (peer) => relayAddresses.contains(peer.address),
       );
+      await useMemoryCryptoStore(alice);
 
       final bobKeys = await KeyPair.generate();
       bob = RedPandaLightClient(
@@ -98,6 +100,7 @@ void main() async {
         socketFactory: entryOnly,
         hopCandidateFilter: (peer) => relayAddresses.contains(peer.address),
       );
+      await useMemoryCryptoStore(bob);
       clients.addAll([alice, bob]);
     });
 

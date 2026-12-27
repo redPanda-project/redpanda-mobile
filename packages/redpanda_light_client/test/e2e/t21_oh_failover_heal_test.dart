@@ -14,6 +14,7 @@ import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 import '../helpers/wait_for.dart';
 import 'redpanda_node_launcher.dart';
@@ -70,6 +71,7 @@ void main() async {
         seeds: [nodeB],
         hopCandidateFilter: (_) => false,
       );
+      await useMemoryCryptoStore(alice);
       final bobKeys = await KeyPair.generate();
       bob = RedPandaLightClient(
         protocol24: testProtocol24,
@@ -79,6 +81,7 @@ void main() async {
         seeds: [nodeA],
         hopCandidateFilter: (_) => false,
       );
+      await useMemoryCryptoStore(bob);
     });
 
     tearDown(() async {

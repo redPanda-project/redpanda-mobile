@@ -21,6 +21,7 @@ import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
@@ -95,6 +96,7 @@ void main() async {
         // public-internet nodes never become hops in this test.
         hopCandidateFilter: (peer) => allRelayAddresses.contains(peer.address),
       );
+      await useMemoryCryptoStore(alice);
 
       final bobKeys = await KeyPair.generate();
       bob = RedPandaLightClient(
@@ -105,6 +107,7 @@ void main() async {
         seeds: [entryAddress],
         socketFactory: entryOnly,
       );
+      await useMemoryCryptoStore(bob);
       clients.addAll([alice, bob]);
     });
 

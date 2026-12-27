@@ -18,6 +18,7 @@ import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 
 import '../e2e/redpanda_node_launcher.dart';
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 
 /// Conversation lab: can two light clients hold a short back-and-forth
@@ -227,7 +228,9 @@ Future<_Party> _newParty(
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,
           seeds: seeds,
+          seedPins: testSeedPins,
         );
+  await useMemoryCryptoStore(client);
   return _Party(name, client, clock);
 }
 
