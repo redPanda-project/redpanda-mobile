@@ -203,7 +203,6 @@ Future<String?> protocol24Skip({
   required int port,
   required String testRootJson,
 }) async {
-  if (!e2eJarAvailable()) return 'no backend JAR';
   final probe = RedPandaNodeLauncher(
     port: port,
     protocol24: true,
