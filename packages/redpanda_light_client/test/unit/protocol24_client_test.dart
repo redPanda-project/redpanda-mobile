@@ -853,11 +853,22 @@ void main() {
         'shutdown', () async {
       final world = _World()..answers[_node] = () => Socket24(_World.node());
       await world.build();
+      final lines = <String>[];
+      final sink = RpLog.sink;
+      final level = RpLog.minLevel;
+      RpLog.sink = (message, _) => lines.add(message);
+      RpLog.minLevel = LogLevel.debug;
+      addTearDown(() {
+        RpLog.sink = sink;
+        RpLog.minLevel = level;
+      });
       final restored = useMemoryCryptoStore(world.client);
       await world.client.disconnect();
       await restored;
       await world.settle();
       expect(world.dials, isEmpty);
+      // nothing is set up after the end
+      expect(lines.where((l) => l.contains('connection check')), isEmpty);
     });
 
     test('reads nothing while it computes', () async {

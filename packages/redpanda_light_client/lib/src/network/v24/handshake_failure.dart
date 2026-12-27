@@ -1,3 +1,5 @@
+import 'package:meta/meta.dart';
+
 import '../../crypto/identity/identity.dart';
 import 'frame_reader.dart';
 
@@ -60,6 +62,7 @@ final class HandshakeException implements Exception {
   final HandshakeFailure failure;
 
   /// The fingerprint the node has named, for [HandshakeFailure.pinMismatch].
+  @visibleForTesting
   final Fingerprint? found;
 
   HandshakeException(this.failure, {this.found});
