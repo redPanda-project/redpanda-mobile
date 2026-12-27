@@ -173,7 +173,7 @@ final class Link24 {
       _ => HandshakeFailure.internalError,
     };
     _failure = failure;
-    _close('protocol24: ${failure.name}');
+    _close('protocol24_${failure.name}');
   }
 
   Future<void> _handshakeFrame(Frame frame) async {
@@ -226,7 +226,7 @@ final class Link24 {
       _probe(now);
     } else if (probed != null) {
       if (now.difference(probed) >= silenceAfterPing) {
-        _close('protocol24: silent');
+        _close('protocol24_silent');
         return;
       }
     } else if (now.difference(_lastOpened) >= silenceBeforePing) {

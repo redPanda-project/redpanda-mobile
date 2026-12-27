@@ -184,7 +184,7 @@ void main() {
     await wire.time.advance(const Duration(seconds: 29));
     expect(wire.closedWith, isNull);
     await wire.time.advance(const Duration(seconds: 1));
-    expect(wire.closedWith, 'protocol24: silent');
+    expect(wire.closedWith, 'protocol24_silent');
     expect(wire.link.isConnected, isFalse);
   });
 
@@ -248,7 +248,7 @@ void main() {
     final wire = await _Link.start();
     await wire.pump();
     await wire.link.receive(frameBytes(HandshakeType.alert, const [0]));
-    expect(wire.closedWith, 'protocol24: unexpectedType');
+    expect(wire.closedWith, 'protocol24_unexpectedType');
     expect(wire.link.failure, HandshakeFailure.unexpectedType);
   });
 

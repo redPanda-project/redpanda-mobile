@@ -44,6 +44,8 @@ Future<_Sample> _connect(
   final computed = Stopwatch();
   final socket = await Socket.connect(host, port);
   socket.setOption(SocketOption.tcpNoDelay, true);
+  // a failed write shows as the end of the link
+  socket.done.ignore();
   final connected = Completer<String>();
   computed.start();
   final link = Link24(
@@ -98,6 +100,8 @@ String _line(String name, List<double> values) {
   return '$name median ${at(0.5)} ms, p95 ${at(0.95)} ms';
 }
 
+const pause = Duration(milliseconds: 600);
+
 Future<void> main(List<String> args) async {
   if (args.length < 3) {
     stderr.writeln(
@@ -125,6 +129,8 @@ Future<void> main(List<String> args) async {
   for (final cold in [true, false]) {
     final samples = <_Sample>[];
     for (var i = 0; i < runs; i++) {
+      // a node takes two connections a second from one address
+      await Future<void>.delayed(pause);
       samples.add(
         await _connect(host, port, policy, cold ? verifier() : known),
       );
