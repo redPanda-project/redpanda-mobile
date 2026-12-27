@@ -145,7 +145,7 @@ expect() {
   out="$("$@" 2>&1)" || rc=$?
   local ok=1
   if [ "$want" = 0 ]; then [ "$rc" -eq 0 ] || ok=0; else [ "$rc" -ne 0 ] || ok=0; fi
-  if [ -n "$pattern" ] && ! printf '%s' "$out" | grep -Eq -e "$pattern"; then ok=0; fi
+  if [ -n "$pattern" ] && ! grep -Eq -e "$pattern" <<<"$out"; then ok=0; fi
   if [ "$ok" -eq 1 ]; then
     PASSED=$((PASSED + 1))
     echo "ok   $name (exit $rc)"
