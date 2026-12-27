@@ -289,6 +289,90 @@ void main() {
     expect(await db.select(db.groupInvites).get(), isEmpty);
   });
 
+  for (final keyEpoch in [1, 0]) {
+    for (final replaces in [true, false]) {
+      test('a mailbox ${replaces ? 'replaced' : 'saved'} while dismissing an '
+          'invite keeps the group (epoch $keyEpoch) is stored', () async {
+        await insertGroup(groupId, keyEpoch: keyEpoch);
+        await incoming(groupId, sender: 'b' * 64);
+        await insertInvite(groupId);
+        final mailbox = await registration(groupId);
+
+        final dismissing = service.dismissInvite(groupId);
+        final storing = replaces
+            ? handles.replaceAllForConversation(groupId, [mailbox])
+            : handles.save(mailbox);
+        await Future.wait([dismissing, storing]);
+
+        expect(await handles.getAllByConversationId(groupId), hasLength(1));
+      });
+    }
+  }
+
+  test('a mailbox replaced while leaving a group under the id of a 1:1 channel '
+      'is stored', () async {
+    await insertChannel(groupId);
+    await insertGroup(groupId);
+    final mailbox = await registration(groupId);
+
+    final leaving = service.leaveGroup(groupId);
+    final storing = handles.replaceAllForConversation(groupId, [mailbox]);
+    await Future.wait([leaving, storing]);
+
+    expect(await handles.getAllByConversationId(groupId), hasLength(1));
+  });
+
+  for (final replaces in [true, false]) {
+    test('a mailbox ${replaces ? 'replaced' : 'saved'} while leaving does not '
+        'stay', () async {
+      await insertGroup(groupId);
+      final mailbox = await registration(groupId);
+
+      final leaving = service.leaveGroup(groupId);
+      final storing = replaces
+          ? handles.replaceAllForConversation(groupId, [mailbox])
+          : handles.save(mailbox);
+      await Future.wait([leaving, storing]);
+
+      expect(await handles.getAllByConversationId(groupId), isEmpty);
+    });
+  }
+
+  test('a dismiss that keeps the group does not undo a leave', () async {
+    await insertGroup(groupId);
+    await insertInvite(groupId);
+
+    await Future.wait([
+      service.dismissInvite(groupId),
+      service.leaveGroup(groupId),
+    ]);
+    await handles.save(await registration(groupId));
+
+    expect(await handles.getAllByConversationId(groupId), isEmpty);
+  });
+
+  test('after a failed deletion of the mailbox saving works', () async {
+    await handles.save(await registration(groupId));
+    await db.customStatement(
+      'CREATE TRIGGER stop BEFORE DELETE ON outbound_handles '
+      "BEGIN SELECT RAISE(ABORT, 'stop'); END",
+    );
+
+    await expectLater(handles.forgetConversation(groupId), throwsA(anything));
+    await handles.save(await registration(groupId));
+
+    expect(await handles.getAllByConversationId(groupId), hasLength(2));
+  });
+
+  test('after joining again a mailbox is stored', () async {
+    await insertGroup(groupId);
+    await service.leaveGroup(groupId);
+
+    await handles.ensureOwnDescriptor(client, groupId);
+
+    expect(await handles.getAllByConversationId(groupId), hasLength(1));
+  });
+
   group('at start', () {
     final orphan = 'f' * 64;
 
