@@ -28,7 +28,7 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 
-import 't20_loopback_test.dart' show ScriptedSocket;
+import '../helpers/scripted_socket.dart';
 
 /// Short enough to keep the suite fast, long enough that a scripted answer
 /// (delayed by [_answerDelay]) always arrives in time.
@@ -94,7 +94,7 @@ String _key(List<int> ohId) => ohId.join(',');
 Future<(RedPandaLightClient, _Node)> _connectedClient({
   PeerRepository? peerRepository,
 }) async {
-  final socket = ScriptedSocket();
+  final socket = ScriptedSocket(acksSubscribe: true);
   final keys = await KeyPair.generate();
   final client = RedPandaLightClient(
     selfNodeId: NodeId.fromPublicKey(keys),
