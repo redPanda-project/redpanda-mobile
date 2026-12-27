@@ -26,23 +26,28 @@ class OutboundHandleRepository {
   static final _conversationId = RegExp(r'^[0-9a-f]{64}$');
 
   /// Deletes the mailboxes of [conversationId], e.g. of a group that was left,
-  /// in one transaction with [alsoDelete].
+  /// in one transaction with [alsoDelete]. That runs first and returns false
+  /// if the mailboxes are to stay.
   Future<void> forgetConversation(
     String conversationId, {
-    Future<void> Function()? alsoDelete,
+    Future<bool> Function()? alsoDelete,
   }) async {
     // Before the transaction: a save asked for from now on runs after it.
     final added = _forgotten.add(conversationId);
+    var forget = false;
     try {
       await _db.transaction(() async {
+        forget = await alsoDelete?.call() ?? true;
+        if (!forget) return;
         await (_db.delete(
           _db.outboundHandles,
         )..where((t) => t.conversationId.equals(conversationId))).go();
-        await alsoDelete?.call();
       });
     } catch (_) {
-      if (added) _forgotten.remove(conversationId);
+      forget = false;
       rethrow;
+    } finally {
+      if (added && !forget) _forgotten.remove(conversationId);
     }
   }
 

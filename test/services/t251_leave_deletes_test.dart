@@ -227,14 +227,56 @@ void main() {
     },
   );
 
-  test('dismissing an unfinished join removes its messages', () async {
+  test('dismissing an unfinished join without messages removes it', () async {
     await insertInvite(groupId);
     await insertGroup(groupId, keyEpoch: 0);
-    await fill(groupId);
+    await handles.save(await registration(groupId));
 
     await service.dismissInvite(groupId);
 
     expect(await rowsOf(groupId), isEmpty);
+    expect(client.unregisteredGroups, [groupId]);
+  });
+
+  test('dismissing an invite keeps a group that has messages', () async {
+    await insertGroup(groupId, keyEpoch: 0);
+    await fill(groupId);
+    final before = await rowsOf(groupId);
+    await insertInvite(groupId);
+
+    await service.dismissInvite(groupId);
+
+    expect(await rowsOf(groupId), before);
+    expect(client.unregisteredGroups, isEmpty);
+  });
+
+  test('dismissing an invite keeps a group that has its key', () async {
+    await insertGroup(groupId);
+    await handles.save(await registration(groupId));
+    final before = await rowsOf(groupId);
+    await insertInvite(groupId);
+
+    await service.dismissInvite(groupId);
+
+    expect(await rowsOf(groupId), before);
+    expect(client.unregisteredGroups, isEmpty);
+  });
+
+  test('a channel added while leaving keeps what is its own', () async {
+    await insertGroup(groupId);
+    // A mailbox of its own instance, as if stored by the channel setup.
+    final mailbox = await registration(groupId);
+
+    final leaving = service.leaveGroup(groupId);
+    final added = db.transaction(() async {
+      await insertChannel(groupId);
+      await messages.insertOutgoing(conversationId: groupId, content: 'new');
+      await OutboundHandleRepository(db).save(mailbox);
+    });
+    await Future.wait([leaving, added]);
+
+    expect(await db.select(db.messages).get(), hasLength(1));
+    expect(await handles.getAllByConversationId(groupId), hasLength(1));
   });
 
   test('dismissing an invite without a group removes no messages', () async {

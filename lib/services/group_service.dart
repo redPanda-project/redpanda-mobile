@@ -418,16 +418,22 @@ class GroupService {
   }
 
   /// Drops a pending invite, along with the group an unfinished accept has
-  /// already stored (still without a key).
+  /// already stored (still without a key and without messages).
   Future<void> dismissInvite(String groupId) async {
-    final group = await _groups.getGroup(groupId);
-    // Without a group row an earlier join may have left a mailbox. The id of
-    // an invite comes from the peer: never touch a 1:1 channel by it.
-    final discard = group == null
-        ? !_accepting.contains(groupId) && await _channelLabel(groupId) == null
-        : !group.isAdmin && group.keyEpoch == 0;
-    if (discard) await _discardGroup(groupId);
+    await _discardGroup(groupId, onlyIf: () => _isUnfinished(groupId));
     await _groups.deleteInvite(groupId);
+  }
+
+  /// Whether dismissing its invite may remove what is stored for [groupId].
+  Future<bool> _isUnfinished(String groupId) async {
+    final group = await _groups.getGroup(groupId);
+    if (group != null && (group.isAdmin || group.keyEpoch > 0)) return false;
+    // The id of an invite comes from the peer. Under the one of a 1:1 channel
+    // only a group row may go; messages and mailboxes there are the channel's.
+    if (await _channelLabel(groupId) != null) return group != null;
+    if (await _groups.hasMessages(groupId)) return false;
+    // Without a group row an earlier join may have left a mailbox.
+    return group != null || !_accepting.contains(groupId);
   }
 
   /// Removes [memberId] from the group and rotates the key so the removed
@@ -599,17 +605,24 @@ class GroupService {
 
   /// Removes the group from the database, then from the network client: what
   /// registers it after reading its row has done so by then.
-  Future<void> _discardGroup(String groupId) async {
-    if (await _channelLabel(groupId) != null) {
-      // Mailboxes and messages under this id are the channel's.
-      await _groups.deleteGroup(groupId, keepMessages: true);
-    } else {
-      await _outboundHandles.forgetConversation(
-        groupId,
-        alsoDelete: () => _groups.deleteGroup(groupId),
-      );
-    }
-    _client.unregisterGroup(groupId);
+  /// [onlyIf] is asked in the same transaction; false keeps everything.
+  Future<void> _discardGroup(
+    String groupId, {
+    Future<bool> Function()? onlyIf,
+  }) async {
+    var discarded = false;
+    await _outboundHandles.forgetConversation(
+      groupId,
+      alsoDelete: () async {
+        if (onlyIf != null && !await onlyIf()) return false;
+        discarded = true;
+        // Mailboxes and messages under the id of a 1:1 channel are its own.
+        final channel = await _channelLabel(groupId) != null;
+        await _groups.deleteGroup(groupId, keepMessages: channel);
+        return !channel;
+      },
+    );
+    if (discarded) _client.unregisterGroup(groupId);
   }
 
   /// Restores persisted groups into the network client on startup and
