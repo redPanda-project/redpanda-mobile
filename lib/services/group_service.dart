@@ -83,6 +83,9 @@ class GroupService {
   /// could not be deleted.
   final Set<(String, String)> _done = {};
 
+  /// Whether a pass of [retryUnsentInvites] is running.
+  bool _retryingInvites = false;
+
   /// Groups whose invite is being accepted right now.
   final Set<String> _accepting = {};
 
@@ -247,8 +250,20 @@ class GroupService {
     if (error != null) throw ArgumentError(error);
   }
 
-  /// Sends the invites again that could not be sent so far.
+  /// Sends the invites again that could not be sent so far. Does nothing
+  /// while an earlier call is still at it.
   Future<void> retryUnsentInvites() async {
+    // A send may outlast the interval; its row is there until it is done.
+    if (_retryingInvites) return;
+    _retryingInvites = true;
+    try {
+      await _retryUnsentInvites();
+    } finally {
+      _retryingInvites = false;
+    }
+  }
+
+  Future<void> _retryUnsentInvites() async {
     for (final row in await _groups.getUnsentInvites()) {
       // The list may be older than a creation that has failed since.
       if (_creating.contains(row.groupId) ||

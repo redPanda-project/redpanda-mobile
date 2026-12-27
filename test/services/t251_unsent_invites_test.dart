@@ -140,6 +140,38 @@ void main() {
     expect((await groups.getGroup(groupId))!.isAdmin, isTrue);
   });
 
+  test('a retry during a slow one sends nothing twice', () async {
+    final bob = await contact(1);
+    client.failing[bob.id] = StateError('no route');
+    await service.createGroup('Runde', [bob]);
+    client.failing.clear();
+    final gate = client.held[bob.id] = Completer<void>();
+
+    final first = service.retryUnsentInvites();
+    await pumpEventQueue(times: 200);
+    final second = service.retryUnsentInvites();
+    await pumpEventQueue(times: 200);
+    gate.complete();
+    await Future.wait([first, second]);
+
+    expect(client.sentHandshakes, hasLength(1));
+    expect(await stored(), isEmpty);
+  });
+
+  test('a pass that failed does not hold back the next one', () async {
+    final bob = await contact(1);
+    client.failing[bob.id] = StateError('no route');
+    await service.createGroup('Runde', [bob]);
+    client.failing.clear();
+    await db.customStatement('ALTER TABLE unsent_invites RENAME TO away');
+    await expectLater(service.retryUnsentInvites(), throwsA(anything));
+    await db.customStatement('ALTER TABLE away RENAME TO unsent_invites');
+
+    await service.retryUnsentInvites();
+
+    expect(client.sentHandshakes, hasLength(1));
+  });
+
   test('a sent invite leaves nothing to send', () async {
     final bob = await contact(1);
     await service.createGroup('Runde', [bob]);
