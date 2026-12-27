@@ -409,8 +409,6 @@ class RedPandaLightClient implements RedPandaClient {
         : _hexEncode(proven.bytes.sublist(0, NodeId.length));
   }
 
-  @visibleForTesting
-  String? knownNodeIdForTesting(String address) => _knownNodeId(address);
   final Set<String> _identityChangeSaid = {};
 
   DateTime? _lastPinLine;
@@ -1430,6 +1428,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// The peer built for [address], if any (tests).
   @visibleForTesting
   ActivePeer? peerForTesting(String address) => _peers[address];
+
+  @visibleForTesting
+  String? knownNodeIdForTesting(String address) => _knownNodeId(address);
 
   /// The relay scores, to seed round trips (tests).
   @visibleForTesting
