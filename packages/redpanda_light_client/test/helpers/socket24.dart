@@ -27,7 +27,19 @@ class Socket24 implements Socket {
   final List<int> written = [];
 
   bool destroyed = false;
+
+  /// While set, a flush does not complete before it does: the node does not
+  /// take the bytes.
+  Completer<void>? stall;
+
+  /// Completed with an error, a write has failed.
+  final Completer<void> writeError = Completer();
+
   bool _answered = false;
+  bool _flushing = false;
+
+  /// Whether the client has stopped reading.
+  bool get paused => _incoming.isPaused;
   Future<void> _work = Future.value();
   final StreamController<Uint8List> _incoming = StreamController();
 
@@ -47,6 +59,8 @@ class Socket24 implements Socket {
 
   @override
   void add(List<int> data) {
+    // as a socket does
+    if (_flushing) throw StateError('add while flushing');
     written.addAll(data);
     if (deaf) return;
     final first = firstAnswer;
@@ -75,7 +89,15 @@ class Socket24 implements Socket {
   );
 
   @override
-  Future<void> get done => Completer<void>().future;
+  Future<void> flush() {
+    _flushing = true;
+    return (stall?.future ?? Future<void>.value()).whenComplete(
+      () => _flushing = false,
+    );
+  }
+
+  @override
+  Future<void> get done => writeError.future;
 
   @override
   bool setOption(SocketOption option, bool enabled) => true;
