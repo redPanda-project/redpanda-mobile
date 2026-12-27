@@ -246,4 +246,57 @@ void main() {
     expect(await db.select(db.messages).get(), hasLength(1));
     expect(await db.select(db.groupInvites).get(), isEmpty);
   });
+
+  group('at start', () {
+    final orphan = 'f' * 64;
+
+    /// A mailbox as an earlier run of the app left it.
+    Future<void> stored(String? id) async =>
+        OutboundHandleRepository(db).save(await registration(id));
+
+    Future<List<String?>> mailboxes() async => [
+      for (final row in await db.select(db.outboundHandles).get())
+        row.conversationId,
+    ];
+
+    test('a mailbox of nothing this device has is given up', () async {
+      await insertChannel(chat);
+      await insertGroup(groupId);
+      await insertInvite(otherGroup);
+      for (final id in [chat, groupId, otherGroup, orphan, null, 'self-test']) {
+        await stored(id);
+      }
+
+      await sync.restorePersistedState();
+
+      final kept = [chat, groupId, otherGroup, null, 'self-test'];
+      expect(await mailboxes(), kept);
+      expect(client.restoredHandles.map((h) => h.channelId), kept);
+    });
+
+    test('a mailbox asked for in this run stays', () async {
+      // A new group has its mailbox before its row.
+      await handles.ensureOwnDescriptor(client, orphan);
+
+      await sync.restorePersistedState();
+
+      expect(await mailboxes(), [orphan]);
+    });
+
+    test('a failing clean-up does not stop the restore', () async {
+      await insertChannel(chat);
+      await stored(chat);
+      await stored(orphan);
+      await db.customStatement(
+        'CREATE TRIGGER stop BEFORE DELETE ON outbound_handles '
+        "BEGIN SELECT RAISE(ABORT, 'stop'); END",
+      );
+
+      await sync.restorePersistedState();
+
+      expect(await mailboxes(), [chat, orphan]);
+      expect(client.restoredHandles, hasLength(2));
+      expect(client.channelKeys, contains(chat));
+    });
+  });
 }

@@ -19,6 +19,12 @@ class OutboundHandleRepository {
   /// for again: an update still on its way must not store one.
   final Set<String> _forgotten = {};
 
+  /// Conversations a mailbox was asked for in this run of the app.
+  final Set<String> _askedFor = {};
+
+  /// A conversation id as channels and groups have it: 32 bytes, hex.
+  static final _conversationId = RegExp(r'^[0-9a-f]{64}$');
+
   /// Deletes the mailboxes of [conversationId], e.g. of a group that was left,
   /// in one transaction with [alsoDelete].
   Future<void> forgetConversation(
@@ -38,6 +44,36 @@ class OutboundHandleRepository {
       if (added) _forgotten.remove(conversationId);
       rethrow;
     }
+  }
+
+  /// Deletes the mailboxes of conversations this device no longer has: no
+  /// channel, group or open invite, left over from groups left by earlier
+  /// versions. Rows without a conversation id of the usual form stay, and so
+  /// do mailboxes asked for in this run: a new group has its mailbox before
+  /// its row. Call before the mailboxes are handed to the network client.
+  Future<void> forgetUnowned() async {
+    await _db.transaction(() async {
+      final rows = await _db.select(_db.outboundHandles).get();
+      final owned = {
+        for (final row in await _db.select(_db.channels).get())
+          row.conversationId,
+        for (final row in await _db.select(_db.groupChannels).get())
+          row.groupId,
+        for (final row in await _db.select(_db.groupInvites).get()) row.groupId,
+      };
+      final unowned = {
+        for (final row in rows)
+          if (row.conversationId case final id?
+              when _conversationId.hasMatch(id) &&
+                  !owned.contains(id) &&
+                  !_askedFor.contains(id))
+            id,
+      };
+      if (unowned.isEmpty) return;
+      await (_db.delete(
+        _db.outboundHandles,
+      )..where((t) => t.conversationId.isIn(unowned))).go();
+    });
   }
 
   /// The newest still-valid own OH for [conversationId] (T42: a channel can hold
@@ -192,6 +228,7 @@ class OutboundHandleRepository {
     String conversationId,
   ) async {
     _forgotten.remove(conversationId);
+    _askedFor.add(conversationId);
     final valid = await getAllByConversationId(conversationId)
       ..removeWhere((row) => !row.expiresAt.isAfter(DateTime.now()))
       ..sort((a, b) => b.expiresAt.compareTo(a.expiresAt));

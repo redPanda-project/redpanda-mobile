@@ -343,6 +343,13 @@ class MessageSyncService {
   Future<void> restorePersistedState() async {
     _client.beginStateRestore();
     try {
+      // T251: before the mailboxes are read. A failure costs only the
+      // clean-up.
+      try {
+        await _outboundHandles.forgetUnowned();
+      } catch (e) {
+        debugPrint('MessageSyncService: mailbox clean-up failed: $e');
+      }
       final channels = await _db.select(_db.channels).get();
       final allTags = await _db.select(_db.sessionTags).get();
       final registrations = <OHRegistration>[];
