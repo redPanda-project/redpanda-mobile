@@ -931,6 +931,7 @@ class ActivePeer {
 
   void requestPeerList() {
     if (protocol24) {
+      _peerListsAsked++;
       _link24?.send(Command24.requestPeerList);
       return;
     }
@@ -995,9 +996,17 @@ class ActivePeer {
   /// The entries of one protocol-24 peer list that are read.
   static const int maxPeerListEntries = 200;
 
-  /// Takes address and fingerprint of a protocol-24 peer list, nothing else.
-  /// The fingerprint is a hint: only a handshake shows who is at an address.
+  /// The longest address text of an entry that is read.
+  static const int maxPeerAddressLength = 45;
+
+  /// Peer lists asked for and not yet taken (protocol 24).
+  int _peerListsAsked = 0;
+
+  /// Takes the addresses of a protocol-24 peer list, nothing else: only a
+  /// handshake shows who is at an address. One list is taken per request.
   void _handlePeerList24(List<int> payload) {
+    if (_peerListsAsked == 0) return;
+    _peerListsAsked--;
     final SendPeerList list;
     try {
       list = SendPeerList.fromBuffer(payload);
@@ -1008,17 +1017,14 @@ class ActivePeer {
     final peers = <DiscoveredPeer>[];
     for (final entry in list.peers.take(maxPeerListEntries)) {
       // Only IPv4 literals can be dialled; the entry without ip is the sender.
+      if (entry.ip.length > maxPeerAddressLength) continue;
       final ip = InternetAddress.tryParse(entry.ip);
       if (ip?.type != InternetAddressType.IPv4) continue;
       if (entry.port < 1 || entry.port > 65535) continue;
-      final fingerprint = entry.fingerprint;
+      // Written from the parsed bytes: the text may carry more behind a NUL,
+      // and InternetAddress.address gives it back as it came.
       peers.add(
-        DiscoveredPeer(
-          address: '${entry.ip}:${entry.port}',
-          nodeId: fingerprint.length == Fingerprint.length
-              ? HEX.encode(fingerprint.sublist(0, NodeId.length))
-              : null,
-        ),
+        DiscoveredPeer(address: '${ip!.rawAddress.join('.')}:${entry.port}'),
       );
     }
     onPeersReceived?.call(peers);

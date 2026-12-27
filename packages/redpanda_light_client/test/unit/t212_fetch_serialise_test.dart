@@ -188,6 +188,18 @@ void main() {
   setUpAll(() => ActivePeer.plaintextTransportForTesting = true);
   tearDownAll(() => ActivePeer.plaintextTransportForTesting = false);
 
+  // asking on while the cursor rises is for protocol 24 only
+  test('a short answer to a full batch is not followed up', () async {
+    final (client, node) = await _connectedClient();
+    final a = await _mailbox(client, 'chan-a', 10);
+    await client.restoreOutboundHandle(a.oh);
+    await _queue(node, a, 'A message');
+
+    expect(await client.fetchMessages(a.oh), hasLength(1));
+    expect(a.oh.lastCursor, 1);
+    expect(client.queuedFollowUpsForTesting, isEmpty);
+  });
+
   test('two overlapping fetches for different mailboxes each return their own '
       'items without a timeout', () async {
     final (client, node) = await _connectedClient();
