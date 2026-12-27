@@ -64,8 +64,8 @@ Future<Uint8List> _signed(int epoch, Map<int, int?> rules) async {
   );
 }
 
-/// A protocol-24 client with one node, what it wrote and the policy its app
-/// has stored.
+/// A protocol-24 client with one node, which is the only one it can reach, what
+/// it wrote and the policy its app has stored.
 class _Client {
   _Client._(this.client, this._port);
 
@@ -91,8 +91,10 @@ class _Client {
       seeds: ['127.0.0.1:$port'],
       protocol24: true,
       testRootJson: testnetRootJson,
-      socketFactory: (host, port) async {
-        final spy = SocketSpy(await Socket.connect(host, port));
+      socketFactory: (host, to) async {
+        // a node's peer list names the other nodes
+        if (to != port) throw const SocketException('not in this test');
+        final spy = SocketSpy(await Socket.connect(host, to));
         result.spies.add(spy);
         return spy;
       },
@@ -168,6 +170,8 @@ void main() async {
   const behindPort = 20261;
   const bringPort = 20262;
   const forbidPort = 20263;
+  const firstPort = 20265;
+  const secondPort = 20266;
   final skip = e2eJarAvailable()
       ? await protocol24Skip(port: 20264, testRootJson: testnetRootJson)
       : 'no backend JAR';
@@ -175,9 +179,14 @@ void main() async {
   group('the crypto policy against a node', () {
     final nodes = <RedPandaNodeLauncher>[];
 
-    Future<void> node(int port, {String policy = 'baseline'}) async {
+    Future<void> node(
+      int port, {
+      String policy = 'baseline',
+      List<int> seeds = const [],
+    }) async {
       final launcher = RedPandaNodeLauncher(
         port: port,
+        seeds: [for (final seed in seeds) '127.0.0.1:$seed'],
         protocol24: true,
         testRootJson: _rootWith(policy),
       );
@@ -209,6 +218,30 @@ void main() async {
       expect(standing.peer, same(connection));
       expect(standing.spies, hasLength(dials));
       expect(standing.stored, vectorPolicy('switch'));
+    });
+
+    test('a policy brought to one node reaches a client of another', () async {
+      await node(firstPort);
+      await node(secondPort, seeds: [firstPort]);
+      final app = await _Client.start(secondPort);
+      expect(app.epoch, 1);
+      final connection = app.peer;
+      final dials = app.spies.length;
+      // this one reaches the first node only, the app the second one only
+      await _Client.start(firstPort, holds: vectorPolicy('switch'));
+      await waitFor(
+        () => app.epoch == 2,
+        timeout: const Duration(seconds: 60),
+        description: 'the policy over the link between the nodes',
+      );
+      expect(app.wrote(Command24.policyRequest), isTrue);
+      expect(app.peer, same(connection));
+      expect(app.spies, hasLength(dials));
+      expect(
+        app.client.peerForTesting('127.0.0.1:$firstPort')?.linkSuite,
+        isNull,
+      );
+      expect(app.stored, vectorPolicy('switch'));
     });
 
     test('a client two epochs behind catches up and keeps it', () async {
