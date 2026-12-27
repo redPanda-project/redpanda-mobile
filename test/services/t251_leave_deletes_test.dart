@@ -1,0 +1,249 @@
+import 'dart:typed_data';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/database/database.dart';
+import 'package:redpanda/repositories/group_repository.dart';
+import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda/services/message_sync_service.dart';
+import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+import '../helpers/fake_redpanda_client.dart';
+import '../helpers/test_database.dart';
+
+/// T251: leaving a group removes what is stored for it.
+void main() {
+  final groupId = 'c' * 64;
+  final otherGroup = 'd' * 64;
+  final chat = 'e' * 64;
+
+  late AppDatabase db;
+  late FakeRedPandaClient client;
+  late GroupRepository groups;
+  late MessageRepository messages;
+  late OutboundHandleRepository handles;
+  late GroupService service;
+  late OutboxService outbox;
+  late MessageSyncService sync;
+  var nextOh = 0;
+
+  Future<OHRegistration> registration(String? channelId) async =>
+      OHRegistration(
+        ohId: List.filled(20, ++nextOh),
+        keypair: await OHKeypair.generate(),
+        expiresAtMs: DateTime.now()
+            .add(const Duration(days: 7))
+            .millisecondsSinceEpoch,
+        channelId: channelId,
+        serverEndpoint: 'localhost:59558',
+      );
+
+  setUp(() {
+    db = createTestDatabase();
+    client = FakeRedPandaClient()..ohRegistrationFactory = registration;
+    groups = GroupRepository(db);
+    messages = MessageRepository(db);
+    handles = OutboundHandleRepository(db);
+    service = GroupService(client, groups, handles);
+    outbox = OutboxService(messages, client, groups);
+    sync = MessageSyncService(client, messages, handles, db, groups, outbox);
+  });
+
+  tearDown(() async {
+    await outbox.dispose();
+    await client.disconnect();
+    await db.close();
+  });
+
+  Future<void> insertGroup(String id, {int keyEpoch = 1}) => groups.insertGroup(
+    groupId: id,
+    label: 'Runde',
+    isAdmin: false,
+    myMemberId: 'a' * 64,
+    mySignSeed: 'b' * 64,
+    myX25519Priv: 'c' * 64,
+    keyEpoch: keyEpoch,
+    members: [
+      GroupMemberInfo(
+        memberIdHex: 'a' * 64,
+        displayName: 'Me',
+        x25519PubHex: '',
+        role: GroupMemberInfo.roleMember,
+      ),
+    ],
+  );
+
+  Future<void> insertChannel(String id) => db
+      .into(db.channels)
+      .insert(
+        ChannelsCompanion.insert(
+          conversationId: id,
+          label: 'Bob',
+          encryptionKey: '01' * 32,
+          authPublicKey: '02' * 32,
+        ),
+      );
+
+  Future<void> insertInvite(String id) => groups.insertInvite(
+    groupId: id,
+    groupName: 'Runde',
+    adminMemberId: 'b' * 64,
+    conversationId: chat,
+  );
+
+  Future<void> incoming(String conversationId, {String? sender}) =>
+      sync.handleIncomingMessage(
+        DecryptedMessage(
+          id: (++nextOh).toRadixString(16).padLeft(32, '0'),
+          content: 'in',
+          receivedAtMs: 1000,
+          channelId: conversationId,
+          senderMemberIdHex: sender,
+        ),
+      );
+
+  /// Messages in every state, a receipt, a buffered item and a mailbox.
+  Future<void> fill(String id, {bool group = true}) async {
+    for (final status in MessageStatus.all) {
+      final row = await messages.insertOutgoing(
+        conversationId: id,
+        content: 'out',
+        messageId: '$status'.padLeft(32, 'f'),
+      );
+      await (db.update(db.messages)..where((t) => t.id.equals(row))).write(
+        MessagesCompanion(status: Value(status)),
+      );
+    }
+    if (group) {
+      await groups.markReceipt(
+        conversationId: id,
+        messageId: '01',
+        memberId: 'b' * 64,
+        routed: true,
+      );
+      await db
+          .into(db.groupPendingItems)
+          .insert(
+            GroupPendingItemsCompanion.insert(
+              groupId: id,
+              payload: Uint8List(3),
+              receivedAt: DateTime(2026),
+            ),
+          );
+    }
+    await handles.save(await registration(id));
+  }
+
+  /// Every row kept under [id].
+  Future<List<Object>> rowsOf(String id) async => [
+    ...await (db.select(
+      db.messages,
+    )..where((t) => t.conversationId.equals(id))).get(),
+    ...await (db.select(
+      db.messageReceipts,
+    )..where((t) => t.conversationId.equals(id))).get(),
+    ...await (db.select(
+      db.groupPendingItems,
+    )..where((t) => t.groupId.equals(id))).get(),
+    ...await groups.getMembers(id),
+    ...await (db.select(
+      db.groupChannels,
+    )..where((t) => t.groupId.equals(id))).get(),
+    ...await (db.select(
+      db.groupInvites,
+    )..where((t) => t.groupId.equals(id))).get(),
+    ...await handles.getAllByConversationId(id),
+  ];
+
+  Future<void> twoGroupsAndAChannel() async {
+    await insertGroup(groupId);
+    await insertGroup(otherGroup);
+    await insertChannel(chat);
+    await insertInvite(groupId);
+    await fill(groupId);
+    await fill(otherGroup);
+    await fill(chat, group: false);
+  }
+
+  test('leaving removes everything of that group and nothing else', () async {
+    await twoGroupsAndAChannel();
+    final other = await rowsOf(otherGroup);
+    final channel = await rowsOf(chat);
+
+    await service.leaveGroup(groupId);
+
+    expect(await rowsOf(groupId), isEmpty);
+    expect(await rowsOf(otherGroup), other);
+    expect(await rowsOf(chat), channel);
+  });
+
+  test('a leave that fails half way keeps everything', () async {
+    await twoGroupsAndAChannel();
+    final before = await rowsOf(groupId);
+    await db.customStatement(
+      'CREATE TRIGGER stop BEFORE DELETE ON group_channels '
+      "BEGIN SELECT RAISE(ABORT, 'stop'); END",
+    );
+
+    await expectLater(service.leaveGroup(groupId), throwsA(anything));
+
+    expect(await rowsOf(groupId), before);
+    expect(client.unregisteredGroups, isEmpty);
+  });
+
+  test('what arrives late for a left group is not stored', () async {
+    await insertGroup(groupId);
+    await service.leaveGroup(groupId);
+
+    await incoming(groupId, sender: 'b' * 64);
+    await groups.markReceipt(
+      conversationId: groupId,
+      messageId: '01',
+      memberId: 'b' * 64,
+      delivered: true,
+    );
+
+    expect(await rowsOf(groupId), isEmpty);
+  });
+
+  test(
+    'after joining again and on a 1:1 channel messages are stored',
+    () async {
+      await insertGroup(groupId);
+      await service.leaveGroup(groupId);
+      await insertGroup(groupId);
+      await insertChannel(chat);
+
+      await incoming(groupId, sender: 'b' * 64);
+      await incoming(chat);
+      await outbox.enqueue(conversationId: groupId, content: 'again');
+      await outbox.settled;
+
+      expect(await db.select(db.messages).get(), hasLength(3));
+      expect(client.sentGroupMessages, hasLength(1));
+    },
+  );
+
+  test('dismissing an unfinished join removes its messages', () async {
+    await insertInvite(groupId);
+    await insertGroup(groupId, keyEpoch: 0);
+    await fill(groupId);
+
+    await service.dismissInvite(groupId);
+
+    expect(await rowsOf(groupId), isEmpty);
+  });
+
+  test('dismissing an invite without a group removes no messages', () async {
+    await messages.insertOutgoing(conversationId: groupId, content: 'old');
+    await insertInvite(groupId);
+
+    await service.dismissInvite(groupId);
+
+    expect(await db.select(db.messages).get(), hasLength(1));
+    expect(await db.select(db.groupInvites).get(), isEmpty);
+  });
+}

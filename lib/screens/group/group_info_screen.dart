@@ -94,7 +94,8 @@ class GroupInfoScreen extends ConsumerWidget {
       builder: (context) => AlertDialog(
         title: const Text('Leave group?'),
         content: const Text(
-          'The group and its messages are removed from this device.',
+          'The group and its messages are deleted from this device. This '
+          'cannot be undone. Other members keep their copies.',
         ),
         actions: [
           TextButton(

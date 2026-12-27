@@ -77,40 +77,24 @@ void main() {
 
   Future<int> statusOf(int id) async => (await messages.getMessage(id))!.status;
 
-  test('leaving gives up the unconfirmed messages of the group, and joining '
-      'again does not send them', () async {
+  test('after leaving nothing is left to send when joining again', () async {
     await insertGroup(groupId);
-    final ids = [
-      for (final status in [
-        MessageStatus.pending,
-        MessageStatus.sent,
-        MessageStatus.routed,
-        MessageStatus.received,
-      ])
-        await outgoing(status),
-    ];
+    await outgoing(MessageStatus.pending);
+    await outgoing(MessageStatus.sent);
 
     await service.leaveGroup(groupId);
     await insertGroup(groupId);
     await outbox.runPass(ignoreBackoff: true);
 
-    expect(
-      [for (final id in ids) await statusOf(id)],
-      [
-        MessageStatus.failed,
-        MessageStatus.failed,
-        MessageStatus.routed,
-        MessageStatus.received,
-      ],
-    );
+    expect(await db.select(db.messages).get(), isEmpty);
     expect(client.sentGroupMessages, isEmpty);
   });
 
   for (final succeeds in [true, false]) {
     test('a send under way that ${succeeds ? 'succeeds' : 'fails'} after '
-        'leaving leaves the message given up', () async {
+        'leaving does not bring the message back', () async {
       await insertGroup(groupId);
-      final id = await outgoing(MessageStatus.pending);
+      await outgoing(MessageStatus.pending);
       final started = Completer<void>();
       final release = Completer<void>();
       client.beforeSend = () {
@@ -125,9 +109,7 @@ void main() {
       release.complete();
       await pass;
 
-      final row = (await messages.getMessage(id))!;
-      expect(row.status, MessageStatus.failed);
-      expect(row.retryCount, 0);
+      expect(await db.select(db.messages).get(), isEmpty);
     });
   }
 

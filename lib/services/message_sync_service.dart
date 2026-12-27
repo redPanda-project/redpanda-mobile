@@ -217,15 +217,22 @@ class MessageSyncService {
       // Without a channel association the message cannot be shown anywhere.
       return;
     }
-    await _messages.insertIncomingIfNew(
-      messageId: msg.id,
-      conversationId: conversationId,
-      content: msg.content,
-      timestamp: DateTime.fromMillisecondsSinceEpoch(msg.receivedAtMs),
-      // MS08: group messages carry their authenticated sender; null for 1:1
-      // messages, whose author is the counterpart (T143).
-      senderMemberId: msg.senderMemberIdHex,
-    );
+    await _db.transaction(() async {
+      // T251: a group message can still be on its way when the group is left.
+      if (msg.senderMemberIdHex != null &&
+          !await _groups.isGroup(conversationId)) {
+        return;
+      }
+      await _messages.insertIncomingIfNew(
+        messageId: msg.id,
+        conversationId: conversationId,
+        content: msg.content,
+        timestamp: DateTime.fromMillisecondsSinceEpoch(msg.receivedAtMs),
+        // MS08: group messages carry their authenticated sender; null for 1:1
+        // messages, whose author is the counterpart (T143).
+        senderMemberId: msg.senderMemberIdHex,
+      );
+    });
   }
 
   /// Persists cursor/expiry after fetches and renewals; forwards overflow.
