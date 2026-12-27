@@ -821,6 +821,10 @@ class ClientHello extends $pb.GeneratedMessage {
   @$pb.TagNumber(4)
   void clearNonce() => $_clearField(4);
 
+  /// Equals suites[0], except in the second ClientHello after a retry: there it is the
+  /// selected_suite of that retry, and kem_public is a newly generated key for it (the node does not
+  /// check that it differs from the first one). Every other field is as in the first ClientHello; the
+  /// offer is never reordered or shortened.
   @$pb.TagNumber(5)
   $core.int get shareSuite => $_getIZ(4);
   @$pb.TagNumber(5)
@@ -849,6 +853,14 @@ class ClientHello extends $pb.GeneratedMessage {
   void clearListenPort() => $_clearField(7);
 }
 
+/// Retry (retry = true), at most one: the node selects by its own preference, and selected_suite is
+/// offered, is not the share_suite of the ClientHello and is listed in suites. The dialer answers
+/// with a second ClientHello; the final ServerHello has retry = false and repeats selected_suite,
+/// suites and policy_epoch of the retry. Its nonce is drawn anew; the dialer does not compare it
+/// with the nonce of the retry. The transcript of such a handshake starts with
+/// H(first ClientHello frame, type and length included) as bare hash bytes, H being the hash of
+/// selected_suite, followed by the retry ServerHello, the second ClientHello and the final
+/// ServerHello as framed bytes.
 class ServerHello extends $pb.GeneratedMessage {
   factory ServerHello({
     $core.int? selectedSuite,
@@ -967,6 +979,37 @@ class ServerHello extends $pb.GeneratedMessage {
   void clearRetry() => $_clearField(6);
 }
 
+/// Brings the policy of one side to the other. "Higher epoch" always compares the policy_epoch of the
+/// two hellos, not what a side holds by now. signed_policy is the policy the sender held when the
+/// handshake began.
+///
+/// Sending, at most once: the side whose hello named the higher epoch sends it. The node sends it
+/// right after the final ServerHello. The dialer sends it as its next frame once it has read the
+/// final ServerHello. Nobody sends it after a retry ServerHello. The only other case is the dialer's
+/// answer to an Alert (see Alert).
+///
+/// Receiving, at most once: from the final ServerHello until the receiver has accepted the sender's
+/// Finished, and only if the sender's hello named the higher epoch. After its Alert the node takes
+/// it if the epoch of the ClientHello is higher than that of the node's policy. A PolicyOffer at any
+/// other time closes the connection.
+///
+/// The receiver applies it like any policy, before it judges the suite and the peer's signature set.
+/// It judges both before it completes the handshake and closes if the policy then in force does not
+/// accept them. After an Alert every PolicyOffer ends the connection (see Alert). Otherwise the offer
+/// itself closes the connection only in these cases:
+///   - the message is not valid protobuf, or signed_policy is malformed;
+///   - a signature is wrong, or the signatures do not have the shape of the root profile;
+///   - the policy is refused for its age (its epoch is below that of the receiver's policy, or below
+///     the lowest epoch the receiver accepts) and its epoch is also below the policy_epoch of the
+///     sender's hello.
+/// Signatures are judged only for a policy the receiver would otherwise apply, so not for one refused
+/// for its age, one for another root profile or the one in force. Of another policy with the epoch of
+/// the one in force, which is never applied, a receiver may judge the Ed25519 signature alone. Every
+/// other outcome goes on under the receiver's own policy, for example: the receiver has this policy
+/// already, it is for another root profile, it exceeds a size limit of policies, or it cannot be
+/// stored.
+/// The lowest accepted epoch is checked before the root profile: a policy below it counts as refused
+/// for its age, here and after an Alert, whatever its root profile is.
 class PolicyOffer extends $pb.GeneratedMessage {
   factory PolicyOffer({
     $core.List<$core.int>? signedPolicy,
@@ -1254,6 +1297,23 @@ class Finished extends $pb.GeneratedMessage {
   void clearMac() => $_clearField(1);
 }
 
+/// Plaintext. Only the node sends it, only in answer to the first ClientHello. The dialer accepts it
+/// only before any ServerHello, so never after a retry. Code 1 means that there is no common suite;
+/// signed_policy is then the policy the node held when the handshake began, a serialized
+/// SignedPolicy. On any other code the dialer closes and ignores signed_policy.
+///
+/// On code 1 the dialer verifies signed_policy like any policy and applies it if it is newer. Then it
+/// closes and dials again the normal way. The one exception is a node that is behind, which is the
+/// case only if both hold: the dialer refused the policy for its age (its epoch is below that of the
+/// dialer's policy, or below the lowest epoch the dialer accepts), and its epoch is below the
+/// policy_epoch of the dialer's own ClientHello. Then the dialer sends its PolicyOffer and waits for
+/// the node to close.
+///
+/// An Alert is not authenticated: without a valid newer policy it changes nothing the dialer stores
+/// and sets no lasting penalty.
+///
+/// After its Alert the node closes once it has read and applied a PolicyOffer it may take (see
+/// PolicyOffer). Otherwise the dialer or the handshake deadline ends the connection.
 class Alert extends $pb.GeneratedMessage {
   factory Alert({
     $core.int? code,
