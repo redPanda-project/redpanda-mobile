@@ -2,6 +2,7 @@
 /// connected, against the small node of `helpers/node24.dart`.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -65,6 +66,9 @@ class _World {
   final List<PolicyStoreRequest> stored = [];
   late RedPandaLightClient client;
 
+  /// Addresses whose dials hang from now on.
+  final Set<String> unreachable = {};
+
   /// What the nodes of the next dials hold and accept.
   int nodeEpoch = 1;
   List<int> nodeSuites = const [0x0111, 0x0112];
@@ -73,6 +77,7 @@ class _World {
     final world = _World();
     final seeds = [for (var i = 1; i <= nodes; i++) '10.0.0.$i:$i'];
     final keys = await KeyPair.generate();
+    final start = world.time.now;
     world.client = RedPandaLightClient(
       selfNodeId: NodeId.fromPublicKey(keys),
       selfKeys: keys,
@@ -92,6 +97,9 @@ class _World {
         if (!seeds.contains(address)) {
           throw const SocketException('unreachable in this test');
         }
+        if (world.unreachable.contains(address)) {
+          return Completer<Socket>().future;
+        }
         final socket = Socket24(
           Node24(
             _identity,
@@ -106,6 +114,7 @@ class _World {
         return socket;
       },
       now: world.time.clock,
+      elapsed: () => world.time.now.difference(start),
       createTimer: world.time.create,
     );
     addTearDown(world.client.disconnect);
@@ -354,9 +363,11 @@ void main() {
       await waitFor(
         () => world.got(Command24.outboundFetchReq, first).isNotEmpty,
       );
-      // due by now, and the fetch is still open
-      await world.time.advance(const Duration(seconds: 20));
-      await world.settle();
+      for (var i = 0; i < 60 && world.peer()!.canSendCommands; i++) {
+        await world.seconds(1);
+      }
+      // due, and the fetch is still open
+      await world.seconds(3);
       expect(first.destroyed, isFalse);
       expect(world.peer()!.canSendCommands, isFalse);
       await first.send(
@@ -372,25 +383,42 @@ void main() {
       expect(world.peer()!.canSendCommands, isTrue);
     });
 
-    test('does not count against the mailbox host', () async {
-      final world = await _World.connected();
+    test('does not count against the mailbox host for 25 s', () async {
+      final counted = <int>[];
+      final previous = RpDiag.sink;
+      final wasEnabled = RpDiag.enabled;
+      RpDiag.sink = (event) {
+        if (event.name == DiagEvt.ohUnreachable) {
+          counted.add(event.attrs[DiagKey.failCount] as int);
+        }
+      };
+      RpDiag.setEnabled(true);
+      addTearDown(() {
+        RpDiag.setEnabled(wasEnabled);
+        RpDiag.sink = previous;
+      });
+      // only with another node connected does a fetch count
+      final world = await _World.connected(nodes: 2);
       final oh = await derivedRegistration(
         channelId: 'channel',
         serverEndpoint: '10.0.0.1:1',
       );
       await world.client.restoreOutboundHandle(oh);
-      final first = world.socket;
+      final first = world.dials
+          .firstWhere((d) => d.address == '10.0.0.1:1')
+          .socket;
+      world.unreachable.add('10.0.0.1:1');
       await world.apply(2);
-      final open = world.client.fetchMessages(oh);
-      await waitFor(
-        () => world.got(Command24.outboundFetchReq, first).isNotEmpty,
-      );
-      // past the 10 s the connection has to finish
-      await world.seconds(32);
+      for (var i = 0; i < 60 && !first.destroyed; i++) {
+        await world.seconds(1);
+      }
       expect(first.destroyed, isTrue);
-      expect(await open, isEmpty);
-      expect(world.peer()!.canSendCommands, isTrue);
-      expect(world.repository.failures, 0);
+      await world.seconds(23);
+      expect(await world.client.fetchMessages(oh), isEmpty);
+      expect(counted, isEmpty);
+      await world.seconds(2);
+      expect(await world.client.fetchMessages(oh), isEmpty);
+      expect(counted, [1]);
     });
   });
 }

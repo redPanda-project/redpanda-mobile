@@ -76,8 +76,10 @@ void main() {
     for (final (number, seconds) in [
       (0, earliest),
       ((latest - earliest) * 1000, latest),
+      // one millisecond more is the earliest moment again
+      ((latest - earliest) * 1000 + 1, earliest),
     ]) {
-      test('${reason.name} is due after $seconds s', () async {
+      test('${reason.name} draws $number: due after $seconds s', () async {
         final rig = _Rig()..draw.number = number;
         final connection = _Connection('a', reason);
         rig.renewal.consider(connection);
