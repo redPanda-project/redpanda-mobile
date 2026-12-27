@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
@@ -371,6 +372,39 @@ void main() {
     await handles.ensureOwnDescriptor(client, groupId);
 
     expect(await handles.getAllByConversationId(groupId), hasLength(1));
+  });
+
+  test('an accept whose mailbox is given up while it is stored sends no '
+      'answer', () async {
+    await insertInvite(groupId);
+    await insertGroup(groupId, keyEpoch: 0);
+    final asked = Completer<void>();
+    final registered = Completer<void>();
+    client.ohRegistrationFactory = (channelId) async {
+      asked.complete();
+      await registered.future;
+      return registration(channelId);
+    };
+
+    final accepting = expectLater(
+      service.acceptInvite(groupId),
+      throwsStateError,
+    );
+    await asked.future;
+    final forgetting = handles.forgetConversation(
+      groupId,
+      alsoDelete: () async {
+        // The mailbox arrives while this transaction is open: its save waits
+        // for it to end.
+        registered.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        return true;
+      },
+    );
+    await Future.wait([accepting, forgetting]);
+
+    expect(client.sentHandshakes, isEmpty);
+    expect(await handles.getAllByConversationId(groupId), isEmpty);
   });
 
   group('at start', () {

@@ -157,9 +157,10 @@ class OutboundHandleRepository {
     );
   }
 
-  Future<void> save(OHRegistration registration) async {
-    await _db.transaction(() async {
-      if (_forgotten.contains(registration.channelId)) return;
+  /// Returns false, storing nothing, if the conversation was given up.
+  Future<bool> save(OHRegistration registration) {
+    return _db.transaction(() async {
+      if (_forgotten.contains(registration.channelId)) return false;
       await _db
           .into(_db.outboundHandles)
           .insert(
@@ -173,6 +174,7 @@ class OutboundHandleRepository {
               conversationId: drift.Value(registration.channelId),
             ),
           );
+      return true;
     });
   }
 
@@ -254,9 +256,8 @@ class OutboundHandleRepository {
       // Without a server endpoint the registration never reached a Full Node;
       // don't persist it and let the caller fall back to a v1 QR code.
       if (registration.serverEndpoint == null) return null;
-      if (_forgotten.contains(conversationId)) return null;
 
-      await save(registration);
+      if (!await save(registration)) return null;
       return OHDescriptor(
         serverEndpoint: registration.serverEndpoint!,
         handleId: registration.ohId,
