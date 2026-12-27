@@ -1527,18 +1527,22 @@ class KeyBundleAnswer extends $pb.GeneratedMessage {
   void clearSignedKeyBundle() => $_clearField(2);
 }
 
-/// Either side sends it, light clients included, when its policy changes to an epoch above the one
-/// it knows of the other side, and after the handshake if it changed during it, once per epoch. It is
-/// a claim and changes nothing by itself. A receiver with a lower epoch sends POLICY_REQUEST, as does
-/// one that got no PolicyOffer from a side whose hello named a higher epoch (SPEC §4.3).
+/// Either side sends it, light clients included, whenever its policy in effect changes, once per
+/// epoch, on every finished connection, also if the other side has already named that epoch: this is
+/// how the side that delivered the policy learns that it is applied. It also sends it after the
+/// handshake if its policy changed during the handshake or its epoch is above the one in the other
+/// side's hello. It is a claim and changes nothing by itself. A receiver with a lower epoch sends
+/// POLICY_REQUEST, as does one that got no PolicyOffer from a side whose hello named a higher epoch
+/// (SPEC §4.3).
 ///
 /// At most one request is open on a connection. It is made for the highest epoch the other side has
 /// named when it is sent (hello or PolicyAnnounce) and is open until its answer arrives, for 15 s at
-/// most. A try is unsuccessful if no answer arrives in that time, or if the delivered policy is for
-/// another root profile, exceeds a size limit or cannot be stored. After an unsuccessful try the
-/// requester waits 65 s before it asks again on this connection, and then asks while the other side's
-/// epoch is above its own. After any other answer it compares the epochs again at once: a higher one
-/// may have been announced meanwhile.
+/// most. A try is unsuccessful if no answer arrives in that time, if the delivered policy is for
+/// another root profile, exceeds a size limit or cannot be stored, or if it leaves the requester's
+/// epoch unchanged while nothing higher has been announced. After an unsuccessful try the requester
+/// waits 65 s before it asks again on this connection, and then asks while the other side's epoch is
+/// above its own. After any other answer it compares the epochs again at once: a higher one may have
+/// been announced meanwhile.
 class PolicyAnnounce extends $pb.GeneratedMessage {
   factory PolicyAnnounce({
     $fixnum.Int64? epoch,
