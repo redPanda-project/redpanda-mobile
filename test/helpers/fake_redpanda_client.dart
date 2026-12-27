@@ -271,6 +271,13 @@ class FakeRedPandaClient implements RedPandaClient {
     registeredGroups.add(registration);
   }
 
+  final List<String> unregisteredGroups = [];
+
+  @override
+  void unregisterGroup(String groupId) {
+    unregisteredGroups.add(groupId);
+  }
+
   @override
   Future<String> sendGroupMessage(
     String groupId,

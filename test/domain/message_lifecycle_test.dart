@@ -63,6 +63,13 @@ void main() {
       );
     });
 
+    test('a sent message may be given up', () {
+      expect(
+        MessageLifecycle.sourcesOf(MessageStatus.failed),
+        contains(MessageStatus.sent),
+      );
+    });
+
     test('failed is not terminal: an ACK or the user may revive it', () {
       expect(
         MessageLifecycle.allowed[MessageStatus.failed],

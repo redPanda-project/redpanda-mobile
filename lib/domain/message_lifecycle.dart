@@ -85,7 +85,7 @@ class MessageLifecycle {
   ///   (`routed`/`delivered`).
   /// - `sent` waits for delivery feedback: R-ACK (`routed`), Channel-ACK
   ///   (`delivered`) or an ack timeout / rejection that re-queues it
-  ///   (`pending`).
+  ///   (`pending`). It is given up on (`failed`) when its group is left.
   /// - `routed` may only be upgraded by the Channel-ACK.
   /// - `failed` is NOT terminal: an R-ACK or Channel-ACK arriving after the
   ///   last attempt proves the message got through after all, and the user
@@ -104,6 +104,7 @@ class MessageLifecycle {
       MessageStatus.pending,
       MessageStatus.routed,
       MessageStatus.delivered,
+      MessageStatus.failed,
     },
     MessageStatus.routed: {MessageStatus.delivered},
     MessageStatus.delivered: {MessageStatus.delivered},

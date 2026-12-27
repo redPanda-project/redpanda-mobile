@@ -636,6 +636,9 @@ class OutboxService {
     // `routed` only once every other member's mailbox confirmed.
     final memberIdHex = update.memberIdHex;
     if (memberIdHex != null) {
+      // Nothing is stored or re-queued for a group that was left.
+      final group = await _groups.getGroup(update.channelId);
+      if (group == null) return;
       if (update.timedOut || update.status != RoutingAck.statusStored) {
         // T164 deliberately stops at 1:1: a group fan-out gets one R-ACK per
         // member, so feedback for an earlier attempt can meet a later one,
@@ -655,8 +658,6 @@ class OutboxService {
         memberId: memberIdHex,
         routed: true,
       );
-      final group = await _groups.getGroup(update.channelId);
-      if (group == null) return;
       final complete = await _groups.allMembersConfirmed(
         conversationId: update.channelId,
         messageId: update.messageIdHex,
@@ -723,6 +724,8 @@ class OutboxService {
     // by markDeliveredByNetworkId (status `received`).
     final memberIdHex = update.memberIdHex;
     if (memberIdHex != null) {
+      final group = await _groups.getGroup(update.channelId);
+      if (group == null) return;
       await _groups.markReceipt(
         conversationId: update.channelId,
         messageId: update.messageIdHex,
@@ -730,8 +733,6 @@ class OutboxService {
         routed: true,
         delivered: true,
       );
-      final group = await _groups.getGroup(update.channelId);
-      if (group == null) return;
       final complete = await _groups.allMembersConfirmed(
         conversationId: update.channelId,
         messageId: update.messageIdHex,

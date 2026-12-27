@@ -298,6 +298,9 @@ class GroupService {
     if (invite == null) {
       throw StateError('no pending invite for group $groupId');
     }
+    if (await _channelLabel(groupId) != null) {
+      throw StateError('the id of this invite is the one of a 1:1 channel');
+    }
 
     // The group is already there if an earlier attempt could not send the
     // answer: send it again with the same identity, the one the network
@@ -425,9 +428,12 @@ class GroupService {
   /// already stored (still without a key).
   Future<void> dismissInvite(String groupId) async {
     final group = await _groups.getGroup(groupId);
-    if (group != null && !group.isAdmin && group.keyEpoch == 0) {
-      await _groups.deleteGroup(groupId);
-    }
+    // Without a group row an earlier join may have left a mailbox. The id of
+    // an invite comes from the peer: never touch a 1:1 channel by it.
+    final discard = group == null
+        ? !_accepting.contains(groupId) && await _channelLabel(groupId) == null
+        : !group.isAdmin && group.keyEpoch == 0;
+    if (discard) await _discardGroup(groupId);
     await _groups.deleteInvite(groupId);
   }
 
@@ -447,8 +453,13 @@ class GroupService {
         if (member.memberIdHex != memberId) member,
     ];
     if (remaining.length == members.length) return; // not a member
+    if (!await _stillAdmin(groupId)) return;
     await _rotate(groupId, remaining);
   }
+
+  /// Whether the group is still here to be changed, asked again after a wait.
+  Future<bool> _stillAdmin(String groupId) async =>
+      (await _groups.getGroup(groupId))?.isAdmin ?? false;
 
   /// Runs [change] after the earlier ones of [groupId], failed or not.
   Future<void> _inTurn(String groupId, Future<void> Function() change) {
@@ -584,13 +595,28 @@ class GroupService {
   }
 
   /// Leaves the group locally (v1: no leave protocol — the admin removes
-  /// unreachable members; our mailbox simply stops being fetched).
+  /// unreachable members; our mailbox is given up).
   Future<void> leaveGroup(String groupId) {
     _undelivered.remove(groupId);
     _rotated.remove(groupId);
     _installed.remove(groupId);
     _unsure.remove(groupId);
-    return _groups.deleteGroup(groupId);
+    return _discardGroup(groupId);
+  }
+
+  /// Removes the group from the database, then from the network client: what
+  /// registers it after reading its row has done so by then.
+  Future<void> _discardGroup(String groupId) async {
+    if (await _channelLabel(groupId) != null) {
+      // Mailboxes and messages under this id are the channel's.
+      await _groups.deleteGroup(groupId, keepMessages: true);
+    } else {
+      await _outboundHandles.forgetConversation(
+        groupId,
+        alsoDelete: () => _groups.deleteGroup(groupId),
+      );
+    }
+    _client.unregisterGroup(groupId);
   }
 
   /// Restores persisted groups into the network client on startup and
@@ -599,6 +625,9 @@ class GroupService {
     final groups = await _groups.getAllGroups();
     for (final row in groups) {
       final registration = await _groups.toRegistration(row);
+      // The group may have been left, or joined anew, since the rows were read.
+      final current = await _groups.getGroup(row.groupId);
+      if (current?.myMemberId != registration.myMemberIdHex) continue;
       _client.registerGroup(registration);
       if (registration.pendingRotations.isNotEmpty) {
         unawaited(
@@ -623,6 +652,8 @@ class GroupService {
     if (event.isProposal) {
       // Ignore proposals for groups we are already in (re-sent invites).
       if (await _groups.getGroup(event.groupIdHex) != null) return;
+      // A group id is never the id of a 1:1 channel.
+      if (await _channelLabel(event.groupIdHex) != null) return;
       await _groups.insertInvite(
         groupId: event.groupIdHex,
         groupName: event.groupName ?? 'Group',
@@ -671,6 +702,7 @@ class GroupService {
         role: GroupMemberInfo.roleMember,
       ),
     );
+    if (!await _stillAdmin(event.groupIdHex)) return;
     // The rotation distributes the full member list — including the
     // newcomer's "real" invite (Decision 8).
     await _rotate(event.groupIdHex, infos);

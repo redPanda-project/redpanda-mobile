@@ -644,6 +644,13 @@ void main() {
         },
       );
 
+      client.unregisterGroup(registration.groupId);
+      final unregistered = await next('unregisterGroup');
+      check<CmdUnregisterGroup>(
+        {'groupId': registration.groupId},
+        {'groupId': unregistered.positional.single},
+      );
+
       for (final messageId in ['id-group', null]) {
         await answers<CmdSendGroupMessage>(
           client.sendGroupMessage(

@@ -107,6 +107,7 @@ class ScriptedNode implements Socket {
 
   final List<RegisterOhRequest> registrations = [];
   final List<FetchRequest> fetches = [];
+  final List<SubscribeRequest> subscribes = [];
 
   /// Flaschenpost v2 packets (142).
   final List<Uint8List> garlic = [];
@@ -218,6 +219,7 @@ class ScriptedNode implements Socket {
           (AckFetchResponse()..status = Status.OK).writeToBuffer(),
         );
       case 159:
+        subscribes.add(SubscribeRequest.fromBuffer(payload));
         _sendFrame(
           160,
           (SubscribeResponse()..status = Status.OK).writeToBuffer(),

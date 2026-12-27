@@ -74,6 +74,7 @@ void main() {
         members: <GroupMemberInfo>[],
       ),
     ),
+    'CmdUnregisterGroup': CmdUnregisterGroup('g1'),
     'CmdSendGroupMessage': CmdSendGroupMessage(5, 'g1', 'hi'),
     'CmdRotateGroupKey': CmdRotateGroupKey(6, 'g1', const []),
     'CmdRetryPendingRotations': CmdRetryPendingRotations(7, 'g1'),
@@ -136,6 +137,11 @@ void main() {
     }
   });
 
+  test('the projection leaves out a group that was unregistered', () {
+    final replay = fullyPopulatedProjection()..forgetGroup('g1');
+    expect(replay.replayCommands().whereType<CmdRegisterGroup>(), isEmpty);
+  });
+
   test('every reestablishedOnWorkerReady command is really re-established', () {
     final claimed = {
       for (final cmd in samples.values)
@@ -152,6 +158,8 @@ void main() {
     final reestablished = {
       ...replayed,
       ...RedPandaIsolateClient.flagOrInitReestablishedCommands,
+      // A removal: the projection re-establishes it by leaving the group out.
+      CmdUnregisterGroup,
     };
 
     expect(

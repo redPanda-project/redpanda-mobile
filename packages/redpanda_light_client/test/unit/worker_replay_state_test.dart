@@ -552,6 +552,101 @@ void main() {
     expect(group.mySignSeed, [3]);
   });
 
+  test('a forgotten group and its mailboxes are not replayed, also after a '
+      'late update', () async {
+    final oh = await registration(1, channelId: 'g');
+    final other = await registration(2, channelId: 'c1');
+    CmdRestoreOutboundHandle restore(OHRegistration r) =>
+        CmdRestoreOutboundHandle(
+          ohId: r.ohId,
+          privateKeyBytes: r.keypair.privateKeyBytes.toList(),
+          expiresAtMs: r.expiresAtMs,
+          channelId: r.channelId,
+          serverEndpoint: r.serverEndpoint,
+        );
+    final join = CmdRegisterGroup(
+      const GroupRegistration(
+        groupId: 'g',
+        label: 'group',
+        isAdmin: false,
+        myMemberIdHex: 'aa',
+        mySignSeed: [],
+        myX25519Priv: [],
+        keyEpoch: 1,
+        members: [],
+      ),
+    );
+    final replay = WorkerReplayState()
+      ..recordGroup(join)
+      ..recordOutboundHandle(restore(oh))
+      ..recordOutboundHandle(restore(other));
+
+    expect(replay.forgetGroup('g'), isTrue);
+    replay
+      ..apply(OwnOhSetUpdate(channelId: 'g', handles: [oh]))
+      ..apply(
+        const GroupStateUpdate(
+          groupId: 'g',
+          label: 'late',
+          keyEpoch: 2,
+          members: [],
+          cryptoStateJson: '{}',
+          pendingItems: [],
+          pendingRotations: {},
+        ),
+      );
+
+    expect(replay.replayCommands().whereType<CmdRegisterGroup>(), isEmpty);
+    expect(handles(replay).map((cmd) => cmd.channelId), ['c1']);
+
+    // Joined again: its mailbox sets count again.
+    replay
+      ..recordGroup(join)
+      ..apply(OwnOhSetUpdate(channelId: 'g', handles: [oh]));
+    expect(handles(replay).map((cmd) => cmd.channelId), ['c1', 'g']);
+  });
+
+  test('mailboxes without a group are forgotten, those of a channel are '
+      'not', () async {
+    final oh = await registration(1, channelId: 'g');
+    final other = await registration(2, channelId: 'c1');
+    CmdRestoreOutboundHandle restore(OHRegistration r) =>
+        CmdRestoreOutboundHandle(
+          ohId: r.ohId,
+          privateKeyBytes: r.keypair.privateKeyBytes.toList(),
+          expiresAtMs: r.expiresAtMs,
+          channelId: r.channelId,
+          serverEndpoint: r.serverEndpoint,
+        );
+    final replay = WorkerReplayState()
+      ..recordChannelKeys(
+        CmdAddChannelKeys('c1', List.filled(32, 1), isChannelCreator: true),
+      )
+      ..recordOutboundHandle(restore(oh))
+      ..recordOutboundHandle(restore(other));
+
+    replay.recordGroup(
+      CmdRegisterGroup(
+        const GroupRegistration(
+          groupId: 'c1',
+          label: 'group',
+          isAdmin: false,
+          myMemberIdHex: 'aa',
+          mySignSeed: [],
+          myX25519Priv: [],
+          keyEpoch: 0,
+          members: [],
+        ),
+      ),
+    );
+
+    expect(replay.forgetGroup('c1'), isFalse);
+    expect(replay.forgetGroup('g'), isTrue);
+
+    expect(replay.replayCommands().whereType<CmdRegisterGroup>(), isEmpty);
+    expect(handles(replay).map((cmd) => cmd.channelId), ['c1']);
+  });
+
   test('a group without a key is replaced by a join with another identity '
       'and kept otherwise', () {
     CmdRegisterGroup join(String memberId, {int keyEpoch = 0}) =>
