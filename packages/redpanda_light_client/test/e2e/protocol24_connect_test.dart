@@ -90,7 +90,9 @@ void main() async {
   const baselinePort = 20240;
   const switchPort = 20241;
   const offerPort = 20242;
-  final skip = await protocol24Skip(port: 20243, testRootJson: testnetRootJson);
+  final skip = e2eJarAvailable()
+      ? await protocol24Skip(port: 20243, testRootJson: testnetRootJson)
+      : 'no backend JAR';
 
   group('protocol 24 against a node', () {
     final nodes = <RedPandaNodeLauncher>[];
