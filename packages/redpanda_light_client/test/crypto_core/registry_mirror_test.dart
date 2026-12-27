@@ -152,7 +152,8 @@ const _suiteOrder = [
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
 /// Entries of `values.limits` and `values.lifetimes` Dart does not use yet:
-/// the limits and the deadline of the protocol 24 handshake.
+/// the limits and the deadline of the protocol 24 handshake, and the key bundle
+/// fetch limit per connection.
 const Map<String, int> _notImplementedLimits = {
   'handshakeIdentityMaxBytes': 65536,
   'handshakeVerifyMaxBytes': 65536,
@@ -160,6 +161,7 @@ const Map<String, int> _notImplementedLimits = {
   'handshakeAlertMaxBytes': 49152,
   'handshakeMessageMaxBytes': 4096,
   'handshakeEarlyFramesMaxBytes': 65536,
+  'bundleFetchesPerConnectionAndDay': 256,
 };
 const Map<String, int> _notImplementedLifetimes = {
   'handshakeDeadlineSeconds': 10,

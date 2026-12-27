@@ -4,8 +4,8 @@
 # Sync: tool/sync_crypto_registry.sh   Verify: tool/sync_crypto_registry.sh --check
 # Mirror test: test/crypto_core/registry_mirror_test.dart
 # upstream-ref: main
-# upstream-commit: 2113fad4db90698ec42f7de4862cc09bf449a1b8
+# upstream-commit: 096fd6495eeaffaeda9fc503de813a2bb6f62e0c
 # upstream-branch: main
 #   (--check verifies that upstream-commit is a commit on this redpandaj branch;
 #   the branch must be on the allowlist in tool/sync_crypto_registry.sh)
-9c79e0d7a91ce369785e05295a9cda497275f8253a7106146d84b154f0fbc180  crypto-registry.json
+d76b194d2758327aefe5b558633123255e549225d1a111399261541bf915fa2c  crypto-registry.json

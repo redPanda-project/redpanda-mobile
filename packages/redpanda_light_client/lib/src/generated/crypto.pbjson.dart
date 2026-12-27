@@ -358,3 +358,59 @@ const Alert$json = {
 final $typed_data.Uint8List alertDescriptor = $convert.base64Decode(
     'CgVBbGVydBISCgRjb2RlGAEgASgNUgRjb2RlEiMKDXNpZ25lZF9wb2xpY3kYAiABKAxSDHNpZ2'
     '5lZFBvbGljeQ==');
+
+@$core.Deprecated('Use keyBundleRequestDescriptor instead')
+const KeyBundleRequest$json = {
+  '1': 'KeyBundleRequest',
+  '2': [
+    {'1': 'fingerprint', '3': 1, '4': 1, '5': 12, '10': 'fingerprint'},
+  ],
+};
+
+/// Descriptor for `KeyBundleRequest`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List keyBundleRequestDescriptor = $convert.base64Decode(
+    'ChBLZXlCdW5kbGVSZXF1ZXN0EiAKC2ZpbmdlcnByaW50GAEgASgMUgtmaW5nZXJwcmludA==');
+
+@$core.Deprecated('Use keyBundleAnswerDescriptor instead')
+const KeyBundleAnswer$json = {
+  '1': 'KeyBundleAnswer',
+  '2': [
+    {'1': 'fingerprint', '3': 1, '4': 1, '5': 12, '10': 'fingerprint'},
+    {
+      '1': 'signed_key_bundle',
+      '3': 2,
+      '4': 1,
+      '5': 12,
+      '10': 'signedKeyBundle'
+    },
+  ],
+};
+
+/// Descriptor for `KeyBundleAnswer`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List keyBundleAnswerDescriptor = $convert.base64Decode(
+    'Cg9LZXlCdW5kbGVBbnN3ZXISIAoLZmluZ2VycHJpbnQYASABKAxSC2ZpbmdlcnByaW50EioKEX'
+    'NpZ25lZF9rZXlfYnVuZGxlGAIgASgMUg9zaWduZWRLZXlCdW5kbGU=');
+
+@$core.Deprecated('Use policyAnnounceDescriptor instead')
+const PolicyAnnounce$json = {
+  '1': 'PolicyAnnounce',
+  '2': [
+    {'1': 'epoch', '3': 1, '4': 1, '5': 4, '10': 'epoch'},
+  ],
+};
+
+/// Descriptor for `PolicyAnnounce`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List policyAnnounceDescriptor = $convert
+    .base64Decode('Cg5Qb2xpY3lBbm5vdW5jZRIUCgVlcG9jaBgBIAEoBFIFZXBvY2g=');
+
+@$core.Deprecated('Use policyAnswerDescriptor instead')
+const PolicyAnswer$json = {
+  '1': 'PolicyAnswer',
+  '2': [
+    {'1': 'signed_policy', '3': 1, '4': 1, '5': 12, '10': 'signedPolicy'},
+  ],
+};
+
+/// Descriptor for `PolicyAnswer`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List policyAnswerDescriptor = $convert.base64Decode(
+    'CgxQb2xpY3lBbnN3ZXISIwoNc2lnbmVkX3BvbGljeRgBIAEoDFIMc2lnbmVkUG9saWN5');

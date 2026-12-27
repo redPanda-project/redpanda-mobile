@@ -56,7 +56,7 @@ Uint8List _edit(Uint8List bytes, List<_Json> edits) {
 void main() {
   final file = _read(
     'policy.json',
-    'a85cd77a16b02f3e225598932ac758df8a59a3044a5f6228fff011178d52cff8',
+    '9a4d262360cc403167f8f6130049f9f891004acf96842ea0b217160a7df00f5a',
   );
   final policies = _objects(file['policies']);
   final cases = _objects(file['cases']);
@@ -91,8 +91,8 @@ void main() {
       );
     }
     expect(policies, hasLength(10));
-    expect(cases, hasLength(97));
-    expect({for (final c in cases) c['name']}, hasLength(97));
+    expect(cases, hasLength(98));
+    expect({for (final c in cases) c['name']}, hasLength(98));
   });
 
   group('effect of', () {

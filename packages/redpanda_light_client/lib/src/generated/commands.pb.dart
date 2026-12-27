@@ -141,6 +141,8 @@ class PeerInfoProto extends $pb.GeneratedMessage {
     $core.int? port,
     NodeIdProto? nodeId,
     $core.List<$core.int>? encryptionPublicKey,
+    $core.List<$core.int>? fingerprint,
+    $fixnum.Int64? bundleSeq,
   }) {
     final result = PeerInfoProto._();
     if (ip != null) result.ip = ip;
@@ -148,6 +150,8 @@ class PeerInfoProto extends $pb.GeneratedMessage {
     if (nodeId != null) result.nodeId = nodeId;
     if (encryptionPublicKey != null)
       result.encryptionPublicKey = encryptionPublicKey;
+    if (fingerprint != null) result.fingerprint = fingerprint;
+    if (bundleSeq != null) result.bundleSeq = bundleSeq;
     return result;
   }
 
@@ -171,6 +175,11 @@ class PeerInfoProto extends $pb.GeneratedMessage {
         subBuilder: NodeIdProto.$_createMessage)
     ..a<$core.List<$core.int>>(
         4, _omitFieldNames ? '' : 'encryptionPublicKey', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        5, _omitFieldNames ? '' : 'fingerprint', $pb.PbFieldType.OY)
+    ..a<$fixnum.Int64>(
+        6, _omitFieldNames ? '' : 'bundleSeq', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -235,6 +244,31 @@ class PeerInfoProto extends $pb.GeneratedMessage {
   $core.bool hasEncryptionPublicKey() => $_has(3);
   @$pb.TagNumber(4)
   void clearEncryptionPublicKey() => $_clearField(4);
+
+  /// Fields 5 and 6 exist on protocol 24 only; on protocol 23 they are neither set nor read.
+  /// On protocol 24 node_id and encryption_public_key stay empty and are ignored, the KademliaId
+  /// of an entry is the first 20 bytes of its fingerprint, and an entry without ip describes the
+  /// sender itself. A fingerprint here is a hint and never a proof: only the handshake and a
+  /// verified key bundle authenticate it.
+  @$pb.TagNumber(5)
+  $core.List<$core.int> get fingerprint => $_getN(4);
+  @$pb.TagNumber(5)
+  set fingerprint($core.List<$core.int> value) => $_setBytes(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasFingerprint() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearFingerprint() => $_clearField(5);
+
+  /// The highest seq of the fingerprint's key bundle the sender knows, 1 .. 2^63-1; 0 if not
+  /// known. A hint as well.
+  @$pb.TagNumber(6)
+  $fixnum.Int64 get bundleSeq => $_getI64(5);
+  @$pb.TagNumber(6)
+  set bundleSeq($fixnum.Int64 value) => $_setInt64(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasBundleSeq() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearBundleSeq() => $_clearField(6);
 }
 
 class SendPeerList extends $pb.GeneratedMessage {

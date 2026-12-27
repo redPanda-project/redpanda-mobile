@@ -1383,6 +1383,275 @@ class Alert extends $pb.GeneratedMessage {
   void clearSignedPolicy() => $_clearField(2);
 }
 
+/// Asks for the key bundle of one identity. A node sends it to a node, a light client to a node.
+/// Every request is answered with one KeyBundleAnswer.
+class KeyBundleRequest extends $pb.GeneratedMessage {
+  factory KeyBundleRequest({
+    $core.List<$core.int>? fingerprint,
+  }) {
+    final result = KeyBundleRequest._();
+    if (fingerprint != null) result.fingerprint = fingerprint;
+    return result;
+  }
+
+  KeyBundleRequest._();
+
+  factory KeyBundleRequest.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      KeyBundleRequest()..mergeFromBuffer(data, registry);
+  factory KeyBundleRequest.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      KeyBundleRequest()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'KeyBundleRequest',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: KeyBundleRequest.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'fingerprint', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  KeyBundleRequest clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  KeyBundleRequest copyWith(void Function(KeyBundleRequest) updates) =>
+      super.copyWith((message) => updates(message as KeyBundleRequest))
+          as KeyBundleRequest;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use KeyBundleRequest() / KeyBundleRequest.new instead')
+  static KeyBundleRequest create() => KeyBundleRequest._();
+  static $pb.GeneratedMessage $_createMessage() => KeyBundleRequest._();
+  @$core.override
+  KeyBundleRequest createEmptyInstance() => KeyBundleRequest._();
+  @$core.pragma('dart2js:noInline')
+  static KeyBundleRequest getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<KeyBundleRequest>(
+          KeyBundleRequest.$_createMessage);
+  static KeyBundleRequest? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get fingerprint => $_getN(0);
+  @$pb.TagNumber(1)
+  set fingerprint($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasFingerprint() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearFingerprint() => $_clearField(1);
+}
+
+/// A node sends it in answer to a KeyBundleRequest. It is valid only to an open request on the same
+/// connection and only with exactly the fingerprint of that request; any other answer is skipped.
+/// The receiver verifies the bundle like any other (SPEC §3.2): the sender only carries it. A node
+/// hands out at most bundleFetchesPerConnectionAndDay (crypto registry) bundles per connection and
+/// day and answers empty above that.
+class KeyBundleAnswer extends $pb.GeneratedMessage {
+  factory KeyBundleAnswer({
+    $core.List<$core.int>? fingerprint,
+    $core.List<$core.int>? signedKeyBundle,
+  }) {
+    final result = KeyBundleAnswer._();
+    if (fingerprint != null) result.fingerprint = fingerprint;
+    if (signedKeyBundle != null) result.signedKeyBundle = signedKeyBundle;
+    return result;
+  }
+
+  KeyBundleAnswer._();
+
+  factory KeyBundleAnswer.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      KeyBundleAnswer()..mergeFromBuffer(data, registry);
+  factory KeyBundleAnswer.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      KeyBundleAnswer()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'KeyBundleAnswer',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: KeyBundleAnswer.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'fingerprint', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        2, _omitFieldNames ? '' : 'signedKeyBundle', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  KeyBundleAnswer clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  KeyBundleAnswer copyWith(void Function(KeyBundleAnswer) updates) =>
+      super.copyWith((message) => updates(message as KeyBundleAnswer))
+          as KeyBundleAnswer;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use KeyBundleAnswer() / KeyBundleAnswer.new instead')
+  static KeyBundleAnswer create() => KeyBundleAnswer._();
+  static $pb.GeneratedMessage $_createMessage() => KeyBundleAnswer._();
+  @$core.override
+  KeyBundleAnswer createEmptyInstance() => KeyBundleAnswer._();
+  @$core.pragma('dart2js:noInline')
+  static KeyBundleAnswer getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<KeyBundleAnswer>(
+          KeyBundleAnswer.$_createMessage);
+  static KeyBundleAnswer? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get fingerprint => $_getN(0);
+  @$pb.TagNumber(1)
+  set fingerprint($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasFingerprint() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearFingerprint() => $_clearField(1);
+
+  /// A serialized SignedKeyBundle of this fingerprint. Empty: the sender does not have it or does
+  /// not hand it out now; the requester may ask elsewhere.
+  @$pb.TagNumber(2)
+  $core.List<$core.int> get signedKeyBundle => $_getN(1);
+  @$pb.TagNumber(2)
+  set signedKeyBundle($core.List<$core.int> value) => $_setBytes(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasSignedKeyBundle() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearSignedKeyBundle() => $_clearField(2);
+}
+
+/// Either side sends it, light clients included, when its policy changes to an epoch above the one
+/// it knows of the other side, and after the handshake if it changed during it. It is a claim and
+/// changes nothing by itself. A receiver with a lower epoch sends POLICY_REQUEST, as does one that
+/// got no PolicyOffer from a side whose hello named a higher epoch (SPEC §4.3). At most one request
+/// is open per connection.
+class PolicyAnnounce extends $pb.GeneratedMessage {
+  factory PolicyAnnounce({
+    $fixnum.Int64? epoch,
+  }) {
+    final result = PolicyAnnounce._();
+    if (epoch != null) result.epoch = epoch;
+    return result;
+  }
+
+  PolicyAnnounce._();
+
+  factory PolicyAnnounce.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PolicyAnnounce()..mergeFromBuffer(data, registry);
+  factory PolicyAnnounce.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PolicyAnnounce()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'PolicyAnnounce',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: PolicyAnnounce.$_createMessage)
+    ..a<$fixnum.Int64>(1, _omitFieldNames ? '' : 'epoch', $pb.PbFieldType.OU6,
+        defaultOrMaker: $fixnum.Int64.ZERO)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PolicyAnnounce clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PolicyAnnounce copyWith(void Function(PolicyAnnounce) updates) =>
+      super.copyWith((message) => updates(message as PolicyAnnounce))
+          as PolicyAnnounce;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use PolicyAnnounce() / PolicyAnnounce.new instead')
+  static PolicyAnnounce create() => PolicyAnnounce._();
+  static $pb.GeneratedMessage $_createMessage() => PolicyAnnounce._();
+  @$core.override
+  PolicyAnnounce createEmptyInstance() => PolicyAnnounce._();
+  @$core.pragma('dart2js:noInline')
+  static PolicyAnnounce getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<PolicyAnnounce>(
+          PolicyAnnounce.$_createMessage);
+  static PolicyAnnounce? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $fixnum.Int64 get epoch => $_getI64(0);
+  @$pb.TagNumber(1)
+  set epoch($fixnum.Int64 value) => $_setInt64(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasEpoch() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearEpoch() => $_clearField(1);
+}
+
+/// Either side sends it in answer to POLICY_REQUEST, only if its epoch is above the policy_epoch of
+/// the requester's hello; it need not answer otherwise, nor deliver one epoch again at once. It is
+/// valid only to an open request on the same connection; any other answer is skipped. The receiver
+/// applies it like any policy (SPEC §6.2). A policy with an epoch below the one the request was made
+/// for is penalized in memory only (SPEC §4.3, §6.3): an honest sender's epoch never falls within a
+/// connection.
+class PolicyAnswer extends $pb.GeneratedMessage {
+  factory PolicyAnswer({
+    $core.List<$core.int>? signedPolicy,
+  }) {
+    final result = PolicyAnswer._();
+    if (signedPolicy != null) result.signedPolicy = signedPolicy;
+    return result;
+  }
+
+  PolicyAnswer._();
+
+  factory PolicyAnswer.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PolicyAnswer()..mergeFromBuffer(data, registry);
+  factory PolicyAnswer.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PolicyAnswer()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'PolicyAnswer',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.crypto.proto'),
+      createEmptyInstance: PolicyAnswer.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'signedPolicy', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PolicyAnswer clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PolicyAnswer copyWith(void Function(PolicyAnswer) updates) =>
+      super.copyWith((message) => updates(message as PolicyAnswer))
+          as PolicyAnswer;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use PolicyAnswer() / PolicyAnswer.new instead')
+  static PolicyAnswer create() => PolicyAnswer._();
+  static $pb.GeneratedMessage $_createMessage() => PolicyAnswer._();
+  @$core.override
+  PolicyAnswer createEmptyInstance() => PolicyAnswer._();
+  @$core.pragma('dart2js:noInline')
+  static PolicyAnswer getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<PolicyAnswer>(
+          PolicyAnswer.$_createMessage);
+  static PolicyAnswer? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get signedPolicy => $_getN(0);
+  @$pb.TagNumber(1)
+  set signedPolicy($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasSignedPolicy() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearSignedPolicy() => $_clearField(1);
+}
+
 const $core.bool _omitFieldNames =
     $core.bool.fromEnvironment('protobuf.omit_field_names');
 const $core.bool _omitMessageNames =

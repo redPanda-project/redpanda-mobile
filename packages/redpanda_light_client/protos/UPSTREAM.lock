@@ -2,7 +2,7 @@
 # Source of truth: redPanda-project/redpandaj src/main/proto/
 # Sync: tool/sync_protos.sh   Verify: tool/sync_protos.sh --check
 # Codegen after a sync: tool/generate_protos.sh
-# upstream-commit: 3a2d74802ef9436fc090ecbcdcfaf299578bacc3
-3e7f440f87b9502c6bc54f15e630b158dc5ec3942eed7c0176e2ac3261fc86ab  commands.proto
-0b88e07528051fc52de84c204f38803f4be0b9c5c1165fb9ae5b14bbe72ca86c  crypto.proto
+# upstream-commit: 096fd6495eeaffaeda9fc503de813a2bb6f62e0c
+3ab2a6bffea6d45c6f3ecf66919eb3823057b5c96a99703f686ecc15714cf7ba  commands.proto
+427df4289c90d5c9c9e4be782bd59974f3cb3c85e0867b259a3d74173b21f863  crypto.proto
 55372d4fbc9c41dbd0242a5b14a6807c22719159ead11efe90fad9657fe79875  outbound.proto
