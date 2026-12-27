@@ -1,5 +1,5 @@
-/// Strict reading and canonical writing of the identity and policy messages of
-/// `crypto.proto`. Imports only the Dart SDK and `api/`.
+/// Strict reading and canonical writing of the identity, policy and handshake
+/// messages of `crypto.proto`. Imports only the Dart SDK and `api/`.
 library;
 
 export 'messages.dart';

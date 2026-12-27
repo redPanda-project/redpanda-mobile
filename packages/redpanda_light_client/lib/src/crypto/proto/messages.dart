@@ -1,5 +1,5 @@
-/// The messages of `crypto.proto` that identity and policy read and write, as
-/// plain values. `parse` follows [WireReader]; `encode` writes the canonical
+/// The messages of `crypto.proto` that identity, policy and the handshake read
+/// and write, as plain values. `parse` follows [WireReader]; `encode` writes the canonical
 /// form: ascending field numbers, default values left out, repeated numbers
 /// packed. It is byte-equal to the Java node's for the rule states 0 to 4 of
 /// `crypto.proto`.
@@ -14,6 +14,8 @@ import 'dart:typed_data';
 
 import '../api/api.dart';
 import 'wire_reader.dart';
+
+part 'handshake_messages.dart';
 
 Uint8List _copy(List<int> bytes) =>
     Uint8List.fromList(bytes).asUnmodifiableView();
