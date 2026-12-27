@@ -33,6 +33,7 @@ class _Link {
 
   final Node24 node;
   late final Link24 link;
+  late final PolicyService policies;
   final FakeTime time = FakeTime(
     DateTime.fromMillisecondsSinceEpoch(node24Now * 1000),
   );
@@ -112,6 +113,7 @@ class _Link {
       MemoryPolicyStore(),
     );
     final wire = _Link._(Node24(_identity, epoch: 1, signedPolicy: _baseline));
+    wire.policies = service;
     wire.link = Link24(
       environment: HandshakeEnvironment(
         registry: registry,
@@ -477,6 +479,24 @@ void main() {
       expect(wire.closedWith, isNull);
     });
 
+    test('counts a delivered policy as an answer', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      await wire.policies.accept(await _signer.signed(2));
+      final pong =
+          frameHeaderLength + wire.channel!.minimumLength(Command24.pong.byte);
+      // as many PONGs as may wait, then a policy and one command
+      final bytes = [
+        ...await wire.flood(Link24.backpressureBytes ~/ pong),
+        ...await wire.node.send(Command24.policyRequest.byte),
+        ...await wire.node.send(Command24.outboundNotify.byte, [2]),
+      ];
+      wire.stalled = true;
+      unawaited(wire.link.receive(bytes));
+      await wire.settle();
+      expect(wire.commands, hasLength(1));
+    });
+
     test('is read on whatever the app sends on its own', () async {
       final wire = await _Link.start();
       await wire.pump();
@@ -621,6 +641,14 @@ void main() {
       expect(wire.closedWith, isNull, reason: 'suspension ${i + 1}');
       await wire.pump();
     }
+  });
+
+  test('leaves no open request behind when it is disposed of', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    await wire.traffic(Command24.policyAnnounce.byte, const [0x08, 5]);
+    wire.link.dispose();
+    expect(wire.time.pending, isEmpty);
   });
 
   group('the round trip is not', () {

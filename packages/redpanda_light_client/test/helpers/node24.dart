@@ -107,6 +107,9 @@ final class Node24 {
 
   Tamper? tamper;
 
+  /// While true, a PING is left for the test to answer.
+  bool holdPong = false;
+
   /// Another `seq` in the ref than that of the bundle.
   int? refSeq;
 
@@ -188,7 +191,7 @@ final class Node24 {
     } else {
       final body = await traffic!.client.open(frame.type, frame.body);
       received.add((type: frame.type, body: body));
-      if (frame.type == Command24.ping.byte) {
+      if (frame.type == Command24.ping.byte && !holdPong) {
         _out.addAll(await send(Command24.pong.byte));
       }
     }
