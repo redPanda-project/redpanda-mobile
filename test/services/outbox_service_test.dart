@@ -185,30 +185,20 @@ void main() {
       expect((await messageById(id)).status, equals(MessageStatus.failed));
     });
 
-    test('QUOTA_EXCEEDED keeps pending with a widened backoff', () async {
-      // MS02b: recipient mailbox is full (reject-new) — back off harder.
-      client.sendError = DepositException(DepositStatus.quotaExceeded);
-      final id = await insertPending();
+    test(
+      'a deposit without a route keeps pending with the normal backoff',
+      () async {
+        // MS02b: not deliverable right now — routing may recover.
+        client.sendError = DepositException('no garlic route');
+        final id = await insertPending();
 
-      await outbox.runPass();
+        await outbox.runPass();
 
-      final msg = await messageById(id);
-      expect(msg.status, equals(MessageStatus.pending));
-      expect(msg.retryCount, equals(OutboxService.quotaExceededPenalty));
-      expect(msg.lastRetryAt, isNotNull);
-    });
-
-    test('NOT_FOUND keeps pending with the normal backoff', () async {
-      // MS02b: not deliverable right now (hop limit) — routing may recover.
-      client.sendError = DepositException(DepositStatus.notFound);
-      final id = await insertPending();
-
-      await outbox.runPass();
-
-      final msg = await messageById(id);
-      expect(msg.status, equals(MessageStatus.pending));
-      expect(msg.retryCount, equals(1));
-    });
+        final msg = await messageById(id);
+        expect(msg.status, equals(MessageStatus.pending));
+        expect(msg.retryCount, equals(1));
+      },
+    );
 
     test(
       'REDPANDAJ-2DR: unknown counterpart OH keeps the message pending with the '
@@ -407,24 +397,6 @@ void main() {
       );
     });
 
-    test('QUOTA_EXCEEDED on the FIRST attempt gets the same penalty as on a '
-        'retry (one policy, T112)', () async {
-      // The chat screen used to apply plain markRetryAttempt() here, so a
-      // composer send into a full mailbox retried after 10 s instead of the
-      // 4 min the queue would have waited.
-      client.sendError = DepositException(DepositStatus.quotaExceeded);
-
-      final rowId = await outbox.enqueue(
-        conversationId: 'channel-1',
-        content: 'mailbox full',
-      );
-      await outbox.settled;
-
-      final msg = await messageById(rowId);
-      expect(msg.status, equals(MessageStatus.pending));
-      expect(msg.retryCount, equals(OutboxService.quotaExceededPenalty));
-    });
-
     test('retryNow refuses to re-send a message an ACK already confirmed '
         '(adversarial review)', () async {
       // The details sheet offers "send again" from a SNAPSHOT of the row; an
@@ -489,7 +461,7 @@ void main() {
         final seen = <DeliveryAttempt>[];
         final sub = outbox.attempts.listen(seen.add);
 
-        client.sendError = DepositException(DepositStatus.notFound);
+        client.sendError = DepositException('no garlic route');
         final id = await insertPending(content: 'attempt me');
         await outbox.runPass();
 
@@ -508,27 +480,6 @@ void main() {
         expect(seen.last.succeeded, isTrue);
       },
     );
-
-    test('the attempt number is the backoff step, which the QUOTA penalty '
-        'advances by more than one (Copilot review)', () async {
-      final seen = <DeliveryAttempt>[];
-      final sub = outbox.attempts.listen(seen.add);
-      client.sendError = DepositException(DepositStatus.quotaExceeded);
-      await insertPending();
-
-      await outbox.runPass();
-      await outbox.runPass(ignoreBackoff: true);
-      await pumpEventQueue();
-      await sub.cancel();
-
-      expect(
-        seen.map((a) => a.attempt),
-        equals([1, 1 + OutboxService.quotaExceededPenalty]),
-        reason:
-            'attempt is retryCount + 1, so it is a backoff step, not a '
-            'count of network attempts — only attempt == 1 is load-bearing',
-      );
-    });
 
     test(
       'an unreachable counterpart is reported as its own failure kind',
@@ -582,6 +533,54 @@ void main() {
       expect(client.sentMessages.map((m) => m.messageId), ['net-1', 'net-1']);
       expect(msg.status, equals(MessageStatus.sent));
       expect(msg.retryCount, equals(1));
+    });
+
+    RoutingAckUpdate mailboxFull({String? memberIdHex}) => RoutingAckUpdate.ack(
+      channelId: 'channel-1',
+      messageIdHex: 'net-1',
+      status: RoutingAck.statusMailboxFull,
+      latencyMs: 12,
+      memberIdHex: memberIdHex,
+    );
+
+    test('a MAILBOX_FULL R-ACK is reported with the number of the send it '
+        'answers, and a repeated one is not', () async {
+      final seen = <DeliveryAttempt>[];
+      final sub = outbox.attempts.listen(seen.add);
+      final id = await insertPending(messageId: 'net-1');
+      await outbox.runPass();
+
+      await outbox.onRoutingAck(mailboxFull());
+      await outbox.onRoutingAck(mailboxFull());
+      await outbox.runPass(ignoreBackoff: true);
+      await outbox.onRoutingAck(mailboxFull());
+      await pumpEventQueue();
+      await sub.cancel();
+
+      expect(
+        seen
+            .where((a) => a.failure == DeliveryFailure.mailboxFull)
+            .map((a) => (a.messageRowId, a.conversationId, a.attempt)),
+        [(id, 'channel-1', 1), (id, 'channel-1', 2)],
+      );
+    });
+
+    test('a late MAILBOX_FULL R-ACK for a delivered message and one for a '
+        'group member are not reported', () async {
+      final seen = <DeliveryAttempt>[];
+      final sub = outbox.attempts.listen(seen.add);
+      await insertPending(messageId: 'net-1');
+      await outbox.runPass();
+
+      await outbox.onRoutingAck(mailboxFull(memberIdHex: 'b' * 64));
+      await outbox.onChannelAck(
+        const ChannelAckUpdate(channelId: 'channel-1', messageIdHex: 'net-1'),
+      );
+      await outbox.onRoutingAck(mailboxFull());
+      await pumpEventQueue();
+      await sub.cancel();
+
+      expect(seen.where((a) => !a.succeeded), isEmpty);
     });
 
     test('a Channel-ACK moves the message to delivered', () async {
@@ -649,15 +648,6 @@ void main() {
     test('is capped at 30 minutes', () {
       expect(OutboxService.backoffFor(7), const Duration(minutes: 30));
       expect(OutboxService.backoffFor(12), const Duration(minutes: 30));
-    });
-
-    test('QUOTA_EXCEEDED penalty still backs off at least 4 minutes', () {
-      // The mailbox-full penalty must not shrink to a few-second early
-      // window: backoffFor(quotaExceededPenalty) must stay >= 4 minutes.
-      expect(
-        OutboxService.backoffFor(OutboxService.quotaExceededPenalty),
-        greaterThanOrEqualTo(const Duration(minutes: 4)),
-      );
     });
 
     test('a message with no previous attempt is immediately due', () async {

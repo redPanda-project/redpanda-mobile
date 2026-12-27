@@ -17,10 +17,10 @@ enum DeliveryFailure {
   /// BAD_REQUEST — over the per-item size limit; retrying cannot help.
   tooLarge,
 
-  /// QUOTA_EXCEEDED — the recipient's mailbox is full (reject-new).
+  /// The recipient's mailbox is full (reject-new), reported by the R-ACK.
   mailboxFull,
 
-  /// Any other deposit rejection (e.g. NOT_FOUND / hop limit).
+  /// Any other deposit failure (e.g. no route could be built).
   depositRejected,
 
   /// The channel's partner mailbox is not known yet (REDPANDAJ-2DR).
@@ -32,8 +32,9 @@ enum DeliveryFailure {
 
 /// The outcome of ONE delivery attempt for ONE message (T112).
 ///
-/// The outbox emits these for every attempt it makes, successful or not. It
-/// is what makes the send path observable from outside without giving anyone
+/// The outbox emits these for every attempt it makes, successful or not, and
+/// once more when the R-ACK of a 1:1 send reports a full mailbox.
+/// It is what makes the send path observable from outside without giving anyone
 /// else a way into it: the chat screen renders a snackbar for the attempt
 /// the user just triggered instead of running the send itself.
 @immutable
@@ -45,12 +46,10 @@ class DeliveryAttempt {
 
   /// The row's backoff step at attempt time: `retryCount + 1`.
   ///
-  /// NOT a count of network attempts — `markRetryAttempt` may advance
-  /// `retryCount` by more than one (the QUOTA_EXCEEDED penalty adds
-  /// [OutboxService.quotaExceededPenalty]), so the step after a full mailbox
-  /// jumps from 1 to 5. What it does say reliably is `attempt == 1`: the
-  /// very first attempt of a message, or the first after the user reset it
-  /// with [OutboxService.retryNow]. That is the one the composer reports.
+  /// NOT a count of network attempts — re-queues advance `retryCount` too.
+  /// What it does say reliably is `attempt == 1`: the very first attempt of
+  /// a message, or the first after the user reset it with
+  /// [OutboxService.retryNow]. That is the one the composer reports.
   final int attempt;
 
   /// Null when the message was handed to the network.
@@ -137,14 +136,6 @@ class OutboxService {
   /// (no self-heal without an app restart).
   static const Duration staleSentThreshold = Duration(minutes: 3);
 
-  /// How much retryCount is incremented by when the recipient mailbox is
-  /// full (QUOTA_EXCEEDED, reject-new). With the fast-early schedule a small
-  /// penalty would only defer a few seconds, so it is 4: it lands the next
-  /// backoff window at backoffFor(4) = 4 minutes (>= 4 min) — retrying sooner
-  /// cannot succeed until the recipient fetched and acknowledged their
-  /// mailbox.
-  static const int quotaExceededPenalty = 4;
-
   /// T164: how many times ONE 1:1 message may be re-sent immediately after a
   /// negative R-ACK (HANDLE_EXPIRED, REJECTED, unknown status) or an R-ACK
   /// timeout, per process. Beyond that the re-queue falls back to the normal
@@ -201,9 +192,10 @@ class OutboxService {
   @visibleForTesting
   int get trackedAckStates => _immediateAckRetries.length;
 
-  /// Every attempt this outbox makes, in order. Broadcast and lossy by
-  /// design — a listener that subscribes late has missed nothing that is
-  /// not already in the message row's status.
+  /// Every attempt this outbox makes, in order, plus the full-mailbox reports
+  /// of [onRoutingAck]. Broadcast and lossy by design: a report is for who
+  /// listens when it is made and is not kept. The message row holds the
+  /// status, not the reason.
   Stream<DeliveryAttempt> get attempts => _attemptController.stream;
 
   /// The pass currently running (including a rerun it may still trigger), or
@@ -511,18 +503,15 @@ class OutboxService {
   }
 
   /// Re-queues a sent message after negative routing feedback and — while
-  /// its [maxImmediateAckRetries] budget lasts and [immediate] is set —
-  /// attempts it right away over fresh hops (T164). Without budget the
-  /// normal backoff from now applies, as before T164. 1:1 messages only.
-  Future<void> _requeueAfterNegativeAck(
-    RoutingAckUpdate update, {
-    required bool immediate,
-  }) async {
+  /// its [maxImmediateAckRetries] budget lasts — attempts it right away over
+  /// fresh hops (T164). Without budget the normal backoff from now applies,
+  /// as before T164. 1:1 messages only.
+  Future<void> _requeueAfterNegativeAck(RoutingAckUpdate update) async {
     final requeued = await _messages.requeueSentByNetworkId(
       update.channelId,
       update.messageIdHex,
     );
-    if (!requeued || !immediate) return;
+    if (requeued == null) return;
     final key = (update.channelId, update.messageIdHex);
     final granted = _immediateAckRetries[key] ?? 0;
     if (granted >= maxImmediateAckRetries) {
@@ -586,20 +575,15 @@ class OutboxService {
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.unknownCounterpart;
     } on DepositException catch (e) {
-      // MS02b: the node reported why the deposit was rejected.
+      // MS02b: why the deposit was not made.
       if (e.isBadRequest) {
         // Item exceeds the per-item size limit (64 KiB) — re-sending the
         // same payload can never succeed.
         await _messages.markFailed(msg.id);
         _forget(msg.conversationId, msg.messageId);
         failure = DeliveryFailure.tooLarge;
-      } else if (e.isQuotaExceeded) {
-        // Recipient mailbox full (reject-new): back off harder than for
-        // transient network failures.
-        await _messages.markRetryAttempt(msg.id, penalty: quotaExceededPenalty);
-        failure = DeliveryFailure.mailboxFull;
       } else {
-        // e.g. NOT_FOUND (hop limit) — normal backoff, routing may recover.
+        // e.g. no route could be built — normal backoff, routing may recover.
         await _messages.markRetryAttempt(msg.id);
         failure = DeliveryFailure.depositRejected;
       }
@@ -607,17 +591,25 @@ class OutboxService {
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.transport;
     }
-    if (!_attemptController.isClosed) {
-      _attemptController.add(
-        DeliveryAttempt(
-          messageRowId: msg.id,
-          conversationId: msg.conversationId,
-          attempt: attemptNo,
-          failure: failure,
-          unreachedMembers: unreached,
-        ),
-      );
-    }
+    _report(msg, attemptNo, failure, unreachedMembers: unreached);
+  }
+
+  void _report(
+    Message msg,
+    int attempt,
+    DeliveryFailure? failure, {
+    int unreachedMembers = 0,
+  }) {
+    if (_attemptController.isClosed) return;
+    _attemptController.add(
+      DeliveryAttempt(
+        messageRowId: msg.id,
+        conversationId: msg.conversationId,
+        attempt: attempt,
+        failure: failure,
+        unreachedMembers: unreachedMembers,
+      ),
+    );
   }
 
   /// Applies routing-layer delivery feedback (MS06): an R-ACK confirms the
@@ -625,8 +617,9 @@ class OutboxService {
   /// REJECTED, an unknown status or a timeout re-queue the message and
   /// (T164) re-send it at once over fresh hops — the node scorer already
   /// penalized the old ones on timeout — within [maxImmediateAckRetries];
-  /// MAILBOX_FULL re-queues with the normal backoff. The immediate re-send
-  /// applies to 1:1 messages only; group messages always take the backoff.
+  /// MAILBOX_FULL re-queues with the normal backoff and, for a 1:1 message,
+  /// is reported through [attempts]. The immediate re-send applies to 1:1
+  /// messages only; group messages always take the backoff.
   ///
   /// T112: called from `MessageSyncService`'s persistence chain, which owns
   /// the subscription — but the transition itself belongs here, with the
@@ -683,7 +676,7 @@ class OutboxService {
         'OutboxService: no R-ACK for ${update.messageIdHex} — '
         're-queueing for fresh hops',
       );
-      await _requeueAfterNegativeAck(update, immediate: true);
+      await _requeueAfterNegativeAck(update);
       return;
     }
     switch (update.status) {
@@ -700,7 +693,16 @@ class OutboxService {
         debugPrint(
           'OutboxService: recipient mailbox full for ${update.messageIdHex}',
         );
-        await _requeueAfterNegativeAck(update, immediate: false);
+        final sent = await _messages.requeueSentByNetworkId(
+          update.channelId,
+          update.messageIdHex,
+        );
+        // Only when this R-ACK re-queued the message (not a late or repeated
+        // one). The R-ACK carries no attempt number: it is taken from the
+        // row's current backoff step.
+        if (sent != null) {
+          _report(sent, sent.retryCount + 1, DeliveryFailure.mailboxFull);
+        }
         break;
       case RoutingAck.statusHandleExpired:
       case RoutingAck.statusRejected:
@@ -711,7 +713,7 @@ class OutboxService {
         );
         // T164: re-send now over fresh hops (bounded by
         // maxImmediateAckRetries) instead of after the backoff window.
-        await _requeueAfterNegativeAck(update, immediate: true);
+        await _requeueAfterNegativeAck(update);
         break;
     }
   }
@@ -761,10 +763,4 @@ final outboxServiceProvider = Provider<OutboxService>((ref) {
   // nothing: when the scope goes, so do they.
   ref.onDispose(() => unawaited(outbox.dispose()));
   return outbox;
-});
-
-/// Delivery attempts made by the outbox; the chat UI surfaces the ones the
-/// user just triggered.
-final deliveryAttemptProvider = StreamProvider<DeliveryAttempt>((ref) {
-  return ref.watch(outboxServiceProvider).attempts;
 });

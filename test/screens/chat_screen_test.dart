@@ -77,14 +77,18 @@ void main() {
         );
   }
 
-  Widget app() {
+  /// [chatOpen] false replaces the screen while the app, with its providers,
+  /// keeps running.
+  Widget app({bool chatOpen = true}) {
     return ProviderScope(
       overrides: [
         dbProvider.overrideWithValue(db),
         redPandaClientProvider.overrideWithValue(client),
       ],
-      child: const MaterialApp(
-        home: ChatScreen(conversationId: conversationUuid),
+      child: MaterialApp(
+        home: chatOpen
+            ? const ChatScreen(conversationId: conversationUuid)
+            : const Scaffold(),
       ),
     );
   }
@@ -387,26 +391,152 @@ void main() {
     });
   });
 
+  /// The R-ACK reporting a full recipient mailbox, as the client emits it.
+  Future<void> receiveMailboxFull(
+    WidgetTester tester, {
+    String channelId = conversationUuid,
+    String messageIdHex = 'fake-1',
+  }) async {
+    client.stateController.add(
+      RoutingAckUpdate.ack(
+        channelId: channelId,
+        messageIdHex: messageIdHex,
+        status: RoutingAck.statusMailboxFull,
+        latencyMs: 1200,
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+  }
+
+  const mailboxFullHint = "Recipient's mailbox is full — will retry later.";
+
   group('ChatScreen deposit rejections (MS02b)', () {
-    testWidgets('QUOTA_EXCEEDED keeps pending and warns the user', (
+    testWidgets('a MAILBOX_FULL R-ACK keeps pending and warns the user once', (
       tester,
     ) async {
-      client.sendError = DepositException(DepositStatus.quotaExceeded);
-
       await tester.pumpWidget(app());
       await tester.pump();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      container.read(messageSyncServiceProvider).start();
 
       await tester.enterText(find.byType(TextField), 'Mailbox full');
       await tester.tap(find.byIcon(Icons.send));
       await tester.pump();
       await tester.pump();
+      expect(find.byType(SnackBar), findsNothing);
+
+      await receiveMailboxFull(tester);
 
       final row = await db.select(db.messages).getSingle();
       expect(row.status, equals(MessageStatus.pending));
+      expect(find.text(mailboxFullHint), findsOneWidget);
+
+      // Neither a repeated R-ACK nor the one of a later retry warns again.
+      tester
+          .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+          .removeCurrentSnackBar();
+      await tester.pump();
+      await receiveMailboxFull(tester);
+      await container.read(outboxServiceProvider).runPass(ignoreBackoff: true);
+      await receiveMailboxFull(tester);
+
+      expect(client.sentMessages, hasLength(2));
+      expect((await db.select(db.messages).getSingle()).retryCount, equals(2));
+      expect(find.byType(SnackBar), findsNothing);
+
+      await unmount(tester);
+    });
+
+    testWidgets('a MAILBOX_FULL R-ACK that arrives while the chat is closed '
+        'is not shown when it is opened again', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      ).read(messageSyncServiceProvider).start();
+
+      await tester.enterText(find.byType(TextField), 'Mailbox full later');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      await tester.pump();
+
+      await tester.pumpWidget(app(chatOpen: false));
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsNothing);
+      await receiveMailboxFull(tester);
+      // The report was made: the R-ACK re-queued the message.
       expect(
-        find.text("Recipient's mailbox is full — will retry later."),
-        findsOneWidget,
+        (await db.select(db.messages).getSingle()).status,
+        equals(MessageStatus.pending),
       );
+
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await unmount(tester);
+    });
+
+    testWidgets('a MAILBOX_FULL R-ACK after "send again" warns again', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      container.read(messageSyncServiceProvider).start();
+
+      await tester.enterText(find.byType(TextField), 'Try once more');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      await tester.pump();
+      await receiveMailboxFull(tester);
+      expect(find.text(mailboxFullHint), findsOneWidget);
+      tester
+          .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+          .removeCurrentSnackBar();
+      await tester.pump();
+
+      final outbox = container.read(outboxServiceProvider);
+      final row = await db.select(db.messages).getSingle();
+      expect(await outbox.retryNow(row.id), isTrue);
+      await outbox.settled;
+      expect(client.sentMessages, hasLength(2));
+      // The re-send carries the same network id.
+      await receiveMailboxFull(tester);
+
+      expect(find.text(mailboxFullHint), findsOneWidget);
+
+      await unmount(tester);
+    });
+
+    testWidgets('a MAILBOX_FULL R-ACK for ANOTHER conversation shows no '
+        'snackbar here', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+      container.read(messageSyncServiceProvider).start();
+      await container
+          .read(outboxServiceProvider)
+          .enqueue(conversationId: 'other-channel', content: 'not mine');
+      await container.read(outboxServiceProvider).settled;
+
+      await receiveMailboxFull(tester, channelId: 'other-channel');
+
+      // The R-ACK did arrive, and was not for this screen.
+      expect(
+        (await db.select(db.messages).getSingle()).status,
+        equals(MessageStatus.pending),
+      );
+      expect(find.byType(SnackBar), findsNothing);
 
       await unmount(tester);
     });
@@ -489,7 +619,7 @@ void main() {
               authPublicKey: HEX.encode(List.generate(32, (i) => i + 1)),
             ),
           );
-      client.sendError = DepositException(DepositStatus.quotaExceeded);
+      client.sendError = DepositException(DepositStatus.badRequest);
 
       await tester.pumpWidget(app());
       await tester.pump();
@@ -515,7 +645,7 @@ void main() {
       // Only the attempt the user just triggered is reported; the queue's
       // later attempts stay silent, exactly as when the composer did its own
       // send and the retry queue was mute.
-      client.sendError = DepositException(DepositStatus.quotaExceeded);
+      client.sendError = DepositException(DepositStatus.badRequest);
       await db
           .into(db.messages)
           .insert(
