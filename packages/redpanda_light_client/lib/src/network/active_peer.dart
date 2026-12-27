@@ -406,10 +406,13 @@ class ActivePeer {
       case Command24.outboundRegisterOhRes ||
           Command24.outboundFetchRes ||
           Command24.outboundAckFetchRes ||
+          Command24.outboundRevokeOhRes ||
           Command24.outboundSubscribeRes ||
           Command24.outboundNotify ||
           Command24.flaschenpostPutRes:
         onCommandResponse?.call(command.byte, body);
+      case Command24.sendPeerList:
+        _handlePeerList24(body);
       default:
         RpLog.debug('ActivePeer($address): ignoring ${command.name}');
     }
@@ -908,8 +911,11 @@ class ActivePeer {
   /// that has meanwhile shut down is still lost, as before.)
   void sendCommand(int command, Uint8List protobufBytes) {
     if (protocol24) {
+      // thrown here, so that such a command does not end as a timeout
       final known = Command24.of(command);
-      if (known == null) throw StateError('unknown command $command');
+      if (known == null || !known.fromClient) {
+        throw StateError('command $command is not sent on protocol 24');
+      }
       _link24?.send(known, protobufBytes);
       return;
     }
@@ -950,6 +956,38 @@ class ActivePeer {
     buffer.add(protoBytes);
 
     _sendData(buffer.toBytes());
+  }
+
+  /// The entries of one protocol-24 peer list that are read.
+  static const int maxPeerListEntries = 200;
+
+  /// Takes address and fingerprint of a protocol-24 peer list, nothing else.
+  /// The fingerprint is a hint: only a handshake shows who is at an address.
+  void _handlePeerList24(List<int> payload) {
+    final SendPeerList list;
+    try {
+      list = SendPeerList.fromBuffer(payload);
+    } catch (e) {
+      RpLog.debug('ActivePeer($address): Failed to parse peer list: $e');
+      return;
+    }
+    final peers = <DiscoveredPeer>[];
+    for (final entry in list.peers.take(maxPeerListEntries)) {
+      // Only IPv4 literals can be dialled; the entry without ip is the sender.
+      final ip = InternetAddress.tryParse(entry.ip);
+      if (ip?.type != InternetAddressType.IPv4) continue;
+      if (entry.port < 1 || entry.port > 65535) continue;
+      final fingerprint = entry.fingerprint;
+      peers.add(
+        DiscoveredPeer(
+          address: '${entry.ip}:${entry.port}',
+          nodeId: fingerprint.length == Fingerprint.length
+              ? HEX.encode(fingerprint.sublist(0, NodeId.length))
+              : null,
+        ),
+      );
+    }
+    onPeersReceived?.call(peers);
   }
 
   void _handlePeerList(List<int> payload) {

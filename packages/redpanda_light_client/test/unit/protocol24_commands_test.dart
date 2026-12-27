@@ -1,0 +1,311 @@
+/// The commands of a protocol-24 client against the small node of
+/// `helpers/node24.dart`: how mailbox answers reach the client, when it asks
+/// for more, what it takes from a peer list and what it does not send.
+library;
+
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:fixnum/fixnum.dart';
+import 'package:hex/hex.dart';
+import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:redpanda_light_client/src/generated/commands.pb.dart';
+import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
+import 'package:redpanda_light_client/src/models/key_pair.dart';
+import 'package:redpanda_light_client/src/models/node_id.dart';
+import 'package:redpanda_light_client/src/network/active_peer.dart';
+import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
+import 'package:redpanda_light_client/src/peer_repository.dart';
+import 'package:test/test.dart';
+
+import '../helpers/derived_registration.dart';
+import '../helpers/fake_time.dart';
+import '../helpers/memory_crypto_store.dart';
+import '../helpers/node24.dart';
+import '../helpers/policy_vectors.dart';
+import '../helpers/socket24.dart';
+import '../helpers/wait_for.dart';
+
+const _node = '10.0.0.1:1';
+
+/// A connected client, its one node and a restored mailbox there.
+class _World {
+  _World._(this.client, this.repository, this.socket, this.oh);
+
+  final RedPandaLightClient client;
+  final PeerRepository repository;
+  final Socket24 socket;
+  final OHRegistration oh;
+
+  ActivePeer get peer => client.peerForTesting(_node)!;
+
+  static Future<_World> connect(Node24Identity identity) async {
+    final time = FakeTime(
+      DateTime.fromMillisecondsSinceEpoch(node24Now * 1000),
+    );
+    final repository = InMemoryPeerRepository();
+    final socket = Socket24(
+      Node24(identity, epoch: 1, signedPolicy: vectorPolicy('baseline')),
+    );
+    final keys = await KeyPair.generate();
+    final client = RedPandaLightClient(
+      selfNodeId: NodeId.fromPublicKey(keys),
+      selfKeys: keys,
+      seeds: [_node],
+      protocol24: true,
+      testRootJson: testnetRootJson,
+      peerRepository: repository,
+      socketFactory: (host, port) async => '$host:$port' == _node
+          ? socket
+          : throw const SocketException('unreachable in this test'),
+      now: time.clock,
+      createTimer: time.create,
+    );
+    addTearDown(client.disconnect);
+    await useMemoryCryptoStore(client);
+    await waitFor(() => client.peerForTesting(_node)?.canSendCommands == true);
+    final oh = await derivedRegistration(
+      channelId: 'channel',
+      serverEndpoint: _node,
+    );
+    await client.restoreOutboundHandle(oh);
+    return _World._(client, repository, socket, oh);
+  }
+
+  /// The bodies of the frames of [command] the node has got.
+  List<Uint8List> got(Command24 command) => [
+    for (final frame in socket.node.received)
+      if (frame.type == command.byte) frame.body,
+  ];
+
+  Future<void> answer(Command24 command, List<int> body) =>
+      socket.send(command.byte, body);
+
+  /// One fetch of the mailbox, which the node answers with [body].
+  Future<void> fetch(List<int> body) async {
+    final asked = got(Command24.outboundFetchReq).length;
+    final done = client.fetchMessages(oh);
+    await waitFor(() => got(Command24.outboundFetchReq).length > asked);
+    await answer(Command24.outboundFetchRes, body);
+    expect(await done, isEmpty);
+  }
+}
+
+Uint8List _items(int count, {required int next}) =>
+    (FetchResponse()
+          ..status = Status.OK
+          ..nextCursor = Int64(next)
+          ..items.addAll([
+            for (var i = 0; i < count; i++) MailItem()..payload = [1, 2, 3],
+          ]))
+        .writeToBuffer();
+
+/// Bytes no answer message can be read from: a length far beyond the end.
+const _unreadable = [0x22, 0xff, 0xff, 0xff, 0xff, 0x0f, 1];
+
+PeerInfoProto _entry(String ip, int port, [List<int>? fingerprint]) {
+  final entry = PeerInfoProto()
+    ..ip = ip
+    ..port = port;
+  if (fingerprint != null) entry.fingerprint = fingerprint;
+  return entry;
+}
+
+void main() {
+  late Node24Identity identity;
+  setUpAll(() async => identity = await Node24Identity.load());
+
+  group('mailbox commands', () {
+    test('a registration is answered to the caller', () async {
+      final world = await _World.connect(identity);
+      final registering = world.client.registerOutboundHandle();
+      await waitFor(
+        () => world.got(Command24.outboundRegisterOhReq).isNotEmpty,
+      );
+      await world.answer(
+        Command24.outboundRegisterOhRes,
+        (RegisterOhResponse()..status = Status.OK).writeToBuffer(),
+      );
+      final oh = await registering;
+      final request = RegisterOhRequest.fromBuffer(
+        world.got(Command24.outboundRegisterOhReq).single,
+      );
+      expect(request.ohId, oh.ohId);
+    });
+
+    test('an answer nobody asked for is dropped, and one too many', () async {
+      final world = await _World.connect(identity);
+      await world.answer(Command24.outboundFetchRes, _items(1, next: 9));
+      await world.answer(Command24.outboundAckFetchRes, _unreadable);
+      await world.answer(Command24.outboundRevokeOhRes, _unreadable);
+      await world.answer(Command24.flaschenpostPutRes, _unreadable);
+      await world.fetch(_items(0, next: 0));
+      expect(world.oh.lastCursor, 0);
+      await world.answer(Command24.outboundFetchRes, _items(1, next: 9));
+      await world.fetch(_items(0, next: 2));
+      expect(world.oh.lastCursor, 2);
+      expect(world.peer.canSendCommands, isTrue);
+    });
+
+    test('an unreadable answer ends the call, not the connection', () async {
+      final world = await _World.connect(identity);
+      await world.fetch(_unreadable);
+      expect(world.oh.lastCursor, 0);
+
+      final acking = world.client.ackFetch(world.oh, 3);
+      await waitFor(() => world.got(Command24.outboundAckFetchReq).isNotEmpty);
+      await world.answer(Command24.outboundAckFetchRes, _unreadable);
+      expect(await acking, isFalse);
+      expect(world.peer.canSendCommands, isTrue);
+    });
+  });
+
+  group('a FETCH_RES', () {
+    test('with items is followed up while the cursor rises', () async {
+      final world = await _World.connect(identity);
+      await world.fetch(_items(1, next: 4));
+      expect(world.client.queuedFollowUpsForTesting, hasLength(1));
+
+      // the follow-up asks from there
+      await waitFor(() => world.got(Command24.outboundFetchReq).length == 2);
+      final followUp = FetchRequest.fromBuffer(
+        world.got(Command24.outboundFetchReq).last,
+      );
+      expect(followUp.cursor, Int64(4));
+      await world.answer(Command24.outboundFetchRes, _items(0, next: 4));
+      await world.fetch(_items(0, next: 4));
+      expect(world.client.queuedFollowUpsForTesting, isEmpty);
+    });
+
+    test('that is empty ends the asking', () async {
+      final world = await _World.connect(identity);
+      await world.fetch(_items(0, next: 5));
+      expect(world.client.queuedFollowUpsForTesting, isEmpty);
+    });
+
+    test('whose cursor does not rise ends the asking', () async {
+      final world = await _World.connect(identity);
+      world.oh.lastCursor = 7;
+      await world.fetch(_items(2, next: 7));
+      expect(world.client.queuedFollowUpsForTesting, isEmpty);
+      await world.fetch(_items(2, next: 3));
+      expect(world.client.queuedFollowUpsForTesting, isEmpty);
+    });
+  });
+
+  group('a peer list', () {
+    Future<_World> given(List<int> body) async {
+      final world = await _World.connect(identity);
+      await world.answer(Command24.sendPeerList, body);
+      // whatever comes after it shows that the list has been taken
+      await world.fetch(_items(0, next: 0));
+      return world;
+    }
+
+    Set<String> learnt(_World world) =>
+        {...world.repository.knownAddresses}..remove(_node);
+
+    test('gives addresses and fingerprints as hints, nothing else', () async {
+      final fingerprint = List<int>.generate(32, (i) => i);
+      final world = await given(
+        (SendPeerList()
+              ..peers.addAll([
+                _entry('10.1.0.1', 5000, fingerprint)
+                  ..nodeId = (NodeIdProto()
+                    ..publicKeyBytes = List.filled(64, 1))
+                  ..encryptionPublicKey = List.filled(32, 2),
+                _entry('10.1.0.2', 5001, fingerprint.sublist(1)),
+                _entry('10.1.0.3', 1),
+                _entry('10.1.0.4', 65535),
+              ]))
+            .writeToBuffer(),
+      );
+      final first = world.repository.getPeer('10.1.0.1:5000')!;
+      expect(first.nodeId, HEX.encode(fingerprint.sublist(0, 20)));
+      expect(first.encryptionPublicKey, isNull);
+      expect(world.repository.getPeer('10.1.0.2:5001')!.nodeId, isNull);
+      expect(learnt(world), hasLength(4));
+    });
+
+    test('gives only IPv4 addresses that can be dialled', () async {
+      final world = await given(
+        (SendPeerList()
+              ..peers.addAll([
+                _entry('', 5000, List.filled(32, 3)),
+                _entry('example.org', 5000),
+                _entry('::1', 5000),
+                _entry('::ffff:10.1.0.1', 5000),
+                _entry('10.1.0.256', 5000),
+                _entry('10.1.0.1', 0),
+                _entry('10.1.0.1', -1),
+                _entry('10.1.0.1', 65536),
+              ]))
+            .writeToBuffer(),
+      );
+      expect(learnt(world), isEmpty);
+    });
+
+    test('is read for 200 entries', () async {
+      final world = await given(
+        (SendPeerList()
+              ..peers.addAll([
+                for (var i = 0; i < 201; i++) _entry('10.2.0.1', 1000 + i),
+              ]))
+            .writeToBuffer(),
+      );
+      expect(learnt(world), hasLength(200));
+      expect(world.repository.getPeer('10.2.0.1:1200'), isNull);
+    });
+
+    test('does not replace what a node has proven at its address', () async {
+      final world = await given(
+        (SendPeerList()..peers.add(_entry('10.0.0.1', 1, List.filled(32, 3))))
+            .writeToBuffer(),
+      );
+      expect(
+        world.repository.getPeer(_node)!.nodeId,
+        HEX.encode(identity.fingerprint.bytes.sublist(0, 20)),
+      );
+    });
+
+    final good = (SendPeerList()..peers.add(_entry('10.3.0.1', 5000)))
+        .writeToBuffer();
+    for (final (name, tail) in [
+      ('cut short', [0x0a, 0x7f]),
+      ('with a varint of 11 bytes', [0x78, ...List.filled(10, 0x80), 1]),
+      ('with a length beyond the end', _unreadable),
+    ]) {
+      test('$name changes nothing', () async {
+        final world = await given([...good, ...tail]);
+        expect(learnt(world), isEmpty);
+        expect(world.peer.canSendCommands, isTrue);
+      });
+    }
+  });
+
+  group('a command a light client does not send', () {
+    test('is refused at once, and nothing goes out', () async {
+      final world = await _World.connect(identity);
+      // ask for the public key, activate encryption, the peer list and the
+      // DHT store of a node, a byte protocol 24 does not know
+      for (final command in [1, 3, 8, 120, 9]) {
+        expect(
+          () => world.peer.sendCommand(command, Uint8List(0)),
+          throwsStateError,
+          reason: 'command $command',
+        );
+      }
+      world.peer.sendPeerList(['10.1.0.1:5000']);
+      world.peer.ping();
+      await world.fetch(_items(0, next: 0));
+      // what the client does send, and nothing else
+      expect({
+        Command24.ping.byte,
+        Command24.requestPeerList.byte,
+        Command24.outboundFetchReq.byte,
+      }, containsAll(world.socket.node.received.map((f) => f.type)));
+      expect(world.got(Command24.ping), hasLength(1));
+    });
+  });
+}

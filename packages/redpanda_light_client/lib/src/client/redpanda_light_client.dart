@@ -1166,7 +1166,11 @@ class RedPandaLightClient implements RedPandaClient {
                 // Stores identity (node id + X25519 key, MS04) when included.
                 _peerRepository.updatePeer(
                   peer.address,
-                  nodeId: peer.nodeId,
+                  // on protocol 24 the id in a list is only a hint, which does
+                  // not replace the one a node has authenticated there
+                  nodeId: _identities.containsKey(peer.address)
+                      ? null
+                      : peer.nodeId,
                   encryptionPublicKey: peer.encryptionPublicKey,
                 );
               }
@@ -1835,6 +1839,10 @@ class RedPandaLightClient implements RedPandaClient {
     _queueFollowUp(_hexEncode(oh.ohId));
     if (!_pollInProgress) _armPollTimer();
   }
+
+  /// The mailboxes (hex ids) a follow-up fetch is queued for.
+  @visibleForTesting
+  Set<String> get queuedFollowUpsForTesting => {..._pollFollowUpOhs};
 
   void _queueFollowUp(String ohHex) {
     if (_pollFollowUpOhs.isEmpty) {
@@ -6705,7 +6713,15 @@ class RedPandaLightClient implements RedPandaClient {
       return false;
     }
 
-    final response = RegisterOhResponse.fromBuffer(responseBytes);
+    final response = _readAnswer(
+      activePeer,
+      RegisterOhResponse.fromBuffer,
+      responseBytes,
+    );
+    if (response == null) {
+      diagResult('unreadable_answer');
+      return false;
+    }
     _noteNodeAnswer(activePeer, response.status);
     if (_givenUp[oh] == true) return false;
     _silentSince.remove(key);
@@ -6978,7 +6994,15 @@ class RedPandaLightClient implements RedPandaClient {
     if (_givenUp[oh] == true) return [];
 
     // Parse FetchResponse protobuf
-    final response = FetchResponse.fromBuffer(responseBytes);
+    final response = _readAnswer(
+      activePeer,
+      FetchResponse.fromBuffer,
+      responseBytes,
+    );
+    if (response == null) {
+      _emitFetchStatus(oh, false, 'unreadable answer');
+      return [];
+    }
     respondedAt = sinceStart();
     _silentSince.remove(_hexEncode(oh.ohId));
     _noteClockAnswer(response.status);
@@ -7005,10 +7029,14 @@ class RedPandaLightClient implements RedPandaClient {
       return [];
     }
 
-    // A full reduced batch: more is likely waiting.
-    if (limit < fetchBatchLimit && response.items.length >= limit) {
-      _fetchSoon(oh);
-    }
+    // Whether more is likely waiting. A protocol-24 node also cuts an answer
+    // by length, so it is asked until one is empty; the cursor has to rise,
+    // or the same items would be asked for again and again. Else: a full
+    // reduced batch.
+    final more = activePeer.protocol24
+        ? response.items.isNotEmpty && response.nextCursor > request.cursor
+        : limit < fetchBatchLimit && response.items.length >= limit;
+    if (more) _fetchSoon(oh);
 
     // The node answered OK — the mailbox was checked, regardless of whether
     // the items can be decrypted below.
@@ -8657,6 +8685,22 @@ class RedPandaLightClient implements RedPandaClient {
     return data.buffer.asUint8List();
   }
 
+  /// Reads the answer of [peer]. One that cannot be read is null on protocol
+  /// 24; on protocol 23 the error reaches the caller.
+  T? _readAnswer<T>(
+    ActivePeer peer,
+    T Function(List<int> bytes) parse,
+    List<int> bytes,
+  ) {
+    try {
+      return parse(bytes);
+    } catch (e) {
+      if (!peer.protocol24) rethrow;
+      RpLog.info('RedPandaLightClient: dropping an unreadable answer: $e');
+      return null;
+    }
+  }
+
   /// Sends an AckFetchRequest for [oh] confirming receipt of all mail items
   /// up to and including [ackedSequenceId]; the Full Node deletes them.
   /// Returns true if the node confirmed the acknowledgement.
@@ -8713,7 +8757,12 @@ class RedPandaLightClient implements RedPandaClient {
       return false;
     }
 
-    final response = AckFetchResponse.fromBuffer(responseBytes);
+    final response = _readAnswer(
+      activePeer,
+      AckFetchResponse.fromBuffer,
+      responseBytes,
+    );
+    if (response == null) return false;
     if (response.status != Status.OK) {
       RpLog.info(
         'RedPandaLightClient: ackFetch() non-OK status: ${response.status}',
