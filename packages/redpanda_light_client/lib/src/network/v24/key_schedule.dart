@@ -131,6 +131,10 @@ final class KeySchedule {
     final server = await _recordKey(master, 'rp24 s ap', clientFinishedHash);
     final client = await _recordKey(master, 'rp24 c ap', clientFinishedHash);
     // erase() in between leaves keys of an overwritten secret.
+    if (_erased) {
+      server.erase();
+      client.erase();
+    }
     _requireSecrets();
     return (server: server, client: client);
   }
