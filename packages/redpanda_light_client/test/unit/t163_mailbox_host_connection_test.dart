@@ -15,6 +15,8 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 
+import '../helpers/scripted_socket.dart';
+
 /// T163: the connection to a node hosting one of our own mailboxes must not
 /// be given up by the roaming rotation, and a host that reconnects while the
 /// client stays connected must get its Notify subscription back.
@@ -28,13 +30,9 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 /// Scripted node socket (plaintext, see [ActivePeer.plaintextTransportForTesting]).
 /// Answers register (150), subscribe (159) and fetch (152) with OK and records
 /// every subscribe it sees.
-class _NodeSocket implements Socket {
-  _NodeSocket(this.nodeIdByte);
+class _NodeSocket extends ScriptedSocket {
+  _NodeSocket(int nodeIdByte) : super(nodeIdByte: nodeIdByte);
 
-  final int nodeIdByte;
-  final _incoming = StreamController<Uint8List>();
-  final List<int> _out = [];
-  bool _handshakeAnswered = false;
   bool closedByClient = false;
   int registers = 0;
   int subscribes = 0;
@@ -62,112 +60,41 @@ class _NodeSocket implements Socket {
   void releaseRegisters() {
     holdRegisters = false;
     for (; _heldRegisters > 0; _heldRegisters--) {
-      _replyCommand(151, _registerResponse(registerStatus));
+      replyCommand(151, _registerResponse(registerStatus));
     }
   }
 
   @override
-  Future<void> get done => Completer<void>().future;
-
-  void _reply(List<int> data) {
-    if (!_incoming.isClosed) _incoming.add(Uint8List.fromList(data));
-  }
-
-  void _replyCommand(int command, List<int> body) {
-    final b = BytesBuilder()
-      ..addByte(command)
-      ..add(
-        (ByteData(
-          4,
-        )..setInt32(0, body.length, Endian.big)).buffer.asUint8List(),
-      )
-      ..add(body);
-    _reply(b.toBytes());
-  }
-
-  /// The node drops the connection (not the client).
-  void dropFromNodeSide() => _incoming.close();
-
-  @override
-  void add(List<int> data) {
-    _out.addAll(data);
-    if (!_handshakeAnswered) {
-      if (_out.length < 30) return;
-      _out.removeRange(0, 30);
-      _handshakeAnswered = true;
-      final hs = BytesBuilder()
-        ..add('k3gV'.codeUnits)
-        ..addByte(22)
-        ..addByte(0)
-        ..add(Uint8List(20)..[0] = nodeIdByte)
-        ..add(Uint8List(4));
-      _reply(hs.toBytes());
-    }
-    while (_out.isNotEmpty) {
-      final command = _out[0];
-      const framed = {141, 142, 150, 152, 156, 159};
-      if (!framed.contains(command)) {
-        _out.removeAt(0);
-        continue;
+  void onFrame(int command, Uint8List payload) {
+    if (command == 150) {
+      registers++;
+      if (holdRegisters) {
+        _heldRegisters++;
+        return;
       }
-      if (_out.length < 5) return;
-      final len = ByteData.sublistView(
-        Uint8List.fromList(_out.sublist(1, 5)),
-      ).getInt32(0, Endian.big);
-      if (_out.length < 5 + len) return;
-      _out.removeRange(0, 5 + len);
-      if (command == 150) {
-        registers++;
-        if (holdRegisters) {
-          _heldRegisters++;
-          continue;
-        }
-        _replyCommand(151, _registerResponse(registerStatus));
-      } else if (command == 159) {
-        subscribes++;
-        _replyCommand(
-          160,
-          (SubscribeResponse()..status = Status.OK).writeToBuffer(),
-        );
-      } else if (command == 152) {
-        _replyCommand(
-          153,
-          (FetchResponse()..status = Status.OK).writeToBuffer(),
-        );
-      }
+      replyCommand(151, _registerResponse(registerStatus));
+    } else if (command == 159) {
+      subscribes++;
+      replyCommand(
+        160,
+        (SubscribeResponse()..status = Status.OK).writeToBuffer(),
+      );
+    } else if (command == 152) {
+      replyCommand(153, (FetchResponse()..status = Status.OK).writeToBuffer());
     }
   }
-
-  @override
-  StreamSubscription<Uint8List> listen(
-    void Function(Uint8List event)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) => _incoming.stream.listen(
-    onData,
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
-  );
-
-  @override
-  bool setOption(SocketOption option, bool enabled) => true;
 
   @override
   void destroy() {
     closedByClient = true;
-    _incoming.close();
+    super.destroy();
   }
 
   @override
-  Future<void> close() async {
+  Future<void> close() {
     closedByClient = true;
-    await _incoming.close();
+    return super.close();
   }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// A fake network of scripted nodes; every dial gets a fresh socket.

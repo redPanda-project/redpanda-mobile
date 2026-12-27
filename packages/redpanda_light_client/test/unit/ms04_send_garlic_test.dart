@@ -17,100 +17,15 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
 import '../helpers/garlic_test_utils.dart';
+import '../helpers/scripted_socket.dart';
 import '../helpers/wait_for.dart';
 
-/// A scripted in-memory Socket: captures client writes and lets the test
-/// inject node responses. The exchange stays in plaintext because the
-/// encryption handshake is never completed — command framing is identical.
-class ScriptedSocket implements Socket {
+/// Reports deposits (141) and flaschenpost v2 (142) only.
+class _DepositSocket extends ScriptedSocket {
   @override
-  Future<void> get done => Completer<void>().future;
-
-  final _incoming = StreamController<Uint8List>();
-  final List<int> _outBuffer = [];
-  bool _handshakeAnswered = false;
-
-  /// Called for every complete [cmd][len][payload] frame the client sends.
-  void Function(int command, Uint8List payload)? onCommandFrame;
-
-  static Uint8List nodeHandshake() {
-    final b = BytesBuilder();
-    b.add('k3gV'.codeUnits);
-    b.addByte(22);
-    b.addByte(0);
-    b.add(Uint8List(20));
-    b.add(Uint8List(4));
-    return b.toBytes();
+  void onFrame(int command, Uint8List payload) {
+    if (command == 141 || command == 142) super.onFrame(command, payload);
   }
-
-  void reply(List<int> data) {
-    if (!_incoming.isClosed) {
-      _incoming.add(Uint8List.fromList(data));
-    }
-  }
-
-  @override
-  void add(List<int> data) {
-    _outBuffer.addAll(data);
-    _drainOutBuffer();
-  }
-
-  void _drainOutBuffer() {
-    if (!_handshakeAnswered) {
-      if (_outBuffer.length < 30) return;
-      _outBuffer.removeRange(0, 30);
-      _handshakeAnswered = true;
-      reply(nodeHandshake());
-    }
-    // Plaintext command stream: 1-byte commands are skipped, framed
-    // commands (deposit 141, flaschenpost v2 142) are reported to the test.
-    while (_outBuffer.isNotEmpty) {
-      final command = _outBuffer[0];
-      if (command == 141 || command == 142) {
-        if (_outBuffer.length < 5) return;
-        final len = ByteData.sublistView(
-          Uint8List.fromList(_outBuffer.sublist(1, 5)),
-        ).getInt32(0, Endian.big);
-        if (_outBuffer.length < 5 + len) return;
-        final payload = Uint8List.fromList(_outBuffer.sublist(5, 5 + len));
-        _outBuffer.removeRange(0, 5 + len);
-        onCommandFrame?.call(command, payload);
-      } else {
-        _outBuffer.removeAt(0);
-      }
-    }
-  }
-
-  @override
-  StreamSubscription<Uint8List> listen(
-    void Function(Uint8List event)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) {
-    return _incoming.stream.listen(
-      onData,
-      onError: onError,
-      onDone: onDone,
-      cancelOnError: cancelOnError,
-    );
-  }
-
-  @override
-  bool setOption(SocketOption option, bool enabled) => true;
-
-  @override
-  void destroy() {
-    _incoming.close();
-  }
-
-  @override
-  Future<void> close() async {
-    _incoming.close();
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -158,7 +73,7 @@ void main() {
       );
     }
 
-    final socket = ScriptedSocket();
+    final socket = _DepositSocket();
     final keys = await KeyPair.generate();
     final client = RedPandaLightClient(
       selfNodeId: NodeId.fromPublicKey(keys),

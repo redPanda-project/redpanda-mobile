@@ -32,6 +32,7 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:redpanda_light_client/src/crypto/oh_id.dart';
 import '../helpers/derived_registration.dart';
 import '../helpers/garlic_test_utils.dart';
+import '../helpers/scripted_socket.dart';
 
 /// T160/T161 pairing order. A scripted in-memory node answers registration,
 /// subscribe and fetch; every garlic packet (command 142) the client submits
@@ -39,47 +40,18 @@ import '../helpers/garlic_test_utils.dart';
 /// rendezvous packets (record_store / record_lookup) and deposits went out,
 /// in which order, and can answer a lookup through the client's own mailbox
 /// the way a node does (a fetched item tagged with the lookup's ack tag).
-class ScriptedNode implements Socket {
-  @override
-  Future<void> get done => Completer<void>().future;
-
-  final _incoming = StreamController<Uint8List>();
-  final List<int> _outBuffer = [];
-  bool _handshakeAnswered = false;
-
+class ScriptedNode extends ScriptedSocket {
   /// Items the next fetch (command 152) hands out, then cleared.
   final List<MailItem> mailbox = [];
 
   /// Every submitted garlic packet, in submission order.
   final List<Uint8List> garlic = [];
 
-  static Uint8List nodeHandshake() {
-    final b = BytesBuilder();
-    b.add('k3gV'.codeUnits);
-    b.addByte(22);
-    b.addByte(0);
-    b.add(Uint8List(20));
-    b.add(Uint8List(4));
-    return b.toBytes();
-  }
-
-  void _reply(List<int> data) {
-    if (!_incoming.isClosed) _incoming.add(Uint8List.fromList(data));
-  }
-
-  void _replyCommand(int command, List<int> protobufBytes) {
-    final b = BytesBuilder();
-    b.addByte(command);
-    final len = ByteData(4)..setInt32(0, protobufBytes.length, Endian.big);
-    b.add(len.buffer.asUint8List());
-    b.add(protobufBytes);
-    _reply(b.toBytes());
-  }
-
-  void _onFrame(int command, Uint8List payload) {
+  @override
+  void onFrame(int command, Uint8List payload) {
     switch (command) {
       case 150:
-        _replyCommand(
+        replyCommand(
           151,
           (RegisterOhResponse()
                 ..status = Status.OK
@@ -91,14 +63,14 @@ class ScriptedNode implements Socket {
               .writeToBuffer(),
         );
       case 159:
-        _replyCommand(
+        replyCommand(
           160,
           (SubscribeResponse()..status = Status.OK).writeToBuffer(),
         );
       case 152:
         final items = List.of(mailbox);
         mailbox.clear();
-        _replyCommand(
+        replyCommand(
           153,
           (FetchResponse()
                 ..status = Status.OK
@@ -110,57 +82,6 @@ class ScriptedNode implements Socket {
         garlic.add(payload);
     }
   }
-
-  @override
-  void add(List<int> data) {
-    _outBuffer.addAll(data);
-    if (!_handshakeAnswered) {
-      if (_outBuffer.length < 30) return;
-      _outBuffer.removeRange(0, 30);
-      _handshakeAnswered = true;
-      _reply(nodeHandshake());
-    }
-    while (_outBuffer.isNotEmpty) {
-      final command = _outBuffer[0];
-      if (const {141, 142, 150, 152, 156, 159}.contains(command)) {
-        if (_outBuffer.length < 5) return;
-        final len = ByteData.sublistView(
-          Uint8List.fromList(_outBuffer.sublist(1, 5)),
-        ).getInt32(0, Endian.big);
-        if (_outBuffer.length < 5 + len) return;
-        final payload = Uint8List.fromList(_outBuffer.sublist(5, 5 + len));
-        _outBuffer.removeRange(0, 5 + len);
-        _onFrame(command, payload);
-      } else {
-        _outBuffer.removeAt(0);
-      }
-    }
-  }
-
-  @override
-  StreamSubscription<Uint8List> listen(
-    void Function(Uint8List event)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) => _incoming.stream.listen(
-    onData,
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
-  );
-
-  @override
-  bool setOption(SocketOption option, bool enabled) => true;
-
-  @override
-  void destroy() => _incoming.close();
-
-  @override
-  Future<void> close() async => _incoming.close();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 const nodeEndpoint = 'scripted:1';
