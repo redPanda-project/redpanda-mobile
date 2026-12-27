@@ -379,7 +379,7 @@ void main() {
           expect(hex(wire), hex(await wireOf(testCase, frame)));
         }
         if (type == 'PONG') {
-          expect(channel.isClosed, isFalse);
+          expect(channel.accepts(Command24.ping.byte), isTrue);
         }
         continue;
       }
@@ -472,7 +472,7 @@ void main() {
           // nothing is sent with or after the failing frame
           final channel = side.channel;
           if (channel != null) {
-            expect(channel.isClosed, isTrue);
+            expect(channel.accepts(Command24.ping.byte), isFalse);
             await expectLater(
               channel.seal(Command24.ping),
               throwsA(isA<StateError>()),

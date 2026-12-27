@@ -191,12 +191,10 @@ void main() {
     // the node has accepted the client and answered its first PING
     expect(wire.node.done, isTrue);
     expect(wire.pings, 1);
-    expect(wire.link.isConnected, isFalse);
     expect(wire.connected, isFalse);
 
     await wire.toClient();
     expect(wire.connected, isTrue);
-    expect(wire.link.isConnected, isTrue);
     expect(wire.latencies, hasLength(1));
   });
 
@@ -248,7 +246,6 @@ void main() {
     expect(wire.closedWith, isNull);
     await wire.time.advance(const Duration(seconds: 1));
     expect(wire.closedWith, 'protocol24_silent');
-    expect(wire.link.isConnected, isFalse);
   });
 
   test('takes every frame as a sign of life', () async {
@@ -292,7 +289,6 @@ void main() {
     await wire.time.advance(const Duration(seconds: 5));
     await wire.pump();
     expect(wire.closedWith, isNull);
-    expect(wire.link.isConnected, isTrue);
   });
 
   test('answers every PING with a PONG', () async {
@@ -344,9 +340,9 @@ void main() {
   test('erases the traffic keys when it is disposed of', () async {
     final wire = await _Link.start();
     await wire.pump();
-    expect(wire.channel!.isClosed, isFalse);
+    expect(wire.channel!.accepts(Command24.ping.byte), isTrue);
     wire.link.dispose();
-    expect(wire.channel!.isClosed, isTrue);
+    expect(wire.channel!.accepts(Command24.ping.byte), isFalse);
   });
 
   group('a node that does not take what is written', () {
@@ -478,6 +474,24 @@ void main() {
       await wire.settle();
       expect(processed, isTrue);
       expect(wire.commands, hasLength(1));
+    });
+
+    test('is read no longer once it is disposed of', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      wire.stalled = true;
+      // waits to be taken, and is no answer to the node
+      wire.link.send(Command24.requestPeerList);
+      var processed = false;
+      unawaited(
+        wire.link.receive(await wire.flood(4000)).then((_) => processed = true),
+      );
+      await wire.settle();
+      expect(processed, isFalse);
+
+      wire.link.dispose();
+      await wire.settle();
+      expect(processed, isTrue);
     });
 
     test('has a limit for what the app sends', () async {

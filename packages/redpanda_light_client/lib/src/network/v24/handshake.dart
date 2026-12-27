@@ -121,7 +121,6 @@ final class Handshake {
   int _peerEpoch = 0;
   List<int> _peerSuites = const [];
   bool _policyReceived = false;
-  bool _appliedPolicy = false;
   bool _alerted = false;
   Fingerprint? _peer;
   int _peerSeq = 0;
@@ -153,10 +152,6 @@ final class Handshake {
   /// Whether the node has answered with an `Alert`, which is not
   /// authenticated.
   bool get alerted => _alerted;
-
-  /// Whether a policy newer than the one held at the start was in force after
-  /// this side had handed on the policy of the node, whoever applied it.
-  bool get appliedPolicy => _appliedPolicy;
 
   /// The policy epoch of the own hello; 0 before [start].
   int get ownEpoch => _hello?.policyEpoch ?? 0;
@@ -441,7 +436,7 @@ final class Handshake {
   /// the suite and the bundle are judged, at the end.
   Future<void> _policyOffer(Uint8List body) async {
     final offer = _parse(() => WirePolicyOffer.parse(body));
-    final result = await _alive(_acceptPolicy(offer.signedPolicy));
+    final result = await _alive(_env.acceptPolicy(offer.signedPolicy));
     _policyReceived = true;
     _require(
       !result.countsAgainstSender(_peerEpoch),
@@ -455,7 +450,7 @@ final class Handshake {
     final alert = _parse(() => WireAlert.parse(body));
     _require(alert.code == 1, HandshakeFailure.badAlert);
     _alerted = true;
-    final result = await _alive(_acceptPolicy(alert.signedPolicy));
+    final result = await _alive(_env.acceptPolicy(alert.signedPolicy));
     // While the own store fails, the epochs are not compared, and the answer is
     // notStored for an older one too.
     final older =
@@ -469,13 +464,6 @@ final class Handshake {
     _ephemeral = null;
     send.add(_policyFrame());
     _state = _State.alerted;
-  }
-
-  Future<PolicyResult> _acceptPolicy(Uint8List signedPolicy) async {
-    final result = await _env.acceptPolicy(signedPolicy);
-    // noted also if the handshake was aborted meanwhile
-    _appliedPolicy |= _env.currentPolicy().epoch > _held.epoch;
-    return result;
   }
 
   /// `PolicyOffer`: in plaintext and not part of the transcript.

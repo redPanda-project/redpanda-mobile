@@ -135,8 +135,6 @@ final class Link24 {
   bool get pongSent => _pongSent;
   bool _pongSent = false;
 
-  bool get isConnected => _connected && !_closed;
-
   /// Why the connection ended by a rule; null if it did not.
   HandshakeFailure? get failure => _failure;
 

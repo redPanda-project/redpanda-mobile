@@ -90,6 +90,7 @@ void main() async {
   const baselinePort = 20240;
   const switchPort = 20241;
   const offerPort = 20242;
+  const workerPort = 20244;
   final skip = e2eJarAvailable()
       ? await protocol24Skip(port: 20243, testRootJson: testnetRootJson)
       : 'no backend JAR';
@@ -176,6 +177,36 @@ void main() async {
         () => second.epoch == 2,
         description: 'the policy the node has taken from the first client',
       );
+    });
+
+    test('the client in its worker isolate: connects, and hands over the '
+        'policy of the node and its bundle', () async {
+      await node(workerPort, policy: 'switch');
+      final client = RedPandaIsolateClient(
+        seeds: ['127.0.0.1:$workerPort'],
+        protocol24: true,
+        testRootJson: testnetRootJson,
+      );
+      addTearDown(() async {
+        await client.disconnect();
+        client.dispose();
+      });
+      final policies = <List<int>>[];
+      client.stateUpdates.listen((update) {
+        if (update is PolicyStoreRequest) policies.add(update.signedPolicy);
+      });
+      var connected = false;
+      client.connectionStatus.listen((status) {
+        if (status == ConnectionStatus.connected) connected = true;
+      });
+      final bundles = await useMemoryCryptoStore(client);
+      await client.connect();
+      await waitFor(
+        () => connected && policies.isNotEmpty && bundles.isNotEmpty,
+        timeout: const Duration(seconds: 30),
+        description: 'a connection, the policy and the bundle of the node',
+      );
+      expect(policies.last, vectorPolicy('switch'));
     });
 
     test('an idle connection stays up for 75 s', () async {

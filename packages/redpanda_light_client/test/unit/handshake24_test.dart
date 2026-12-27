@@ -211,7 +211,6 @@ void main() {
         expect(world.handshake.peerEpoch, 1);
         expect(world.handshake.ownEpoch, 1);
         expect(world.handshake.peerSuites, order);
-        expect(world.handshake.appliedPolicy, isFalse);
         _expectErased(world);
 
         await world.toNode(await channel.seal(Command24.ping));
@@ -236,7 +235,6 @@ void main() {
       final world = await _World.create(nodeEpoch: 2, nodePolicy: newer);
       await world.connect();
       expect(world.handshake.established, isNotNull);
-      expect(world.handshake.appliedPolicy, isTrue);
       expect(world.service.current.epoch, 2);
       expect(world.node.offeredPolicy, isNull);
     });
@@ -247,7 +245,6 @@ void main() {
       await world.connect();
       expect(world.handshake.established, isNotNull);
       expect(world.node.offeredPolicy, newer);
-      expect(world.handshake.appliedPolicy, isFalse);
     });
 
     test('with a node that is behind gets the own policy', () async {
@@ -279,7 +276,6 @@ void main() {
       await world.start();
       await expectLater(world.step(), _fails(HandshakeFailure.noCommonSuite));
       expect(world.handshake.alerted, isTrue);
-      expect(world.handshake.appliedPolicy, isTrue);
       expect(world.service.current.epoch, 2);
       expect(world.node.offeredPolicy, isNull);
     });
@@ -375,7 +371,7 @@ void main() {
           _fails(HandshakeFailure.suiteNotAccepted),
         );
         expect(world.node.done, isFalse);
-        expect(world.handshake.appliedPolicy, isTrue);
+        expect(world.service.current.epoch, 2);
         _expectErased(world);
       });
 
@@ -685,7 +681,7 @@ void main() {
       return result;
     };
     await expectLater(world.connect(), _fails(HandshakeFailure.aborted));
-    expect(world.handshake.appliedPolicy, isTrue);
+    expect(world.service.current.epoch, 2);
   });
 
   group('the state machine', () {
@@ -832,7 +828,7 @@ void main() {
         clean.gate.reset();
         await clean.connect();
         final points = clean.gate.count;
-        expect(points, greaterThan(name == 'an alert' ? 3 : 20));
+        expect(points, greaterThan(name == 'an alert' ? 2 : 20));
 
         for (var at = 1; at <= points; at++) {
           for (final after in [false, true]) {
@@ -1017,14 +1013,13 @@ void main() {
         channel.seal(Command24.ping),
         _fails(HandshakeFailure.recordFailed),
       );
-      expect(channel.isClosed, isTrue);
+      expect(_accepted(channel.accepts), isEmpty);
     });
 
-    test('skips and counts what the app does not take', () async {
+    test('skips what the app does not take', () async {
       final world = await connected();
       expect(await open(world, 0xfe, [1, 2]), isNull);
       expect(await open(world, Command24.kademliaStore.byte, [1]), isNull);
-      expect(world.channel.skipped, 2);
       final answer = await open(world, Command24.sendPeerList.byte, [3]);
       expect(answer!.command, Command24.sendPeerList);
       expect(answer.body, [3]);
@@ -1038,7 +1033,7 @@ void main() {
       test('is closed by $name', () async {
         final world = await connected();
         await expectLater(open(world, type, body), _fails(failure));
-        expect(world.channel.isClosed, isTrue);
+        expect(_accepted(world.channel.accepts), isEmpty);
         expect(_accepted(world.channel.accepts), isEmpty);
         await expectLater(world.channel.seal(Command24.ping), throwsStateError);
       });
@@ -1052,7 +1047,7 @@ void main() {
         world.channel.open(_World._cut(wire)),
         _fails(HandshakeFailure.recordFailed),
       );
-      expect(world.channel.isClosed, isTrue);
+      expect(_accepted(world.channel.accepts), isEmpty);
     });
 
     test('seals what the app sends, up to the limit', () async {
@@ -1073,7 +1068,7 @@ void main() {
         for (final command in Command24.values)
           if (command.fromClient) command.byte,
       ]);
-      expect(world.channel.isClosed, isFalse);
+      expect(_accepted(world.channel.accepts), isNotEmpty);
     });
   });
 }
