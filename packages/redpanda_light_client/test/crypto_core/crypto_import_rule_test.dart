@@ -16,6 +16,9 @@
 ///    `package:meta` and the layers below them: `proto/` `api/`, `policy/`
 ///    also `suite/` and `proto/`, `identity/` also `policy/`. The rules on
 ///    `StandardSuites` and id literals below apply to all three.
+///  * `network/v24/` (the protocol-24 link) imports only its own directory,
+///    `api/`, `suite/`, `policy/`, `identity/`, `proto/`, `package:meta` and
+///    the SDK without `dart:io`.
 ///  * Under `lib/`, only `src/generated/` imports or exports the generated
 ///    messages of `crypto.proto`.
 ///  * The public top-level names of `provider/` (classes, functions,
@@ -1755,6 +1758,50 @@ export 'registry_rows.dart';
         ),
         isEmpty,
       );
+    });
+
+    test('layering: network/v24/ imports only the crypto layers it is given, '
+        'no provider, no generated message and no dart:io', () {
+      final path = '$lib/src/network/v24/x.dart';
+      for (final source in [
+        "import 'dart:typed_data';",
+        "import 'package:meta/meta.dart';",
+        "import '../../crypto/api/api.dart';",
+        "import '../../crypto/suite/suite.dart';",
+        "import '../../crypto/policy/policy.dart';",
+        "import '../../crypto/identity/identity.dart';",
+        "import '../../crypto/proto/proto.dart';",
+        "import 'frame_reader.dart';",
+      ]) {
+        expect(_kinds(path, source), isEmpty, reason: source);
+      }
+      for (final source in [
+        "import 'dart:io';",
+        "import 'dart%3Aio';",
+        "import '../active_peer.dart';",
+        "import '../../crypto/crypto_root.dart';",
+        "import 'package:collection/collection.dart';",
+        "import '../../generated/commands.pb.dart';",
+      ]) {
+        expect(_kinds(path, source), {Violation.layering}, reason: source);
+      }
+      expect(_kinds(path, "import '../../crypto/provider/x.dart';"), {
+        Violation.layering,
+        Violation.providerImport,
+      });
+      expect(_kinds(path, "import '../../generated/crypto.pb.dart';"), {
+        Violation.layering,
+        Violation.generatedCrypto,
+      });
+      for (final source in [
+        'final id = StandardSuites.linkP23;',
+        'const x = AlgId(0x0201);',
+        'final n = ids.map(suiteIdValue);',
+      ]) {
+        expect(_kinds(path, source), {
+          Violation.registryAccess,
+        }, reason: source);
+      }
     });
 
     test('layering: provider/ imports only dart:, packages, api/ and '
