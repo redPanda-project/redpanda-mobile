@@ -19,9 +19,13 @@ class ScriptedSocket implements Socket {
   final bool acksSubscribe;
 
   /// Called for every complete [cmd][len][payload] frame the client sends.
+  /// Only [onFrame] of this class calls it: a subclass that overrides
+  /// [onFrame] does not run it unless it passes the frame to super.
   void Function(int command, Uint8List payload)? onCommandFrame;
 
-  /// Commands followed by [4 length][protobuf].
+  /// Commands followed by [4 length][protobuf]. A new one must be added here:
+  /// any command not handled by [add] counts as a single byte, so its length
+  /// and payload would be read as further commands.
   static const Set<int> _framedCommands = {
     8, 120, 121, 122, 130, 141, 142, 150, 152, 156, 159, //
   };
