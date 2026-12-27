@@ -116,6 +116,50 @@ final class PolicyLimits {
   }
 }
 
+/// The registry values of the protocol-24 handshake that a dialer needs (MS-CA
+/// spec §4.1, §4.2): sizes in bytes, the deadline in seconds, all of them
+/// positive. A frame size is the largest `length` field of a frame of that
+/// type, with the tag if the body is encrypted. Java:
+/// `im.redpanda.crypto.suite.HandshakeLimits`.
+final class HandshakeLimits {
+  /// Largest `Identity`.
+  final int identityMaxBytes;
+
+  /// Largest `Verify`.
+  final int verifyMaxBytes;
+
+  /// Largest `PolicyOffer`.
+  final int offerMaxBytes;
+
+  /// Largest `Alert`.
+  final int alertMaxBytes;
+
+  /// Largest of every other handshake message.
+  final int messageMaxBytes;
+
+  /// Time a handshake has to finish.
+  final int deadlineSeconds;
+
+  /// Throws [ArgumentError] unless every value is positive.
+  HandshakeLimits({
+    required this.identityMaxBytes,
+    required this.verifyMaxBytes,
+    required this.offerMaxBytes,
+    required this.alertMaxBytes,
+    required this.messageMaxBytes,
+    required this.deadlineSeconds,
+  }) {
+    _positive({
+      'identityMaxBytes': identityMaxBytes,
+      'verifyMaxBytes': verifyMaxBytes,
+      'offerMaxBytes': offerMaxBytes,
+      'alertMaxBytes': alertMaxBytes,
+      'messageMaxBytes': messageMaxBytes,
+      'deadlineSeconds': deadlineSeconds,
+    });
+  }
+}
+
 void _positive(Map<String, int> values) {
   for (final MapEntry(key: name, :value) in values.entries) {
     if (value <= 0) throw ArgumentError('$name must be positive: $value');

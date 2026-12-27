@@ -83,6 +83,17 @@ abstract final class StandardSuites {
     maxSigSetAlgorithms: 8,
   );
 
+  /// Handshake limits and deadline (`values.limits` and `values.lifetimes` of
+  /// the registry).
+  static final HandshakeLimits handshakeLimits = HandshakeLimits(
+    identityMaxBytes: 65536,
+    verifyMaxBytes: 65536,
+    offerMaxBytes: 49152,
+    alertMaxBytes: 49152,
+    messageMaxBytes: 4096,
+    deadlineSeconds: 10,
+  );
+
   /// The root profiles (`values.rootProfiles` of the registry).
   static const List<RootProfileRow> rootProfiles = [
     RootProfileRow(

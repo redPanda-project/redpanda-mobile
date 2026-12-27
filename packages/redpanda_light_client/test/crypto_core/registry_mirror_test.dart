@@ -152,24 +152,18 @@ const _suiteOrder = [
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
 /// Entries of `values.limits` and `values.lifetimes` Dart does not use yet:
-/// the limits and the deadline of the protocol 24 handshake, and the key bundle
-/// fetch limit per connection.
+/// the room for early frames, which only an accepting node needs, and the key
+/// bundle fetch limit per connection.
 const Map<String, int> _notImplementedLimits = {
-  'handshakeIdentityMaxBytes': 65536,
-  'handshakeVerifyMaxBytes': 65536,
-  'handshakeOfferMaxBytes': 49152,
-  'handshakeAlertMaxBytes': 49152,
-  'handshakeMessageMaxBytes': 4096,
   'handshakeEarlyFramesMaxBytes': 65536,
   'bundleFetchesPerConnectionAndDay': 256,
 };
-const Map<String, int> _notImplementedLifetimes = {
-  'handshakeDeadlineSeconds': 10,
-};
+const Map<String, int> _notImplementedLifetimes = {};
 
 Map<String, int> _limits() {
   final bundle = StandardSuites.bundleLimits;
   final policy = StandardSuites.policyLimits;
+  final handshake = StandardSuites.handshakeLimits;
   return {
     'signedKeyBundleMaxBytes': bundle.maxSignedBundleBytes,
     'powNonceBytes': bundle.powNonceLength,
@@ -185,6 +179,11 @@ Map<String, int> _limits() {
     'policyMaxRules': policy.maxRules,
     'policyMaxSigSets': policy.maxSigSets,
     'policyMaxSigSetAlgorithms': policy.maxSigSetAlgorithms,
+    'handshakeIdentityMaxBytes': handshake.identityMaxBytes,
+    'handshakeVerifyMaxBytes': handshake.verifyMaxBytes,
+    'handshakeOfferMaxBytes': handshake.offerMaxBytes,
+    'handshakeAlertMaxBytes': handshake.alertMaxBytes,
+    'handshakeMessageMaxBytes': handshake.messageMaxBytes,
   };
 }
 
@@ -195,6 +194,7 @@ Map<String, int> _lifetimes() {
     'bundleNotAfterToleranceSeconds': bundle.notAfterToleranceSeconds,
     'bundleRenewAfterSeconds': bundle.renewAfterSeconds,
     'nodeBundleNegativeCacheSeconds': bundle.negativeCacheSeconds,
+    'handshakeDeadlineSeconds': StandardSuites.handshakeLimits.deadlineSeconds,
   };
 }
 
@@ -1118,6 +1118,7 @@ void main() {
       final values = registry['values'] as _Json;
       expect(suites.bundleLimits, same(StandardSuites.bundleLimits));
       expect(suites.policyLimits, same(StandardSuites.policyLimits));
+      expect(suites.handshakeLimits, same(StandardSuites.handshakeLimits));
       final listed = values['rootProfiles'] as Map<String, dynamic>;
       final ids = <int>{};
       for (final MapEntry(key: name, value: row) in listed.entries) {
@@ -1420,10 +1421,11 @@ void main() {
     );
     expectRed(
       'changed limit Dart does not use yet',
-      (c) => (values(c)['limits'] as _Json)['handshakeOfferMaxBytes'] = 49153,
+      (c) => (values(c)['limits'] as _Json)['handshakeEarlyFramesMaxBytes'] =
+          65537,
     );
     expectRed(
-      'removed lifetime Dart does not use yet',
+      'removed handshake deadline',
       (c) =>
           (values(c)['lifetimes'] as _Json).remove('handshakeDeadlineSeconds'),
     );
@@ -1528,7 +1530,10 @@ void main() {
       final red = throwsA(isA<TestFailure>());
       expect(() => _checkMirror(registry, notImplementedLimits: const {}), red);
       expect(
-        () => _checkMirror(registry, notImplementedLifetimes: const {}),
+        () => _checkMirror(
+          registry,
+          notImplementedLifetimes: {'handshakeOtherDeadlineSeconds': 1},
+        ),
         red,
       );
       expect(
