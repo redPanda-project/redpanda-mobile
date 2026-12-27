@@ -28,6 +28,26 @@ command -v flutter >/dev/null && command -v dart >/dev/null || die "flutter/dart
 mkdir -p .t && echo '*' > .t/.gitignore
 exec 9>.t/lock
 if command -v flock >/dev/null && ! flock -n 9; then echo "waiting for another tool/t in this clone" >&2; flock 9; fi
+# Runners inherit the lock, so it stays taken while one of them lives. Each gets
+# its own process group, which is killed together with tool/t.
+CHILD=
+stop() { # "dart test" answers TERM by finishing the running test first
+  if [ -n "$CHILD" ]; then
+    kill -TERM -- "-$CHILD" 2>/dev/null && sleep 2
+    kill -KILL -- "-$CHILD" 2>/dev/null
+  fi
+  exit "$1"
+}
+trap 'stop 129' HUP
+trap 'stop 130' INT
+trap 'stop 143' TERM
+child() {
+  set -m
+  "$@" </dev/null &
+  CHILD=$!
+  set +m
+  wait "$CHILD"
+}
 LOG=$ROOT/.t/test.log
 : > "$LOG"
 rm -f .t/run*.json .t/runs
@@ -108,7 +128,7 @@ prepare() { # label command...
   local label=$1; shift
   echo "preparing: $label" >&2
   echo "=== $label ===" >>"$LOG"
-  "$@" >>"$LOG" 2>&1 9>&- || { tail -20 "$LOG"; echo "FAILED: $label (log .t/test.log)"; exit 1; }
+  child "$@" >>"$LOG" 2>&1 || { tail -20 "$LOG"; echo "FAILED: $label (log .t/test.log)"; exit 1; }
 }
 hash_of() { { command -v flutter; cat "$@" 2>/dev/null; } | sha256sum; }
 pub_get() { # directory stamp-name extra-inputs...
@@ -118,17 +138,17 @@ pub_get() { # directory stamp-name extra-inputs...
   prepare "flutter pub get in $dir" env -C "$dir" flutter pub get
   hash_of "${in[@]}" >"$stamp"
 }
-build_runner() { # on stale incremental state drop the asset graph and retry once
-  local cmd=(dart run build_runner build --delete-conflicting-outputs)
-  "${cmd[@]}" || { rm -f .dart_tool/build/asset_graph.json; "${cmd[@]}"; }
+build_runner() { # incremental builds keep an output that was changed by hand or git
+  rm -f .dart_tool/build/asset_graph.json
+  dart run build_runner build --delete-conflicting-outputs
 }
 prepare_app() {
   pub_get . app.stamp "$PKG/pubspec.yaml"
-  local h
-  h=$(hash_of pubspec.lock build.yaml lib/database/*[!g].dart lib/domain/*.dart)
-  if [ ! -f lib/database/database.g.dart ] || [ "$h" != "$(cat .t/db.stamp 2>/dev/null)" ]; then
+  # The stamp covers the generated file too: it is tracked, so git can change it.
+  local in=(pubspec.lock build.yaml lib/database/*.dart lib/domain/*.dart)
+  if [ ! -f lib/database/database.g.dart ] || [ "$(hash_of "${in[@]}")" != "$(cat .t/db.stamp 2>/dev/null)" ]; then
     prepare "build_runner" build_runner
-    echo "$h" >.t/db.stamp
+    hash_of "${in[@]}" >.t/db.stamp
   fi
 }
 prepare_lib() { pub_get "$PKG" pkg.stamp; }
@@ -137,8 +157,10 @@ if [ $MODE = compile ]; then
   prepare_lib; prepare_app
   rc=0
   check() { # label directory command...
-    local label=$1 dir=$2 out; shift 2
-    if out=$(env -C "$dir" "$@" 2>&1 9>&-); then echo "OK $label"; else
+    local label=$1 dir=$2 out ok=0; shift 2
+    child env -C "$dir" "$@" >.t/check.log 2>&1 && ok=1
+    out=$(<.t/check.log)
+    if [ $ok = 1 ]; then echo "OK $label"; else
       rc=1
       grep -E '(error|warning|info) [-•] ' <<<"$out" | head -30
       grep -qE '(error|warning|info) [-•] ' <<<"$out" || tail -20 <<<"$out"
@@ -160,7 +182,7 @@ run() { # side name-filter file...
   n=$((n + 1))
   local args=(test -j "${T_JOBS:-2}" --exclude-tags 'e2e || lab' --reporter expanded --file-reporter "json:$ROOT/.t/run$n.json")
   [ -z "$filter" ] || args+=(--plain-name "$filter")
-  env -C "$dir" "$tool" "${args[@]}" "$@" >>"$LOG" 2>&1 9>&-
+  child env -C "$dir" "$tool" "${args[@]}" "$@" >>"$LOG" 2>&1
   rc=$?
   local files=("$@")
   [ "$side" = lib ] && files=("${files[@]/#/$PKG/}")
