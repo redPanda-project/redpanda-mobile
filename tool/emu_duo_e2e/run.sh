@@ -122,8 +122,9 @@ LOGCAT_PIDS=()
 # may have an unrelated emulator sitting on 5554/5556.
 kill_our_emulator() { # serial avd_name
   local name
-  name="$(adb -s "$1" emu avd name 2>/dev/null | head -1 | tr -d '\r')"
-  [[ "$name" == "$2" ]] && adb -s "$1" emu kill >/dev/null 2>&1
+  # Bounded: this runs in the EXIT trap, also after adb stopped answering.
+  name="$(timeout -k 1 10 adb -s "$1" emu avd name </dev/null 2>/dev/null | head -1 | tr -d '\r')"
+  [[ "$name" == "$2" ]] && timeout -k 1 10 adb -s "$1" emu kill </dev/null >/dev/null 2>&1
 }
 
 cleanup() {
@@ -467,28 +468,9 @@ SETTLE_WINDOW_SEC=""
 SETTLE_STARTED_AT=""
 SETTLE_ENDED_AT=""
 
-run_probe() { # probe_cmd -> 0 when the host is reachable from Bob's guest
-  local out
-  # `|| out=""` so this is a predicate in every context, not just inside an
-  # `if`/`&&`/`||` (which is where `set -e` happens to be suppressed today):
-  # with `pipefail` on, an adb hiccup would otherwise take the assignment's
-  # exit status and, from a bare call site, the whole harness with it. An adb
-  # failure reads as "not reachable", which is NOT safe on its own (TD124): it
-  # would count as a quiet check in the settling window and hide a breach in
-  # the silence. So every call also reports whether adb delivered an answer
-  # (PROBE_ADB_FAILED); the settling loop does not count an adb failure as
-  # quiet, and the silence loop fails the run if adb went blind for too long.
-  # `timeout 10`: the probe runs in wall-clock-bounded loops (30 attempts
-  # before the cut, ~28 across the silence, 30 after the restore), and those
-  # bounds only hold if a single call cannot hang. A wedged `adb shell` would
-  # otherwise stall the loop until the workflow's 90-minute job timeout kills
-  # the run — trading a named S4 diagnosis for an opaque CI timeout with no
-  # artifacts. Measured cost of one call on the runner: ~0.3 s (27 checks in
-  # the 92.9 s silence of run 33775793655), so 10 s is pure headroom.
-  out="$(timeout 10 adb -s "$SERIAL_BOB" shell "$1 >/dev/null 2>&1; echo rc=\$?" 2>/dev/null | tr -d '\r')" || out=""
-  if [[ "$out" =~ ^rc=[0-9]+$ ]]; then PROBE_ADB_FAILED=0; else PROBE_ADB_FAILED=1; fi
-  [[ "$out" == "rc=0" ]]
-}
+# run_probe() and the host gate in front of the app launch.
+# shellcheck source=tool/emu_duo_e2e/host_gate.sh
+source "$REPO/tool/emu_duo_e2e/host_gate.sh"
 
 # Picks a probe that demonstrably WORKS while the network is up. Running this
 # before the cut is what keeps the check from silently going vacuous the way
@@ -785,6 +767,10 @@ adb -s "$SERIAL_ALICE" logcat -v time >"$ART/alice.logcat" 2>&1 &
 LOGCAT_PIDS+=($!)
 adb -s "$SERIAL_BOB" logcat -v time >"$ART/bob.logcat" 2>&1 &
 LOGCAT_PIDS+=($!)
+
+# A guest without a way to the host would only show minutes later, as a kv key
+# that never appears.
+require_host_reachable
 
 log "launching app on both emulators"
 adb -s "$SERIAL_ALICE" shell am start -n com.example.redpanda/.MainActivity >/dev/null

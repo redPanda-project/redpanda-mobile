@@ -164,7 +164,11 @@ The script:
    the jar from the 2026-07-19 release or newer.
 5. boots the emulators sequentially (tight RAM), installs the apk (app data
    is wiped via `pm clear` so reused AVDs still start fresh), launches the
-   app on both,
+   app on both — but only after each guest opens a TCP connection to the coord
+   server (`host_gate.sh`: a guest that still cannot after
+   `RP_HOST_GATE_GRACE_SEC`, default 20 s, gets its Wi-Fi switched off and on
+   once and must then connect three times in a row; after `RP_HOST_GATE_SEC`,
+   default 60 s, the run aborts naming the guest),
 6. orchestrates the lifecycle scenarios: S3 (force-stop Bob → Alice sends →
    restart with `bob_phase=resume-s3`) and S4 (airplane mode on → Alice
    sends → silence → airplane mode off), and
