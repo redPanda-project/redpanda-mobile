@@ -67,7 +67,7 @@ void main() {
     }
   });
 
-  // CI and pre-push run the e2e step as `flutter test test/e2e --tags e2e`,
+  // The full CI run and pre-push run `flutter test test/e2e --tags e2e`,
   // so that no other test file is loaded there. A tagged test elsewhere would
   // run nowhere: the unit step excludes the tag.
   test('no test file outside test/e2e carries the e2e tag', () {

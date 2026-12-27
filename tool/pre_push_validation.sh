@@ -4,10 +4,12 @@
 # Usage:  tool/pre_push_validation.sh [--with-e2e] [--skip-tests]
 #         tool/pre_push_validation.sh --pins-only
 #
-#   --with-e2e    also run the node-backed E2E suites (CI ALWAYS runs them;
-#                 locally they are opt-in because they take ~20 min and need
-#                 a backend JAR + Java 21). Not required before a push; they
-#                 must be green in CI on the PR's head before the merge.
+#   --with-e2e    also run all node-backed E2E suites (locally opt-in: they
+#                 take ~20 min and need a backend JAR + Java 21). Not required
+#                 before a push. A PR runs only a short selection of them in
+#                 CI, which must be green on the PR's head before the merge;
+#                 CI runs all of them nightly and on a manual run
+#                 (gh workflow run flutter_ci.yml --ref <branch>).
 #   --skip-tests  formatting + analysis + build_runner only (quick loop while
 #                 iterating; NOT sufficient before a push). Cannot be combined
 #                 with --with-e2e.
@@ -231,7 +233,7 @@ if [ "$SKIP_TESTS" -eq 0 ]; then
     step "4b. flutter test test/e2e --tags e2e --concurrency=1 (light client)"
     flutter test test/e2e --tags e2e --concurrency=1
   else
-    E2E_NOTE="E2E suites NOT run (CI runs them) — pass --with-e2e for CI parity"
+    E2E_NOTE="E2E suites NOT run (a PR runs a short selection in CI, the nightly and manual runs all) — pass --with-e2e to run all here"
   fi
 else
   E2E_NOTE="tests skipped via --skip-tests — NOT sufficient before a push"

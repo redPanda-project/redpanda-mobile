@@ -5,6 +5,12 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main, develop ]
+  # Pull requests and pushes run a short E2E selection (job `e2e`). The nightly
+  # and the manual run (`gh workflow run flutter_ci.yml --ref <branch>`) run
+  # every E2E suite. 03:41 UTC: off the hour, and apart from emu_duo_e2e.yml.
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
 
 # CI only checks out code, downloads a release asset, and runs tests —
 # nothing is pushed or published, so read access to contents is all it needs.
@@ -56,7 +62,7 @@ jobs:
       # GitHub, network down) the step fails, it never skips.
       # The lock's branch must be on the script's allowlist (only main).
       # The Dart registry is held to the vendored file by
-      # test/crypto_core/registry_mirror_test.dart in the build job.
+      # test/crypto_core/registry_mirror_test.dart in the package job.
       - name: Vendored crypto registry equals its pinned redpandaj commit and main
         run: tool/sync_crypto_registry.sh --check --require-pin-source
         env:
@@ -69,15 +75,10 @@ jobs:
       - name: Tests of the emulator duo host gate (offline)
         run: tool/test_emu_duo_host_gate.sh
 
-  build:
+  # `package`, `app` and `e2e` run side by side; `build` below sums them up.
+  package:
     runs-on: ubuntu-latest
-    # Hard ceiling: a hung E2E node (leaked java subprocess keeping the test
-    # runner alive) must never sit on GitHub's 6h default. A healthy full run
-    # is ~20-25 min since the MS08 suite (3 clients, 4 nodes) joined; retries
-    # on a flaky suite push it toward 30. The limit lies above the sum of the
-    # step limits (5 + 12 + 30 + 8) plus the remaining steps, so that a step
-    # that hangs is stopped by its own limit.
-    timeout-minutes: 65
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v7
@@ -99,6 +100,8 @@ jobs:
           channel: 'stable'
           cache: true
 
+      # test/unit/node_launcher_start_stop_test.dart skips a test without
+      # `java` on PATH.
       - name: Set up Java
         uses: actions/setup-java@v6.1.0
         with:
@@ -109,48 +112,6 @@ jobs:
         run: |
           cd packages/redpanda_light_client
           flutter pub get
-
-      - name: Download RedPanda JAR (Backend)
-        continue-on-error: true
-        timeout-minutes: 5
-        run: |
-          mkdir -p references/redPandaj/target
-          # The release is briefly without assets while it is re-uploaded.
-          for attempt in 1 2 3 4 5 6; do
-            if timeout 40 gh release download latest --repo redPanda-project/redpandaj --pattern 'redpanda.jar' --dir references/redPandaj/target --clobber; then
-              exit 0
-            fi
-            echo "::warning::JAR download failed (attempt $attempt of 6)"
-            if [ "$attempt" -lt 6 ]; then sleep 10; fi
-          done
-          rm -f references/redPandaj/target/redpanda.jar
-          exit 1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Which JAR did this run test? `latest` is re-published on every
-      # redpandaj main build, so the release name alone does not say. Logs the
-      # file's sha256 and size, plus (best effort, never fails the job) the
-      # release's publish time, the asset digest GitHub recorded, and the
-      # commit the `latest` tag points to. An asset digest that differs from
-      # the sha256 means the release was re-published after the download.
-      - name: Log RedPanda JAR identity
-        run: |
-          JAR=references/redPandaj/target/redpanda.jar
-          if [ ! -f "$JAR" ]; then
-            echo "::warning::$JAR not present (download failed?)"
-            exit 0
-          fi
-          sha256sum "$JAR"
-          echo "size: $(stat -c %s "$JAR") bytes"
-          gh api repos/redPanda-project/redpandaj/releases/tags/latest \
-            --jq '"release \(.tag_name), published \(.published_at), asset digest \([.assets[] | select(.name == "redpanda.jar") | (.digest // "none")] | join(","))"' \
-            || echo "::warning::could not read the redpandaj latest release metadata"
-          gh api repos/redPanda-project/redpandaj/commits/latest \
-            --jq '"tag latest -> redpandaj commit \(.sha)"' \
-            || echo "::warning::could not resolve the redpandaj latest tag"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check Formatting (Light Client)
         run: |
@@ -172,19 +133,25 @@ jobs:
           cd packages/redpanda_light_client
           flutter test --exclude-tags 'e2e || lab' --concurrency=8
 
-      # E2E serially (--concurrency=1): each suite spawns 2-4 java nodes, so
-      # running several files at once starves the CI runner's 2 cores and the
-      # DHT/OH-announce/routing timing slips — that concurrency, not the code,
-      # is what made these suites flaky (empty inbox → @Retry → long runs).
-      # Serial execution removes the contention and keeps only one suite's
-      # node topology (its private ports in 20001–20704) alive at a time.
-      # Only test/e2e is loaded: without the path every other test file is
-      # compiled and loaded just to find no e2e test in it.
-      - name: Run E2E Tests (Light Client)
-        timeout-minutes: 30
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          # The pin and why it is exact: see the job `package`.
+          flutter-version: '3.47.6'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies (Light Client)
         run: |
           cd packages/redpanda_light_client
-          flutter test test/e2e --tags e2e --concurrency=1
+          flutter pub get
 
       - name: Install dependencies (App)
         run: flutter pub get
@@ -200,9 +167,130 @@ jobs:
 
       - name: Run Tests (App)
         timeout-minutes: 8
+        run: flutter test
+
+  e2e:
+    runs-on: ubuntu-latest
+    # Hard ceiling: a hung E2E node (leaked java subprocess keeping the test
+    # runner alive) must never sit on GitHub's 6h default. The limit lies above
+    # the download and full-run step limits (5 + 30) plus the remaining steps,
+    # so that a step that hangs is stopped by its own limit.
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          # The pin and why it is exact: see the job `package`.
+          flutter-version: '3.47.6'
+          channel: 'stable'
+          cache: true
+
+      - name: Set up Java
+        uses: actions/setup-java@v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies (Light Client)
         run: |
-          if [ -d "test" ]; then
-            flutter test
-          else
-            echo "No test directory found, skipping tests."
+          cd packages/redpanda_light_client
+          flutter pub get
+
+      - name: Download RedPanda JAR (Backend)
+        timeout-minutes: 5
+        run: |
+          mkdir -p references/redPandaj/target
+          # The release is briefly without assets while it is re-uploaded.
+          for attempt in 1 2 3 4 5 6; do
+            if timeout 40 gh release download latest --repo redPanda-project/redpandaj --pattern 'redpanda.jar' --dir references/redPandaj/target --clobber; then
+              exit 0
+            fi
+            echo "::warning::JAR download failed (attempt $attempt of 6)"
+            if [ "$attempt" -lt 6 ]; then sleep 10; fi
+          done
+          rm -f references/redPandaj/target/redpanda.jar
+          exit 1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Which JAR did this run test? `latest` is re-published on every
+      # redpandaj main build, so the release name alone does not say. Logs the
+      # file's sha256 and size (a missing or empty file fails the job), plus
+      # (best effort, never fails the job) the release's publish time, the asset
+      # digest GitHub recorded, and the commit the `latest` tag points to. An
+      # asset digest that differs from the sha256 means the release was
+      # re-published after the download.
+      - name: Log RedPanda JAR identity
+        run: |
+          JAR=references/redPandaj/target/redpanda.jar
+          if [ ! -s "$JAR" ]; then
+            echo "::error::$JAR is missing or empty"
+            exit 1
           fi
+          sha256sum "$JAR"
+          echo "size: $(stat -c %s "$JAR") bytes"
+          gh api repos/redPanda-project/redpandaj/releases/tags/latest \
+            --jq '"release \(.tag_name), published \(.published_at), asset digest \([.assets[] | select(.name == "redpanda.jar") | (.digest // "none")] | join(","))"' \
+            || echo "::warning::could not read the redpandaj latest release metadata"
+          gh api repos/redPanda-project/redpandaj/commits/latest \
+            --jq '"tag latest -> redpandaj commit \(.sha)"' \
+            || echo "::warning::could not resolve the redpandaj latest tag"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # E2E serially (--concurrency=1): each suite spawns 2-4 java nodes, so
+      # running several files at once starves the CI runner's 2 cores and the
+      # DHT/OH-announce/routing timing slips — that concurrency, not the code,
+      # is what made these suites flaky (empty inbox → @Retry → long runs).
+      # Serial execution removes the contention and keeps only one suite's
+      # node topology (its private ports in 20001–20704) alive at a time.
+      # Only test/e2e is loaded: without the path every other test file is
+      # compiled and loaded just to find no e2e test in it.
+      #
+      # Pull requests and pushes: connection, messages between two clients, a
+      # group and one protocol 24 case. A missing file (exit 1) or a
+      # --plain-name that matches no test (exit 79) fails the step. No --tags:
+      # a named file that lost its tag must not drop out of the run.
+      - name: Run E2E Tests, short selection (Light Client)
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        timeout-minutes: 10
+        run: |
+          cd packages/redpanda_light_client
+          flutter test --concurrency=1 \
+            test/e2e/client_connect_test.dart \
+            test/e2e/ms01_message_exchange_test.dart \
+            test/e2e/ms01_full_exchange_test.dart \
+            test/e2e/ms08_group_chat_test.dart
+          flutter test test/e2e/protocol24_connect_test.dart \
+            --plain-name 'L-H1: the bundle once, then from the store; the pin'
+
+      - name: Run E2E Tests, all suites (Light Client)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        timeout-minutes: 30
+        run: |
+          cd packages/redpanda_light_client
+          flutter test test/e2e --tags e2e --concurrency=1
+
+  # The required check on GitHub: keep the job id. A skipped required job counts
+  # as passed, so this one always runs and accepts nothing but `success`.
+  build:
+    needs: [package, app, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: package, app and e2e succeeded
+        env:
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          APP_RESULT: ${{ needs.app.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+        run: |
+          failed=0
+          for job in "package=$PACKAGE_RESULT" "app=$APP_RESULT" "e2e=$E2E_RESULT"; do
+            echo "$job"
+            if [ "${job#*=}" != success ]; then failed=1; fi
+          done
+          exit "$failed"
