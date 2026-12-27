@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:typed_data';
 
 import '../../crypto/identity/identity.dart';
@@ -65,12 +66,17 @@ final class Link24 {
 
   final FrameReader _reader = FrameReader();
 
-  /// Received bytes are processed, and frames sealed and written, strictly one
-  /// after the other.
+  /// Received bytes are processed strictly one after the other.
   Future<void> _rx = Future.value();
-  Future<void> _tx = Future.value();
 
-  /// The bytes of the frames in [_tx], and of those that answer the node.
+  /// The frames to seal and write, in this order, by one loop, which runs while
+  /// [_draining]. Not a chain of futures: a stack trace taken in one walks all
+  /// that wait behind it.
+  final Queue<({int size, Future<Uint8List> Function() frame, bool reply})>
+  _tx = Queue();
+  bool _draining = false;
+
+  /// The bytes of the frames not yet taken, and of those that answer the node.
   int _unwritten = 0;
   int _unwrittenReplies = 0;
 
@@ -229,26 +235,37 @@ final class Link24 {
   }) {
     _unwritten += size;
     if (reply) _unwrittenReplies += size;
-    _tx = _tx
-        .then((_) async {
-          if (_closed) return;
-          final bytes = await frame();
-          if (_closed) return;
-          _writingSince = _now();
-          final taken = _taken = Completer<void>();
-          void done([Object? _]) {
-            if (!taken.isCompleted) taken.complete();
-          }
+    _tx.add((size: size, frame: frame, reply: reply));
+    if (_draining) return;
+    _draining = true;
+    // not from inside the call of the sender
+    scheduleMicrotask(_drain);
+  }
 
-          // a failed write is the socket's to report
-          unawaited(write(bytes).then(done, onError: done));
-          await taken.future;
-          _writingSince = null;
-          _unwritten -= size;
-          if (reply) _unwrittenReplies -= size;
-          if (_unwrittenReplies <= backpressureBytes) _makeRoom();
-        })
-        .catchError(_fail);
+  Future<void> _drain() async {
+    while (_tx.isNotEmpty) {
+      final (:size, :frame, :reply) = _tx.removeFirst();
+      try {
+        final bytes = await frame();
+        if (_closed) break;
+        _writingSince = _now();
+        final taken = _taken = Completer<void>();
+        void done([Object? _]) {
+          if (!taken.isCompleted) taken.complete();
+        }
+
+        // a failed write is the socket's to report
+        unawaited(write(bytes).then(done, onError: done));
+        await taken.future;
+        _writingSince = null;
+        _unwritten -= size;
+        if (reply) _unwrittenReplies -= size;
+        if (_unwrittenReplies <= backpressureBytes) _makeRoom();
+      } catch (error, trace) {
+        _fail(error, trace);
+      }
+    }
+    _draining = false;
   }
 
   void _makeRoom() {
@@ -259,6 +276,7 @@ final class Link24 {
   /// Ends the connection without calling [onClosed], and erases its keys.
   void dispose() {
     _closed = true;
+    _tx.clear();
     _timer?.cancel();
     _policy?.close();
     _handshake.abort();
