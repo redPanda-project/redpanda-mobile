@@ -43,6 +43,7 @@ final class SuiteRegistry {
     Map<FixedPurpose, AlgId> fixedPurpose = const {},
     BundleLimits? bundleLimits,
     PolicyLimits? policyLimits,
+    HandshakeLimits? handshakeLimits,
     List<RootProfileRow> rootProfiles = const [],
   }) : this._(
          provider: provider,
@@ -54,6 +55,7 @@ final class SuiteRegistry {
          fixedPurpose: fixedPurpose,
          bundleLimits: bundleLimits,
          policyLimits: policyLimits,
+         handshakeLimits: handshakeLimits,
          rootProfiles: rootProfiles,
          allowTestSuites: false,
        );
@@ -73,6 +75,7 @@ final class SuiteRegistry {
     Map<FixedPurpose, AlgId> fixedPurpose = const {},
     BundleLimits? bundleLimits,
     PolicyLimits? policyLimits,
+    HandshakeLimits? handshakeLimits,
     List<RootProfileRow> rootProfiles = const [],
   }) : this._(
          provider: provider,
@@ -84,6 +87,7 @@ final class SuiteRegistry {
          fixedPurpose: fixedPurpose,
          bundleLimits: bundleLimits,
          policyLimits: policyLimits,
+         handshakeLimits: handshakeLimits,
          rootProfiles: rootProfiles,
          allowTestSuites: true,
        );
@@ -98,6 +102,7 @@ final class SuiteRegistry {
     required Map<FixedPurpose, AlgId> fixedPurpose,
     required this._bundleLimits,
     required this._policyLimits,
+    required this._handshakeLimits,
     required List<RootProfileRow> rootProfiles,
     required bool allowTestSuites,
   }) : algorithmRows = List.unmodifiable(algorithms),
@@ -283,6 +288,7 @@ final class SuiteRegistry {
     fixedPurpose: StandardSuites.fixedPurpose,
     bundleLimits: StandardSuites.bundleLimits,
     policyLimits: StandardSuites.policyLimits,
+    handshakeLimits: StandardSuites.handshakeLimits,
     rootProfiles: StandardSuites.rootProfiles,
   );
 
@@ -308,6 +314,7 @@ final class SuiteRegistry {
   final Map<int, RootSignatureSet> _rootProfiles = {};
   final BundleLimits? _bundleLimits;
   final PolicyLimits? _policyLimits;
+  final HandshakeLimits? _handshakeLimits;
 
   /// The key bundle limits. Throws [StateError] if none are registered.
   BundleLimits get bundleLimits =>
@@ -316,6 +323,10 @@ final class SuiteRegistry {
   /// The policy limits. Throws [StateError] if none are registered.
   PolicyLimits get policyLimits =>
       _policyLimits ?? (throw StateError('no policy limits registered'));
+
+  /// The handshake limits. Throws [StateError] if none are registered.
+  HandshakeLimits get handshakeLimits =>
+      _handshakeLimits ?? (throw StateError('no handshake limits registered'));
 
   // The lookups for what a peer names: null for what this build lacks.
 

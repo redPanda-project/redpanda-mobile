@@ -4,7 +4,8 @@ Byte-for-byte copies from [redPanda-project/redpandaj](https://github.com/redPan
 directory `src/test/resources/crypto-vectors/`, each from the commit named below.
 The format is described in the `README.md` of that directory. Do not edit them by hand;
 `redpandaj_vector_files_test.dart` checks every file against this table.
-No test reads the content of `handshake-v24.json` or `handshake-v24-flows.json` yet.
+`handshake_v24_vectors_test.dart` reads the cases of `handshake-v24.json` and
+`handshake-v24-flows.json`; no test reads their `mustFail` and `goesOn` lists yet.
 
 | File | SHA-256 | redpandaj commit |
 | --- | --- | --- |

@@ -70,7 +70,10 @@ root).
   in the app (`lib/`, `integration_test/`, `tool/`). Layering: `api/` imports
   only the SDK, `suite/` only `api/` and `package:meta`; `proto/`, `policy/`
   and `identity/` only `package:meta` and the layers below (`proto/`: `api/`;
-  `policy/`: also `suite/`, `proto/`; `identity/`: also `policy/`). Under
+  `policy/`: also `suite/`, `proto/`; `identity/`: also `policy/`). The
+  protocol-24 link layer `src/network/v24/` imports only these directories
+  but `provider/`, `package:meta`, its own files and the SDK without
+  `dart:io`. Under
   `lib/`, only `src/generated/` imports the generated messages of
   `crypto.proto`: `proto/` is their one reader. Ids are not made from number
   literals in protocol code, and `algIdValue`/`suiteIdValue` stay in the

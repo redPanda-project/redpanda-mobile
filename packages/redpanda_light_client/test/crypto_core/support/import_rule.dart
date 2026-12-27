@@ -401,7 +401,8 @@ enum Violation {
   /// `proto/`, `policy/` or `identity/` something outside their list (see
   /// [CryptoImportRule.coreDirs]: besides `dart:` and `package:meta`,
   /// `proto/` sees `api/`, `policy/` also `suite/` and `proto/`, `identity/`
-  /// also `policy/`); or `provider/` something other than `dart:`, packages, `api/` and
+  /// also `policy/`); `network/v24/` something outside its list (see
+  /// [CryptoImportRule.linkLayerDir]); or `provider/` something other than `dart:`, packages, `api/` and
   /// `provider/`.
   layering,
 
@@ -516,6 +517,20 @@ final class CryptoImportRule {
       to == 'dart:' ||
       to == 'package:meta' ||
       _upperLayers[layer]!.any(to.startsWith);
+
+  /// The protocol-24 link layer. It takes its ports from the caller: besides
+  /// its own directory it imports only [_linkLayerImports], `package:meta` and
+  /// the SDK without `dart:io`. It makes no id (the rules on ids below apply).
+  static const String linkLayerDir = '${packageLib}src/network/v24/';
+
+  static const List<String> _linkLayerImports = [
+    apiDir,
+    suiteDir,
+    protoDir,
+    policyDir,
+    identityDir,
+    linkLayerDir,
+  ];
 
   static const String compositionRoot = '${cryptoDir}crypto_root.dart';
 
@@ -935,6 +950,13 @@ final class CryptoImportRule {
             !path.startsWith(generatedDir) &&
             to.startsWith(generatedCrypto)) {
           findings.add(Finding(Violation.generatedCrypto, where));
+        }
+        if (path.startsWith(linkLayerDir) &&
+            !(to == 'dart:'
+                ? !Uri.decodeComponent(uri).startsWith('dart:io')
+                : to == 'package:meta' ||
+                      _linkLayerImports.any(to.startsWith))) {
+          findings.add(Finding(Violation.layering, 'network/v24/: $where'));
         }
         for (final layer in _upperLayers.keys) {
           if (path.startsWith(layer) && !_mayImport(layer, to)) {

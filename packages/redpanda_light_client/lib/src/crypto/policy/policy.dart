@@ -4,6 +4,7 @@
 library;
 
 export 'equivocation.dart' show Equivocation;
+export 'link_negotiator.dart';
 export 'policy_content.dart';
 export 'policy_decision.dart';
 export 'policy_envelope.dart';
