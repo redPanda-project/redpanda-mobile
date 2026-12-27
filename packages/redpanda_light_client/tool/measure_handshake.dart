@@ -60,6 +60,7 @@ Future<_Sample> _connect(
       // the hello is built
       computed.stop();
       socket.add(frame);
+      return socket.flush();
     },
     onConnected: (channel) {
       total.stop();

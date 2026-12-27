@@ -288,6 +288,11 @@ void main() {
     keys.erase();
     await expectLater(underWay, throwsStateError);
     await expectLater(traffic, throwsStateError);
+    final dropped = keys.droppedTraffic!;
+    for (final key in [dropped.server, dropped.client]) {
+      expect(key.key, everyElement(0));
+      expect(key.iv, everyElement(0));
+    }
     await expectLater(keys.serverFinished(Uint8List(64)), throwsStateError);
     expect(keys.master, everyElement(0));
     expect(keys.serverFinishedKey, everyElement(0));

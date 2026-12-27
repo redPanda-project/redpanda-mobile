@@ -403,6 +403,7 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// The identity last authenticated behind an address in this run.
   final Map<String, Fingerprint> _identities = {};
+  final Set<String> _identityChangeSaid = {};
 
   DateTime? _lastPinLine;
   DateTime? _lastSuiteLine;
@@ -666,17 +667,20 @@ class RedPandaLightClient implements RedPandaClient {
     }
   }
 
-  /// Says once that an address is answered by another node than before.
-  void _noteIdentity(ActivePeer peer) {
+  /// Whether another node answers at the address of [peer] than before, which
+  /// is also said once per address.
+  bool _noteIdentity(ActivePeer peer) {
     final found = peer.identity;
-    if (found == null) return;
+    if (found == null) return false;
     final known = _identities[peer.address];
-    if (known != null && known != found) {
+    _identities[peer.address] = found;
+    if (known == null || known == found) return false;
+    if (_identityChangeSaid.add(peer.address)) {
       RpLog.info(
         'protocol 24: a known address answers with another node identity',
       );
     }
-    _identities[peer.address] = found;
+    return true;
   }
 
   ClientCryptoState? _createCryptoState(Duration persistTimeout) {
@@ -1203,8 +1207,7 @@ class RedPandaLightClient implements RedPandaClient {
               if (status == ConnectionStatus.connected) {
                 established = true;
                 _failedDials.connected(address);
-                _noteIdentity(peer);
-                _diagConnUp(peer);
+                _diagConnUp(peer, identityChanged: _noteIdentity(peer));
                 _renewal?.consider(peer);
               }
               _updateStatus(status);
@@ -1628,7 +1631,7 @@ class RedPandaLightClient implements RedPandaClient {
   @visibleForTesting
   int get diagSuppressedDialsForTesting => _diagSuppressedDials;
 
-  void _diagConnUp(ActivePeer peer) {
+  void _diagConnUp(ActivePeer peer, {required bool identityChanged}) {
     if (!RpDiag.enabled) return;
     _diagSyncDialFailState();
     _diagDialFailClass.remove(peer.address);
@@ -1642,6 +1645,7 @@ class RedPandaLightClient implements RedPandaClient {
       DiagKey.mailboxHost: _diagIsMailboxHost(peer.address),
       DiagKey.peers: _sendablePeers.length,
       DiagKey.pinned: peer.protocol24 ? peer.isPinned : null,
+      DiagKey.identityChanged: peer.protocol24 ? identityChanged : null,
     });
   }
 

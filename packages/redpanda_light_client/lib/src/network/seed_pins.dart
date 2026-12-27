@@ -50,18 +50,18 @@ final class SeedPins {
   void requirePinned(List<String> seeds) {
     if (isEmpty) return;
     for (final seed in seeds) {
-      if (!_pins.containsKey(_keyOf(seed))) {
+      if (!_pins.containsKey(_dialKey(seed))) {
         throw ArgumentError(
           'seed pins are set, but the seed "$seed" has none; every seed needs '
-          'a pin and an IP address',
+          'a pin and an IPv4 address',
         );
       }
     }
   }
 
-  /// Whether `host:port` may be dialled: with pins set, an IP address only,
+  /// Whether `host:port` may be dialled: with pins set, an IPv4 address only,
   /// as a host name may resolve to anything.
-  bool mayDial(String address) => isEmpty || _keyOf(address) != null;
+  bool mayDial(String address) => isEmpty || _dialKey(address) != null;
 
   /// The identity expected on a connection dialled as [address] that has
   /// reached [remote], if either of the two is pinned.
@@ -71,6 +71,10 @@ final class SeedPins {
     final (host, port) = remote;
     return _pins['${_ipv4(host)}:$port'];
   }
+
+  /// [_keyOf] of an address in the form the client can dial, `a.b.c.d:port`.
+  static String? _dialKey(String address) =>
+      address.split(':').length == 2 ? _keyOf(address) : null;
 
   /// `a.b.c.d:port` for an IP address literal and a port, else null.
   static String? _keyOf(String address) {

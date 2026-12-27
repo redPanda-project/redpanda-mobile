@@ -88,8 +88,6 @@ final class SecureChannel {
     } on RecordException {
       throw _fail(HandshakeFailure.recordFailed);
     }
-    // close() came while the frame was opened.
-    if (_closed) throw _fail(HandshakeFailure.recordFailed);
     final command = Command24.of(frame.type);
     if (command == null || !command.toClient) {
       _skipped++;

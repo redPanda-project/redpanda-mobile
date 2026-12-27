@@ -41,6 +41,10 @@ final class KeySchedule {
       serverFinishedKey,
       clientFinishedKey;
 
+  /// The traffic keys erased because [erase] came while they were derived.
+  @visibleForTesting
+  ({RecordKey server, RecordKey client})? droppedTraffic;
+
   /// The key the accepting side seals its handshake frames with.
   late final RecordKey serverHandshake;
 
@@ -134,6 +138,7 @@ final class KeySchedule {
     if (_erased) {
       server.erase();
       client.erase();
+      droppedTraffic = (server: server, client: client);
     }
     _requireSecrets();
     return (server: server, client: client);
