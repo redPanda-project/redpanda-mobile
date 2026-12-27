@@ -118,6 +118,47 @@ void main() {
     expect(hello.policyEpoch, 0x100000181);
   });
 
+  test('every uint32 field drops the bits above 32, a uint64 keeps them', () {
+    const above = 0x100000000;
+    List<int> varint(int value) {
+      final bytes = <int>[];
+      var rest = value;
+      for (; rest >= 0x80; rest >>= 7) {
+        bytes.add(rest & 0x7f | 0x80);
+      }
+      return bytes..add(rest);
+    }
+
+    List<int> number(int field, int value) => [field << 3, ...varint(value)];
+
+    final client = WireClientHello.parse([
+      ...number(1, above + 1),
+      ...number(3, above + 3),
+      ...number(5, above + 5),
+      ...number(7, above + 7),
+    ]);
+    expect(
+      [client.clientType, client.shareSuite, client.listenPort],
+      [1, 5, 7],
+    );
+    expect(client.policyEpoch, above + 3);
+    final server = WireServerHello.parse([
+      ...number(1, above + 0x111),
+      ...number(2, above + 2),
+      ...number(3, above + 3),
+    ]);
+    expect(server.selectedSuite, 0x111);
+    expect(server.suites, [2]);
+    expect(server.policyEpoch, above + 3);
+    expect(WireAlert.parse(number(1, above + 4)).code, 4);
+    expect(WirePolicyAnnounce.parse(number(1, above + 9)).epoch, above + 9);
+    // Verify.transcript_sig.sigs.alg_id
+    final signature = number(1, above + 0x201);
+    final block = [0x0a, signature.length, ...signature];
+    final verify = WireVerify.parse([0x0a, block.length, ...block]);
+    expect(verify.transcriptSig.single.algId, 0x201);
+  });
+
   test('repeated suites are read packed, unpacked and mixed, in order', () {
     expect(WireClientHello.parse(unhex('1001120202031004')).suites, [
       1,

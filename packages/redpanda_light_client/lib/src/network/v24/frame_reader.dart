@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 /// `u8(type) ‖ u32(length)`, big-endian.
 const int frameHeaderLength = 5;
 
@@ -41,6 +43,10 @@ final class FrameReader {
 
   /// The bytes fed and not handed out yet.
   int get buffered => _end - _start;
+
+  /// The size of the buffer behind [buffered].
+  @visibleForTesting
+  int get capacity => _buffer.length;
 
   /// Adds received bytes; after a refused header they are dropped.
   void feed(List<int> bytes) {
