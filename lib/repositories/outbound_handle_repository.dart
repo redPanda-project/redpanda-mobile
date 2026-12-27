@@ -32,22 +32,20 @@ class OutboundHandleRepository {
     String conversationId, {
     Future<bool> Function()? alsoDelete,
   }) async {
-    // Before the transaction: a save asked for from now on runs after it.
-    final added = _forgotten.add(conversationId);
-    var forget = false;
+    var added = false;
     try {
       await _db.transaction(() async {
-        forget = await alsoDelete?.call() ?? true;
-        if (!forget) return;
+        if (!(await alsoDelete?.call() ?? true)) return;
+        // Saves look this up in their own transaction, so one asked for
+        // while this one runs sees the outcome.
+        added = _forgotten.add(conversationId);
         await (_db.delete(
           _db.outboundHandles,
         )..where((t) => t.conversationId.equals(conversationId))).go();
       });
     } catch (_) {
-      forget = false;
+      if (added) _forgotten.remove(conversationId);
       rethrow;
-    } finally {
-      if (added && !forget) _forgotten.remove(conversationId);
     }
   }
 
@@ -160,20 +158,22 @@ class OutboundHandleRepository {
   }
 
   Future<void> save(OHRegistration registration) async {
-    if (_forgotten.contains(registration.channelId)) return;
-    await _db
-        .into(_db.outboundHandles)
-        .insert(
-          db.OutboundHandlesCompanion.insert(
-            ohId: HEX.encode(registration.ohId),
-            keypairBytes: registration.keypair.privateKeyBytes,
-            serverEndpoint: registration.serverEndpoint!,
-            expiresAt: DateTime.fromMillisecondsSinceEpoch(
-              registration.expiresAtMs,
+    await _db.transaction(() async {
+      if (_forgotten.contains(registration.channelId)) return;
+      await _db
+          .into(_db.outboundHandles)
+          .insert(
+            db.OutboundHandlesCompanion.insert(
+              ohId: HEX.encode(registration.ohId),
+              keypairBytes: registration.keypair.privateKeyBytes,
+              serverEndpoint: registration.serverEndpoint!,
+              expiresAt: DateTime.fromMillisecondsSinceEpoch(
+                registration.expiresAtMs,
+              ),
+              conversationId: drift.Value(registration.channelId),
             ),
-            conversationId: drift.Value(registration.channelId),
-          ),
-        );
+          );
+    });
   }
 
   /// Syncs the channel's persisted own-OH rows to exactly [registrations]
@@ -187,8 +187,8 @@ class OutboundHandleRepository {
     String conversationId,
     List<OHRegistration> registrations,
   ) async {
-    if (_forgotten.contains(conversationId)) return;
     await _db.transaction(() async {
+      if (_forgotten.contains(conversationId)) return;
       final existing = await (_db.select(
         _db.outboundHandles,
       )..where((t) => t.conversationId.equals(conversationId))).get();
