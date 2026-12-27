@@ -30,8 +30,8 @@ import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 
 import '../helpers/garlic_test_utils.dart';
+import '../helpers/scripted_socket.dart';
 import '../helpers/wait_for.dart';
-import 'ms05_reverse_garlic_test.dart' show ScriptedSocket;
 
 /// T162: paths that end in our OWN mailbox — the Reverse Garlic Block we hand
 /// the partner and the return path of every requested R-ACK — are closed by
@@ -102,7 +102,7 @@ void main() {
         encryptionPublicKey: HEX.encode(hop.keys.publicKey),
       );
     }
-    final socket = ScriptedSocket();
+    final socket = ScriptedSocket(acksSubscribe: true);
     final keys = await KeyPair.generate();
     final client = RedPandaLightClient(
       selfNodeId: NodeId.fromPublicKey(keys),

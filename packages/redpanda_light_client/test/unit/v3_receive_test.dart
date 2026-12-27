@@ -36,8 +36,9 @@ import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
 import '../helpers/garlic_test_utils.dart';
+import '../helpers/scripted_socket.dart';
 import '../helpers/wait_for.dart';
-import 't20_loopback_test.dart' show ScriptedSocket, connectedClient;
+import 't20_loopback_test.dart' show connectedClient;
 
 const channelId = 'chan';
 final channelKey = List<int>.generate(32, (i) => i);

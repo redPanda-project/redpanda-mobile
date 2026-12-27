@@ -16,8 +16,9 @@
 /// ports) or listed below as "not implemented in Dart yet" with its complete
 /// expected content, so a changed number there is red as well. A registry row
 /// in neither place is red. Nothing is skipped silently: when Dart implements
-/// a row, it moves from the list to `StandardSuites`. Every value of the
-/// `values` section is computed from `StandardSuites`.
+/// a row, it moves from the list to `StandardSuites`. The same holds for each
+/// entry of `values.limits` and `values.lifetimes`; the other sections of
+/// `values` are computed from `StandardSuites` as a whole.
 ///
 /// Not compared — the registry's own prose, listed in the `_ignored…`
 /// constants below. Every other key must be known here, so a new field is
@@ -150,6 +151,20 @@ const _suiteOrder = [
 /// Signature scheme rows without a Dart implementation (none).
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
+/// Entries of `values.limits` and `values.lifetimes` Dart does not use yet:
+/// the limits and the deadline of the protocol 24 handshake.
+const Map<String, int> _notImplementedLimits = {
+  'handshakeIdentityMaxBytes': 65536,
+  'handshakeVerifyMaxBytes': 65536,
+  'handshakeOfferMaxBytes': 49152,
+  'handshakeAlertMaxBytes': 49152,
+  'handshakeMessageMaxBytes': 4096,
+  'handshakeEarlyFramesMaxBytes': 65536,
+};
+const Map<String, int> _notImplementedLifetimes = {
+  'handshakeDeadlineSeconds': 10,
+};
+
 Map<String, int> _limits() {
   final bundle = StandardSuites.bundleLimits;
   final policy = StandardSuites.policyLimits;
@@ -186,7 +201,7 @@ Map<String, List<String>> _setsJson(Map<String, List<AlgId>> sets) => {
     name: [for (final id in ids) '0x${hex(id.toBytes()).toUpperCase()}'],
 };
 
-/// The `values`, computed from `StandardSuites`. The
+/// The `values` Dart implements, computed from `StandardSuites`. The
 /// `rp-sig-v1` encoding of the sets is described only in the registry's
 /// `notes`, which this test ignores; `signature_block_vectors_test.dart` pins
 /// it.
@@ -361,8 +376,27 @@ void _expectSameRows(
   }
 }
 
-/// The `values` section, compared exactly and deeply.
-void _expectSameValues(_Json registry, Map<String, Object?> dartValues) {
+/// The `values` section, compared exactly and deeply. Each section named in
+/// [notInDart] is the Dart entries ([dartValues]) plus the listed ones; no
+/// entry may be in both.
+void _expectSameValues(
+  _Json registry,
+  Map<String, Object?> dartValues,
+  Map<String, Map<String, int>> notInDart,
+) {
+  final expected = {...dartValues};
+  for (final MapEntry(key: section, value: listed) in notInDart.entries) {
+    final implemented =
+        dartValues[section] as Map<String, int>? ?? const <String, int>{};
+    expect(
+      listed.keys.toSet().intersection(implemented.keys.toSet()),
+      isEmpty,
+      reason:
+          'values.$section: an entry is both implemented in Dart and listed '
+          'as not implemented',
+    );
+    expected[section] = {...implemented, ...listed};
+  }
   final values = registry['values'];
   expect(
     values,
@@ -373,10 +407,10 @@ void _expectSameValues(_Json registry, Map<String, Object?> dartValues) {
   _expectKeys(json, _valuesKeys, 'values');
   expect(
     json,
-    dartValues,
+    expected,
     reason:
         'crypto-registry.json values (actual) differ from the Dart values '
-        '(expected)',
+        'plus the not-implemented lists (expected)',
   );
 }
 
@@ -393,6 +427,8 @@ void _checkMirror(
   List<Map<String, Object?>> notImplementedSignatureSchemes =
       _notImplementedSignatureSchemes,
   Map<String, Object?>? dartValues,
+  Map<String, int> notImplementedLimits = _notImplementedLimits,
+  Map<String, int> notImplementedLifetimes = _notImplementedLifetimes,
   List<String> algorithmOrder = _algorithmOrder,
   List<String> suiteOrder = _suiteOrder,
 }) {
@@ -518,7 +554,10 @@ void _checkMirror(
     jsonSchemes,
     _ignoredSignatureSchemeKeys,
   );
-  _expectSameValues(registry, dartValues ?? _dartValues);
+  _expectSameValues(registry, dartValues ?? _dartValues, {
+    'limits': notImplementedLimits,
+    'lifetimes': notImplementedLifetimes,
+  });
 
   // --- test-only range = SuiteId.isTestOnly -----------------------------
   final testOnly = registry['testOnlySuiteIds'] as _Json;
@@ -1378,6 +1417,15 @@ void main() {
       (c) => (values(c)['limits'] as _Json)['powLeadingZeroBits'] = 7,
     );
     expectRed(
+      'changed limit Dart does not use yet',
+      (c) => (values(c)['limits'] as _Json)['handshakeOfferMaxBytes'] = 49153,
+    );
+    expectRed(
+      'removed lifetime Dart does not use yet',
+      (c) =>
+          (values(c)['lifetimes'] as _Json).remove('handshakeDeadlineSeconds'),
+    );
+    expectRed(
       'removed lifetime',
       (c) =>
           (values(c)['lifetimes'] as _Json).remove('bundleMaxLifetimeSeconds'),
@@ -1467,6 +1515,47 @@ void main() {
               ..._dartValues['fixedPurpose']! as Map<String, String>,
               'updateDigest': '0x0501',
             },
+          },
+        ),
+        red,
+      );
+    });
+
+    test('a limit or lifetime in neither place, in both, or listed without '
+        'the registry having it, is red', () {
+      final red = throwsA(isA<TestFailure>());
+      expect(() => _checkMirror(registry, notImplementedLimits: const {}), red);
+      expect(
+        () => _checkMirror(registry, notImplementedLifetimes: const {}),
+        red,
+      );
+      expect(
+        () => _checkMirror(
+          registry,
+          notImplementedLimits: {
+            ..._notImplementedLimits,
+            'policyMaxRules': StandardSuites.policyLimits.maxRules,
+          },
+        ),
+        red,
+      );
+      expect(
+        () => _checkMirror(
+          registry,
+          notImplementedLifetimes: {
+            ..._notImplementedLifetimes,
+            'bundleRenewAfterSeconds':
+                StandardSuites.bundleLimits.renewAfterSeconds,
+          },
+        ),
+        red,
+      );
+      expect(
+        () => _checkMirror(
+          registry,
+          notImplementedLimits: {
+            ..._notImplementedLimits,
+            'handshakeOtherMaxBytes': 1,
           },
         ),
         red,
