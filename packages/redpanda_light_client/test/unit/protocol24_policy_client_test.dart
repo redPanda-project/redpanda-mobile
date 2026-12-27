@@ -77,11 +77,15 @@ class _World {
 
   Uint8List? nodePolicy;
 
+  /// The nodes of the next dials leave PINGs for the test to answer.
+  bool holdPong = false;
+
   /// While true, a policy to be stored is not confirmed.
   bool holdStore = false;
 
   static Future<_World> connected({
     int nodes = 1,
+    Duration fetchResponseTimeout = const Duration(seconds: 10),
     List<OHRegistration> mailboxes = const [],
   }) async {
     final world = _World();
@@ -93,6 +97,7 @@ class _World {
       selfKeys: keys,
       seeds: seeds,
       protocol24: true,
+      fetchResponseTimeout: fetchResponseTimeout,
       testRootJson: jsonEncode({
         'format': 'redpanda-policy-root',
         'version': 1,
@@ -116,7 +121,7 @@ class _World {
             epoch: world.nodeEpoch,
             signedPolicy: world.nodePolicy ?? _signed[world.nodeEpoch]!,
             suites: world.nodeSuites,
-          ),
+          )..holdPong = world.holdPong,
           remote: host,
           peerPort: port,
         );
@@ -317,6 +322,71 @@ void main() {
     expect(world.repository.failures, 0);
     await world.seconds(200);
     expect(world.dials, hasLength(2));
+  });
+
+  test('a connection that stands only after the change has no more time '
+      'than the others', () async {
+    final world = await _World.connected();
+    // the handshake is done, the connection does not stand before a PONG
+    world.holdPong = true;
+    world.socket.drop();
+    await world.settle();
+    await world.seconds(3);
+    await world.client.addPeer('10.0.0.1:1');
+    await world.settle();
+    final socket = world.socket;
+    expect(socket.node.done, isTrue);
+    expect(world.peer()!.canSendCommands, isFalse);
+    await world.apply(2);
+    // past the 20 s, without the deadline of the handshake firing
+    world.time.now = world.time.now.add(const Duration(seconds: 30));
+    await world.send(Command24.pong);
+    await world.seconds(1);
+    expect(socket.destroyed, isTrue);
+  });
+
+  test('a node penalized and refused is backed off', () async {
+    final world = await _World.connected();
+    await world.apply(2);
+    await world.send(Command24.policyAnnounce, WirePolicyAnnounce(5).encode());
+    await world.send(
+      Command24.policyAnswer,
+      WirePolicyAnswer([1, 2, 3]).encode(),
+    );
+    expect(world.socket.destroyed, isTrue);
+    expect(world.dials, hasLength(1));
+    expect(world.client.dialFailingForTesting('10.0.0.1:1'), isNotNull);
+  });
+
+  test('a node that closes first for a forbidden suite ends the pause of '
+      'its mailbox', () async {
+    // only with another node connected is there no catch-up of its own
+    final world = await _World.connected(
+      nodes: 2,
+      fetchResponseTimeout: const Duration(milliseconds: 100),
+    );
+    final oh = await derivedRegistration(
+      channelId: 'channel',
+      serverEndpoint: '10.0.0.1:1',
+    );
+    await world.client.restoreOutboundHandle(oh);
+    Socket24 current() =>
+        world.dials.lastWhere((d) => d.address == '10.0.0.1:1').socket;
+    int asked() => world.got(Command24.outboundFetchReq, current()).length;
+    // two unanswered fetches start a pause
+    for (var i = 0; i < 2; i++) {
+      await world.client.fetchMessages(oh);
+      await world.settle();
+    }
+    await world.client.fetchMessages(oh);
+    expect(asked(), 0, reason: 'paused');
+
+    await world.apply(2);
+    current().drop();
+    await waitFor(
+      () => asked() > 0,
+      timeout: const Duration(milliseconds: 700),
+    );
   });
 
   test('a new first suite renews, twice for a node that stays', () async {

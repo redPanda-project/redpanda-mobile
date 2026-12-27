@@ -93,9 +93,10 @@ final class LinkRenewal<C extends Object> {
   /// To call when the policy changes, before the connections are considered.
   void policyChanged() => _changed = _elapsed();
 
-  /// To call when [connection] stands, and again when the policy changes.
+  /// To call when [connection] stands, and again when the policy changes; not
+  /// for one that has been retired.
   void consider(C connection) {
-    if (_closed || _leaving.containsKey(connection)) return;
+    if (_closed) return;
     final current = _current;
     if (_replaced &&
         current != null &&

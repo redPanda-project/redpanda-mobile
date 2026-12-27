@@ -1286,6 +1286,7 @@ class RedPandaLightClient implements RedPandaClient {
                 _noteRenewing(peer);
                 _nextRetryTime.remove(address);
                 _retryCounts.remove(address);
+                _resumeFetchesOf(peer);
                 _redialSoon();
               } else {
                 _noteLost(peer, established: established);
