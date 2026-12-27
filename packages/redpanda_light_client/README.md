@@ -122,7 +122,7 @@ The package includes a comprehensive unit and E2E test suite. E2E tests can inte
 flutter test
 ```
 
-**Protocol 24 switch** (`protocol24`, off by default; the app takes it from `--dart-define=RP_PROTOCOL24=true`). Nothing on the wire depends on it yet. In the E2E suites and the conversation lab, `RP_PROTOCOL24=true` switches it on for the clients and for the launched nodes (`REDPANDA_PROTOCOL24`) together. `RP_TEST_ROOT=<path>` hands a test root file to both (`testRootJson`, `REDPANDA_TEST_ROOT`). The emulator tests (`integration_test/`, `tool/emu_duo_e2e`) are not covered: they do not read `RP_*`, and their node inherits `REDPANDA_*` from the shell.
+**Protocol 24 switch** (`protocol24`, off by default; the app takes it from `--dart-define=RP_PROTOCOL24=true`). With it the client connects with the protocol-24 handshake and record layer only, never with protocol 23. In the E2E suites and the conversation lab, `RP_PROTOCOL24=true` switches it on for the clients and for the launched nodes (`REDPANDA_PROTOCOL24`) together. `RP_TEST_ROOT=<path>` hands a test root file to both (`testRootJson`, `REDPANDA_TEST_ROOT`). The emulator tests (`integration_test/`, `tool/emu_duo_e2e`) are not covered: they do not read `RP_*`, and their node inherits `REDPANDA_*` from the shell.
 
 ---
 Part of the [RedPanda ecosystem](https://github.com/redPanda-project).

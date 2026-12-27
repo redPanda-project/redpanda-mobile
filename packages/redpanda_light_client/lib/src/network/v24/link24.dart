@@ -36,8 +36,10 @@ final class Link24 {
   /// How long the node has to take the bytes of one frame.
   static const Duration writeTimeout = Duration(seconds: 30);
 
-  /// With more than this waiting to be taken by the node, no further frame of
-  /// it is processed. The value of the node.
+  /// With more than this of answers to the node waiting to be taken, no further
+  /// frame of it is processed. The value of the node. What the app sends on its
+  /// own does not count here: it must not keep the node's frames from being
+  /// read.
   static const int backpressureBytes = 64 * 1024;
 
   /// With more than this waiting, what the app sends ends the connection.
@@ -63,8 +65,13 @@ final class Link24 {
   Future<void> _rx = Future.value();
   Future<void> _tx = Future.value();
 
-  /// The bytes of the frames in [_tx].
+  /// The bytes of the frames in [_tx], and of those that answer the node.
   int _unwritten = 0;
+  int _unwrittenReplies = 0;
+
+  /// Completes when [_unwrittenReplies] is within [backpressureBytes] again, or
+  /// at the end.
+  Completer<void>? _replyRoom;
 
   /// Since when the socket has not taken the frame being written, and what
   /// completes when it has, or at the end.
@@ -112,6 +119,10 @@ final class Link24 {
        ),
        _createTimer = createTimer ?? Timer.new;
 
+  /// Whether a PING of the node has been answered.
+  bool get pongSent => _pongSent;
+  bool _pongSent = false;
+
   bool get isConnected => _connected && !_closed;
 
   /// Why the connection ended by a rule; null if it did not.
@@ -138,8 +149,9 @@ final class Link24 {
   }
 
   /// Takes received bytes. Completes when every complete frame in them has
-  /// been processed, and, with [backpressureBytes] waiting, written bytes have
-  /// been taken; the caller stops reading until then.
+  /// been processed; with more than [backpressureBytes] of answers waiting, not
+  /// before the node has taken enough of them. The caller stops reading until
+  /// then.
   Future<void> receive(List<int> bytes) => _rx = _rx
       .then((_) async {
         if (_closed) return;
@@ -158,7 +170,9 @@ final class Link24 {
           } else {
             await _trafficFrame(channel, frame);
           }
-          if (_unwritten > backpressureBytes) await _tx;
+          if (_unwrittenReplies > backpressureBytes && !_closed) {
+            await (_replyRoom = Completer<void>()).future;
+          }
         }
       })
       .catchError(_fail);
@@ -179,13 +193,19 @@ final class Link24 {
       // as on the wire, with the tag
       frameHeaderLength + body.length + channel.minimumLength(command.byte),
       () => channel.seal(command, body),
+      reply: command == Command24.pong,
     );
   }
 
   void _queueFrame(Uint8List frame) => _queue(frame.length, () async => frame);
 
-  void _queue(int size, Future<Uint8List> Function() frame) {
+  void _queue(
+    int size,
+    Future<Uint8List> Function() frame, {
+    bool reply = false,
+  }) {
     _unwritten += size;
+    if (reply) _unwrittenReplies += size;
     _tx = _tx
         .then((_) async {
           if (_closed) return;
@@ -202,8 +222,15 @@ final class Link24 {
           await taken.future;
           _writingSince = null;
           _unwritten -= size;
+          if (reply) _unwrittenReplies -= size;
+          if (_unwrittenReplies <= backpressureBytes) _makeRoom();
         })
         .catchError(_fail);
+  }
+
+  void _makeRoom() {
+    _replyRoom?.complete();
+    _replyRoom = null;
   }
 
   /// Ends the connection without calling [onClosed], and erases its keys.
@@ -214,6 +241,7 @@ final class Link24 {
     _handshake.established?.close();
     final taken = _taken;
     if (taken != null && !taken.isCompleted) taken.complete();
+    _makeRoom();
   }
 
   void _close(String reason) {
@@ -269,7 +297,10 @@ final class Link24 {
     switch (received.command) {
       case Command24.ping:
         send(Command24.pong);
+        _pongSent = true;
       case Command24.pong:
+        // one that nobody asked for would let the count go below zero
+        if (_unansweredPings == 0) break;
         final from = _latencyFrom;
         if (--_unansweredPings != 0 || from == null) break;
         _latencyFrom = null;
