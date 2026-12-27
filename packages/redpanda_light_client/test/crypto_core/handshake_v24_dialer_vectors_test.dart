@@ -144,9 +144,6 @@ class _Dialer {
   final List<Uint8List> sent = [];
   HandshakeException? error;
 
-  /// The frame reader has refused a header; the handshake is given up then.
-  bool headerFault = false;
-
   SecureChannel? get channel => handshake.established;
 
   Future<void> start() async => sent.add(await handshake.start());
@@ -164,8 +161,7 @@ class _Dialer {
           minLength: channel?.minimumLength ?? handshake.minimumLength,
         );
       } on FrameException catch (e) {
-        headerFault = true;
-        handshake.abort();
+        handshake.refuseFrame(e.fault);
         channel?.close();
         throw HandshakeException(HandshakeFailure.ofFrameFault(e.fault));
       }
@@ -347,9 +343,10 @@ void main() {
     return wire;
   }
 
-  /// Plays the frames of [testCase] below [until], comparing what is sent.
-  /// The case of a dialing node ends before its own flight.
-  Future<void> play(_Json testCase, _Dialer side, int until) async {
+  /// Plays the frames of [testCase] below [until], comparing what is sent, and
+  /// returns how many of the sent frames were compared. The case of a dialing
+  /// node ends before its own flight.
+  Future<int> play(_Json testCase, _Dialer side, int until) async {
     final frames = _objects(testCase['frames']);
     final inputs = testCase['inputs'] as _Json;
     final node = (inputs['dialer'] as _Json)['bundle'] != null;
@@ -369,11 +366,11 @@ void main() {
       final type = frame['type'] as String;
       if (frame['direction'] == _fromNode) {
         expect(await side.take(await wireOf(testCase, frame)), isTrue);
-        if (side.error != null) return;
+        if (side.error != null) return sent;
         continue;
       }
-      if (node && (type == 'IDENTITY' || type == 'VERIFY')) return;
-      if (node && type == 'FINISHED') return;
+      if (node && (type == 'IDENTITY' || type == 'VERIFY')) return sent;
+      if (node && type == 'FINISHED') return sent;
       final channel = side.channel;
       if (channel != null && !HandshakeType.includes(_types[type]!)) {
         // The app sends no unknown type, which only takes a counter here.
@@ -388,6 +385,7 @@ void main() {
       }
       await expectSent(frame);
     }
+    return sent;
   }
 
   for (final (file, count) in [(base, 6), (flows, 15)]) {
@@ -409,8 +407,14 @@ void main() {
         test(testCase['name'] as String, () async {
           final (side, policy) = await dialer(file, testCase);
           final own = (testCase['inputs'] as _Json)['dialer'] as _Json;
-          await play(testCase, side, _objects(testCase['frames']).length);
-          if (own['bundle'] != null) {
+          final compared = await play(
+            testCase,
+            side,
+            _objects(testCase['frames']).length,
+          );
+          if (own['bundle'] == null) {
+            expect(side.sent, hasLength(compared), reason: 'no frame more');
+          } else {
             expect(side.error, isNull);
             return;
           }
@@ -474,10 +478,7 @@ void main() {
               throwsA(isA<StateError>()),
             );
           } else {
-            expect(
-              side.handshake.failure,
-              side.headerFault ? null : side.error!.failure,
-            );
+            expect(side.handshake.failure, side.error!.failure);
             expect(side.handshake.accepts(HandshakeType.identity), isFalse);
             // frames before the last one may have been answered
             expect(side.sent.length, lessThanOrEqualTo(sentBefore + 2));

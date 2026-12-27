@@ -270,6 +270,14 @@ final class Handshake {
     });
   }
 
+  /// Ends an unfinished handshake whose next frame header the [FrameReader] has
+  /// refused: [abort], but [failure] records why.
+  void refuseFrame(FrameFault fault) {
+    if (_state == _State.done || _state == _State.failed) return;
+    _failure = HandshakeFailure.ofFrameFault(fault);
+    _die();
+  }
+
   /// Gives up an unfinished handshake, for a closed connection or a passed
   /// deadline, and erases its keys. A running call ends with
   /// [HandshakeFailure.aborted]. Does nothing once the handshake is done: the
@@ -285,12 +293,7 @@ final class Handshake {
       if (_state == _State.failed && _failure == null) {
         throw HandshakeException(HandshakeFailure.aborted);
       }
-      final result = await call();
-      // abort() may have come after the last step of the call
-      if (_state == _State.failed) {
-        throw HandshakeException(HandshakeFailure.aborted);
-      }
-      return result;
+      return await call();
     } catch (e) {
       // What an abort has broken under a running call is not reported as such.
       if (_state == _State.failed && _failure == null) {
@@ -620,10 +623,6 @@ final class Handshake {
     send.add(await _alive(_seal(HandshakeType.finished, finished)));
     final traffic = await _alive(
       schedule.traffic(await _alive(_transcriptHash())),
-      (keys) {
-        keys.client.erase();
-        keys.server.erase();
-      },
     );
     _eraseSchedule(schedule);
     _established = SecureChannel(
@@ -672,8 +671,6 @@ final class Handshake {
     try {
       return parse();
     } on MalformedCryptoMessageException {
-      throw HandshakeException(HandshakeFailure.malformedMessage);
-    } on RangeError {
       throw HandshakeException(HandshakeFailure.malformedMessage);
     } on ArgumentError {
       throw HandshakeException(HandshakeFailure.malformedMessage);
