@@ -23,9 +23,16 @@ const mlDsaId = AlgId(0x0203);
 const testnetProfile = 0x8001;
 const mainProfile = 0x0001;
 
-/// Counts signature verifications and, with [fakeSlhDsa], fakes SLH-DSA.
-CountingProvider recordingProvider({bool fakeSlhDsa = false}) {
-  final fake = _FakeSlhDsa();
+/// Counts signature verifications and, with [fakeSlhDsa], fakes SLH-DSA. With
+/// [verifyReal] too, the fake also accepts real signatures, as those of the
+/// identities of the vectors.
+CountingProvider recordingProvider({
+  bool fakeSlhDsa = false,
+  bool verifyReal = false,
+}) {
+  final fake = _FakeSlhDsa(
+    verifyReal ? StandardCryptoProvider().verifier(slhDsaId) : null,
+  );
   return CountingProvider(
     StandardCryptoProvider(),
     fake: (id) => fakeSlhDsa && id == slhDsaId ? (fake, fake) : null,
@@ -34,6 +41,10 @@ CountingProvider recordingProvider({bool fakeSlhDsa = false}) {
 
 /// The signature is a digest over key and message, padded to the real length.
 final class _FakeSlhDsa implements Signer, Verifier {
+  _FakeSlhDsa(this._real);
+
+  final Verifier? _real;
+
   @override
   AlgId get id => slhDsaId;
   @override
@@ -75,7 +86,9 @@ final class _FakeSlhDsa implements Signer, Verifier {
     final expected = _signature(publicKey.bytes, message);
     if (signature.length != expected.length) return false;
     for (var i = 0; i < expected.length; i++) {
-      if (signature[i] != expected[i]) return false;
+      if (signature[i] != expected[i]) {
+        return await _real?.verify(publicKey, message, signature) ?? false;
+      }
     }
     return true;
   }
@@ -119,8 +132,14 @@ final class TestPolicies {
   final Map<AlgId, PrivateKey> _keys;
   final List<Uint8List> _publicKeys;
 
-  static Future<TestPolicies> create({int seed = 7}) async {
-    final provider = recordingProvider(fakeSlhDsa: true);
+  static Future<TestPolicies> create({
+    int seed = 7,
+    bool verifyReal = false,
+  }) async {
+    final provider = recordingProvider(
+      fakeSlhDsa: true,
+      verifyReal: verifyReal,
+    );
     final ed = await provider
         .signer(ed25519Id)
         .deriveKeyPair(List.filled(32, seed), '');
