@@ -14,121 +14,7 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 
-/// T167: a Notify that arrives while a poll cycle runs, after that cycle has
-/// already fetched the notified mailbox, is followed by a fetch right after
-/// the cycle ends — not by the next regular tick (up to
-/// [RedPandaLightClient.activePollInterval] later). The follow-up is
-/// bounded by a token bucket: up to [RedPandaLightClient.pollBurst] cycles
-/// back to back, then at most one per [RedPandaLightClient.pollStartRefill]; and
-/// the full cycle keeps its own cadence. Same plaintext ScriptedSocket harness as the T38 suite.
-class ScriptedSocket implements Socket {
-  @override
-  Future<void> get done => Completer<void>().future;
-
-  final _incoming = StreamController<Uint8List>();
-  final List<int> _outBuffer = [];
-  bool _handshakeAnswered = false;
-
-  /// Called for every complete [cmd][len][payload] frame the client sends.
-  void Function(int command, Uint8List payload)? onCommandFrame;
-
-  /// Node handshake: MAGIC(4) + VER(1) + TYPE(1) + NODEID(20) + PORT(4).
-  static Uint8List nodeHandshake() {
-    final b = BytesBuilder();
-    b.add('k3gV'.codeUnits);
-    b.addByte(22);
-    b.addByte(0);
-    b.add(Uint8List(20));
-    b.add(Uint8List(4));
-    return b.toBytes();
-  }
-
-  /// Injects node → client bytes.
-  void reply(List<int> data) {
-    if (!_incoming.isClosed) {
-      _incoming.add(Uint8List.fromList(data));
-    }
-  }
-
-  /// Injects a [cmd][len][protobuf] frame.
-  void replyCommand(int command, List<int> protobufBytes) {
-    final b = BytesBuilder();
-    b.addByte(command);
-    final len = ByteData(4)..setInt32(0, protobufBytes.length, Endian.big);
-    b.add(len.buffer.asUint8List());
-    b.add(protobufBytes);
-    reply(b.toBytes());
-  }
-
-  @override
-  void add(List<int> data) {
-    _outBuffer.addAll(data);
-    _drainOutBuffer();
-  }
-
-  void _drainOutBuffer() {
-    // First the 30-byte client handshake, answered with the node handshake.
-    if (!_handshakeAnswered) {
-      if (_outBuffer.length < 30) return;
-      _outBuffer.removeRange(0, 30);
-      _handshakeAnswered = true;
-      reply(nodeHandshake());
-    }
-    // Then a plaintext command stream: 1-byte commands (requestPublicKey,
-    // ping, ...) are skipped, framed commands are reported to the test.
-    while (_outBuffer.isNotEmpty) {
-      final command = _outBuffer[0];
-      if (command == 141 ||
-          command == 142 ||
-          command == 150 ||
-          command == 152 ||
-          command == 156 ||
-          command == 159) {
-        if (_outBuffer.length < 5) return;
-        final len = ByteData.sublistView(
-          Uint8List.fromList(_outBuffer.sublist(1, 5)),
-        ).getInt32(0, Endian.big);
-        if (_outBuffer.length < 5 + len) return;
-        final payload = Uint8List.fromList(_outBuffer.sublist(5, 5 + len));
-        _outBuffer.removeRange(0, 5 + len);
-        onCommandFrame?.call(command, payload);
-      } else {
-        _outBuffer.removeAt(0);
-      }
-    }
-  }
-
-  @override
-  StreamSubscription<Uint8List> listen(
-    void Function(Uint8List event)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) {
-    return _incoming.stream.listen(
-      onData,
-      onError: onError,
-      onDone: onDone,
-      cancelOnError: cancelOnError,
-    );
-  }
-
-  @override
-  bool setOption(SocketOption option, bool enabled) => true;
-
-  @override
-  void destroy() {
-    _incoming.close();
-  }
-
-  @override
-  Future<void> close() async {
-    _incoming.close();
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+import '../helpers/scripted_socket.dart';
 
 /// Client wired to a [ScriptedSocket]; waits until the peer is verified.
 Future<(RedPandaLightClient, ScriptedSocket)> connectedClient() async {
@@ -225,13 +111,9 @@ class _Node {
 
 /// Scripted mailbox host for the reconnect tests (several nodes, each with
 /// its own mailbox — the T163 harness plus fetch control and Notify).
-class _HostSocket implements Socket {
-  _HostSocket(this.nodeIdByte);
-
-  final int nodeIdByte;
-  final _incoming = StreamController<Uint8List>();
-  final List<int> _out = [];
-  bool _handshakeAnswered = false;
+class _HostSocket extends ScriptedSocket {
+  _HostSocket(int nodeIdByte)
+    : super(nodeIdByte: nodeIdByte, acksSubscribe: true);
 
   /// OH ids of every FetchRequest this socket received, in order.
   final List<List<int>> fetchOhIds = [];
@@ -240,114 +122,33 @@ class _HostSocket implements Socket {
   bool Function(List<int> ohId)? holdFetch;
   int heldFetches = 0;
 
-  @override
-  Future<void> get done => Completer<void>().future;
-
-  void _reply(List<int> data) {
-    if (!_incoming.isClosed) _incoming.add(Uint8List.fromList(data));
-  }
-
-  void _replyCommand(int command, List<int> body) {
-    final b = BytesBuilder()
-      ..addByte(command)
-      ..add(
-        (ByteData(
-          4,
-        )..setInt32(0, body.length, Endian.big)).buffer.asUint8List(),
-      )
-      ..add(body);
-    _reply(b.toBytes());
-  }
-
   void notify(List<int> ohId) =>
-      _replyCommand(161, (Notify()..ohId = ohId).writeToBuffer());
+      replyCommand(161, (Notify()..ohId = ohId).writeToBuffer());
 
   /// Answers every held fetch (empty mailbox).
   void releaseFetches() {
     holdFetch = null;
     for (; heldFetches > 0; heldFetches--) {
-      _replyCommand(153, (FetchResponse()..status = Status.OK).writeToBuffer());
+      replyCommand(153, (FetchResponse()..status = Status.OK).writeToBuffer());
     }
   }
-
-  /// The node drops the connection (not the client).
-  void dropFromNodeSide() => _incoming.close();
 
   bool fetched(List<int> ohId) => fetchOhIds.any((id) => _sameBytes(id, ohId));
 
   @override
-  void add(List<int> data) {
-    _out.addAll(data);
-    if (!_handshakeAnswered) {
-      if (_out.length < 30) return;
-      _out.removeRange(0, 30);
-      _handshakeAnswered = true;
-      final hs = BytesBuilder()
-        ..add('k3gV'.codeUnits)
-        ..addByte(22)
-        ..addByte(0)
-        ..add(Uint8List(20)..[0] = nodeIdByte)
-        ..add(Uint8List(4));
-      _reply(hs.toBytes());
+  void onFrame(int command, Uint8List payload) {
+    if (command != 152) {
+      super.onFrame(command, payload);
+      return;
     }
-    while (_out.isNotEmpty) {
-      final command = _out[0];
-      const framed = {141, 142, 150, 152, 156, 159};
-      if (!framed.contains(command)) {
-        _out.removeAt(0);
-        continue;
-      }
-      if (_out.length < 5) return;
-      final len = ByteData.sublistView(
-        Uint8List.fromList(_out.sublist(1, 5)),
-      ).getInt32(0, Endian.big);
-      if (_out.length < 5 + len) return;
-      final payload = Uint8List.fromList(_out.sublist(5, 5 + len));
-      _out.removeRange(0, 5 + len);
-      if (command == 159) {
-        _replyCommand(
-          160,
-          (SubscribeResponse()..status = Status.OK).writeToBuffer(),
-        );
-      } else if (command == 152) {
-        final ohId = FetchRequest.fromBuffer(payload).ohId;
-        fetchOhIds.add(ohId);
-        if (holdFetch?.call(ohId) ?? false) {
-          heldFetches++;
-          continue;
-        }
-        _replyCommand(
-          153,
-          (FetchResponse()..status = Status.OK).writeToBuffer(),
-        );
-      }
+    final ohId = FetchRequest.fromBuffer(payload).ohId;
+    fetchOhIds.add(ohId);
+    if (holdFetch?.call(ohId) ?? false) {
+      heldFetches++;
+      return;
     }
+    replyCommand(153, (FetchResponse()..status = Status.OK).writeToBuffer());
   }
-
-  @override
-  StreamSubscription<Uint8List> listen(
-    void Function(Uint8List event)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) => _incoming.stream.listen(
-    onData,
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
-  );
-
-  @override
-  bool setOption(SocketOption option, bool enabled) => true;
-
-  @override
-  void destroy() => _incoming.close();
-
-  @override
-  Future<void> close() async => _incoming.close();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// Scripted network: the first dial of an address connects at once, every
@@ -381,6 +182,13 @@ class _GatedNet {
   _HostSocket latest(String address) => sockets[address]!.last;
 }
 
+/// T167: a Notify that arrives while a poll cycle runs, after that cycle has
+/// already fetched the notified mailbox, is followed by a fetch right after
+/// the cycle ends — not by the next regular tick (up to
+/// [RedPandaLightClient.activePollInterval] later). The follow-up is
+/// bounded by a token bucket: up to [RedPandaLightClient.pollBurst] cycles
+/// back to back, then at most one per [RedPandaLightClient.pollStartRefill]; and
+/// the full cycle keeps its own cadence. Same plaintext ScriptedSocket harness as the T38 suite.
 void main() {
   setUpAll(() => ActivePeer.plaintextTransportForTesting = true);
   tearDownAll(() => ActivePeer.plaintextTransportForTesting = false);

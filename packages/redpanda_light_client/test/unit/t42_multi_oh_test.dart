@@ -23,110 +23,7 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
 import '../helpers/garlic_test_utils.dart';
-
-/// T42 multi-OH / multi-deposit unit tests. A scripted in-memory Socket plays
-/// the single connected node; the client's peer repository is pre-seeded with
-/// relay candidates so each deposit travels its own GARLIC route (T45: sends
-/// are garlic-only, one hop-disjoint route per counterpart OH — never a direct
-/// FlaschenpostPut). The mock captures the command-142 frames and peels them
-/// with the known relay keys to recover which OH each route deposits into. The
-/// exchange stays plaintext (the encryption handshake is never completed;
-/// framing is identical).
-class ScriptedSocket implements Socket {
-  @override
-  Future<void> get done => Completer<void>().future;
-
-  final _incoming = StreamController<Uint8List>();
-  final List<int> _outBuffer = [];
-  bool _handshakeAnswered = false;
-
-  void Function(int command, Uint8List payload)? onCommandFrame;
-
-  static Uint8List nodeHandshake() {
-    final b = BytesBuilder();
-    b.add('k3gV'.codeUnits);
-    b.addByte(22);
-    b.addByte(0);
-    b.add(Uint8List(20));
-    b.add(Uint8List(4));
-    return b.toBytes();
-  }
-
-  void reply(List<int> data) {
-    if (!_incoming.isClosed) _incoming.add(Uint8List.fromList(data));
-  }
-
-  void replyCommand(int command, List<int> protobufBytes) {
-    final b = BytesBuilder();
-    b.addByte(command);
-    final len = ByteData(4)..setInt32(0, protobufBytes.length, Endian.big);
-    b.add(len.buffer.asUint8List());
-    b.add(protobufBytes);
-    reply(b.toBytes());
-  }
-
-  @override
-  void add(List<int> data) {
-    _outBuffer.addAll(data);
-    _drainOutBuffer();
-  }
-
-  void _drainOutBuffer() {
-    if (!_handshakeAnswered) {
-      if (_outBuffer.length < 30) return;
-      _outBuffer.removeRange(0, 30);
-      _handshakeAnswered = true;
-      reply(nodeHandshake());
-    }
-    while (_outBuffer.isNotEmpty) {
-      final command = _outBuffer[0];
-      if (command == 141 ||
-          command == 142 ||
-          command == 150 ||
-          command == 152 ||
-          command == 156 ||
-          command == 159) {
-        if (_outBuffer.length < 5) return;
-        final len = ByteData.sublistView(
-          Uint8List.fromList(_outBuffer.sublist(1, 5)),
-        ).getInt32(0, Endian.big);
-        if (_outBuffer.length < 5 + len) return;
-        final payload = Uint8List.fromList(_outBuffer.sublist(5, 5 + len));
-        _outBuffer.removeRange(0, 5 + len);
-        onCommandFrame?.call(command, payload);
-      } else {
-        _outBuffer.removeAt(0);
-      }
-    }
-  }
-
-  @override
-  StreamSubscription<Uint8List> listen(
-    void Function(Uint8List event)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) {
-    return _incoming.stream.listen(
-      onData,
-      onError: onError,
-      onDone: onDone,
-      cancelOnError: cancelOnError,
-    );
-  }
-
-  @override
-  bool setOption(SocketOption option, bool enabled) => true;
-
-  @override
-  void destroy() => _incoming.close();
-
-  @override
-  Future<void> close() async => _incoming.close();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+import '../helpers/scripted_socket.dart';
 
 const liveEndpoint = 'scripted:1';
 
@@ -189,6 +86,14 @@ OHDescriptor counterpartOh(int seed, String endpoint) => OHDescriptor(
   authPublicKey: List<int>.generate(32, (i) => (seed * 2 + i) & 0xFF),
 );
 
+/// T42 multi-OH / multi-deposit unit tests. A scripted in-memory Socket plays
+/// the single connected node; the client's peer repository is pre-seeded with
+/// relay candidates so each deposit travels its own GARLIC route (T45: sends
+/// are garlic-only, one hop-disjoint route per counterpart OH — never a direct
+/// FlaschenpostPut). The mock captures the command-142 frames and peels them
+/// with the known relay keys to recover which OH each route deposits into. The
+/// exchange stays plaintext (the encryption handshake is never completed;
+/// framing is identical).
 void main() {
   // Plaintext scripted-socket suite: the key exchange never completes, so
   // let commands flow right after the magic (T156 test seam).

@@ -15,6 +15,7 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 
 import 'garlic_test_utils.dart';
+import 'scripted_socket.dart';
 import 'wait_for.dart';
 
 /// A request the node received and has not answered. [answer] sends on the
@@ -30,7 +31,7 @@ class HeldRequest {
 /// A scripted full node with its own identity: it announces a public key, so
 /// the client knows its node id and can use it as a garlic hop. The exchange
 /// stays plaintext (`ActivePeer.plaintextTransportForTesting`).
-class ScriptedNode implements Socket {
+class ScriptedNode extends ScriptedSocket {
   ScriptedNode._(this.endpoint, this.hop, this._export);
 
   static Future<ScriptedNode> create(String address, int seed) async {
@@ -76,24 +77,24 @@ class ScriptedNode implements Socket {
   int connections = 0;
 
   /// Sends a fetch answer of its own accord on the current connection.
-  void sendFetchAnswer(List<int> protobuf) => _sendFrame(153, protobuf);
+  void sendFetchAnswer(List<int> protobuf) => replyCommand(153, protobuf);
 
   /// Sends a Notify (161) for the mailbox [ohId].
   void sendNotify(List<int> ohId) =>
-      _sendFrame(161, (Notify()..ohId = ohId).writeToBuffer());
+      replyCommand(161, (Notify()..ohId = ohId).writeToBuffer());
 
   /// False: no new connection is accepted.
   bool reachable = true;
 
   /// Sends a register answer with [protobuf] as its body.
-  void sendRegisterAnswer(List<int> protobuf) => _sendFrame(151, protobuf);
+  void sendRegisterAnswer(List<int> protobuf) => replyCommand(151, protobuf);
 
   /// Runs when a registration arrives, before it is answered.
   void Function()? onRegistration;
 
   /// Sends a register answer of its own accord, e.g. a late one.
   void answerRegistration(Status status, {fixnum.Int64? expiresAtMs}) =>
-      _sendFrame(
+      replyCommand(
         151,
         (RegisterOhResponse()
               ..status = status
@@ -115,74 +116,32 @@ class ScriptedNode implements Socket {
   /// Direct deposits (141).
   final List<Uint8List> directPuts = [];
 
-  var _incoming = StreamController<Uint8List>();
-  final List<int> _buffer = [];
-  bool _helloAnswered = false;
-
-  static const _framed = {8, 120, 121, 122, 130, 141, 142, 150, 152, 156, 159};
-
   /// Accepts a new connection after the last one was dropped ([destroy]).
   void _accept() {
     connections++;
-    if (!_incoming.isClosed) return;
-    _incoming = StreamController<Uint8List>();
-    _buffer.clear();
-    _helloAnswered = false;
-  }
-
-  void _send(List<int> data) {
-    if (!_incoming.isClosed) _incoming.add(Uint8List.fromList(data));
-  }
-
-  void _sendFrame(int command, List<int> protobuf) {
-    final length = ByteData(4)..setInt32(0, protobuf.length);
-    _send([command, ...length.buffer.asUint8List(), ...protobuf]);
+    reopen();
   }
 
   @override
-  void add(List<int> data) {
-    _buffer.addAll(data);
-    if (!_helloAnswered) {
-      if (_buffer.length < 30) return;
-      _buffer.removeRange(0, 30);
-      _helloAnswered = true;
-      _send([...'k3gV'.codeUnits, 22, 0, ...Uint8List(24)]);
-    }
-    while (_buffer.isNotEmpty) {
-      final command = _buffer.first;
-      if (command == 1) {
-        _buffer.removeAt(0);
-        if (announcesKey) _send([2, ..._export]);
-      } else if (command == 3) {
-        if (_buffer.length < 33) return;
-        _buffer.removeRange(0, 33);
-      } else if (_framed.contains(command)) {
-        if (_buffer.length < 5) return;
-        final length = ByteData.sublistView(
-          Uint8List.fromList(_buffer.sublist(1, 5)),
-        ).getInt32(0);
-        if (_buffer.length < 5 + length) return;
-        final payload = Uint8List.fromList(_buffer.sublist(5, 5 + length));
-        _buffer.removeRange(0, 5 + length);
-        _handle(command, payload);
-      } else {
-        _buffer.removeAt(0);
-      }
-    }
+  void onSingleByte(int command) {
+    if (command == 1 && announcesKey) reply([2, ..._export]);
   }
+
+  @override
+  void onFrame(int command, Uint8List payload) => _handle(command, payload);
 
   void _handle(int command, Uint8List payload) {
     if (hold.contains(command)) {
-      final connection = _incoming;
+      final received = connection;
       if (command == 150) {
         registrations.add(RegisterOhRequest.fromBuffer(payload));
       }
       if (command == 152) fetches.add(FetchRequest.fromBuffer(payload));
       held.add(
         HeldRequest(command, payload, (protobuf) {
-          if (!identical(connection, _incoming)) return;
+          if (!identical(received, connection)) return;
           // The answer command is the request's plus one.
-          _sendFrame(command + 1, protobuf);
+          replyCommand(command + 1, protobuf);
         }),
       );
       return;
@@ -212,48 +171,20 @@ class ScriptedNode implements Socket {
           response.items.addAll(mailbox);
           mailbox.clear();
         }
-        _sendFrame(153, response.writeToBuffer());
+        replyCommand(153, response.writeToBuffer());
       case 156:
-        _sendFrame(
+        replyCommand(
           157,
           (AckFetchResponse()..status = Status.OK).writeToBuffer(),
         );
       case 159:
         subscribes.add(SubscribeRequest.fromBuffer(payload));
-        _sendFrame(
+        replyCommand(
           160,
           (SubscribeResponse()..status = Status.OK).writeToBuffer(),
         );
     }
   }
-
-  @override
-  StreamSubscription<Uint8List> listen(
-    void Function(Uint8List event)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) => _incoming.stream.listen(
-    onData,
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
-  );
-
-  @override
-  Future<void> get done => Completer<void>().future;
-
-  @override
-  bool setOption(SocketOption option, bool enabled) => true;
-
-  @override
-  void destroy() => _incoming.close();
-
-  @override
-  Future<void> close() async => _incoming.close();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// A client connected to [nodes], with further relay candidates (three by
