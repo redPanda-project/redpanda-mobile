@@ -148,6 +148,33 @@ List<String> _fetchedItems() {
   return hashes;
 }
 
+/// The results of the subscribe requests, and the Notify lines of the client.
+({List<String> subscribed, List<String> notified}) _notifications() {
+  final subscribed = <String>[];
+  final notified = <String>[];
+  final sink = RpDiag.sink;
+  final wasEnabled = RpDiag.enabled;
+  final logSink = RpLog.sink;
+  final level = RpLog.minLevel;
+  RpDiag.sink = (event) {
+    if (event.name == DiagEvt.ohSubscribe) {
+      subscribed.add(event.attrs[DiagKey.result] as String);
+    }
+  };
+  RpDiag.setEnabled(true);
+  RpLog.sink = (message, _) {
+    if (message.contains('Notify for OH')) notified.add(message);
+  };
+  RpLog.minLevel = LogLevel.debug;
+  addTearDown(() {
+    RpDiag.setEnabled(wasEnabled);
+    RpDiag.sink = sink;
+    RpLog.sink = logSink;
+    RpLog.minLevel = level;
+  });
+  return (subscribed: subscribed, notified: notified);
+}
+
 /// The size of every answer with items a fetch has handled.
 List<int> _answerSizes() {
   final sizes = <int>[];
@@ -230,7 +257,12 @@ void main() async {
         channel.encryptionKey,
         isChannelCreator: true,
       );
+      final seen = _notifications();
       final oh = await registerConfirmed(owner.client, channelId: channel.id);
+      await waitFor(
+        () => seen.subscribed.contains('ok'),
+        description: 'the confirmed subscription',
+      );
       final other = await _Hand.open(mailboxPort);
 
       var items = _fetchedItems();
@@ -239,6 +271,10 @@ void main() async {
       await waitFor(
         () => items.contains(RpDiag.hash16(single)),
         description: 'the deposited item',
+      );
+      await waitFor(
+        () => seen.notified.isNotEmpty,
+        description: 'the Notify for the deposit',
       );
       await waitFor(() => owner.sent(Command24.outboundAckFetchReq) > 0);
       await _acknowledged(owner, oh);
@@ -278,7 +314,8 @@ void main() async {
       expect(await other.revoke(oh), Status.NOT_FOUND);
     });
 
-    test('a peer list names another node', () async {
+    // the address comes from the list, the id from the own handshake there
+    test('a peer list gives the address of another node', () async {
       await node(listPort);
       await node(listedPort, seeds: ['127.0.0.1:$listPort']);
       final client = await _Client.start(listPort);

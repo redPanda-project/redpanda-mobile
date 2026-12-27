@@ -240,6 +240,10 @@ class RedPandaLightClient implements RedPandaClient {
   static const int fetchBatchLimit = 50;
   static const int reducedFetchBatchLimit = 5;
 
+  /// Follow-up fetches of one mailbox in a row (protocol 24); after that the
+  /// regular poll asks on.
+  static const int maxFetchFollowUps = 32;
+
   /// What the fetches so far tell about each own mailbox; goes with it.
   final Expando<_MailboxFetches> _mailboxFetches = Expando();
 
@@ -395,6 +399,18 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// The identity last authenticated behind an address in this run.
   final Map<String, Fingerprint> _identities = {};
+
+  /// The node id (hex) at [address]: the one authenticated there in this run
+  /// (protocol 24), else the stored one.
+  String? _knownNodeId(String address) {
+    final proven = _identities[address];
+    return proven == null
+        ? _peerRepository.getPeer(address)?.nodeId
+        : _hexEncode(proven.bytes.sublist(0, NodeId.length));
+  }
+
+  @visibleForTesting
+  String? knownNodeIdForTesting(String address) => _knownNodeId(address);
   final Set<String> _identityChangeSaid = {};
 
   DateTime? _lastPinLine;
@@ -1138,6 +1154,14 @@ class RedPandaLightClient implements RedPandaClient {
               }
             },
             onNodeIdDiscovered: (nodeId, encryptionPublicKey) {
+              // An id without a key (protocol 24) does not go next to a
+              // stored key: that pair stays as it is, and the proven id is
+              // the one in [_identities].
+              if (encryptionPublicKey == null &&
+                  _peerRepository.getPeer(address)?.encryptionPublicKey !=
+                      null) {
+                return;
+              }
               _peerRepository.updatePeer(
                 address,
                 nodeId: nodeId,
@@ -1169,11 +1193,7 @@ class RedPandaLightClient implements RedPandaClient {
                 // Stores identity (node id + X25519 key, MS04) when included.
                 _peerRepository.updatePeer(
                   peer.address,
-                  // on protocol 24 the id in a list is only a hint, which does
-                  // not replace the one a node has authenticated there
-                  nodeId: _identities.containsKey(peer.address)
-                      ? null
-                      : peer.nodeId,
+                  nodeId: peer.nodeId,
                   encryptionPublicKey: peer.encryptionPublicKey,
                 );
               }
@@ -2063,7 +2083,7 @@ class RedPandaLightClient implements RedPandaClient {
   String _diagHop(List<int> nodeId) {
     final hex = _hexEncode(nodeId);
     for (final address in _peerRepository.knownAddresses) {
-      if (_peerRepository.getPeer(address)?.nodeId == hex) {
+      if (_knownNodeId(address) == hex) {
         return '$address/${hex.substring(0, 8)}';
       }
     }
@@ -4231,13 +4251,11 @@ class RedPandaLightClient implements RedPandaClient {
       returnHops,
       ownOh,
       exit: _hexEncode(forwardHops.last.nodeId),
-      // Without a connection to the host, what the peer list says about its
-      // address: good enough for keeping a node off the first place.
+      // Without a connection to the host, what is known about its address:
+      // good enough for keeping a node off the first place.
       depositor:
           _hostNodeId(targetHost) ??
-          (targetHost == null
-              ? null
-              : _peerRepository.getPeer(targetHost)?.nodeId),
+          (targetHost == null ? null : _knownNodeId(targetHost)),
     );
 
     final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
@@ -7007,6 +7025,11 @@ class RedPandaLightClient implements RedPandaClient {
       _emitFetchStatus(oh, false, 'unreadable answer');
       return [];
     }
+    // A protocol-24 node sends no more items than asked for.
+    if (activePeer.protocol24 && response.items.length > limit) {
+      _emitFetchStatus(oh, false, 'oversized answer');
+      return [];
+    }
     respondedAt = sinceStart();
     _silentSince.remove(_hexEncode(oh.ohId));
     _noteClockAnswer(response.status);
@@ -7040,7 +7063,7 @@ class RedPandaLightClient implements RedPandaClient {
     final more = activePeer.protocol24
         ? response.items.isNotEmpty && response.nextCursor > request.cursor
         : limit < fetchBatchLimit && response.items.length >= limit;
-    if (more) _fetchSoon(oh);
+    if (more && !activePeer.protocol24) _fetchSoon(oh);
 
     // The node answered OK — the mailbox was checked, regardless of whether
     // the items can be decrypted below.
@@ -7082,6 +7105,16 @@ class RedPandaLightClient implements RedPandaClient {
         _diagFetchItem(oh, item, _DiagItem()..drop('no_key'));
       }
       return [];
+    }
+
+    // Only here on protocol 24: without a key nothing would be read.
+    if (activePeer.protocol24) {
+      if (!more) {
+        state.followUps = 0;
+      } else if (state.followUps < maxFetchFollowUps) {
+        state.followUps++;
+        _fetchSoon(oh);
+      }
     }
 
     // Decrypt each MailItem. The dedup id and sender timestamp come from the
@@ -9483,6 +9516,9 @@ class _MailboxFetches extends _Unanswered {
 
   /// To be fetched as soon as its host is connected.
   bool awaitsHost = false;
+
+  /// Follow-ups for more items since an answer that had no more.
+  int followUps = 0;
 }
 
 /// FIFO matcher for one response command on one connection (the node answers

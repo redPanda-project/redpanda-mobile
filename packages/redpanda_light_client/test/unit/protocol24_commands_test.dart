@@ -10,6 +10,8 @@ import 'package:fixnum/fixnum.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:redpanda_light_client/src/domain/oh_fetch_status.dart';
+import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/generated/commands.pb.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
@@ -40,11 +42,15 @@ class _World {
 
   ActivePeer get peer => client.peerForTesting(_node)!;
 
-  static Future<_World> connect(Node24Identity identity) async {
+  static Future<_World> connect(
+    Node24Identity identity, {
+    PeerRepository? stored,
+    bool channelKey = true,
+  }) async {
     final time = FakeTime(
       DateTime.fromMillisecondsSinceEpoch(node24Now * 1000),
     );
-    final repository = InMemoryPeerRepository();
+    final repository = stored ?? InMemoryPeerRepository();
     final socket = Socket24(
       Node24(identity, epoch: 1, signedPolicy: vectorPolicy('baseline')),
     );
@@ -65,6 +71,13 @@ class _World {
     addTearDown(client.disconnect);
     await useMemoryCryptoStore(client);
     await waitFor(() => client.peerForTesting(_node)?.canSendCommands == true);
+    if (channelKey) {
+      client.addChannelKeys(
+        'channel',
+        List.filled(32, 1),
+        isChannelCreator: false,
+      );
+    }
     final oh = await derivedRegistration(
       channelId: 'channel',
       serverEndpoint: _node,
@@ -123,15 +136,41 @@ void main() {
       await waitFor(
         () => world.got(Command24.outboundRegisterOhReq).isNotEmpty,
       );
+      final granted = node24Now * 1000 + 3600000;
       await world.answer(
         Command24.outboundRegisterOhRes,
-        (RegisterOhResponse()..status = Status.OK).writeToBuffer(),
+        (RegisterOhResponse()
+              ..status = Status.OK
+              ..expiresAtMs = Int64(granted))
+            .writeToBuffer(),
       );
       final oh = await registering;
       final request = RegisterOhRequest.fromBuffer(
         world.got(Command24.outboundRegisterOhReq).single,
       );
       expect(request.ohId, oh.ohId);
+      expect(oh.expiresAtMs, granted);
+    });
+
+    test('every answer of the node reaches the client', () async {
+      final world = await _World.connect(identity);
+      final seen = <int>[];
+      world.peer.onCommandResponse = (command, _) => seen.add(command);
+      final answers = [151, 153, 155, 157, 158, 160, 161];
+      for (final command in answers) {
+        await world.socket.send(command);
+      }
+      await waitFor(() => seen.length == answers.length);
+      expect(seen, answers);
+    });
+
+    test('a Notify queues a fetch of its mailbox', () async {
+      final world = await _World.connect(identity);
+      await world.answer(
+        Command24.outboundNotify,
+        (Notify()..ohId = world.oh.ohId).writeToBuffer(),
+      );
+      await waitFor(() => world.client.queuedFollowUpsForTesting.isNotEmpty);
     });
 
     test('an answer nobody asked for is dropped, and one too many', () async {
@@ -150,8 +189,21 @@ void main() {
 
     test('an unreadable answer ends the call, not the connection', () async {
       final world = await _World.connect(identity);
+      final status = world.client.stateUpdates
+          .where((u) => u is OhFetchStatus)
+          .cast<OhFetchStatus>()
+          .first;
       await world.fetch(_unreadable);
       expect(world.oh.lastCursor, 0);
+      expect((await status).success, isFalse);
+      expect((await status).detail, 'unreadable answer');
+
+      final renewing = world.client.renewOutboundHandle(world.oh);
+      await waitFor(
+        () => world.got(Command24.outboundRegisterOhReq).isNotEmpty,
+      );
+      await world.answer(Command24.outboundRegisterOhRes, _unreadable);
+      expect(await renewing, isFalse);
 
       final acking = world.client.ackFetch(world.oh, 3);
       await waitFor(() => world.got(Command24.outboundAckFetchReq).isNotEmpty);
@@ -176,6 +228,51 @@ void main() {
       await world.answer(Command24.outboundFetchRes, _items(0, next: 4));
       await world.fetch(_items(0, next: 4));
       expect(world.client.queuedFollowUpsForTesting, isEmpty);
+    });
+
+    test('with more items than asked for is dropped', () async {
+      final world = await _World.connect(identity);
+      await world.fetch(
+        _items(RedPandaLightClient.fetchBatchLimit + 1, next: 9),
+      );
+      expect(world.oh.lastCursor, 0);
+      await world.fetch(_items(RedPandaLightClient.fetchBatchLimit, next: 9));
+      expect(world.oh.lastCursor, 9);
+    });
+
+    test('of a mailbox without a channel key is not followed up', () async {
+      final world = await _World.connect(identity, channelKey: false);
+      await world.fetch(_items(1, next: 4));
+      expect(world.client.queuedFollowUpsForTesting, isEmpty);
+    });
+
+    test('is followed up only so often in a row', () async {
+      final world = await _World.connect(identity);
+      var cursor = 0;
+      int asked() => world.got(Command24.outboundFetchReq).length;
+      Future<void> more() =>
+          world.answer(Command24.outboundFetchRes, _items(1, next: ++cursor));
+      final done = world.client.fetchMessages(world.oh);
+      for (var i = 1; i <= RedPandaLightClient.maxFetchFollowUps + 1; i++) {
+        await waitFor(() => asked() == i);
+        await more();
+        await waitFor(() => world.oh.lastCursor == cursor);
+      }
+      await done;
+      expect(world.client.queuedFollowUpsForTesting, isEmpty);
+
+      // the next fetch is answered without a follow-up, until one is empty
+      var fetching = world.client.fetchMessages(world.oh);
+      await waitFor(() => asked() == cursor + 1);
+      await more();
+      await fetching;
+      expect(world.client.queuedFollowUpsForTesting, isEmpty);
+      await world.fetch(_items(0, next: cursor));
+      fetching = world.client.fetchMessages(world.oh);
+      await waitFor(() => asked() == cursor + 2);
+      await more();
+      await fetching;
+      expect(world.client.queuedFollowUpsForTesting, hasLength(1));
     });
 
     test('that is empty ends the asking', () async {
@@ -206,7 +303,7 @@ void main() {
     Set<String> learnt(_World world) =>
         {...world.repository.knownAddresses}..remove(_node);
 
-    test('gives addresses and fingerprints as hints, nothing else', () async {
+    test('gives addresses, nothing else', () async {
       final fingerprint = List<int>.generate(32, (i) => i);
       final world = await given(
         (SendPeerList()
@@ -215,16 +312,15 @@ void main() {
                   ..nodeId = (NodeIdProto()
                     ..publicKeyBytes = List.filled(64, 1))
                   ..encryptionPublicKey = List.filled(32, 2),
-                _entry('10.1.0.2', 5001, fingerprint.sublist(1)),
+                _entry('10.1.0.2', 5001),
                 _entry('10.1.0.3', 1),
                 _entry('10.1.0.4', 65535),
               ]))
             .writeToBuffer(),
       );
       final first = world.repository.getPeer('10.1.0.1:5000')!;
-      expect(first.nodeId, HEX.encode(fingerprint.sublist(0, 20)));
+      expect(first.nodeId, isNull);
       expect(first.encryptionPublicKey, isNull);
-      expect(world.repository.getPeer('10.1.0.2:5001')!.nodeId, isNull);
       expect(learnt(world), hasLength(4));
     });
 
@@ -244,6 +340,34 @@ void main() {
             .writeToBuffer(),
       );
       expect(learnt(world), isEmpty);
+    });
+
+    test('stores the address it has parsed, from a short text', () async {
+      final longest = '10.1.0.1\x00'.padRight(45, 'a');
+      final world = await given(
+        (SendPeerList()
+              ..peers.addAll([
+                _entry(longest, 77),
+                _entry('10.1.0.2\x00'.padRight(46, 'a'), 77),
+              ]))
+            .writeToBuffer(),
+      );
+      expect(learnt(world), {'10.1.0.1:77'});
+    });
+
+    test('is taken once for each request', () async {
+      final world = await given(
+        (SendPeerList()..peers.add(_entry('10.4.0.1', 1))).writeToBuffer(),
+      );
+      final second = (SendPeerList()..peers.add(_entry('10.4.0.2', 1)))
+          .writeToBuffer();
+      await world.answer(Command24.sendPeerList, second);
+      await world.fetch(_items(0, next: 0));
+      expect(learnt(world), {'10.4.0.1:1'});
+      world.client.requestPeerLists();
+      await world.answer(Command24.sendPeerList, second);
+      await world.fetch(_items(0, next: 0));
+      expect(learnt(world), {'10.4.0.1:1', '10.4.0.2:1'});
     });
 
     test('is read for 200 entries', () async {
@@ -269,6 +393,38 @@ void main() {
       );
     });
 
+    test('and a handshake leave a stored id with its key', () async {
+      final id = 'aa' * 20, key = 'bb' * 32;
+      const listed = '10.5.0.1:1';
+      final stored = InMemoryPeerRepository()
+        ..updatePeer(_node, nodeId: id, encryptionPublicKey: key)
+        ..updatePeer(listed, nodeId: id, encryptionPublicKey: key)
+        ..updatePeer('10.5.0.2:1', nodeId: id);
+      final world = await _World.connect(identity, stored: stored);
+      await world.answer(
+        Command24.sendPeerList,
+        (SendPeerList()
+              ..peers.addAll([
+                _entry('10.5.0.1', 1, List.filled(32, 3)),
+                _entry('10.5.0.2', 1, List.filled(32, 3)),
+              ]))
+            .writeToBuffer(),
+      );
+      await world.fetch(_items(0, next: 0));
+      // what a client with the switch off finds again
+      for (final address in [_node, listed]) {
+        final peer = stored.getPeer(address)!;
+        expect((peer.nodeId, peer.encryptionPublicKey), (id, key));
+      }
+      expect(stored.getPeer('10.5.0.2:1')!.nodeId, id);
+      // here the proven id is the one that counts
+      expect(
+        world.client.knownNodeIdForTesting(_node),
+        HEX.encode(identity.fingerprint.bytes.sublist(0, 20)),
+      );
+      expect(world.client.knownNodeIdForTesting(listed), id);
+    });
+
     final good = (SendPeerList()..peers.add(_entry('10.3.0.1', 5000)))
         .writeToBuffer();
     for (final (name, tail) in [
@@ -281,6 +437,64 @@ void main() {
         expect(learnt(world), isEmpty);
         expect(world.peer.canSendCommands, isTrue);
       });
+    }
+  });
+
+  test('the largest body of each command fits its frame', () {
+    List<int> filled(int length) => List.filled(length, 0xff);
+    final top = Int64(-1);
+    final ohId = filled(20), nonce = filled(32), signature = filled(64);
+    for (final (command, body) in [
+      (Command24.flaschenpostV2, filled(GarlicBuilder.packetSize)),
+      (
+        Command24.outboundRegisterOhReq,
+        (RegisterOhRequest()
+              ..ohId = ohId
+              ..ohAuthPublicKey = filled(65)
+              ..requestedExpiresAt = top
+              ..timestampMs = top
+              ..nonce = nonce
+              ..signature = signature
+              ..ownerSignature = signature)
+            .writeToBuffer(),
+      ),
+      (
+        Command24.outboundFetchReq,
+        (FetchRequest()
+              ..ohId = ohId
+              ..limit = 0xffffffff
+              ..cursor = top
+              ..timestampMs = top
+              ..nonce = nonce
+              ..signature = signature)
+            .writeToBuffer(),
+      ),
+      (
+        Command24.outboundAckFetchReq,
+        (AckFetchRequest()
+              ..ohId = ohId
+              ..ackedSequenceId = top
+              ..timestampMs = top
+              ..nonce = nonce
+              ..signature = signature)
+            .writeToBuffer(),
+      ),
+      (
+        Command24.outboundSubscribeReq,
+        (SubscribeRequest()
+              ..ohId = ohId
+              ..timestampMs = top
+              ..nonce = nonce
+              ..signature = signature)
+            .writeToBuffer(),
+      ),
+    ]) {
+      // with the tag of an encrypted frame
+      expect(
+        body.length + 16,
+        lessThanOrEqualTo(command.limit),
+        reason: command.name,
+      );
     }
   });
 
