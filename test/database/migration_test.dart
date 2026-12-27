@@ -516,8 +516,8 @@ void main() {
           row('grp', legacyMember, 'group legacy', 4, direction: incoming),
           // Own outgoing group message, still pending.
           row('grp', 'my-uuid', 'group mine', 0, direction: outgoing),
-          // A group the user has left: GroupRepository.deleteGroup removes
-          // the group_channels row but keeps the messages.
+          // A group the user left with an earlier version, which removed the
+          // group_channels row and kept the messages.
           row('left-grp', legacyMember, 'left group', 4, direction: incoming),
         ]);
         addTearDown(legacy.close);
