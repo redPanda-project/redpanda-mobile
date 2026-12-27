@@ -75,9 +75,16 @@ class GroupService {
   /// is stuck buffering.
   static const Duration rotationRetryInterval = Duration(minutes: 1);
 
-  /// Invites (group id, 1:1 conversation id) that could not be sent yet,
-  /// retried with the rotations. In memory only.
-  final Set<(String, String)> _unsentInvites = {};
+  /// Groups whose invites the periodic pass leaves alone: still being created,
+  /// or failed with rows that could not be deleted.
+  final Set<String> _creating = {};
+
+  /// Invites (group, conversation) that need no further send but whose row
+  /// could not be deleted.
+  final Set<(String, String)> _done = {};
+
+  /// Whether a pass of [retryUnsentInvites] is running.
+  bool _retryingInvites = false;
 
   /// Groups whose invite is being accepted right now.
   final Set<String> _accepting = {};
@@ -90,9 +97,6 @@ class GroupService {
     this.storeWait = const Duration(seconds: 5),
   });
 
-  @visibleForTesting
-  int get unsentInviteCount => _unsentInvites.length;
-
   void start() {
     _handshakeSub ??= _client.stateUpdates.of<GroupHandshakeEvent>().listen(
       (event) => unawaited(
@@ -102,16 +106,13 @@ class GroupService {
         ),
       ),
     );
-    _rotationRetryTimer ??= Timer.periodic(
-      _retryInterval,
-      (_) => unawaited(
-        retryUnsentInvites()
-            .then((_) => retryPendingRotations())
-            .catchError(
-              (Object e) => debugPrint('GroupService: retry pass failed: $e'),
-            ),
-      ),
-    );
+    // Side by side: neither pass waits for the other.
+    _rotationRetryTimer ??= Timer.periodic(_retryInterval, (_) {
+      void failed(Object e) =>
+          debugPrint('GroupService: retry pass failed: $e');
+      unawaited(retryUnsentInvites().catchError(failed));
+      unawaited(retryPendingRotations().catchError(failed));
+    });
   }
 
   Future<void> stop() async {
@@ -191,6 +192,7 @@ class GroupService {
       role: GroupMemberInfo.roleAdmin,
     );
 
+    _creating.add(groupId);
     await _groups.insertGroup(
       groupId: groupId,
       label: name,
@@ -200,32 +202,46 @@ class GroupService {
       myX25519Priv: HEX.encode(x25519Keys.privateKey.bytes),
       keyEpoch: 0,
       members: [me],
+      // With the group: a restart from here on still sends them.
+      inviteOver: [for (final channel in inviteChannels) channel.id],
     );
-    _client.registerGroup(
-      GroupRegistration(
-        groupId: groupId,
-        label: name,
-        isAdmin: true,
-        myMemberIdHex: myMemberId,
-        mySignSeed: signKeys.privateKey.bytes,
-        myX25519Priv: x25519Keys.privateKey.bytes,
-        keyEpoch: 0,
-        members: [me],
-      ),
-    );
+    try {
+      _client.registerGroup(
+        GroupRegistration(
+          groupId: groupId,
+          label: name,
+          isAdmin: true,
+          myMemberIdHex: myMemberId,
+          mySignSeed: signKeys.privateKey.bytes,
+          myX25519Priv: x25519Keys.privateKey.bytes,
+          keyEpoch: 0,
+          members: [me],
+        ),
+      );
 
-    // Epoch 1 with only the admin — the group is immediately usable and
-    // each accepted invite bumps the epoch with the grown member list.
-    await _client.rotateGroupKey(groupId, members: [me], label: name);
+      // Epoch 1 with only the admin — the group is immediately usable and
+      // each accepted invite bumps the epoch with the grown member list.
+      await _client.rotateGroupKey(groupId, members: [me], label: name);
 
-    // The group exists by now: a failing invite neither fails the creation
-    // nor holds back the other invites.
-    for (final channel in inviteChannels) {
-      final result = await _inviteOrKeep(groupId, channel.id);
-      if (result != _InviteResult.sent) {
-        onInviteNotSent?.call(channel, retried: result == _InviteResult.kept);
+      // The group exists by now: a failing invite neither fails the creation
+      // nor holds back the other invites.
+      for (final channel in inviteChannels) {
+        final result = await _trySendInvite(groupId, channel.id);
+        if (result != _InviteResult.sent) {
+          onInviteNotSent?.call(channel, retried: result == _InviteResult.kept);
+        }
       }
+    } catch (_) {
+      // The caller reports a failure, so nothing is sent later.
+      try {
+        await _groups.deleteUnsentInvites(groupId);
+        _creating.remove(groupId);
+      } catch (e) {
+        debugPrint('GroupService: invites of $groupId not deleted: $e');
+      }
+      rethrow;
     }
+    _creating.remove(groupId);
     return groupId;
   }
 
@@ -234,34 +250,65 @@ class GroupService {
     if (error != null) throw ArgumentError(error);
   }
 
-  /// Sends the invites again that could not be sent so far.
+  /// Sends the invites again that could not be sent so far. Does nothing
+  /// while an earlier call is still at it.
   Future<void> retryUnsentInvites() async {
-    for (final (groupId, conversationId) in List.of(_unsentInvites)) {
-      if (await _groups.getGroup(groupId) == null) {
-        _unsentInvites.remove((groupId, conversationId));
-        continue;
-      }
-      await _inviteOrKeep(groupId, conversationId);
+    // A send may outlast the interval; its row is there until it is done.
+    if (_retryingInvites) return;
+    _retryingInvites = true;
+    try {
+      await _retryUnsentInvites();
+    } finally {
+      _retryingInvites = false;
     }
   }
 
-  Future<_InviteResult> _inviteOrKeep(
+  Future<void> _retryUnsentInvites() async {
+    for (final row in await _groups.getUnsentInvites()) {
+      // The list may be older than a creation that has failed since.
+      if (_creating.contains(row.groupId) ||
+          !await _groups.hasUnsentInvite(row.groupId, row.conversationId)) {
+        continue;
+      }
+      // Done with, or nothing left to invite to or to invite over.
+      if (_done.contains((row.groupId, row.conversationId)) ||
+          await _groups.getGroup(row.groupId) == null ||
+          await _channelLabel(row.conversationId) == null) {
+        await _dropInvite(row.groupId, row.conversationId);
+        continue;
+      }
+      await _trySendInvite(row.groupId, row.conversationId);
+    }
+  }
+
+  /// Sends one stored invite and drops its row once there is nothing left to
+  /// try. A failure writes nothing, so a row deleted meanwhile stays deleted.
+  Future<_InviteResult> _trySendInvite(
     String groupId,
     String conversationId,
   ) async {
+    var result = _InviteResult.sent;
     try {
       await sendInvite(groupId, conversationId);
-      _unsentInvites.remove((groupId, conversationId));
-      return _InviteResult.sent;
     } catch (e) {
       debugPrint('GroupService: invite for $groupId not sent: $e');
       // Too large stays too large: not worth another attempt.
-      if (e is DepositException && e.isBadRequest) {
-        _unsentInvites.remove((groupId, conversationId));
-        return _InviteResult.refused;
-      }
-      _unsentInvites.add((groupId, conversationId));
-      return _InviteResult.kept;
+      if (e is! DepositException || !e.isBadRequest) return _InviteResult.kept;
+      result = _InviteResult.refused;
+    }
+    await _dropInvite(groupId, conversationId);
+    return result;
+  }
+
+  /// Deletes the row of an invite that is not to be sent (again). A failure
+  /// is only logged; the next pass tries the deletion again.
+  Future<void> _dropInvite(String groupId, String conversationId) async {
+    try {
+      await _groups.deleteUnsentInvite(groupId, conversationId);
+      _done.remove((groupId, conversationId));
+    } catch (e) {
+      debugPrint('GroupService: invite for $groupId not deleted: $e');
+      _done.add((groupId, conversationId));
     }
   }
 

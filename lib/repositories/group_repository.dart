@@ -9,7 +9,8 @@ import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// Data access for MS08 groups: the group rows, member lists, buffered
-/// unknown-epoch items, pending invites and per-member delivery receipts.
+/// unknown-epoch items, pending and unsent invites and per-member delivery
+/// receipts.
 class GroupRepository {
   final AppDatabase _db;
 
@@ -57,7 +58,8 @@ class GroupRepository {
     )..where((t) => t.groupId.equals(groupId))).watch();
   }
 
-  /// Creates the local group row plus its initial member list.
+  /// Creates the local group row plus its initial member list. The invites
+  /// over the 1:1 conversations [inviteOver] are stored as unsent with it.
   Future<void> insertGroup({
     required String groupId,
     required String label,
@@ -67,6 +69,7 @@ class GroupRepository {
     required String myX25519Priv,
     required int keyEpoch,
     required List<GroupMemberInfo> members,
+    List<String> inviteOver = const [],
   }) async {
     await _db.transaction(() async {
       await _db
@@ -85,6 +88,17 @@ class GroupRepository {
             mode: drift.InsertMode.insertOrReplace,
           );
       await _replaceMembers(groupId, members);
+      for (final conversationId in inviteOver) {
+        await _db
+            .into(_db.unsentInvites)
+            .insert(
+              UnsentInvitesCompanion.insert(
+                groupId: groupId,
+                conversationId: conversationId,
+              ),
+              mode: drift.InsertMode.insertOrIgnore,
+            );
+      }
     });
   }
 
@@ -224,9 +238,9 @@ class GroupRepository {
   }
 
   /// Removes the group and everything stored under its id: messages, receipts,
-  /// buffered items, members and a pending invite. With [keepMessages] the
-  /// messages stay. Without a group row no message is touched: the id of an
-  /// invite comes from the peer.
+  /// buffered items, members, a pending invite and unsent ones. With
+  /// [keepMessages] the messages stay. Without a group row no message is
+  /// touched: the id of an invite comes from the peer.
   Future<void> deleteGroup(String groupId, {bool keepMessages = false}) async {
     await _db.transaction(() async {
       if (!keepMessages && await getGroup(groupId) != null) {
@@ -244,6 +258,7 @@ class GroupRepository {
         _db.messageReceipts,
       )..where((t) => t.conversationId.equals(groupId))).go();
       await deleteInvite(groupId);
+      await deleteUnsentInvites(groupId);
       await (_db.delete(
         _db.groupChannels,
       )..where((t) => t.groupId.equals(groupId))).go();
@@ -288,6 +303,44 @@ class GroupRepository {
     await (_db.delete(
       _db.groupInvites,
     )..where((t) => t.groupId.equals(groupId))).go();
+  }
+
+  // -----------------------------------------------------------------------
+  // Invites still to be sent (admin side)
+  // -----------------------------------------------------------------------
+
+  /// In the order they were stored.
+  Future<List<UnsentInviteRow>> getUnsentInvites() {
+    return (_db.select(_db.unsentInvites)..orderBy([
+          (_) => drift.OrderingTerm(
+            expression: const drift.CustomExpression<int>('rowid'),
+          ),
+        ]))
+        .get();
+  }
+
+  Future<bool> hasUnsentInvite(String groupId, String conversationId) async {
+    final query = _db.select(_db.unsentInvites)
+      ..where(
+        (t) =>
+            t.groupId.equals(groupId) & t.conversationId.equals(conversationId),
+      );
+    return await query.getSingleOrNull() != null;
+  }
+
+  Future<void> deleteUnsentInvites(String groupId) async {
+    await (_db.delete(
+      _db.unsentInvites,
+    )..where((t) => t.groupId.equals(groupId))).go();
+  }
+
+  Future<void> deleteUnsentInvite(String groupId, String conversationId) async {
+    await (_db.delete(_db.unsentInvites)..where(
+          (t) =>
+              t.groupId.equals(groupId) &
+              t.conversationId.equals(conversationId),
+        ))
+        .go();
   }
 
   // -----------------------------------------------------------------------
