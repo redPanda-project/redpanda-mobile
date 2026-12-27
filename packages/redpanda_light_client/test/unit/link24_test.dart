@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
@@ -57,6 +58,12 @@ class _Link {
   /// Takes the frame that waits.
   Future<void> take() async {
     _untaken.removeAt(0).complete();
+    await settle();
+  }
+
+  /// The frame that waits could not be written.
+  Future<void> fail() async {
+    _untaken.removeAt(0).completeError(const SocketException('reset'));
     await settle();
   }
 
@@ -416,6 +423,43 @@ void main() {
       expect(wire.closedWith, 'protocol24_write_stalled');
     });
 
+    test('is read on as soon as enough answers are taken', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      // the header and the tag
+      final pong =
+          frameHeaderLength + wire.channel!.minimumLength(Command24.pong.byte);
+      // one PONG more than may wait, and one command behind them
+      final bytes = await wire.flood(Link24.backpressureBytes ~/ pong + 1);
+      wire.stalled = true;
+      unawaited(wire.link.receive(bytes));
+      await wire.settle();
+      expect(wire.commands, isEmpty);
+
+      await wire.take();
+      expect(wire.commands, hasLength(1));
+      // all but the one that was taken still wait
+      expect(wire.written, hasLength(2));
+      expect(wire.closedWith, isNull);
+    });
+
+    test('is read on whatever the app sends on its own', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      wire.stalled = true;
+      final packet = Uint8List(30000);
+      for (var i = 0; i < 10; i++) {
+        wire.link.send(Command24.flaschenpostV2, packet);
+      }
+      var processed = false;
+      unawaited(
+        wire.link.receive(await wire.flood(1)).then((_) => processed = true),
+      );
+      await wire.settle();
+      expect(processed, isTrue);
+      expect(wire.commands, hasLength(1));
+    });
+
     test('has a limit for what the app sends', () async {
       final wire = await _Link.start();
       await wire.pump();
@@ -430,9 +474,64 @@ void main() {
       expect(wire.closedWith, isNull);
       wire.link.send(Command24.flaschenpostV2, packet);
       wire.link.send(Command24.flaschenpostV2, packet);
+      // not from inside the call of the sender
+      expect(wire.closedWith, isNull);
       await pumpEventQueue();
       expect(wire.closedWith, 'protocol24_write_queue_full');
     });
+  });
+
+  test('has no limit for what the node takes', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    final packet = Uint8List(30000);
+    for (
+      var sent = 0;
+      sent <= 2 * Link24.maxUnwrittenBytes;
+      sent += packet.length
+    ) {
+      wire.link.send(Command24.flaschenpostV2, packet);
+      await pumpEventQueue();
+      wire.written.clear();
+    }
+    expect(wire.closedWith, isNull);
+  });
+
+  test('goes on writing behind a write that has failed', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    final writes = wire.writes;
+    wire.stalled = true;
+    wire.link.send(Command24.requestPeerList);
+    wire.link.send(Command24.requestPeerList);
+    await pumpEventQueue();
+    await wire.fail();
+    expect(wire.writes, writes + 2);
+  });
+
+  test('keeps measuring after a PONG nobody asked for', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    await wire.traffic(Command24.pong.byte);
+    wire.latencies.clear();
+    for (var i = 0; i < 40; i++) {
+      await wire.time.advance(const Duration(seconds: 2));
+      await wire.traffic(Command24.outboundNotify.byte, [1]);
+      await wire.pump();
+    }
+    expect(wire.latencies, isNotEmpty);
+  });
+
+  test('starts over after every suspension', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    for (var i = 0; i < 2; i++) {
+      // a PING that is still unanswered when the process stops
+      await wire.time.advance(const Duration(seconds: 10));
+      await wire.time.jump(const Duration(minutes: 10));
+      expect(wire.closedWith, isNull, reason: 'suspension ${i + 1}');
+      await wire.pump();
+    }
   });
 
   group('the round trip is not', () {
