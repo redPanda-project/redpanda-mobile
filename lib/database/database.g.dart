@@ -6333,6 +6333,229 @@ class KeyBundlesCompanion extends UpdateCompanion<KeyBundleRow> {
   }
 }
 
+class $UnsentInvitesTable extends UnsentInvites
+    with TableInfo<$UnsentInvitesTable, UnsentInviteRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UnsentInvitesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _groupIdMeta = const VerificationMeta(
+    'groupId',
+  );
+  @override
+  late final GeneratedColumn<String> groupId = GeneratedColumn<String>(
+    'group_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [groupId, conversationId];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'unsent_invites';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UnsentInviteRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('group_id')) {
+      context.handle(
+        _groupIdMeta,
+        groupId.isAcceptableOrUnknown(data['group_id']!, _groupIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_groupIdMeta);
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {groupId, conversationId};
+  @override
+  UnsentInviteRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UnsentInviteRow(
+      groupId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}group_id'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+    );
+  }
+
+  @override
+  $UnsentInvitesTable createAlias(String alias) {
+    return $UnsentInvitesTable(attachedDatabase, alias);
+  }
+}
+
+class UnsentInviteRow extends DataClass implements Insertable<UnsentInviteRow> {
+  final String groupId;
+  final String conversationId;
+  const UnsentInviteRow({required this.groupId, required this.conversationId});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['group_id'] = Variable<String>(groupId);
+    map['conversation_id'] = Variable<String>(conversationId);
+    return map;
+  }
+
+  UnsentInvitesCompanion toCompanion(bool nullToAbsent) {
+    return UnsentInvitesCompanion(
+      groupId: Value(groupId),
+      conversationId: Value(conversationId),
+    );
+  }
+
+  factory UnsentInviteRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UnsentInviteRow(
+      groupId: serializer.fromJson<String>(json['groupId']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'groupId': serializer.toJson<String>(groupId),
+      'conversationId': serializer.toJson<String>(conversationId),
+    };
+  }
+
+  UnsentInviteRow copyWith({String? groupId, String? conversationId}) =>
+      UnsentInviteRow(
+        groupId: groupId ?? this.groupId,
+        conversationId: conversationId ?? this.conversationId,
+      );
+  UnsentInviteRow copyWithCompanion(UnsentInvitesCompanion data) {
+    return UnsentInviteRow(
+      groupId: data.groupId.present ? data.groupId.value : this.groupId,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UnsentInviteRow(')
+          ..write('groupId: $groupId, ')
+          ..write('conversationId: $conversationId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(groupId, conversationId);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UnsentInviteRow &&
+          other.groupId == this.groupId &&
+          other.conversationId == this.conversationId);
+}
+
+class UnsentInvitesCompanion extends UpdateCompanion<UnsentInviteRow> {
+  final Value<String> groupId;
+  final Value<String> conversationId;
+  final Value<int> rowid;
+  const UnsentInvitesCompanion({
+    this.groupId = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UnsentInvitesCompanion.insert({
+    required String groupId,
+    required String conversationId,
+    this.rowid = const Value.absent(),
+  }) : groupId = Value(groupId),
+       conversationId = Value(conversationId);
+  static Insertable<UnsentInviteRow> custom({
+    Expression<String>? groupId,
+    Expression<String>? conversationId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (groupId != null) 'group_id': groupId,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UnsentInvitesCompanion copyWith({
+    Value<String>? groupId,
+    Value<String>? conversationId,
+    Value<int>? rowid,
+  }) {
+    return UnsentInvitesCompanion(
+      groupId: groupId ?? this.groupId,
+      conversationId: conversationId ?? this.conversationId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (groupId.present) {
+      map['group_id'] = Variable<String>(groupId.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UnsentInvitesCompanion(')
+          ..write('groupId: $groupId, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -6355,6 +6578,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   );
   late final $StoredPoliciesTable storedPolicies = $StoredPoliciesTable(this);
   late final $KeyBundlesTable keyBundles = $KeyBundlesTable(this);
+  late final $UnsentInvitesTable unsentInvites = $UnsentInvitesTable(this);
   late final Index idxMessagesConvMessageId = Index(
     'idx_messages_conv_message_id',
     'CREATE UNIQUE INDEX idx_messages_conv_message_id ON messages (conversation_id, message_id)',
@@ -6378,6 +6602,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     messageReceipts,
     storedPolicies,
     keyBundles,
+    unsentInvites,
     idxMessagesConvMessageId,
   ];
 }
@@ -10552,6 +10777,151 @@ typedef $$KeyBundlesTableProcessedTableManager =
       KeyBundleRow,
       PrefetchHooks Function()
     >;
+typedef $$UnsentInvitesTableCreateCompanionBuilder =
+    UnsentInvitesCompanion Function({
+      required String groupId,
+      required String conversationId,
+      Value<int> rowid,
+    });
+typedef $$UnsentInvitesTableUpdateCompanionBuilder =
+    UnsentInvitesCompanion Function({
+      Value<String> groupId,
+      Value<String> conversationId,
+      Value<int> rowid,
+    });
+
+class $$UnsentInvitesTableFilterComposer
+    extends Composer<_$AppDatabase, $UnsentInvitesTable> {
+  $$UnsentInvitesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get groupId => $composableBuilder(
+    column: $table.groupId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UnsentInvitesTableOrderingComposer
+    extends Composer<_$AppDatabase, $UnsentInvitesTable> {
+  $$UnsentInvitesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get groupId => $composableBuilder(
+    column: $table.groupId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UnsentInvitesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $UnsentInvitesTable> {
+  $$UnsentInvitesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get groupId =>
+      $composableBuilder(column: $table.groupId, builder: (column) => column);
+
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+}
+
+class $$UnsentInvitesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $UnsentInvitesTable,
+          UnsentInviteRow,
+          $$UnsentInvitesTableFilterComposer,
+          $$UnsentInvitesTableOrderingComposer,
+          $$UnsentInvitesTableAnnotationComposer,
+          $$UnsentInvitesTableCreateCompanionBuilder,
+          $$UnsentInvitesTableUpdateCompanionBuilder,
+          (
+            UnsentInviteRow,
+            BaseReferences<_$AppDatabase, $UnsentInvitesTable, UnsentInviteRow>,
+          ),
+          UnsentInviteRow,
+          PrefetchHooks Function()
+        > {
+  $$UnsentInvitesTableTableManager(_$AppDatabase db, $UnsentInvitesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UnsentInvitesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UnsentInvitesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UnsentInvitesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> groupId = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UnsentInvitesCompanion(
+                groupId: groupId,
+                conversationId: conversationId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String groupId,
+                required String conversationId,
+                Value<int> rowid = const Value.absent(),
+              }) => UnsentInvitesCompanion.insert(
+                groupId: groupId,
+                conversationId: conversationId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UnsentInvitesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $UnsentInvitesTable,
+      UnsentInviteRow,
+      $$UnsentInvitesTableFilterComposer,
+      $$UnsentInvitesTableOrderingComposer,
+      $$UnsentInvitesTableAnnotationComposer,
+      $$UnsentInvitesTableCreateCompanionBuilder,
+      $$UnsentInvitesTableUpdateCompanionBuilder,
+      (
+        UnsentInviteRow,
+        BaseReferences<_$AppDatabase, $UnsentInvitesTable, UnsentInviteRow>,
+      ),
+      UnsentInviteRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -10584,4 +10954,6 @@ class $AppDatabaseManager {
       $$StoredPoliciesTableTableManager(_db, _db.storedPolicies);
   $$KeyBundlesTableTableManager get keyBundles =>
       $$KeyBundlesTableTableManager(_db, _db.keyBundles);
+  $$UnsentInvitesTableTableManager get unsentInvites =>
+      $$UnsentInvitesTableTableManager(_db, _db.unsentInvites);
 }

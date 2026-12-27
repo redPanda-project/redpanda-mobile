@@ -321,6 +321,23 @@ void main() {
     authPublicKey: List.filled(32, 100 + index),
   );
 
+  /// [inMemoryChannel], also in the database: a stored invite is retried only
+  /// over a channel that is still there.
+  Future<Channel> insertContact(int index) async {
+    final channel = inMemoryChannel(index);
+    await db
+        .into(db.channels)
+        .insert(
+          ChannelsCompanion.insert(
+            conversationId: channel.id,
+            label: channel.label,
+            encryptionKey: HEX.encode(channel.encryptionKey),
+            authPublicKey: HEX.encode(channel.authPublicKey),
+          ),
+        );
+    return channel;
+  }
+
   /// Creates a group with this device as admin and persists a member list
   /// of [count] members (admin included), as the state update after earlier
   /// rotations would. Returns the group id; the recorded calls are cleared.
@@ -983,7 +1000,7 @@ void main() {
   group('invites that do not go out', () {
     test('are each named to the caller and all sent later', () async {
       final bob = await insertCounterpartChannel('Bob');
-      final carol = inMemoryChannel(1);
+      final carol = await insertContact(1);
       client.handshakeError = StateError('no route');
       final notSent = <(String, bool)>[];
 
@@ -998,7 +1015,7 @@ void main() {
       client.handshakeError = null;
       await service.retryUnsentInvites();
       expect(client.sentHandshakes.map((h) => h.channelId), [bob.id, carol.id]);
-      expect(service.unsentInviteCount, 0);
+      expect(await groups.getUnsentInvites(), isEmpty);
     });
 
     test('are not retried when too large', () async {
@@ -1007,12 +1024,12 @@ void main() {
 
       await service.createGroup(
         'Runde',
-        [inMemoryChannel(1)],
+        [await insertContact(1)],
         onInviteNotSent: (channel, {required retried}) => notSent.add(retried),
       );
 
       expect(notSent, [false]);
-      expect(service.unsentInviteCount, 0);
+      expect(await groups.getUnsentInvites(), isEmpty);
     });
 
     test('are sent again by the running timer', () async {
@@ -1024,7 +1041,7 @@ void main() {
       );
       addTearDown(timed.stop);
       client.handshakeError = StateError('no route');
-      await timed.createGroup('Runde', [inMemoryChannel(1)]);
+      await timed.createGroup('Runde', [await insertContact(1)]);
       client.handshakeError = null;
 
       timed.start();
@@ -1035,13 +1052,15 @@ void main() {
 
     test('are dropped with their group', () async {
       client.handshakeError = StateError('no route');
-      final groupId = await service.createGroup('Runde', [inMemoryChannel(1)]);
-      expect(service.unsentInviteCount, 1);
+      final groupId = await service.createGroup('Runde', [
+        await insertContact(1),
+      ]);
+      expect(await groups.getUnsentInvites(), hasLength(1));
 
       await service.leaveGroup(groupId);
       await service.retryUnsentInvites();
 
-      expect(service.unsentInviteCount, 0);
+      expect(await groups.getUnsentInvites(), isEmpty);
     });
   });
 
