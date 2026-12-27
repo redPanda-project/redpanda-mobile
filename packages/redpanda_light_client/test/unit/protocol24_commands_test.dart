@@ -306,6 +306,11 @@ void main() {
         Command24.outboundFetchReq.byte,
       }, containsAll(world.socket.node.received.map((f) => f.type)));
       expect(world.got(Command24.ping), hasLength(1));
+
+      // also over a connection that is gone, where nothing is written anyway
+      final gone = world.peer;
+      await gone.disconnect();
+      expect(() => gone.sendCommand(8, Uint8List(0)), throwsStateError);
     });
   });
 }
