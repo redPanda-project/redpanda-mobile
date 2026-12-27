@@ -201,10 +201,7 @@ void main() async {
         timeout: const Duration(seconds: 30),
         description: 'the new policy on the standing connection',
       );
-      expect(
-        standing.spies.first.types,
-        contains(Command24.policyRequest.byte),
-      );
+      expect(standing.wrote(Command24.policyRequest), isTrue);
       expect(standing.stored, vectorPolicy('switch'));
     });
 
@@ -252,7 +249,7 @@ void main() async {
       await client.client.acceptPolicy(
         await _signed(2, {0x0112: 1, 0x0201: 2, 0x0202: 1, 0x0301: 2}),
       );
-      expect(client.epoch, 2);
+      await waitFor(() => client.epoch == 2, description: 'the new policy');
       await waitFor(
         () =>
             client.peer != null &&
