@@ -238,9 +238,9 @@ class GroupRepository {
   }
 
   /// Removes the group and everything stored under its id: messages, receipts,
-  /// buffered items, members, a pending invite and unsent ones. With [keepMessages] the
-  /// messages stay. Without a group row no message is touched: the id of an
-  /// invite comes from the peer.
+  /// buffered items, members, a pending invite and unsent ones. With
+  /// [keepMessages] the messages stay. Without a group row no message is
+  /// touched: the id of an invite comes from the peer.
   Future<void> deleteGroup(String groupId, {bool keepMessages = false}) async {
     await _db.transaction(() async {
       if (!keepMessages && await getGroup(groupId) != null) {
@@ -258,9 +258,7 @@ class GroupRepository {
         _db.messageReceipts,
       )..where((t) => t.conversationId.equals(groupId))).go();
       await deleteInvite(groupId);
-      await (_db.delete(
-        _db.unsentInvites,
-      )..where((t) => t.groupId.equals(groupId))).go();
+      await deleteUnsentInvites(groupId);
       await (_db.delete(
         _db.groupChannels,
       )..where((t) => t.groupId.equals(groupId))).go();
@@ -319,6 +317,21 @@ class GroupRepository {
           ),
         ]))
         .get();
+  }
+
+  Future<bool> hasUnsentInvite(String groupId, String conversationId) async {
+    final query = _db.select(_db.unsentInvites)
+      ..where(
+        (t) =>
+            t.groupId.equals(groupId) & t.conversationId.equals(conversationId),
+      );
+    return await query.getSingleOrNull() != null;
+  }
+
+  Future<void> deleteUnsentInvites(String groupId) async {
+    await (_db.delete(
+      _db.unsentInvites,
+    )..where((t) => t.groupId.equals(groupId))).go();
   }
 
   Future<void> deleteUnsentInvite(String groupId, String conversationId) async {

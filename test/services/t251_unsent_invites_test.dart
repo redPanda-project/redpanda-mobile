@@ -16,11 +16,13 @@ import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
 
 /// Invites to the channels in [failing] fail, the ones in [held] wait for
-/// their completer, and with [rotationHangs] a key rotation never returns.
+/// their completer. With [rotationHangs] a key rotation never returns, with
+/// [rotationHeld] it waits for that.
 class _Client extends FakeRedPandaClient {
   final Map<String, Object> failing = {};
   final Map<String, Completer<void>> held = {};
   bool rotationHangs = false;
+  Completer<void>? rotationHeld;
 
   @override
   Future<void> sendGroupHandshake(String channelId, List<int> handshake) async {
@@ -37,6 +39,7 @@ class _Client extends FakeRedPandaClient {
     String? label,
   }) async {
     if (rotationHangs) await Completer<void>().future;
+    await rotationHeld?.future;
     await super.rotateGroupKey(groupId, members: members, label: label);
   }
 }
@@ -156,6 +159,47 @@ void main() {
     expect(client.sentHandshakes, isEmpty);
 
     expect(await retryAfterRestart(), [bob.id, carol.id]);
+  });
+
+  for (final deletes in [true, false]) {
+    test('a creation that fails sends no invite later'
+        '${deletes ? '' : ', even if the rows stay'}', () async {
+      final bob = await contact(1);
+      if (!deletes) {
+        await db.customStatement(
+          'CREATE TRIGGER stop BEFORE DELETE ON unsent_invites '
+          "BEGIN SELECT RAISE(ABORT, 'stop'); END",
+        );
+      }
+      final error = TimeoutException('rotation');
+      client.rotateError = error;
+
+      await expectLater(
+        service.createGroup('Runde', [bob]),
+        throwsA(same(error)),
+      );
+      await service.retryUnsentInvites();
+
+      expect(client.sentHandshakes, isEmpty);
+      expect(await stored(), hasLength(deletes ? 0 : 1));
+      expect(await groups.getAllGroups(), hasLength(1));
+    });
+  }
+
+  test('no invite goes out before the first rotation is through', () async {
+    final bob = await contact(1);
+    final gate = client.rotationHeld = Completer<void>();
+
+    final created = service.createGroup('Runde', [bob]);
+    await pumpEventQueue(times: 200);
+    expect(await stored(), hasLength(1));
+    await service.retryUnsentInvites();
+    expect(client.sentHandshakes, isEmpty);
+    gate.complete();
+    await created;
+
+    expect(client.sentHandshakes, hasLength(1));
+    expect(await stored(), isEmpty);
   });
 
   test('leaving drops the invites of that group only', () async {
