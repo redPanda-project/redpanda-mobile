@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
 import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
 import 'package:redpanda_light_client/src/crypto/proto/proto.dart';
@@ -15,6 +16,7 @@ import 'package:redpanda_light_client/src/network/v24/frame_reader.dart';
 import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
+import 'package:redpanda_light_client/src/network/v24/record_key.dart';
 import 'package:redpanda_light_client/src/network/v24/secure_channel.dart';
 import 'package:test/test.dart';
 
@@ -44,6 +46,10 @@ class _World {
   final PolicyService service;
   late final BundleVerifier verifier;
   late HandshakeEnvironment environment;
+
+  /// What the client does with a policy of the node.
+  late Future<PolicyResult> Function(Uint8List) accept = (bytes) =>
+      gate.run(() => service.accept(bytes));
   late Node24 node;
   late Handshake handshake;
   int now = node24Now;
@@ -58,14 +64,20 @@ class _World {
     Uint8List? nodePolicy,
     List<int> nodeSuites = const [0x0111, 0x0112],
     Fingerprint? expected,
+    int floor = 1,
+    MemoryPolicyStore? store,
   }) async {
     final gate = Gate();
     final provider = CountingProvider(StandardCryptoProvider());
     final registry = SuiteRegistry.standard(GatedProvider(provider, gate));
     final service = await PolicyService.create(
       _signer.registry,
-      TrustedRoot(_signer.profile(testnetProfile), 1, _baseline),
-      MemoryPolicyStore(),
+      TrustedRoot(
+        _signer.profile(testnetProfile),
+        floor,
+        floor == 1 ? _baseline : await _signer.signed(floor),
+      ),
+      store ?? MemoryPolicyStore(),
     );
     if (held != null) {
       expect((await service.accept(held)).decision, PolicyDecision.applied);
@@ -89,7 +101,7 @@ class _World {
         gate.point();
         return service.current;
       },
-      acceptPolicy: (bytes) => gate.run(() => service.accept(bytes)),
+      acceptPolicy: (bytes) => world.accept(bytes),
       bundles: world.verifier,
       random: StandardCryptoProvider().random,
     );
@@ -200,6 +212,7 @@ void main() {
         expect(world.handshake.ownEpoch, 1);
         expect(world.handshake.peerSuites, order);
         expect(world.handshake.appliedPolicy, isFalse);
+        _expectErased(world);
 
         await world.toNode(await channel.seal(Command24.ping));
         final pong = await channel.open(_World._cut(world.fromNode.single));
@@ -313,10 +326,7 @@ void main() {
       final world = await _World.create(held: own);
       final hello = await world.handshake.start();
       await expectLater(
-        world.handshake.receive((
-          type: HandshakeType.serverHello,
-          body: _retryTo(0x0112),
-        )),
+        world.handshake.receive(_serverHello(_retry(0x0112))),
         _fails(HandshakeFailure.badSelectedSuite),
       );
       expect(hello, isNotEmpty);
@@ -389,6 +399,32 @@ void main() {
       });
     }
 
+    test('at the end by a policy taken after the Identity that forbids the '
+        'signature set', () async {
+      final world = await _World.create(
+        knowsBundle: true,
+        nodeEpoch: 2,
+        nodePolicy: await _signer.signed(
+          2,
+          sigSets: const [
+            [0x0201, 0x0210],
+          ],
+        ),
+      );
+      await world.start();
+      final offer = world.fromNode.removeAt(1);
+      await world.step(); // ServerHello
+      await world.step(); // Identity
+      world.fromNode.insert(0, offer);
+      await world.step(); // PolicyOffer
+      await world.step(); // Verify
+      await expectLater(
+        world.step(), // Finished
+        _fails(HandshakeFailure.bundleUnacceptable),
+      );
+      expect(world.node.done, isFalse);
+    });
+
     test('when a newer bundle of the node is known before the end', () async {
       final world = await _World.create(knowsBundle: true);
       await world.start();
@@ -412,7 +448,273 @@ void main() {
     });
   });
 
+  group('a ServerHello is refused', () {
+    for (final (name, suites, epoch, failure) in [
+      ('with no suite', <int>[], 1, HandshakeFailure.badSuiteList),
+      (
+        'with 17 suites',
+        [for (var i = 0; i < 17; i++) 0x0111 + i],
+        1,
+        HandshakeFailure.badSuiteList,
+      ),
+      (
+        'with a suite above 0xFFFF',
+        [0x0111, 0x10000],
+        1,
+        HandshakeFailure.badSuiteId,
+      ),
+      ('with epoch 0', [0x0111], 0, HandshakeFailure.badPolicyEpoch),
+      ('with a negative epoch', [0x0111], -1, HandshakeFailure.badPolicyEpoch),
+    ]) {
+      test(name, () async {
+        final world = await _World.create();
+        await world.handshake.start();
+        await expectLater(
+          world.handshake.receive(
+            _serverHello(
+              WireServerHello(
+                selectedSuite: 0x0111,
+                suites: suites,
+                policyEpoch: epoch,
+                nonce: Uint8List(32),
+              ),
+            ),
+          ),
+          _fails(failure),
+        );
+      });
+    }
+
+    test('as a second retry', () async {
+      final world = await _World.create();
+      await world.handshake.start();
+      const both = [0x0111, 0x0112];
+      await world.handshake.receive(_serverHello(_retry(0x0112, both)));
+      await expectLater(
+        world.handshake.receive(_serverHello(_retry(0x0111, both))),
+        _fails(HandshakeFailure.badRetry),
+      );
+    });
+
+    test(
+      'as a retry to a suite this side accepts and has not offered',
+      () async {
+        // 0x0112 in sunset: accepted, but not offered
+        final world = await _World.create(
+          held: await _signer.signed(
+            2,
+            rules: const {0x0111: 2, 0x0112: 3, 0x0201: 2, 0x0301: 2},
+          ),
+        );
+        await world.handshake.start();
+        expect(
+          world.service.current.acceptanceOrder(Layer.link),
+          contains(SuiteId.fromWire(0x0112)),
+        );
+        await expectLater(
+          world.handshake.receive(_serverHello(_retry(0x0112))),
+          _fails(HandshakeFailure.badSelectedSuite),
+        );
+      },
+    );
+
+    test('with a degenerate KEM ciphertext', () async {
+      final world = await _World.create();
+      world.node.tamper = (type, body) {
+        if (type != HandshakeType.serverHello) return body;
+        final hello = WireServerHello.parse(body);
+        final ciphertext = Uint8List.fromList(hello.kemCiphertext);
+        // the X25519 part, at the end
+        ciphertext.fillRange(ciphertext.length - 32, ciphertext.length, 0);
+        return WireServerHello(
+          selectedSuite: hello.selectedSuite,
+          suites: hello.suites,
+          policyEpoch: hello.policyEpoch,
+          nonce: hello.nonce,
+          kemCiphertext: ciphertext,
+        ).encode();
+      };
+      await expectLater(
+        world.connect(),
+        _fails(HandshakeFailure.kemDecapsulationRejected),
+      );
+      _expectErased(world);
+    });
+  });
+
+  group('a message of the node is refused', () {
+    Uint8List verify(Iterable<int> algorithms) => WireVerify([
+      for (final algorithm in algorithms)
+        WireSignature(algorithm, Uint8List(64)),
+    ]).encode();
+
+    /// Only the answer to `NeedBundle`.
+    Tamper delivered(Uint8List Function(Uint8List bundle) change) =>
+        (type, body) {
+          if (type != HandshakeType.identity) return body;
+          final bundle = WireIdentity.parse(body).signedKeyBundle;
+          return bundle.isEmpty ? body : change(bundle);
+        };
+
+    Tamper replaced(int type, Uint8List Function(Uint8List) change) =>
+        (sent, body) => sent == type ? change(body) : body;
+
+    for (final (name, tamper, failure) in [
+      (
+        'a ref with a negative seq',
+        replaced(HandshakeType.identity, (body) {
+          final ref = Uint8List.fromList(WireIdentity.parse(body).keyBundleRef);
+          if (ref.isEmpty) return body;
+          ref[Fingerprint.length] |= 0x80;
+          return WireIdentity(keyBundleRef: ref).encode();
+        }),
+        HandshakeFailure.badIdentity,
+      ),
+      (
+        'a delivered Identity with bundle and ref',
+        delivered(
+          (bundle) => WireIdentity(
+            signedKeyBundle: bundle,
+            keyBundleRef: Uint8List(40),
+          ).encode(),
+        ),
+        HandshakeFailure.badIdentity,
+      ),
+      (
+        'a delivered Identity with neither',
+        delivered((_) => WireIdentity().encode()),
+        HandshakeFailure.badIdentity,
+      ),
+      (
+        'a Verify without a signature',
+        replaced(HandshakeType.verify, (_) => verify([])),
+        HandshakeFailure.badSignatureBlock,
+      ),
+      (
+        'a Verify with 9 signatures',
+        replaced(
+          HandshakeType.verify,
+          (_) => verify([for (var i = 1; i <= 9; i++) 0x0200 + i]),
+        ),
+        HandshakeFailure.badSignatureBlock,
+      ),
+      (
+        'a Verify of other algorithms than the delivered bundle',
+        replaced(HandshakeType.verify, (_) => verify([0x0201])),
+        HandshakeFailure.signatureInvalid,
+      ),
+    ]) {
+      test('as $name', () async {
+        final world = await _World.create();
+        world.node.tamper = tamper;
+        await expectLater(world.connect(), _fails(failure));
+      });
+    }
+  });
+
+  group('an alert from a node with an older epoch', () {
+    // each returns a world with a held policy of epoch 2 the node cannot use
+    Future<_World> behind({int floor = 1, MemoryPolicyStore? store}) async =>
+        _World.create(
+          held: await _signer.signed(floor + 1, rules: _onlyH2),
+          nodeSuites: [0x0111],
+          floor: floor,
+          store: store,
+        );
+
+    for (final (name, create, decision) in [
+      ('below the floor', () => behind(floor: 2), PolicyDecision.belowFloor),
+      (
+        'while the own store fails',
+        () async {
+          final store = MemoryPolicyStore();
+          final world = await behind(store: store);
+          store.failLoad = true;
+          await world.service.storeChanged();
+          return world;
+        },
+        PolicyDecision.notStored,
+      ),
+    ]) {
+      test('$name gets the own policy', () async {
+        final world = await create();
+        final accept = world.accept;
+        PolicyResult? result;
+        world.accept = (bytes) async => result = await accept(bytes);
+        await world.connect();
+        expect(result!.decision, decision);
+        expect(world.node.offeredPolicy, world.service.current.signedPolicy);
+        expect(world.handshake.failure, isNull);
+      });
+    }
+
+    test('that was not read gets none', () async {
+      final world = await behind();
+      world.accept = (_) async =>
+          const PolicyResult(PolicyDecision.notStored, 0);
+      await expectLater(
+        world.connect(),
+        _fails(HandshakeFailure.noCommonSuite),
+      );
+      expect(world.node.offeredPolicy, isNull);
+    });
+
+    test('is judged by the epoch of the own hello', () async {
+      final world = await _World.create(
+        nodeEpoch: 2,
+        nodePolicy: await _signer.signed(2),
+        nodeSuites: [0x0199],
+      );
+      await world.start();
+      // newer than the node's by now, but not at the hello
+      await world.service.accept(await _signer.signed(3));
+      await expectLater(world.step(), _fails(HandshakeFailure.noCommonSuite));
+      expect(world.node.offeredPolicy, isNull);
+    });
+  });
+
+  test('notes a policy applied while the handshake was aborted', () async {
+    final world = await _World.create(
+      nodeEpoch: 2,
+      nodePolicy: await _signer.signed(2),
+    );
+    final accept = world.accept;
+    world.accept = (bytes) async {
+      final result = await accept(bytes);
+      world.handshake.abort();
+      return result;
+    };
+    await expectLater(world.connect(), _fails(HandshakeFailure.aborted));
+    expect(world.handshake.appliedPolicy, isTrue);
+  });
+
   group('the state machine', () {
+    test('takes no PolicyOffer after the Finished of the node', () async {
+      final world = await _World.create(
+        nodeEpoch: 2,
+        nodePolicy: await _signer.signed(2),
+      );
+      await world.start();
+      final offer = world.fromNode.removeAt(1);
+      for (var i = 0; i < 4; i++) {
+        await world.step(); // ServerHello to Finished
+      }
+      world.fromNode.insert(0, offer);
+      await expectLater(world.step(), _fails(HandshakeFailure.unexpectedType));
+    });
+
+    test('records a refused frame header as its failure', () async {
+      final world = await _World.create();
+      await world.start();
+      world.handshake.refuseFrame(FrameFault.tooLong);
+      world.handshake.refuseFrame(FrameFault.tooShort);
+      world.handshake.abort();
+      expect(world.handshake.failure, HandshakeFailure.frameTooLong);
+      expect(_accepted(world.handshake.accepts), isEmpty);
+      await expectLater(world.step(), _fails(HandshakeFailure.frameTooLong));
+      _expectErased(world);
+    });
+
     test('accepts exactly the types of its state', () async {
       final newer = await _signer.signed(2);
       final world = await _World.create(nodeEpoch: 2, nodePolicy: newer);
@@ -653,6 +955,69 @@ void main() {
           _World._cut(await world.node.send(type, body ?? const [])),
         );
 
+    test('erases both keys when closed', () async {
+      final world = await connected();
+      final keys = [_recordKey(world), _recordKey(world)];
+      SecureChannel(
+        suiteName: 'L-H1',
+        suite: 0x0111,
+        bundle: world.channel.bundle,
+        tagLength: 16,
+        send: keys[0],
+        receive: keys[1],
+      ).close();
+      for (final key in keys) {
+        expect(key.key, everyElement(0));
+        expect(key.iv, everyElement(0));
+      }
+    });
+
+    test('gives nothing out that was under way when it was closed', () async {
+      final sealing = await connected();
+      final sealed = sealing.channel.seal(Command24.ping);
+      sealing.channel.close();
+      await expectLater(sealed, _fails(HandshakeFailure.recordFailed));
+
+      final opening = await connected();
+      final wire = await opening.node.send(Command24.ping.byte);
+      final opened = opening.channel.open(_World._cut(wire));
+      opening.channel.close();
+      await expectLater(opened, _fails(HandshakeFailure.recordFailed));
+    });
+
+    test('sends overlapping seals in the order of the calls', () async {
+      final world = await connected();
+      final bodies = [
+        for (var i = 0; i < 5; i++) List.filled(i.isEven ? 1000 : 0, i),
+      ];
+      final frames = await Future.wait([
+        for (final body in bodies)
+          world.channel.seal(Command24.flaschenpostPut, body),
+      ]);
+      for (final frame in frames) {
+        await world.toNode(frame); // the node opens by its counter
+      }
+      expect(world.node.received.map((frame) => frame.body), bodies);
+    });
+
+    test('is closed by a seal that fails', () async {
+      final world = await connected();
+      final used = _recordKey(world)..counter = RecordKey.counterLimit;
+      final channel = SecureChannel(
+        suiteName: 'L-H1',
+        suite: 0x0111,
+        bundle: world.channel.bundle,
+        tagLength: 16,
+        send: used,
+        receive: _recordKey(world),
+      );
+      await expectLater(
+        channel.seal(Command24.ping),
+        _fails(HandshakeFailure.recordFailed),
+      );
+      expect(channel.isClosed, isTrue);
+    });
+
     test('skips and counts what the app does not take', () async {
       final world = await connected();
       expect(await open(world, 0xfe, [1, 2]), isNull);
@@ -712,10 +1077,21 @@ void main() {
 }
 
 /// A retry `ServerHello` asking for [suite].
-Uint8List _retryTo(int suite) => WireServerHello(
+WireServerHello _retry(int suite, [List<int>? suites]) => WireServerHello(
   selectedSuite: suite,
-  suites: [suite],
+  suites: suites ?? [suite],
   policyEpoch: 2,
   nonce: Uint8List(32),
   retry: true,
-).encode();
+);
+
+Frame _serverHello(WireServerHello hello) =>
+    (type: HandshakeType.serverHello, body: hello.encode());
+
+/// A record key of its own.
+RecordKey _recordKey(_World world) => RecordKey(
+  world.registry.link(SuiteId.fromWire(0x0111)).aead,
+  List.filled(32, 1),
+  List.filled(12, 2),
+  const [1, 0x11],
+);
