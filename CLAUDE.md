@@ -116,7 +116,7 @@ root).
     `test/crypto_core/channel_format_v4_suites_test.dart` fails if a suite no
     longer fits them.
 - **Protocol 24 crypto state**: the signed policy and the verified key
-  bundles live in the app's database (schema 20, `stored_policies`,
+  bundles live in the app's database (since schema 20, `stored_policies`,
   `key_bundles`), the judging in the network worker
   (`client/crypto_state.dart`). The worker asks for a write with
   `PolicyStoreRequest`; the policy takes effect only after

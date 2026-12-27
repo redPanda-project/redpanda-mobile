@@ -223,6 +223,17 @@ class GroupInvites extends Table {
   Set<Column> get primaryKey => {groupId};
 }
 
+// T251: group invites the admin has not been able to send yet, one row per
+// group and 1:1 conversation, deleted once the invite went out.
+@DataClassName('UnsentInviteRow')
+class UnsentInvites extends Table {
+  TextColumn get groupId => text()();
+  TextColumn get conversationId => text()();
+
+  @override
+  Set<Column> get primaryKey => {groupId, conversationId};
+}
+
 // MS08: per-member delivery receipts for outgoing group messages
 // (Decision 13: routed/delivered aggregate over ALL members).
 @DataClassName('MessageReceiptRow')
@@ -337,6 +348,7 @@ class OutboundHandles extends Table {
     MessageReceipts,
     StoredPolicies,
     KeyBundles,
+    UnsentInvites,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -348,7 +360,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 20;
+  static const int currentSchemaVersion = 21;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -610,6 +622,11 @@ class AppDatabase extends _$AppDatabase {
           // non-destructive.
           await m.createTable(storedPolicies);
           await m.createTable(keyBundles);
+        }
+        if (from < 21 && to >= 21) {
+          // T251: group invites still to be sent, a new table —
+          // non-destructive.
+          await m.createTable(unsentInvites);
         }
       }),
     );

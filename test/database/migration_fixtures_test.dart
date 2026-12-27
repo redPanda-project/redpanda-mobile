@@ -1,5 +1,9 @@
-/// Schema 19 -> 20 on real files: `fixtures/schema_v19.sqlite` was written by
-/// the app at schema 19 and holds made-up rows in every table.
+/// The migration to the current schema on real files: `fixtures/schema_vN.sqlite`
+/// was written by the app at schema N and holds made-up rows in every table.
+///
+/// `schema_v20.sqlite` is a copy of `schema_v19.sqlite` that the `AppDatabase`
+/// of schema 20 opened (which migrated it) and then inserted one stored policy
+/// and two key bundles into, through drift, in a throwaway `flutter test`.
 library;
 
 import 'dart:io';
@@ -12,8 +16,12 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../helpers/test_database.dart';
 
-const _fixture = 'test/database/fixtures/schema_v19.sqlite';
-const _newTables = {'stored_policies', 'key_bundles'};
+/// Per fixture: its schema, its tables and the ones added since.
+const _fixtures = [
+  // twelve tables and sqlite_sequence
+  (19, 13, {'stored_policies', 'key_bundles', 'unsent_invites'}),
+  (20, 15, {'unsent_invites'}),
+];
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 
@@ -93,15 +101,24 @@ class _User implements QueryExecutorUser {
 }
 
 void main() {
+  setUpAll(ensureSqlite3);
+
+  for (final (version, tableCount, newTables) in _fixtures) {
+    group('from schema $version', () {
+      _migrationTests(version, tableCount, newTables);
+    });
+  }
+}
+
+void _migrationTests(int schema, int tableCount, Set<String> newTables) {
+  final fixture = 'test/database/fixtures/schema_v$schema.sqlite';
   late Directory directory;
   late File file;
   late _Dump before;
 
-  setUpAll(ensureSqlite3);
-
   setUp(() {
-    directory = Directory.systemTemp.createTempSync('rp_v19');
-    file = File(_fixture).copySync('${directory.path}/app.sqlite');
+    directory = Directory.systemTemp.createTempSync('rp_migration');
+    file = File(fixture).copySync('${directory.path}/app.sqlite');
     before = _read(file).$2;
   });
 
@@ -124,22 +141,22 @@ void main() {
 
   void expectUntouched(File file) {
     final (version, dump) = _read(file);
-    expect(version, 19);
+    expect(version, schema);
     expect(dump, before);
   }
 
   void expectMigrated(File file) {
     final (version, dump) = _read(file);
-    expect(version, 20);
-    for (final table in _newTables) {
+    expect(version, AppDatabase.currentSchemaVersion);
+    for (final table in newTables) {
       expect(dump.remove(table), isEmpty, reason: table);
     }
     expect(dump, before);
   }
 
   test('the fixture has rows in every table', () {
-    expect(_read(file).$1, 19);
-    expect(before.keys, hasLength(13)); // twelve tables and sqlite_sequence
+    expect(_read(file).$1, schema);
+    expect(before.keys, hasLength(tableCount));
     for (final MapEntry(:key, :value) in before.entries) {
       expect(value, isNotEmpty, reason: key);
     }
@@ -150,16 +167,16 @@ void main() {
     expectMigrated(file);
   });
 
-  test('a failure at any step leaves schema 19 and the next start '
-      'migrates', () async {
+  test('a failure at any step leaves the old schema and the next '
+      'start migrates', () async {
     final dry = _Upgrade();
     await open(file, interceptor: dry);
-    // two tables, the version, the commit
-    expect(dry.steps, hasLength(4));
+    // the new tables, the version, the commit
+    expect(dry.steps, hasLength(newTables.length + 2));
 
     for (var failAt = 1; failAt <= dry.steps.length; failAt++) {
       file.deleteSync();
-      File(_fixture).copySync(file.path);
+      File(fixture).copySync(file.path);
       final cut = _Upgrade(failAt: failAt);
       await expectLater(
         open(file, interceptor: cut),
@@ -176,7 +193,7 @@ void main() {
 
   for (final (mode, companion) in [('DELETE', '-journal'), ('WAL', '-wal')]) {
     test(
-      'a process lost inside the upgrade leaves schema 19 ($mode)',
+      'a process lost inside the upgrade leaves the old schema ($mode)',
       () async {
         // the files as they are on disk before each step, with the transaction
         // open; a cache of one page makes SQLite write before the commit
@@ -203,7 +220,7 @@ void main() {
           },
         );
 
-        expect(lost, hasLength(4));
+        expect(lost, hasLength(newTables.length + 2));
         expect(
           journals,
           greaterThan(0),

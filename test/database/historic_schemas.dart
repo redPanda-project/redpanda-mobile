@@ -40,6 +40,7 @@
 /// | 17 | `02e1805` | T44 destructive re-creation, channels.channel_secret |
 /// | 18 | `7b35f70` | T114 messages.direction                              |
 /// | 19 | `05e9c4c` | T143 messages.sender_id dropped                      |
+/// | 20 | `d436bdd1` | stored_policies, key_bundles                         |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -273,6 +274,20 @@ const _steps = <int, List<String>>{
     'ALTER TABLE messages ADD COLUMN direction INTEGER NOT NULL DEFAULT 0',
   ],
   19: <String>['ALTER TABLE messages DROP COLUMN sender_id'],
+  20: <String>[
+    'CREATE TABLE stored_policies ('
+        'id INTEGER NOT NULL, '
+        'signed_policy BLOB NOT NULL, '
+        'PRIMARY KEY (id))',
+    'CREATE TABLE key_bundles ('
+        'fingerprint BLOB NOT NULL, '
+        'seq INTEGER NOT NULL, '
+        'bundle_hash BLOB NOT NULL, '
+        'keep_until INTEGER NOT NULL, '
+        'signed_bundle BLOB NULL, '
+        'updated_at INTEGER NOT NULL, '
+        'PRIMARY KEY (fingerprint))',
+  ],
 };
 
 /// The lowest schema version a real database can have (see the library doc).
