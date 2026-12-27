@@ -62,7 +62,7 @@ void main() {
   );
   final bundles = _load(
     'key-bundle.json',
-    '3fd5c55ce717371c53939f896f273ce3a8dc0ad00334ff6e92aa8187a2064e97',
+    '08c9d0126b92d3ffdf68f83d79d4d708f0c2ab240b8b1407ed54b74586223763',
   );
   final registry = SuiteRegistry.standard(StandardCryptoProvider());
 

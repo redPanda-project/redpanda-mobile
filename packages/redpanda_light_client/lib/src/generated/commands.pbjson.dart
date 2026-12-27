@@ -61,6 +61,8 @@ const PeerInfoProto$json = {
       '5': 12,
       '10': 'encryptionPublicKey'
     },
+    {'1': 'fingerprint', '3': 5, '4': 1, '5': 12, '10': 'fingerprint'},
+    {'1': 'bundle_seq', '3': 6, '4': 1, '5': 4, '10': 'bundleSeq'},
   ],
 };
 
@@ -68,7 +70,9 @@ const PeerInfoProto$json = {
 final $typed_data.Uint8List peerInfoProtoDescriptor = $convert.base64Decode(
     'Cg1QZWVySW5mb1Byb3RvEg4KAmlwGAEgASgJUgJpcBISCgRwb3J0GAIgASgFUgRwb3J0EjcKB2'
     '5vZGVfaWQYAyABKAsyHi5pbS5yZWRwYW5kYS5wcm90by5Ob2RlSWRQcm90b1IGbm9kZUlkEjIK'
-    'FWVuY3J5cHRpb25fcHVibGljX2tleRgEIAEoDFITZW5jcnlwdGlvblB1YmxpY0tleQ==');
+    'FWVuY3J5cHRpb25fcHVibGljX2tleRgEIAEoDFITZW5jcnlwdGlvblB1YmxpY0tleRIgCgtmaW'
+    '5nZXJwcmludBgFIAEoDFILZmluZ2VycHJpbnQSHQoKYnVuZGxlX3NlcRgGIAEoBFIJYnVuZGxl'
+    'U2Vx');
 
 @$core.Deprecated('Use sendPeerListDescriptor instead')
 const SendPeerList$json = {
