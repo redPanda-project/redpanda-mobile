@@ -111,7 +111,7 @@ final Map<String, int> _types = {
   'ALERT': HandshakeType.alert,
   'PING': Command24.ping.byte,
   'PONG': Command24.pong.byte,
-  'UNKNOWN': 0x99,
+  'UNKNOWN': 0xfe,
 };
 
 /// `signatureInvalid` as the vectors write it: `SIGNATURE_INVALID`.
