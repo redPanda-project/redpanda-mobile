@@ -27,7 +27,6 @@ final class SecureChannel {
   final RecordKey _send;
   final RecordKey _receive;
   bool _closed = false;
-  int _skipped = 0;
 
   SecureChannel({
     required this.suiteName,
@@ -39,12 +38,6 @@ final class SecureChannel {
   });
 
   Fingerprint get fingerprint => bundle.fingerprint;
-
-  bool get isClosed => _closed;
-
-  /// The frames opened and discarded: of a type this build does not know or
-  /// that a node does not send to a light client.
-  int get skipped => _skipped;
 
   /// Whether a frame of this type may come: the predicate of the frame reader.
   bool accepts(int type) => !_closed && !HandshakeType.includes(type);
@@ -89,10 +82,8 @@ final class SecureChannel {
       throw _fail(HandshakeFailure.recordFailed);
     }
     final command = Command24.of(frame.type);
-    if (command == null || !command.toClient) {
-      _skipped++;
-      return null;
-    }
+    // of a type this build does not know or a node does not send to it
+    if (command == null || !command.toClient) return null;
     if ((command == Command24.ping || command == Command24.pong) &&
         body.isNotEmpty) {
       throw _fail(HandshakeFailure.bodyNotEmpty);
