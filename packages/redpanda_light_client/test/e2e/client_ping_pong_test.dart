@@ -81,11 +81,15 @@ void main() async {
       );
       expect(
         node.successCount,
-        greaterThanOrEqualTo(3),
-        reason: "The node should have answered two PINGs of the client",
+        // protocol 24 measures at most every 30 s
+        greaterThanOrEqualTo(testProtocol24 ? 2 : 3),
+        reason: "The node should have answered the PINGs of the client",
       );
+      // With protocol 24 a node that has just started closes what is dialled
+      // before it has made its key bundle, so only what follows the first
+      // "connected" counts.
       expect(
-        statuses,
+        statuses.skipWhile((s) => s != ConnectionStatus.connected),
         isNot(contains(ConnectionStatus.disconnected)),
         reason: "The connection should survive the PING/PONG exchange",
       );

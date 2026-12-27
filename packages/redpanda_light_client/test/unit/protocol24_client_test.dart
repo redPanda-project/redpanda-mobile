@@ -272,6 +272,14 @@ void main() {
       ]);
     });
 
+    test('reports that a PING of the node has been answered', () async {
+      final world = await _World.connected();
+      expect(world.client.isPongSent, isFalse);
+      await world.socket.send(Command24.ping.byte);
+      await world.settle();
+      expect(world.client.isPongSent, isTrue);
+    });
+
     test('destroys a socket that comes after the shutdown', () async {
       final dialled = Completer<Socket>();
       final world = _World();

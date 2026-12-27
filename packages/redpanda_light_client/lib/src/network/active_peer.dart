@@ -207,7 +207,7 @@ class ActivePeer {
       !retiring &&
       _handshakeVerified &&
       (protocol24 || _codec != null || plaintextTransportForTesting);
-  bool get isPongSent => _pongSent;
+  bool get isPongSent => _pongSent || (_link24?.pongSent ?? false);
   bool get isHandshakeVerified => _handshakeVerified;
   bool get isDisconnected => _socket == null && _isDisconnecting;
   bool _isDisconnecting = false; // Flag if we are logically disconnected
