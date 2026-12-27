@@ -5,6 +5,13 @@ import 'dart:typed_data';
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
+import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
+import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
+import 'package:redpanda_light_client/src/network/seed_pins.dart';
+import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
+import 'package:redpanda_light_client/src/network/v24/handshake.dart';
+import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
+import 'package:redpanda_light_client/src/network/v24/link24.dart';
 import 'package:redpanda_light_client/src/security/gcm_framed_codec.dart';
 import 'package:redpanda_light_client/src/models/connection_status.dart';
 import 'package:redpanda_light_client/src/models/discovered_peer.dart';
@@ -16,11 +23,27 @@ import 'package:redpanda_light_client/src/logging/logger.dart';
 /// Factory for creating sockets (allows mocking).
 typedef SocketFactory = Future<Socket> Function(String host, int port);
 
+/// What every protocol-24 connection of one client is dialled with.
+class Dial24 {
+  final HandshakeEnvironment environment;
+  final SeedPins pins;
+  final DateTime Function() now;
+  final TimerFactory? createTimer;
+
+  Dial24({
+    required this.environment,
+    required this.now,
+    this.pins = SeedPins.none,
+    this.createTimer,
+  });
+}
+
 /// Represents a single active connection attempt or established connection.
 ///
 /// Speaks protocol v23 (MS03): 30-byte magic handshake, 64-byte
 /// Ed25519/X25519 public-key exchange, ephemeral X25519 key agreement and
-/// framed AES-256-GCM transport encryption ([GcmFramedCodec]).
+/// framed AES-256-GCM transport encryption ([GcmFramedCodec]). With [dial24]
+/// it speaks protocol 24 only, through a [Link24].
 class ActivePeer {
   static const String _magic = "k3gV";
   static const int _protocolVersion = 23;
@@ -106,7 +129,8 @@ class ActivePeer {
 
   /// Called once the peer's identity is known: the KademliaId and the
   /// X25519 encryption public key (both hex) from the 64-byte public export.
-  final void Function(String nodeId, String encryptionPublicKey)?
+  /// Protocol 24 has no encryption key to tell.
+  final void Function(String nodeId, String? encryptionPublicKey)?
   onNodeIdDiscovered;
 
   /// KademliaId (hex) of this peer, set once its public key was received.
@@ -158,7 +182,8 @@ class ActivePeer {
   int averageLatencyMs = 9999;
   Stopwatch? _pingStopwatch;
 
-  bool get isEncryptionActive => _codec != null;
+  bool get isEncryptionActive =>
+      _codec != null || (protocol24 && _handshakeVerified);
 
   /// Whether payload commands ([sendCommand]) may be sent over this peer:
   /// connected AND transport encryption active (T156/TD273).
@@ -172,8 +197,9 @@ class ActivePeer {
   /// command to be the PING sent from the key-exchange finalization, which
   /// is queued before this flips.)
   bool get canSendCommands =>
-      _handshakeVerified && (_codec != null || plaintextTransportForTesting);
-  bool get isPongSent => _pongSent;
+      _handshakeVerified &&
+      (protocol24 || _codec != null || plaintextTransportForTesting);
+  bool get isPongSent => _pongSent || (_link24?.pongSent ?? false);
   bool get isHandshakeVerified => _handshakeVerified;
   bool get isDisconnected => _socket == null && _isDisconnecting;
   bool _isDisconnecting = false; // Flag if we are logically disconnected
@@ -184,15 +210,16 @@ class ActivePeer {
   /// Our ephemeral X25519 keypair for this connection's key exchange.
   CryptoKeyPair? _ephemeralFromUs;
 
-  /// The LINK suite of this connection, taken from `crypto.link` once, when
-  /// the peer is built (MS-CA round 1, 3-2; r1-review0304 F1). One
+  /// The LINK suite of a protocol-23 connection, taken from `crypto.link`
+  /// once, when the peer is built (MS-CA round 1, 3-2; r1-review0304 F1). One
   /// [ActivePeer] serves one connection, and the node may send its
   /// ACTIVATE_ENCRYPTION before our key exchange starts, so construction is
   /// the first point every LINK read of the exchange can share: the length
   /// of the peer's ephemeral key, our ephemeral key pair, the agreement and
   /// the KDF and AEAD of [GcmFramedCodec.deriveForInitiator] all use this
-  /// suite, never the isolate-global `crypto` again.
-  final _link = crypto.link;
+  /// suite, never the isolate-global `crypto` again. Protocol 24 takes the
+  /// suite from its handshake and never sets this.
+  late final LinkSuite _link;
   bool _pongSent = false;
   bool _isProcessingBuffer = false;
 
@@ -200,9 +227,32 @@ class ActivePeer {
   /// ([_finalizeEncryption]) and by [_shutdown]. See [handshakeTimeout].
   Timer? _handshakeTimer;
 
-  /// The client's protocol 24 switch (`RedPandaLightClient.protocol24`). Not
-  /// read yet: the handshake is protocol 23 either way.
-  final bool protocol24;
+  /// How to dial with protocol 24; null to speak protocol 23.
+  final Dial24? dial24;
+
+  bool get protocol24 => dial24 != null;
+
+  Link24? _link24;
+
+  /// Whether a seed pin names the identity expected on this protocol-24
+  /// connection.
+  bool isPinned = false;
+
+  /// The node's authenticated identity, once a protocol-24 connection stands.
+  Fingerprint? identity;
+
+  /// The registry name of the LINK suite of a standing protocol-24 connection.
+  String? linkSuite;
+
+  /// Why a protocol-24 handshake or link gave the connection up; null if none
+  /// of its rules did.
+  HandshakeFailure? get handshakeFailure => _link24?.failure;
+
+  /// Whether the node has answered with an unauthenticated `Alert`.
+  bool get alerted => _link24?.alerted ?? false;
+
+  /// The policy epoch of the own hello; 0 before one was built.
+  int get heldEpoch => _link24?.heldEpoch ?? 0;
 
   ActivePeer({
     required this.address,
@@ -217,8 +267,10 @@ class ActivePeer {
     this.onLatencyUpdate,
     this.onHandshakeComplete,
     this.onNodeIdDiscovered,
-    this.protocol24 = false,
-  }) : _handshakeDeadline = handshakeDeadline ?? handshakeTimeout;
+    this.dial24,
+  }) : _handshakeDeadline = handshakeDeadline ?? handshakeTimeout {
+    if (dial24 == null) _link = crypto.link;
+  }
 
   /// [handshakeTimeout] unless overridden (tests only, directly or through the
   /// client's parameter of the same name).
@@ -232,8 +284,19 @@ class ActivePeer {
 
       RpLog.debug('ActivePeer($address): Connecting...');
       final socket = await socketFactory(host, port);
+      if (protocol24) {
+        // given up while the dial was running
+        if (_isDisconnecting) {
+          socket.destroy();
+          return;
+        }
+      }
       socket.setOption(SocketOption.tcpNoDelay, true);
       _socket = socket;
+      if (dial24 case final dial?) {
+        _startLink24(socket, dial);
+        return;
+      }
       // Armed before the handshake goes out: from here on the peer occupies a
       // slot in RedPandaLightClient._peers, and nothing else would ever give it
       // back if the node stays silent (see [handshakeTimeout]).
@@ -251,12 +314,7 @@ class ActivePeer {
       // surface on socket.done, not on the read stream's onError handler.
       // Without a listener they become unhandled async errors that are
       // fatal for the surrounding isolate.
-      unawaited(
-        socket.done.catchError((Object e) {
-          RpLog.debug('ActivePeer($address) socket write error: $e');
-          _shutdown('write_error: $e');
-        }),
-      );
+      _watchWrites(socket);
 
       RpLog.debug('ActivePeer($address): TCP Connected. Sending Handshake...');
       _sendHandshake();
@@ -278,12 +336,101 @@ class ActivePeer {
     }
   }
 
+  void _watchWrites(Socket socket) {
+    unawaited(
+      socket.done.catchError((Object e) {
+        RpLog.debug('ActivePeer($address) socket write error: $e');
+        _shutdown('write_error: $e');
+      }),
+    );
+  }
+
+  /// Protocol 24 over [socket]: the link has its own deadline, and no byte is
+  /// read while it computes.
+  void _startLink24(Socket socket, Dial24 dial) {
+    _watchWrites(socket);
+    final expected = dial.pins.isEmpty
+        ? null
+        : dial.pins.expected(address, _remoteOf(socket));
+    isPinned = expected != null;
+    final link = _link24 = Link24(
+      environment: dial.environment,
+      expectedFingerprint: expected,
+      now: dial.now,
+      createTimer: dial.createTimer,
+      write: _write24,
+      onConnected: (channel) {
+        linkSuite = channel.suiteName;
+        final found = identity = channel.fingerprint;
+        // the node id of the identity, as far as the rest of the client goes
+        final nodeId = HEX.encode(found.bytes.sublist(0, NodeId.length));
+        discoveredNodeId = nodeId;
+        onNodeIdDiscovered?.call(nodeId, null);
+        _handshakeVerified = true;
+        requestPeerList();
+        _reportConnected();
+      },
+      onCommand: _handleCommand24,
+      onLatency: _updateLatency,
+      onClosed: _shutdown,
+    );
+    link.start();
+    late final StreamSubscription<Uint8List> reading;
+    reading = socket.listen(
+      (data) {
+        reading.pause();
+        link.receive(data).whenComplete(reading.resume);
+      },
+      onError: (Object e) {
+        RpLog.debug('ActivePeer($address) socket error: $e');
+        _shutdown('socket_error: $e');
+      },
+      onDone: () {
+        RpLog.debug('ActivePeer($address) socket closed');
+        _shutdown('closed');
+      },
+    );
+  }
+
+  /// One frame of protocol 24. The link calls this one at a time, as nothing
+  /// may be added to a socket while it is flushed.
+  Future<void> _write24(Uint8List frame) async {
+    final socket = _socket;
+    if (socket == null) return;
+    socket.add(frame);
+    await socket.flush();
+  }
+
+  static (InternetAddress, int)? _remoteOf(Socket socket) {
+    try {
+      return (socket.remoteAddress, socket.remotePort);
+    } on SocketException {
+      return null;
+    }
+  }
+
+  void _handleCommand24(Command24 command, Uint8List body) {
+    switch (command) {
+      // answers to what the client asks, numbered as in protocol 23
+      case Command24.outboundRegisterOhRes ||
+          Command24.outboundFetchRes ||
+          Command24.outboundAckFetchRes ||
+          Command24.outboundSubscribeRes ||
+          Command24.outboundNotify ||
+          Command24.flaschenpostPutRes:
+        onCommandResponse?.call(command.byte, body);
+      default:
+        RpLog.debug('ActivePeer($address): ignoring ${command.name}');
+    }
+  }
+
   void _shutdown(String reason) {
     if (_isDisconnecting) return;
     _isDisconnecting = true;
     disconnectReason = reason;
     _handshakeTimer?.cancel();
     _handshakeTimer = null;
+    _link24?.dispose();
     _socket?.destroy(); // or close
     _socket = null;
     _handshakeVerified = false;
@@ -755,6 +902,10 @@ class ActivePeer {
   }
 
   void requestPeerList() {
+    if (protocol24) {
+      _link24?.send(Command24.requestPeerList);
+      return;
+    }
     _sendData([_cmdRequestPeerList]);
   }
 
@@ -765,6 +916,12 @@ class ActivePeer {
   /// would desync the client's FIFO response matching. (A write to a peer
   /// that has meanwhile shut down is still lost, as before.)
   void sendCommand(int command, Uint8List protobufBytes) {
+    if (protocol24) {
+      final known = Command24.of(command);
+      if (known == null) throw StateError('unknown command $command');
+      _link24?.send(known, protobufBytes);
+      return;
+    }
     final buffer = BytesBuilder();
     buffer.addByte(command);
     final lengthData = ByteData(4);
@@ -775,6 +932,8 @@ class ActivePeer {
   }
 
   void sendPeerList(List<String> peers) {
+    // a node does not take one from a light client
+    if (protocol24) return;
     RpLog.debug('ActivePeer($address): Sending Peer List (${peers.length})...');
     final msg = SendPeerList();
     for (final p in peers) {

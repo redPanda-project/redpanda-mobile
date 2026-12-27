@@ -6,6 +6,7 @@ import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/models/connection_status.dart';
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
@@ -30,6 +31,7 @@ void main() async {
         selfKeys: keys,
         seeds: ['127.0.0.1:$nodePort'],
       );
+      await useMemoryCryptoStore(client);
     });
 
     tearDown(() async {
@@ -79,11 +81,15 @@ void main() async {
       );
       expect(
         node.successCount,
-        greaterThanOrEqualTo(3),
-        reason: "The node should have answered two PINGs of the client",
+        // protocol 24 measures at most every 30 s
+        greaterThanOrEqualTo(testProtocol24 ? 2 : 3),
+        reason: "The node should have answered the PINGs of the client",
       );
+      // With protocol 24 a node that has just started closes what is dialled
+      // before it has made its key bundle, so only what follows the first
+      // "connected" counts.
       expect(
-        statuses,
+        statuses.skipWhile((s) => s != ConnectionStatus.connected),
         isNot(contains(ConnectionStatus.disconnected)),
         reason: "The connection should survive the PING/PONG exchange",
       );

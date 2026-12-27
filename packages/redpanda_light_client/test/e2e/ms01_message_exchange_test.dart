@@ -13,6 +13,7 @@ import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
@@ -45,6 +46,7 @@ void main() async {
         // mailbox. The garlic path is covered by ms04_multi_hop_garlic_test.
         hopCandidateFilter: (_) => false,
       );
+      await useMemoryCryptoStore(alice);
 
       // Create Bob
       final bobKeys = await KeyPair.generate();
@@ -55,6 +57,7 @@ void main() async {
         selfKeys: bobKeys,
         seeds: ['127.0.0.1:$nodePort'],
       );
+      await useMemoryCryptoStore(bob);
     });
 
     tearDown(() async {

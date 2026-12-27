@@ -52,16 +52,22 @@ final class SecureChannel {
   /// a [HandshakeException] means that the key can seal nothing more.
   Future<Uint8List> seal(Command24 command, [List<int> body = const []]) async {
     if (_closed) throw StateError('the channel is closed');
-    if (!command.fromClient) {
-      throw StateError('a light client does not send ${command.name}');
-    }
-    if (body.length + _tagLength > command.limit) {
-      throw StateError('${command.name} body of ${body.length} bytes');
-    }
+    checkSendable(command, body.length);
     try {
       return await _send.seal(command.byte, body);
     } on RecordException {
       throw _fail(HandshakeFailure.recordFailed);
+    }
+  }
+
+  /// Throws [StateError] unless a light client may send [command] with a body
+  /// of [bodyLength] bytes.
+  void checkSendable(Command24 command, int bodyLength) {
+    if (!command.fromClient) {
+      throw StateError('a light client does not send ${command.name}');
+    }
+    if (bodyLength + _tagLength > command.limit) {
+      throw StateError('${command.name} body of $bodyLength bytes');
     }
   }
 

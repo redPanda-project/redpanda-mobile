@@ -9,8 +9,10 @@ final dbProvider = Provider<AppDatabase>((ref) {
 final redPandaClientProvider = Provider<RedPandaClient>((ref) {
   return RedPandaIsolateClient(
     seeds: RedPandaLightClient.defaultSeeds,
-    // --dart-define=RP_PROTOCOL24=true; nothing on the wire depends on it yet.
+    // --dart-define=RP_PROTOCOL24=true: speak protocol 24 only.
     protocol24: const bool.fromEnvironment('RP_PROTOCOL24'),
+    // --dart-define=RP_SEED_PINS=ip:port=<64 hex>,...: read with it only.
+    seedPins: const String.fromEnvironment('RP_SEED_PINS'),
   );
 });
 

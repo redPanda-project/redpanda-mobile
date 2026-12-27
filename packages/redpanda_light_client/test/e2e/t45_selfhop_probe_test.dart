@@ -11,6 +11,7 @@ import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
@@ -54,6 +55,7 @@ void main() async {
         seeds: [address],
         socketFactory: onlyNode,
       );
+      await useMemoryCryptoStore(alice);
       final bobKeys = await KeyPair.generate();
       bob = RedPandaLightClient(
         protocol24: testProtocol24,
@@ -63,6 +65,7 @@ void main() async {
         seeds: [address],
         socketFactory: onlyNode,
       );
+      await useMemoryCryptoStore(bob);
     });
 
     tearDown(() async {

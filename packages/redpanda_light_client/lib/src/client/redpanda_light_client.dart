@@ -18,6 +18,7 @@ import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
 import 'package:redpanda_light_client/src/client/crypto_state.dart';
 import 'package:redpanda_light_client/src/client/failed_dials.dart';
 import 'package:redpanda_light_client/src/crypto/identity/bundle_verifier.dart';
+import 'package:redpanda_light_client/src/crypto/identity/fingerprint.dart';
 import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
@@ -64,6 +65,10 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:redpanda_light_client/src/models/peer_stats.dart';
 import 'package:redpanda_light_client/src/models/peer_stats_snapshot.dart';
 
+import 'package:redpanda_light_client/src/network/seed_pins.dart';
+import 'package:redpanda_light_client/src/network/v24/handshake.dart';
+import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
+import 'package:redpanda_light_client/src/network/v24/link24.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
 /// Whether a sealed rotation [box] is too large for one packet. One that
@@ -361,10 +366,41 @@ class RedPandaLightClient implements RedPandaClient {
   /// Whether [group] was unregistered while something was working on it.
   bool _isGone(_GroupState group) => !identical(_groups[group.groupId], group);
 
-  /// Runtime switch for protocol 24, off by default. On means the client is
-  /// meant to speak protocol 24 only, off protocol 23 only. So far it is only
-  /// handed through: nothing on the wire depends on it.
+  /// Runtime switch for protocol 24, off by default. On means the client
+  /// speaks protocol 24 only, off protocol 23 only. On, it dials nobody before
+  /// [cryptoReady], and never without a root to trust. Until the client takes
+  /// hop keys from key bundles it has no garlic hop candidates then.
   final bool protocol24;
+
+  /// The identities expected at pinned addresses (see [SeedPins.parse]); read
+  /// only with [protocol24] on.
+  late final SeedPins _pins;
+
+  /// What protocol-24 connections are dialled with; null until [cryptoReady].
+  Dial24? _dial24;
+  StreamSubscription<AppliedPolicy>? _policyChanges;
+
+  /// How long a handshake waits for the judgement of a policy of the node,
+  /// which goes on behind it.
+  static const Duration policyWait = Duration(seconds: 3);
+
+  /// Policies of nodes that may wait for their judgement at once.
+  static const int maxPoliciesWaiting = 4;
+  int _policiesWaiting = 0;
+
+  /// For this long after a policy took effect, the end of a connection is not
+  /// held against its node: nodes close and re-sign then.
+  static const Duration policyGrace = Duration(minutes: 5);
+  DateTime? _policyAppliedAt;
+
+  /// The identity last authenticated behind an address in this run.
+  final Map<String, Fingerprint> _identities = {};
+  final Set<String> _identityChangeSaid = {};
+
+  DateTime? _lastPinLine;
+  DateTime? _lastSuiteLine;
+  bool _redialScheduled = false;
+  final TimerFactory? _createTimer;
 
   /// Content of a `redpanda-policy-root` file naming a test root for the
   /// signed crypto policy, or null. For tests and the lab only; the app never
@@ -403,6 +439,172 @@ class RedPandaLightClient implements RedPandaClient {
       await _cryptoState?.accept(signedPolicy) ??
       const PolicyResult(PolicyDecision.notStored, 0);
 
+  /// [acceptPolicy] as a handshake sees it: not read while too many wait, and
+  /// [PolicyDecision.notStored] if it takes too long, with no epoch in both
+  /// cases.
+  Future<PolicyResult> _acceptFromNode(Uint8List signedPolicy) {
+    const unjudged = PolicyResult(PolicyDecision.notStored, 0);
+    if (_policiesWaiting >= maxPoliciesWaiting) return Future.value(unjudged);
+    _policiesWaiting++;
+    final answer = Completer<PolicyResult>();
+    final timer = (_createTimer ?? Timer.new)(policyWait, () {
+      if (!answer.isCompleted) answer.complete(unjudged);
+    });
+    unawaited(
+      acceptPolicy(signedPolicy)
+          .then(
+            (result) {
+              if (!answer.isCompleted) answer.complete(result);
+            },
+            onError: (Object e, StackTrace stack) {
+              if (!answer.isCompleted) answer.completeError(e, stack);
+            },
+          )
+          .whenComplete(() {
+            _policiesWaiting--;
+            timer.cancel();
+          }),
+    );
+    return answer.future;
+  }
+
+  /// Waits for the policy in effect, which protocol 24 dials with.
+  void _openProtocol24() {
+    final state = _cryptoState;
+    if (state == null) {
+      RpLog.info('protocol 24: no root to trust, not connecting');
+      return;
+    }
+    state.ready.then(
+      (_) {
+        if (_disconnected) return;
+        _dial24 = Dial24(
+          environment: HandshakeEnvironment(
+            registry: crypto.registry,
+            currentPolicy: () => state.policy!.current,
+            acceptPolicy: _acceptFromNode,
+            bundles: state.bundles!,
+            random: crypto.random,
+          ),
+          pins: _pins,
+          now: _now,
+          createTimer: _createTimer,
+        );
+        _policyChanges = state.policy!.changes.listen((_) {
+          _policyAppliedAt = _now();
+          _nextRetryTime.clear();
+          _retryCounts.clear();
+          _redialSoon();
+        });
+        _runConnectionCheck();
+      },
+      onError: (Object _) {
+        RpLog.info('protocol 24: no crypto policy, not connecting');
+      },
+    );
+  }
+
+  /// One connection check for all who ask in this turn. A callback of a peer
+  /// must not run one itself: a check may be walking the peers right then.
+  void _redialSoon() {
+    if (_redialScheduled) return;
+    _redialScheduled = true;
+    scheduleMicrotask(() {
+      _redialScheduled = false;
+      if (!_disconnected) _runConnectionCheck();
+    });
+  }
+
+  /// Whether the client can offer a LINK suite at all.
+  bool get _canOffer {
+    final environment = _dial24!.environment;
+    return LinkNegotiator(
+      environment.registry,
+      environment.currentPolicy(),
+    ).offer().isNotEmpty;
+  }
+
+  bool _inPolicyGrace() {
+    final applied = _policyAppliedAt;
+    if (applied == null) return false;
+    final since = _now().difference(applied);
+    return !since.isNegative && since < policyGrace;
+  }
+
+  /// An info line at most once a minute.
+  bool _due(DateTime? last) =>
+      last == null || _now().difference(last) >= const Duration(minutes: 1);
+
+  /// Books the end of a connection that was not ours to end. [established]:
+  /// it had been connected.
+  void _noteLost(ActivePeer peer, {required bool established}) {
+    final address = peer.address;
+    // Only of a connection that never came up: what the handshake says about
+    // the node, if anything.
+    final failure = established ? null : peer.handshakeFailure;
+    // an `Alert` is not authenticated, whatever it led to
+    final alerted = !established && peer.alerted;
+    final refusal = !alerted && (failure?.refusal ?? false);
+    final ruled = alerted || failure != null;
+    final held = peer.heldEpoch;
+    final newer =
+        ruled &&
+        held > 0 &&
+        (_dial24?.environment.currentPolicy().epoch ?? 0) > held;
+    if (ruled) {
+      RpLog.debug(
+        'RedPandaLightClient: handshake with $address failed: '
+        '${failure?.name ?? 'alert'}',
+      );
+    }
+    if (failure == HandshakeFailure.pinMismatch && _due(_lastPinLine)) {
+      _lastPinLine = _now();
+      RpLog.info(
+        'protocol 24: the node at $address does not have the pinned identity',
+      );
+    }
+    if (failure == HandshakeFailure.noCommonSuite &&
+        !newer &&
+        _due(_lastSuiteLine)) {
+      _lastSuiteLine = _now();
+      RpLog.info('protocol 24: no common link suite with a node');
+    }
+    // our policy moved on meanwhile: dial again at once, nothing is held
+    // against anybody
+    if (newer) {
+      _redialSoon();
+      return;
+    }
+    // Before the node has authenticated itself nothing is stored about it,
+    // and a refusal by suite, bundle or policy is no fault of anybody.
+    if (refusal || _inPolicyGrace()) {
+      _handleBackoff(address);
+      return;
+    }
+    if (!established) _noteFailedDial(address);
+    if (ruled) {
+      _handleBackoff(address);
+    } else {
+      _recordConnectionFailure(address);
+    }
+  }
+
+  /// Whether another node answers at the address of [peer] than before, which
+  /// is also said once per address.
+  bool _noteIdentity(ActivePeer peer) {
+    final found = peer.identity;
+    if (found == null) return false;
+    final known = _identities[peer.address];
+    _identities[peer.address] = found;
+    if (known == null || known == found) return false;
+    if (_identityChangeSaid.add(peer.address)) {
+      RpLog.info(
+        'protocol 24: a known address answers with another node identity',
+      );
+    }
+    return true;
+  }
+
   ClientCryptoState? _createCryptoState(Duration persistTimeout) {
     if (!protocol24) return null;
     final registry = crypto.registry;
@@ -427,6 +629,11 @@ class RedPandaLightClient implements RedPandaClient {
     List<String> seeds = defaultSeeds,
     this.protocol24 = false,
     this.testRootJson,
+    // Read only with [protocol24] on; see [SeedPins.parse]. Unreadable pins,
+    // and pins that leave a seed unchecked, are an [ArgumentError].
+    String seedPins = '',
+    // Timers of the protocol-24 connections (tests).
+    this._createTimer,
     // How long the app has to confirm that it stored a crypto policy.
     Duration policyPersistTimeout = const Duration(seconds: 10),
     SocketFactory? socketFactory,
@@ -462,9 +669,13 @@ class RedPandaLightClient implements RedPandaClient {
            // reconnects took ~2 min even though the network was back.
            ((h, p) => Socket.connect(h, p, timeout: connectTimeout)),
        _peerRepository = peerRepository ?? InMemoryPeerRepository() {
+    _pins = protocol24
+        ? (SeedPins.parse(seedPins)..requirePinned(seeds))
+        : SeedPins.none;
     _hopSelector = HopSelector(
       _peerRepository,
-      candidateFilter: hopCandidateFilter,
+      // on protocol 24 no stored key is one of a checked key bundle
+      candidateFilter: hopCandidateFilter ?? (protocol24 ? (_) => false : null),
       nodeScorer: _nodeScorer,
       softExclude: _ownMailboxHosts,
       dialFailing: _failedDials.failing,
@@ -474,6 +685,7 @@ class RedPandaLightClient implements RedPandaClient {
     );
     _rgbBuilder = RgbBuilder(_hopSelector);
     _cryptoState = _createCryptoState(policyPersistTimeout);
+    if (protocol24) _openProtocol24();
     _peerRepository.load().then((_) {
       _peerRepository.addAll(seeds);
       // Fast boot: Trigger immediate check after load
@@ -712,6 +924,8 @@ class RedPandaLightClient implements RedPandaClient {
 
   Future<void> _runConnectionCheck() async {
     _logNotConnected();
+    // nothing to dial with yet
+    if (protocol24 && _dial24 == null) return;
 
     RpLog.debug(
       'RedPandaLightClient: Running connection check. Known peers: ${_peerRepository.knownAddresses.length}',
@@ -791,6 +1005,10 @@ class RedPandaLightClient implements RedPandaClient {
       victim.disconnect();
     }
 
+    // Without a LINK suite to offer there is nothing to dial for; the app has
+    // been told that an update is required.
+    if (protocol24 && !_canOffer) return;
+
     // 3. Slot Filling
     // Identify Best Candidates from Repository
     // Strategy: Reserve 3 slots for Core (Best), 2 for Roaming (Random/New)
@@ -809,7 +1027,7 @@ class RedPandaLightClient implements RedPandaClient {
       if (_peers.containsKey(address) ||
           _dialsInFlight.contains(address) ||
           _livePeerFor(address)?.isDisconnected == false ||
-          _waitInBackoff(address)) {
+          _notNow(address)) {
         continue;
       }
       toConnect.add(address);
@@ -830,7 +1048,7 @@ class RedPandaLightClient implements RedPandaClient {
       if (!_peers.containsKey(candidate.address) &&
           !_dialsInFlight.contains(candidate.address) &&
           !toConnect.contains(candidate.address)) {
-        if (_waitInBackoff(candidate.address)) continue;
+        if (_notNow(candidate.address)) continue;
         toConnect.add(candidate.address);
         connectedCount++;
       }
@@ -844,7 +1062,7 @@ class RedPandaLightClient implements RedPandaClient {
         if (!_peers.containsKey(addr) &&
             !_dialsInFlight.contains(addr) &&
             !toConnect.contains(addr)) {
-          if (_waitInBackoff(addr)) continue;
+          if (_notNow(addr)) continue;
           toConnect.add(addr);
           connectedCount++;
         }
@@ -899,7 +1117,7 @@ class RedPandaLightClient implements RedPandaClient {
             address: address,
             selfNodeId: selfNodeId,
             selfKeys: selfKeys,
-            protocol24: protocol24,
+            dial24: _dial24,
             socketFactory: _socketFactory,
             handshakeDeadline: handshakeTimeout,
             onStatusChange: (status) {
@@ -911,7 +1129,7 @@ class RedPandaLightClient implements RedPandaClient {
               if (status == ConnectionStatus.connected) {
                 established = true;
                 _failedDials.connected(address);
-                _diagConnUp(peer);
+                _diagConnUp(peer, identityChanged: _noteIdentity(peer));
               }
               _updateStatus(status);
               if (status == ConnectionStatus.connected) {
@@ -939,8 +1157,7 @@ class RedPandaLightClient implements RedPandaClient {
                 _intentionalDisconnects.remove(address);
                 _handleBackoff(address); // Still backoff to ensure we rotate
               } else {
-                if (!established) _noteFailedDial(address);
-                _recordConnectionFailure(address);
+                _noteLost(peer, established: established);
                 if (established) _resumeFetchesOf(peer);
               }
             },
@@ -1174,6 +1391,10 @@ class RedPandaLightClient implements RedPandaClient {
     return next != null && _now().isBefore(next);
   }
 
+  /// Whether [address] must not be dialled in this cycle.
+  bool _notNow(String address) =>
+      _waitInBackoff(address) || (protocol24 && !_pins.mayDial(address));
+
   /// Counts a dial that never connected, but only while another connection is
   /// usable: otherwise the cause is likely on our side.
   void _noteFailedDial(String address) {
@@ -1327,7 +1548,7 @@ class RedPandaLightClient implements RedPandaClient {
   @visibleForTesting
   int get diagSuppressedDialsForTesting => _diagSuppressedDials;
 
-  void _diagConnUp(ActivePeer peer) {
+  void _diagConnUp(ActivePeer peer, {required bool identityChanged}) {
     if (!RpDiag.enabled) return;
     _diagSyncDialFailState();
     _diagDialFailClass.remove(peer.address);
@@ -1340,6 +1561,8 @@ class RedPandaLightClient implements RedPandaClient {
           .inMilliseconds,
       DiagKey.mailboxHost: _diagIsMailboxHost(peer.address),
       DiagKey.peers: _sendablePeers.length,
+      DiagKey.pinned: peer.protocol24 ? peer.isPinned : null,
+      DiagKey.identityChanged: peer.protocol24 ? identityChanged : null,
     });
   }
 
@@ -1931,6 +2154,7 @@ class RedPandaLightClient implements RedPandaClient {
     if (_disconnected) return; // idempotent: the teardown runs exactly once
     _disconnected = true;
     _connectionTimer?.cancel();
+    _policyChanges?.cancel();
     _cryptoState?.close();
     _pollingEnabled = false; // stop the self-rescheduling poll loop (T27)
     _nextPollAt = null;

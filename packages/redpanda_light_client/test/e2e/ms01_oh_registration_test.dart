@@ -14,6 +14,7 @@ import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 import 'redpanda_node_launcher.dart';
 import 'test_helpers.dart';
@@ -39,6 +40,7 @@ void main() async {
         selfKeys: keys,
         seeds: ['127.0.0.1:$nodePort'],
       );
+      await useMemoryCryptoStore(client);
     });
 
     tearDown(() async {

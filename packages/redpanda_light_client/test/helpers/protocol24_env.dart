@@ -7,15 +7,21 @@ import 'dart:io';
 /// - `RP_PROTOCOL24=true` (or `1`) switches protocol 24 on; empty, `false` and
 ///   `0` leave it off, anything else is an [ArgumentError].
 /// - `RP_TEST_ROOT=<path>` names a test root file for the crypto policy.
+/// - `RP_SEED_PINS=<pins>` pins node identities, see `SeedPins.parse`.
 class Protocol24Env {
   Protocol24Env(Map<String, String> environment)
     : protocol24 = _switch(environment['RP_PROTOCOL24']),
-      testRootPath = _absolute(environment['RP_TEST_ROOT']);
+      testRootPath = _absolute(environment['RP_TEST_ROOT']),
+      seedPins = environment['RP_SEED_PINS']?.trim() ?? '';
 
   final bool protocol24;
 
   /// Absolute, because a node runs in its own working directory.
   final String? testRootPath;
+
+  /// `RP_SEED_PINS=ip:port=<64 hex>,...`, for runs against nodes whose
+  /// identity is known beforehand; the clients read it with protocol 24 only.
+  final String seedPins;
 
   String? get testRootJson {
     final path = testRootPath;
@@ -56,3 +62,4 @@ class Protocol24Env {
 final testProtocol24Env = Protocol24Env(Platform.environment);
 final bool testProtocol24 = testProtocol24Env.protocol24;
 final String? testRootJson = testProtocol24Env.testRootJson;
+final String testSeedPins = testProtocol24Env.seedPins;

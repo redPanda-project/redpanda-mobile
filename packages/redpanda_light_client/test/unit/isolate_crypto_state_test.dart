@@ -47,6 +47,7 @@ void _worker(SendPort mainSendPort) {
           List<String> seeds = const [],
           bool protocol24 = false,
           String? testRootJson,
+          String seedPins = '',
         }) => _Client(
           selfNodeId: selfNodeId,
           selfKeys: selfKeys,

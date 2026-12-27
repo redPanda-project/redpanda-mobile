@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
+import 'package:redpanda_light_client/src/network/seed_pins.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/client/pending_command_queue.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
@@ -159,16 +160,23 @@ class RedPandaIsolateClient implements RedPandaClient {
   /// See [RedPandaLightClient.testRootJson]; handed to every worker.
   final String? testRootJson;
 
+  /// The seed pins of protocol 24; handed to every worker.
+  final String seedPins;
+
   RedPandaIsolateClient({
     NodeId? selfNodeId,
     KeyPair? selfKeys,
     this.seeds = const [],
     this.protocol24 = false,
     this.testRootJson,
+    // As in [RedPandaLightClient]; judged here as well, before there is a
+    // worker that would die of it again and again.
+    this.seedPins = '',
     void Function(SendPort)? workerEntryPoint,
   }) : _explicitNodeId = selfNodeId,
        _explicitKeys = selfKeys,
        _workerEntryPointOverride = workerEntryPoint {
+    if (protocol24) SeedPins.parse(seedPins).requirePinned(seeds);
     RpDiag.addListener(_onDiagnosticsChanged);
     _startIsolate();
   }
@@ -271,6 +279,7 @@ class RedPandaIsolateClient implements RedPandaClient {
         seeds: seeds,
         protocol24: protocol24,
         testRootJson: testRootJson,
+        seedPins: seedPins,
       ),
     );
     _replayState(port);
@@ -992,6 +1001,7 @@ void runWorker(
         List<String> seeds,
         bool protocol24,
         String? testRootJson,
+        String seedPins,
       })
       createClient =
       RedPandaLightClient.new,
@@ -1021,6 +1031,7 @@ void runWorker(
         seeds: message.seeds,
         protocol24: message.protocol24,
         testRootJson: message.testRootJson,
+        seedPins: message.seedPins,
       );
 
       // Listen to client streams and forward to main isolate

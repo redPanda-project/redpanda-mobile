@@ -126,6 +126,18 @@ root).
   `confirmPolicyPersisted` (`CmdPolicyPersisted`), and the app never writes
   over anything but what the request names in `replaces`. None of this exists
   unless `RedPandaClient.keepsCryptoState`.
+- **Protocol 24 on the wire** (light client, off by default;
+  `--dart-define=RP_PROTOCOL24=true`, tests `RP_PROTOCOL24`): with the switch
+  on the client dials protocol 24 only (`network/v24/`, entered through
+  `ActivePeer`), with it off protocol 23 only, and the protocol-23 path stays
+  as it is. Gate: nothing is dialled before `cryptoReady` (tests and the lab
+  restore a state, `test/helpers/memory_crypto_store.dart`), never without a
+  root to trust, and no stored hop key is used. A failed handshake writes
+  nothing about a node to the peer repository before the node has
+  authenticated itself. Seed pins: `--dart-define=RP_SEED_PINS=ip:port=<64
+  hex>,...` (`network/seed_pins.dart`), IPv4 only; with pins every seed needs
+  one and host names are not dialled. Connection set-up is timed with
+  `packages/redpanda_light_client/tool/measure_handshake.dart`.
 - **Frozen bytes**: `test/golden/**` (package and app) and
   `test/golden/fixtures/replay_vectors.json` pin today's wire and stored bytes
   and the order and size of every random draw. Do not edit them in passing and
