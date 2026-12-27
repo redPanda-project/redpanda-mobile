@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
 import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
@@ -14,11 +15,13 @@ import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
 import 'package:redpanda_light_client/src/network/v24/link24.dart';
+import 'package:redpanda_light_client/src/network/v24/secure_channel.dart';
 import 'package:test/test.dart';
 
 import '../crypto_core/support/policy_fixtures.dart';
 import '../helpers/fake_time.dart';
 import '../helpers/node24.dart';
+import '../helpers/node24_gate.dart';
 
 late TestPolicies _signer;
 late Node24Identity _identity;
@@ -35,17 +38,63 @@ class _Link {
 
   /// What the client wrote and the node has not read.
   final List<Uint8List> written = [];
+  int writes = 0;
+
+  /// While true, the writes are not taken before [take].
+  bool stalled = false;
+  final List<Completer<void>> _untaken = [];
+
+  Future<void> _write(Uint8List frame) {
+    // one at a time, as a socket needs it
+    expect(_untaken, isEmpty);
+    writes++;
+    written.add(frame);
+    if (!stalled) return Future.value();
+    _untaken.add(Completer());
+    return _untaken.single.future;
+  }
+
+  /// Takes the frame that waits.
+  Future<void> take() async {
+    _untaken.removeAt(0).complete();
+    await settle();
+  }
+
+  /// Takes everything from here on.
+  Future<void> resume() async {
+    stalled = false;
+    if (_untaken.isNotEmpty) await take();
+  }
+
+  /// Lets long chains of frames finish.
+  Future<void> settle() async {
+    for (var i = 0; i < 20; i++) {
+      await pumpEventQueue(times: 500);
+    }
+  }
+
+  /// [count] PINGs of the node and one command behind them, as one read.
+  Future<List<int>> flood(int count) async => [
+    for (var i = 0; i < count; i++) ...await node.send(Command24.ping.byte),
+    ...await node.send(Command24.outboundNotify.byte, [1]),
+  ];
 
   /// The node's answers the client has not read.
   final List<Uint8List> answers = [];
 
   bool connected = false;
+  SecureChannel? channel;
   final List<(Command24, Uint8List)> commands = [];
   final List<int> latencies = [];
   String? closedWith;
 
-  static Future<_Link> start() async {
-    final registry = SuiteRegistry.standard(StandardCryptoProvider());
+  static Future<_Link> start({
+    CryptoProvider? provider,
+    void Function(_Link wire)? built,
+  }) async {
+    final registry = SuiteRegistry.standard(
+      provider ?? StandardCryptoProvider(),
+    );
     final service = await PolicyService.create(
       _signer.registry,
       TrustedRoot(_signer.profile(testnetProfile), 1, _baseline),
@@ -64,14 +113,19 @@ class _Link {
         ),
         random: StandardCryptoProvider().random,
       ),
-      write: wire.written.add,
-      onConnected: (_) => wire.connected = true,
+      write: wire._write,
+      onConnected: (channel) {
+        wire.connected = true;
+        wire.channel = channel;
+      },
       onCommand: (command, body) => wire.commands.add((command, body)),
       onLatency: wire.latencies.add,
       onClosed: (reason) => wire.closedWith = reason,
       now: wire.time.clock,
       createTimer: wire.time.create,
-    )..start();
+    );
+    built?.call(wire);
+    wire.link.start();
     await pumpEventQueue();
     return wire;
   }
@@ -276,5 +330,195 @@ void main() {
     await wire.time.advance(const Duration(minutes: 1));
     expect(wire.written, isEmpty);
     expect(wire.closedWith, isNull);
+  });
+
+  test('erases the traffic keys when it is disposed of', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    expect(wire.channel!.isClosed, isFalse);
+    wire.link.dispose();
+    expect(wire.channel!.isClosed, isTrue);
+  });
+
+  group('a node that does not take what is written', () {
+    // enough PONGs to fill what may wait
+    const flood = 4000;
+
+    test('is read no further, and closed after 30 s', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      final bytes = await wire.flood(flood);
+      wire.stalled = true;
+      var processed = false;
+      unawaited(wire.link.receive(bytes).then((_) => processed = true));
+      await wire.settle();
+      expect(processed, isFalse);
+      expect(wire.commands, isEmpty);
+      expect(wire.written, hasLength(1));
+
+      await wire.time.advance(const Duration(seconds: 25));
+      expect(wire.closedWith, isNull);
+      await wire.time.advance(const Duration(seconds: 10));
+      expect(wire.closedWith, 'protocol24_write_stalled');
+      await wire.settle();
+      expect(processed, isTrue);
+      expect(wire.commands, isEmpty);
+      expect(wire.written, hasLength(1));
+      expect(wire.time.pending, isEmpty);
+    });
+
+    test('but slowly is not cut, and nothing is lost', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      final bytes = await wire.flood(flood);
+      wire.stalled = true;
+      var processed = false;
+      unawaited(wire.link.receive(bytes).then((_) => processed = true));
+      await wire.settle();
+      // 100 s in which no frame of it is opened
+      for (var i = 0; i < 5; i++) {
+        await wire.time.advance(const Duration(seconds: 20));
+        await wire.take();
+      }
+      expect(wire.closedWith, isNull);
+      expect(wire.commands, isEmpty);
+
+      await wire.resume();
+      expect(processed, isTrue);
+      expect(wire.commands, hasLength(1));
+      expect(wire.written, hasLength(flood));
+      expect(wire.closedWith, isNull);
+    });
+
+    test('is not taken as silent while a PING is stuck behind it', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      // a PING that stays unanswered so far
+      await wire.time.advance(const Duration(seconds: 10));
+      wire.stalled = true;
+      wire.link.send(Command24.requestPeerList);
+      await wire.time.advance(const Duration(seconds: 25));
+      await wire.resume();
+      await wire.time.advance(const Duration(seconds: 10));
+      expect(wire.closedWith, isNull);
+    });
+
+    test('is given 30 s anew after a suspension, once', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      wire.stalled = true;
+      await wire.traffic(Command24.ping.byte);
+      await wire.time.jump(const Duration(minutes: 10));
+      expect(wire.closedWith, isNull);
+      await wire.time.advance(const Duration(seconds: 25));
+      expect(wire.closedWith, isNull);
+      await wire.time.jump(const Duration(seconds: 16));
+      expect(wire.closedWith, 'protocol24_write_stalled');
+    });
+
+    test('has a limit for what the app sends', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      wire.stalled = true;
+      final packet = Uint8List(30000);
+      var sent = 0;
+      while (sent <= Link24.maxUnwrittenBytes - packet.length) {
+        wire.link.send(Command24.flaschenpostV2, packet);
+        sent += packet.length;
+      }
+      await pumpEventQueue();
+      expect(wire.closedWith, isNull);
+      wire.link.send(Command24.flaschenpostV2, packet);
+      wire.link.send(Command24.flaschenpostV2, packet);
+      await pumpEventQueue();
+      expect(wire.closedWith, 'protocol24_write_queue_full');
+    });
+  });
+
+  group('the round trip is not', () {
+    for (final (name, moved, tickFirst, expected) in [
+      ('a suspension, PONG first', const Duration(minutes: 10), false, <int>[]),
+      ('a suspension, tick first', const Duration(minutes: 10), true, [0]),
+      ('a clock set back', const Duration(minutes: -10), false, <int>[]),
+    ]) {
+      test(name, () async {
+        final wire = await _Link.start();
+        await wire.pump();
+        await wire.time.advance(const Duration(seconds: 10));
+        await wire.toNode();
+        wire.latencies.clear();
+        if (tickFirst) {
+          await wire.time.jump(moved);
+          // the old PONG is not taken for that of the new PING
+          await wire.toClient();
+          expect(wire.latencies, isEmpty);
+        } else {
+          wire.time.now = wire.time.now.add(moved);
+        }
+        await wire.pump();
+        expect(wire.latencies, expected);
+      });
+    }
+  });
+
+  test('closes although every check comes late', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    for (var i = 0; i < 4 && wire.closedWith == null; i++) {
+      await wire.time.jump(const Duration(seconds: 16));
+    }
+    expect(wire.closedWith, 'protocol24_silent');
+  });
+
+  test('starts over when the clock is set back', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    wire.time.now = wire.time.now.subtract(const Duration(hours: 1));
+    await wire.time.fire();
+    await wire.toNode();
+    expect(wire.pings, 2);
+  });
+
+  test('a refused header of the handshake is named by it', () async {
+    final wire = await _Link.start();
+    await wire.link.receive(frameBytes(HandshakeType.finished, const []));
+    expect(wire.link.failure, HandshakeFailure.unexpectedType);
+    expect(wire.closedWith, 'protocol24_unexpectedType');
+  });
+
+  test('does nothing after dispose, at whatever step it comes', () async {
+    final gate = Gate();
+    final provider = GatedProvider(StandardCryptoProvider(), gate);
+    var aborted = true;
+    for (var at = 1; aborted; at++) {
+      gate
+        ..reset()
+        ..aborted = false;
+      late _Link wire;
+      var after = -1;
+      var connectedBefore = false;
+      gate.abortAt(at, () {
+        after = wire.writes;
+        connectedBefore = wire.connected;
+        wire.link.dispose();
+      }, after: true);
+      await _Link.start(provider: provider, built: (link) => wire = link);
+      await wire.pump();
+      // one more frame, so that opening a traffic frame is a step too
+      if (!gate.aborted && wire.connected) {
+        await wire.traffic(Command24.outboundNotify.byte, [1]);
+        await wire.pump();
+      }
+      aborted = gate.aborted;
+      if (!aborted) break;
+      expect(wire.writes, after, reason: 'step $at');
+      expect(wire.connected, connectedBefore, reason: 'step $at');
+      expect(wire.closedWith, isNull, reason: 'step $at');
+      expect(wire.link.failure, isNull, reason: 'step $at');
+      expect(wire.time.pending, isEmpty, reason: 'step $at');
+      for (final secret in gate.secrets) {
+        expect(secret, everyElement(0), reason: 'step $at');
+      }
+    }
   });
 }

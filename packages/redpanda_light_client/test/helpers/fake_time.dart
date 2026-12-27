@@ -41,6 +41,14 @@ class FakeTime {
     await pumpEventQueue();
   }
 
+  /// Fires every timer without moving the clock.
+  Future<void> fire() async {
+    for (final timer in [..._timers]) {
+      if (timer.isActive) timer.fire();
+    }
+    await pumpEventQueue();
+  }
+
   /// The clock jumps, as after a suspension: what is overdue fires once, late.
   Future<void> jump(Duration time) async {
     now = now.add(time);

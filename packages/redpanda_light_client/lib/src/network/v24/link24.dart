@@ -33,9 +33,22 @@ final class Link24 {
   /// A longer gap between two checks means the process did not run.
   static const Duration suspensionGap = Duration(seconds: 15);
 
+  /// How long the node has to take the bytes of one frame.
+  static const Duration writeTimeout = Duration(seconds: 30);
+
+  /// With more than this waiting to be taken by the node, no further frame of
+  /// it is processed. The value of the node.
+  static const int backpressureBytes = 64 * 1024;
+
+  /// With more than this waiting, what the app sends ends the connection.
+  static const int maxUnwrittenBytes = 4 * 1024 * 1024;
+
   final Handshake _handshake;
   final Duration _deadline;
-  final void Function(Uint8List frame) write;
+
+  /// Writes one frame; completes when the socket has taken its bytes, and is
+  /// not called again before.
+  final Future<void> Function(Uint8List frame) write;
   final void Function(SecureChannel channel) onConnected;
   final void Function(Command24 command, Uint8List body) onCommand;
   final void Function(int latencyMs) onLatency;
@@ -45,10 +58,18 @@ final class Link24 {
 
   final FrameReader _reader = FrameReader();
 
-  /// Received bytes are processed, and frames sealed, strictly one after the
-  /// other.
+  /// Received bytes are processed, and frames sealed and written, strictly one
+  /// after the other.
   Future<void> _rx = Future.value();
   Future<void> _tx = Future.value();
+
+  /// The bytes of the frames in [_tx].
+  int _unwritten = 0;
+
+  /// Since when the socket has not taken the frame being written, and what
+  /// completes when it has, or at the end.
+  DateTime? _writingSince;
+  Completer<void>? _taken;
 
   SecureChannel? _channel;
   Timer? _timer;
@@ -63,8 +84,14 @@ final class Link24 {
   /// When the PING that has to end the silence went out.
   DateTime? _probedAt;
 
-  /// The PING whose PONG is measured.
+  /// The PING whose PONG is measured: the last one. The PONGs come in the
+  /// order of the PINGs, so it is the one that leaves none unanswered.
   DateTime? _latencyFrom;
+  int _unansweredPings = 0;
+
+  /// Whether the times have been started over after a gap and nothing has
+  /// been opened since.
+  bool _startedOver = false;
 
   Link24({
     required HandshakeEnvironment environment,
@@ -105,13 +132,14 @@ final class Link24 {
     _rx = _rx
         .then((_) async {
           final frame = await hello;
-          if (!_closed) write(frame);
+          if (!_closed) _queueFrame(frame);
         })
         .catchError(_fail);
   }
 
   /// Takes received bytes. Completes when every complete frame in them has
-  /// been processed; the caller stops reading until then.
+  /// been processed, and, with [backpressureBytes] waiting, written bytes have
+  /// been taken; the caller stops reading until then.
   Future<void> receive(List<int> bytes) => _rx = _rx
       .then((_) async {
         if (_closed) return;
@@ -130,6 +158,7 @@ final class Link24 {
           } else {
             await _trafficFrame(channel, frame);
           }
+          if (_unwritten > backpressureBytes) await _tx;
         }
       })
       .catchError(_fail);
@@ -141,11 +170,38 @@ final class Link24 {
     final channel = _channel;
     if (_closed || channel == null) return;
     channel.checkSendable(command, body.length);
+    if (_unwritten > maxUnwrittenBytes) {
+      // not from inside the call of the sender
+      scheduleMicrotask(() => _close('protocol24_write_queue_full'));
+      return;
+    }
+    _queue(
+      // as on the wire, with the tag
+      frameHeaderLength + body.length + channel.minimumLength(command.byte),
+      () => channel.seal(command, body),
+    );
+  }
+
+  void _queueFrame(Uint8List frame) => _queue(frame.length, () async => frame);
+
+  void _queue(int size, Future<Uint8List> Function() frame) {
+    _unwritten += size;
     _tx = _tx
         .then((_) async {
           if (_closed) return;
-          final frame = await channel.seal(command, body);
-          if (!_closed) write(frame);
+          final bytes = await frame();
+          if (_closed) return;
+          _writingSince = _now();
+          final taken = _taken = Completer<void>();
+          void done([Object? _]) {
+            if (!taken.isCompleted) taken.complete();
+          }
+
+          // a failed write is the socket's to report
+          unawaited(write(bytes).then(done, onError: done));
+          await taken.future;
+          _writingSince = null;
+          _unwritten -= size;
         })
         .catchError(_fail);
   }
@@ -156,6 +212,8 @@ final class Link24 {
     _timer?.cancel();
     _handshake.abort();
     _handshake.established?.close();
+    final taken = _taken;
+    if (taken != null && !taken.isCompleted) taken.complete();
   }
 
   void _close(String reason) {
@@ -169,23 +227,29 @@ final class Link24 {
     if (_closed) return;
     final failure = switch (error) {
       HandshakeException() => error.failure,
-      FrameException() => HandshakeFailure.ofFrameFault(error.fault),
+      FrameException() => _frameFailure(error.fault),
       _ => HandshakeFailure.internalError,
     };
     _failure = failure;
     _close('protocol24_${failure.name}');
   }
 
+  HandshakeFailure _frameFailure(FrameFault fault) {
+    if (_channel != null) return HandshakeFailure.ofFrameFault(fault);
+    // the handshake records it, so that both name the same
+    _handshake.refuseFrame(fault);
+    return _handshake.failure!;
+  }
+
   Future<void> _handshakeFrame(Frame frame) async {
     final answer = await _handshake.receive(frame);
     if (_closed) return;
-    answer.forEach(write);
+    answer.forEach(_queueFrame);
     final channel = _handshake.established;
     if (channel == null) return;
     _channel = channel;
     // right behind the own Finished
-    _lastPing = _latencyFrom = _now();
-    send(Command24.ping);
+    _ping(_now());
   }
 
   Future<void> _trafficFrame(SecureChannel channel, Frame frame) async {
@@ -193,6 +257,7 @@ final class Link24 {
     if (_closed) return;
     final now = _lastOpened = _now();
     _probedAt = null;
+    _startedOver = false;
     if (!_connected) {
       _connected = true;
       _timer?.cancel();
@@ -206,8 +271,13 @@ final class Link24 {
         send(Command24.pong);
       case Command24.pong:
         final from = _latencyFrom;
+        if (--_unansweredPings != 0 || from == null) break;
         _latencyFrom = null;
-        if (from != null) onLatency(now.difference(from).inMilliseconds);
+        // not the time across a suspension or a clock that was set
+        final took = now.difference(from);
+        if (!took.isNegative && took <= silenceAfterPing) {
+          onLatency(took.inMilliseconds);
+        }
       default:
         onCommand(received.command, received.body);
     }
@@ -220,9 +290,23 @@ final class Link24 {
     final now = _now();
     final gap = now.difference(_lastTick);
     _lastTick = now;
+    // once only: a device that always runs its timers late closes too
+    final startOver = !_startedOver && (gap.isNegative || gap > suspensionGap);
+    if (startOver) _startedOver = true;
+    final writing = _writingSince;
     final probed = _probedAt;
-    if (gap.isNegative || gap > suspensionGap) {
-      // The answer to an open PING may be waiting to be read: start over.
+    if (writing != null) {
+      if (startOver) {
+        _writingSince = now;
+      } else if (now.difference(writing) >= writeTimeout) {
+        _close('protocol24_write_stalled');
+        return;
+      }
+      // no silence of the node while a PING may be stuck behind what it has
+      // yet to take
+      _probedAt = null;
+    } else if (startOver) {
+      // The answer to an open PING may be waiting to be read.
       _probe(now);
     } else if (probed != null) {
       if (now.difference(probed) >= silenceAfterPing) {
@@ -244,6 +328,7 @@ final class Link24 {
 
   void _ping(DateTime now) {
     _lastPing = _latencyFrom = now;
+    _unansweredPings++;
     send(Command24.ping);
   }
 }

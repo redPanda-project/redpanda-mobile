@@ -155,6 +155,10 @@ class DiagKey {
   /// Protocol 24 only: whether a seed pin names the node's identity.
   static const pinned = 'pinned';
 
+  /// Protocol 24 only: whether another node identity than before in this run
+  /// answers at the address.
+  static const identityChanged = 'identity_changed';
+
   /// Number of connections that can carry commands right now.
   static const peers = 'peers';
   static const retry = 'retry';
@@ -275,6 +279,7 @@ class DiagCatalogue {
       DiagKey.mailboxHost,
       DiagKey.peers,
       DiagKey.pinned,
+      DiagKey.identityChanged,
     ],
     DiagEvt.connDown: [
       DiagKey.addr,

@@ -22,6 +22,7 @@ import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/network/v24/frame_reader.dart';
 import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
+import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:test/test.dart';
 
@@ -172,6 +173,19 @@ List<String> _infoLines() {
   };
   addTearDown(() => RpLog.sink = previous);
   return lines;
+}
+
+/// The diagnostics events emitted during a test.
+List<DiagEvent> _diagEvents() {
+  final events = <DiagEvent>[];
+  final previous = RpDiag.sink;
+  RpDiag.sink = events.add;
+  RpDiag.setEnabled(true);
+  addTearDown(() {
+    RpDiag.setEnabled(false);
+    RpDiag.sink = previous;
+  });
+  return events;
 }
 
 /// An `Alert` as anybody on the path could send it.
@@ -544,14 +558,7 @@ void main() {
 
     test('that name the node mark the connection', () async {
       final world = _World()..answers[_node] = () => Socket24(_World.node());
-      final events = <DiagEvent>[];
-      final previous = RpDiag.sink;
-      RpDiag.sink = events.add;
-      RpDiag.setEnabled(true);
-      addTearDown(() {
-        RpDiag.setEnabled(false);
-        RpDiag.sink = previous;
-      });
+      final events = _diagEvents();
       await world.build(seedPins: pin(0));
       await useMemoryCryptoStore(world.client);
       await world.settle();
@@ -567,14 +574,16 @@ void main() {
       await world.build(seedPins: pin(1));
       await useMemoryCryptoStore(world.client);
       await world.settle();
-      for (var i = 0; i < 1; i++) {
-        await world.client.addPeer(_node);
-        await world.settle();
-      }
       expect(world.socket.destroyed, isTrue);
       expect(world.client.isEncryptionActive, isFalse);
       expect(world.repository.of(_node), isEmpty);
-      expect(lines.where((l) => l.contains('pinned identity')), hasLength(1));
+      int said() => lines.where((l) => l.contains('pinned identity')).length;
+      // a second dial within the minute, then one after it
+      await world.nextCheck();
+      expect(world.dials, hasLength(2));
+      expect(said(), 1);
+      await world.nextCheck();
+      expect(said(), 2);
     });
 
     test('hold for the address a socket has reached', () async {
@@ -672,20 +681,266 @@ void main() {
     );
   });
 
-  test('another node behind an address is said once', () async {
+  test('another node behind an address is said once and marked', () async {
     final lines = _infoLines();
+    final events = _diagEvents();
     final world = await _World.connected();
-    world.answers[_node] = () => Socket24(_World.node(identity: 1));
-    for (var i = 0; i < 3; i++) {
+    for (final identity in [1, 1, 0]) {
+      world.answers[_node] = () => Socket24(_World.node(identity: identity));
       world.socket.drop();
       await world.settle();
       await world.nextCheck();
     }
-    expect(world.client.connectionStatus, isNotNull);
     expect(
       lines.where((l) => l.contains('another node identity')),
       hasLength(1),
     );
+    final ups = events.where((e) => e.name == DiagEvt.connUp).toList();
+    expect(ups.map((e) => e.attrs[DiagKey.identityChanged]), [
+      false,
+      true,
+      false,
+      true,
+    ]);
+    for (final up in ups) {
+      expect(DiagCatalogue.events[DiagEvt.connUp], containsAll(up.attrs.keys));
+    }
     expect(world.client.peerForTesting(_node)!.canSendCommands, isTrue);
+  });
+
+  group('the bookkeeping', () {
+    /// A world in which another connection stands, so that a failed dial can
+    /// count, and [_node] answers with [answer].
+    Future<_World> beside(Socket24 Function() answer) async {
+      final world = _World()
+        ..answers[_other] = (() => Socket24(_World.node(identity: 1)))
+        ..answers[_node] = answer;
+      await world.build(seeds: [_other]);
+      await useMemoryCryptoStore(world.client);
+      await world.settle();
+      await world.client.addPeer(_node);
+      await world.settle();
+      return world;
+    }
+
+    Iterable<_Report> failures(_World world) =>
+        world.repository.of(_node).where((r) => r.failure);
+
+    test('stores nothing for an Alert with a genuine older policy, which '
+        'runs into the deadline', () async {
+      final world = _World()
+        ..answers[_node] = () =>
+            Socket24(_World.node())
+              ..firstAnswer = _alert(vectorPolicy('baseline'));
+      await world.build();
+      world.client.stateUpdates.listen((update) {
+        if (update is PolicyStoreRequest) {
+          world.client.confirmPolicyPersisted(
+            update.signedPolicy,
+            stored: true,
+          );
+        }
+      });
+      await world.client.restoreCryptoState(
+        StoredCryptoState(signedPolicy: vectorPolicy('switch')),
+      );
+      await world.settle();
+      expect(world.socket.destroyed, isFalse);
+      await world.time.advance(const Duration(seconds: 10));
+      await world.settle();
+      expect(world.socket.destroyed, isTrue);
+      expect(world.repository.of(_node), isEmpty);
+    });
+
+    test('counts an Alert as a failure before the node is proven', () async {
+      final lines = _infoLines();
+      final world = await beside(
+        () => Socket24(_World.node())..firstAnswer = _alert([1, 2, 3]),
+      );
+      int said() => lines.where((l) => l.contains('common link suite')).length;
+      await world.nextCheck();
+      expect(said(), 1);
+      await world.nextCheck();
+      expect(said(), 2);
+      expect(world.client.dialFailingForTesting(_node), isTrue);
+      expect(failures(world), isEmpty);
+    });
+
+    test('does not count a failed dial after a new policy', () async {
+      final world = _World()
+        ..answers[_other] = () => Socket24(_World.node(policy: 'switch'));
+      await world.build(seeds: [_other]);
+      await useMemoryCryptoStore(world.client);
+      await world.settle();
+      world.answers[_node] = () {
+        final socket = Socket24(_World.node());
+        scheduleMicrotask(socket.drop);
+        return socket;
+      };
+      for (var i = 0; i < 3; i++) {
+        await world.client.addPeer(_node);
+        world.time.now = world.time.now.add(const Duration(seconds: 31));
+        await world.settle();
+      }
+      expect(world.dials.where((d) => d.address == _node), isNotEmpty);
+      expect(world.client.dialFailingForTesting(_node), isNot(true));
+      expect(failures(world), isEmpty);
+    });
+
+    test('books the end of a standing connection as lost, whatever ended '
+        'it', () async {
+      final world = await _World.connected();
+      // a frame of the handshake after it
+      world.socket.reply(frameBytes(HandshakeType.alert, const [0]));
+      await world.settle();
+      expect(world.socket.destroyed, isTrue);
+      expect(failures(world), hasLength(1));
+    });
+
+    test('frees the place of a judged policy', () async {
+      var dials = 0;
+      final world = _World();
+      world.answers[_node] = () {
+        // four policies that are none, then a real one
+        final node = dials++ < 4
+            ? Node24(
+                _identities[0],
+                epoch: 2,
+                signedPolicy: Uint8List.fromList([1, 2, 3]),
+              )
+            : _World.node(policy: 'switch');
+        return Socket24(node);
+      };
+      await world.build();
+      final epochs = <int>[];
+      world.client.stateUpdates.listen((update) {
+        if (update is CryptoPolicyStatus) epochs.add(update.epoch);
+      });
+      await useMemoryCryptoStore(world.client);
+      await world.settle();
+      for (var i = 0; i < 4; i++) {
+        await world.nextCheck();
+      }
+      expect(world.dials, hasLength(5));
+      expect(epochs.last, 2);
+    });
+  });
+
+  group('a connection', () {
+    test('that is shut down leaves no timer, in the handshake and after '
+        'it', () async {
+      for (final deaf in [true, false]) {
+        final world = _World()
+          ..answers[_node] = () => Socket24(_World.node())..deaf = deaf;
+        await world.build();
+        await useMemoryCryptoStore(world.client);
+        await world.settle();
+        expect(world.time.pending, isNotEmpty);
+        await world.client.disconnect();
+        expect(world.time.pending, isEmpty, reason: 'deaf: $deaf');
+      }
+    });
+
+    test('is not dialled when the policy is known only after the '
+        'shutdown', () async {
+      final world = _World()..answers[_node] = () => Socket24(_World.node());
+      await world.build();
+      final restored = useMemoryCryptoStore(world.client);
+      await world.client.disconnect();
+      await restored;
+      await world.settle();
+      expect(world.dials, isEmpty);
+    });
+
+    test('reads nothing while it computes', () async {
+      final world = _World()
+        ..answers[_node] = () => Socket24(_World.node(policy: 'switch'));
+      await world.build();
+      // the store does not answer: the handshake waits
+      await world.client.restoreCryptoState(const StoredCryptoState());
+      await world.settle();
+      expect(world.socket.paused, isTrue);
+      await world.time.advance(const Duration(seconds: 3));
+      await world.settle();
+      expect(world.socket.paused, isFalse);
+    });
+
+    test('takes the last frame before its end', () async {
+      final world = await _World.connected();
+      final commands = <int>[];
+      world.client.peerForTesting(_node)!.onCommandResponse = (command, _) =>
+          commands.add(command);
+      final socket = world.socket;
+      await socket.send(Command24.outboundNotify.byte, [1]);
+      socket.drop();
+      await world.settle();
+      expect(commands, [Command24.outboundNotify.byte]);
+    });
+
+    test('hands on what a node may answer, and sends no peer list', () async {
+      final world = await _World.connected();
+      final peer = world.client.peerForTesting(_node)!;
+      final commands = <int>[];
+      peer.onCommandResponse = (command, _) => commands.add(command);
+      const answers = [
+        Command24.outboundRegisterOhRes,
+        Command24.outboundFetchRes,
+        Command24.outboundAckFetchRes,
+        Command24.outboundSubscribeRes,
+        Command24.outboundNotify,
+        Command24.flaschenpostPutRes,
+      ];
+      for (final command in [...answers, Command24.outboundRevokeOhRes]) {
+        await world.socket.send(command.byte, [1]);
+      }
+      final written = world.socket.written.length;
+      peer.sendPeerList(['10.0.0.9:1']);
+      await world.settle();
+      expect(commands, [for (final command in answers) command.byte]);
+      expect(world.socket.written, hasLength(written));
+    });
+
+    test('that fails to write is given up', () async {
+      final world = await _World.connected();
+      final peer = world.client.peerForTesting(_node)!;
+      world.socket.writeError.completeError(const SocketException('reset'));
+      await world.settle();
+      expect(peer.disconnectReason, startsWith('write_error'));
+    });
+
+    test('that floods and takes nothing is closed', () async {
+      final world = await _World.connected();
+      final socket = world.socket..stall = Completer();
+      for (var i = 0; i < 4000; i++) {
+        await socket.send(Command24.ping.byte);
+      }
+      await world.settle();
+      expect(socket.paused, isTrue);
+      for (var i = 0; i < 8; i++) {
+        await world.time.advance(const Duration(seconds: 5));
+      }
+      expect(socket.destroyed, isTrue);
+    });
+
+    test('does not read the LINK suite of protocol 23', () async {
+      final world = await _World.connected();
+      final keys = await KeyPair.generate();
+      final dial = world.client.peerForTesting(_node)!.dial24;
+      final selfNodeId = NodeId.fromPublicKey(keys);
+      overrideCryptoBuildForTesting(() => throw StateError('crypto was read'));
+      addTearDown(resetCryptoForTesting);
+      expect(
+        () => ActivePeer(
+          address: _node,
+          selfNodeId: selfNodeId,
+          selfKeys: keys,
+          socketFactory: (_, _) => Completer<Socket>().future,
+          onStatusChange: (_) {},
+          onDisconnect: () {},
+          dial24: dial,
+        ),
+        returnsNormally,
+      );
+    });
   });
 }

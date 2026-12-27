@@ -358,7 +358,7 @@ class ActivePeer {
       expectedFingerprint: expected,
       now: dial.now,
       createTimer: dial.createTimer,
-      write: (frame) => _socket?.add(frame),
+      write: _write24,
       onConnected: (channel) {
         linkSuite = channel.suiteName;
         final found = identity = channel.fingerprint;
@@ -390,6 +390,15 @@ class ActivePeer {
         _shutdown('closed');
       },
     );
+  }
+
+  /// One frame of protocol 24. The link calls this one at a time, as nothing
+  /// may be added to a socket while it is flushed.
+  Future<void> _write24(Uint8List frame) async {
+    final socket = _socket;
+    if (socket == null) return;
+    socket.add(frame);
+    await socket.flush();
   }
 
   static (InternetAddress, int)? _remoteOf(Socket socket) {
