@@ -18,6 +18,14 @@ ad-hoc `cmd | tail && echo OK` chain, and never pipe the script itself into
 both the CI pin and your local toolchain version and refuses to run when they
 differ — see *Flutter / Dart Versions* below.
 
+## Fast test loop (T252)
+
+While iterating use `tool/t some_test [other_test#part of a name]`,
+`tool/t --changed [ref]` (tests belonging to your changes plus the rule tests)
+and `tool/t --compile` (analysis only). Little output, full log in `.t/test.log`,
+`T_JOBS` sets the parallelism (default 2). `e2e` and `lab` tests never run here,
+and formatting is not checked: the pre-push validation above stays the gate.
+
 ## Key Rules
 
 - **dart format**: CI checks ALL files in `packages/redpanda_light_client/` and the

@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Fast test runner for agents (T252): little output, bounded parallelism.
+# tool/pre_push_validation.sh and CI remain the gate before a push.
+set -uo pipefail
+
+usage() {
+  printf '%s\n' 'usage: tool/t name_test[#part of a test name] [...] | --changed [ref] | --compile' \
+    'T_JOBS: test parallelism (default 2). Log: .t/test.log' >&2
+  exit 2
+}
+die() { echo "$*" >&2; exit 2; }
+
+MODE=names REF=origin/main
+case "${1:-}" in
+  '') usage ;;
+  --changed) MODE=changed; REF="${2:-$REF}"; [ $# -le 2 ] || usage ;;
+  --compile) MODE=compile; [ $# -eq 1 ] || usage ;;
+  -*) usage ;;
+  *) for a in "$@"; do case "$a" in -*) usage ;; esac; done ;;
+esac
+
+CALLER=$PWD
+ROOT=$(git -C "$(dirname "$0")" rev-parse --show-toplevel) || exit 2
+PKG=packages/redpanda_light_client
+cd "$ROOT" || exit 2
+command -v flutter >/dev/null && command -v dart >/dev/null || die "flutter/dart not on PATH"
+
+mkdir -p .t && echo '*' > .t/.gitignore
+exec 9>.t/lock
+if command -v flock >/dev/null && ! flock -n 9; then echo "waiting for another tool/t in this clone" >&2; flock 9; fi
+LOG=$ROOT/.t/test.log
+: > "$LOG"
+rm -f .t/run*.json .t/runs
+START=$(date +%s%N)
+
+# --- which test files ---
+all_dart() { find test "$PKG/test" -name '*.dart' 2>/dev/null; }
+tagged() { grep -qE "^@Tags\(.*'(e2e|lab)'" "$1"; }
+
+# Top-level type names declared in the Dart source on stdin.
+types() {
+  sed -nE 's/^((abstract|base|final|sealed|interface) )*(mixin class|class|mixin|enum|extension type( const)?|extension|typedef) +([A-Z][A-Za-z0-9_]*).*/\5/p'
+}
+
+# Test files belonging to the changes since the merge base with $REF.
+changed_tests() {
+  local base f name t re hit todo=() seen=' '
+  base=$(git merge-base HEAD "$REF") || die "no merge base with $REF"
+  mapfile -t todo < <({ git diff --no-renames --name-only "$base"; git diff --no-renames --name-only --cached
+    git ls-files --others --exclude-standard; } | sort -u)
+  while [ ${#todo[@]} -gt 0 ]; do
+    f=${todo[0]}; todo=("${todo[@]:1}")
+    case "$seen" in *" $f "*) continue ;; esac
+    seen+="$f "
+    name=${f##*/}
+    case "$f" in test/*_test.dart | "$PKG"/test/*_test.dart) [ -f "$f" ] && echo "$f"; continue ;; esac
+    [[ $name == *.* ]] || name=$f # "t", "LICENSE": the bare name matches anywhere
+    re="(^|[^A-Za-z0-9_])${name//./\\.}(\$|[^A-Za-z0-9_])"
+    if [[ $f == *.dart ]]; then
+      all_dart | grep -E "/${name%.dart}_test\.dart$"
+      for t in $({ cat "$f" 2>/dev/null || git show "$base:$f"; } | types); do re+="|\\<$t\\>"; done
+    fi
+    while read -r hit; do
+      case "$hit" in *_test.dart) echo "$hit" ;; *) todo+=("$hit") ;; esac # helper of a helper
+    done < <(all_dart | xargs -r grep -lE -- "$re")
+  done
+  find "$PKG/test" -name crypto_import_rule_test.dart -o -name e2e_suite_conventions_test.dart \
+    -o -name vendored_protos_test.dart -o -name registry_mirror_test.dart
+}
+
+# Repo-relative test files for a name or path; fails if there is none.
+resolve() {
+  local q=$1 p c found
+  for p in "$CALLER/$q" "$ROOT/$q" "$ROOT/$PKG/$q"; do
+    for c in "$p" "$p.dart"; do
+      if [ -f "$c" ]; then
+        c=$(realpath --relative-to="$ROOT" "$c")
+        case "$c" in test/*_test.dart | "$PKG"/test/*_test.dart) echo "$c"; return ;; esac
+      fi
+    done
+  done
+  [[ $q != */* ]] || return 1
+  found=$(all_dart | grep -E "/${q%.dart}\.dart$" | grep '_test\.dart$')
+  [ -n "$found" ] && echo "$found"
+}
+
+APP=() LIB=() PARTS=()
+add() { case "$1" in "$PKG"/*) LIB+=("${1#"$PKG"/}") ;; *) APP+=("$1") ;; esac; }
+if [ $MODE = names ]; then
+  for a in "$@"; do
+    files=$(resolve "${a%%#*}") || die "unknown test file: ${a%%#*} (looked in test/ and $PKG/test/)"
+    for f in $files; do
+      if [[ $a == *#* ]]; then PARTS+=("$f#${a#*#}"); else add "$f"; fi
+    done
+  done
+elif [ $MODE = changed ]; then
+  git rev-parse -q --verify "$REF^{commit}" >/dev/null || die "unknown ref: $REF"
+  list=$(changed_tests) || exit 2
+  skipped=0 count=0
+  for f in $(sort -u <<<"$list"); do
+    if tagged "$f"; then skipped=$((skipped + 1)); else add "$f"; count=$((count + 1)); fi
+  done
+  echo "selected $count test files (vs $REF; $skipped e2e/lab files left out)"
+fi
+
+# --- preparation, only when needed ---
+prepare() { # label command...
+  local label=$1; shift
+  echo "preparing: $label" >&2
+  echo "=== $label ===" >>"$LOG"
+  "$@" >>"$LOG" 2>&1 9>&- || { tail -20 "$LOG"; echo "FAILED: $label (log .t/test.log)"; exit 1; }
+}
+hash_of() { { command -v flutter; cat "$@" 2>/dev/null; } | sha256sum; }
+pub_get() { # directory stamp-name extra-inputs...
+  local dir=$1 stamp=.t/$2; shift 2
+  local in=("$dir/pubspec.yaml" "$dir/pubspec.lock" "$@")
+  [ -f "$dir/.dart_tool/package_config.json" ] && [ "$(hash_of "${in[@]}")" = "$(cat "$stamp" 2>/dev/null)" ] && return
+  prepare "flutter pub get in $dir" env -C "$dir" flutter pub get
+  hash_of "${in[@]}" >"$stamp"
+}
+build_runner() { # on stale incremental state drop the asset graph and retry once
+  local cmd=(dart run build_runner build --delete-conflicting-outputs)
+  "${cmd[@]}" || { rm -f .dart_tool/build/asset_graph.json; "${cmd[@]}"; }
+}
+prepare_app() {
+  pub_get . app.stamp "$PKG/pubspec.yaml"
+  local h
+  h=$(hash_of pubspec.lock build.yaml lib/database/*[!g].dart lib/domain/*.dart)
+  if [ ! -f lib/database/database.g.dart ] || [ "$h" != "$(cat .t/db.stamp 2>/dev/null)" ]; then
+    prepare "build_runner" build_runner
+    echo "$h" >.t/db.stamp
+  fi
+}
+prepare_lib() { pub_get "$PKG" pkg.stamp; }
+
+if [ $MODE = compile ]; then
+  prepare_lib; prepare_app
+  rc=0
+  check() { # label directory command...
+    local label=$1 dir=$2 out; shift 2
+    if out=$(env -C "$dir" "$@" 2>&1 9>&-); then echo "OK $label"; else
+      rc=1
+      grep -E '(error|warning|info) [-•] ' <<<"$out" | head -30
+      grep -qE '(error|warning|info) [-•] ' <<<"$out" || tail -20 <<<"$out"
+      echo "FAIL $label"
+    fi
+    printf '=== %s ===\n%s\n' "$label" "$out" >>"$LOG"
+  }
+  check "analyze package" "$PKG" dart analyze --fatal-infos
+  check "analyze app" . flutter analyze
+  echo "(log .t/test.log)"
+  exit $rc
+fi
+
+# --- run ---
+n=0
+run() { # side name-filter file...
+  local side=$1 filter=$2 dir=. tool=flutter rc; shift 2
+  [ "$side" = lib ] && dir=$PKG tool=dart
+  n=$((n + 1))
+  local args=(test -j "${T_JOBS:-2}" --exclude-tags 'e2e || lab' --reporter expanded --file-reporter "json:$ROOT/.t/run$n.json")
+  [ -z "$filter" ] || args+=(--plain-name "$filter")
+  env -C "$dir" "$tool" "${args[@]}" "$@" >>"$LOG" 2>&1 9>&-
+  rc=$?
+  local files=("$@")
+  [ "$side" = lib ] && files=("${files[@]/#/$PKG/}")
+  printf '%s\t' "$ROOT/.t/run$n.json" "$rc" "${files[@]}" >>.t/runs
+  echo >>.t/runs
+}
+[[ ${#LIB[@]} -eq 0 && "${PARTS[*]}" != *"$PKG"/* ]] || prepare_lib
+for f in "${APP[@]}" "${PARTS[@]}"; do
+  case "$f" in "" | "$PKG"/*) ;; *) prepare_app; break ;; esac
+done
+[ ${#LIB[@]} -eq 0 ] || run lib "" "${LIB[@]}"
+[ ${#APP[@]} -eq 0 ] || run app "" "${APP[@]}"
+for p in "${PARTS[@]}"; do
+  f=${p%%#*}
+  case "$f" in "$PKG"/*) run lib "${p#*#}" "${f#"$PKG"/}" ;; *) run app "${p#*#}" "$f" ;; esac
+done
+
+ms=$((($(date +%s%N) - START) / 1000000))
+# --disable-dart-dev: plain VM, no pub resolution or build hooks for the report.
+dart --disable-dart-dev tool/fast_test_report.dart "$ROOT" "$MODE" "$ms" 9>&-
