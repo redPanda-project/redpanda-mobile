@@ -39,7 +39,7 @@ class _Rig {
   final List<String> replaced = [];
 
   late final LinkRenewal<_Connection> renewal = LinkRenewal(
-    now: time.clock,
+    elapsed: () => time.now.difference(DateTime(2027)),
     createTimer: time.create,
     random: draw,
     epoch: () => epoch,
@@ -147,10 +147,11 @@ void main() {
   test('one at a time: the next when the previous stands again', () async {
     final rig = _Rig();
     final connections = [
-      for (var i = 0; i < 5; i++) _Connection('$i', RenewalReason.suiteRefused),
+      for (var i = 0; i < 5; i++)
+        _Connection('$i', RenewalReason.suitePreference),
     ];
     connections.forEach(rig.renewal.consider);
-    await rig.seconds(5);
+    await rig.seconds(10);
     expect(rig.replaced, ['0']);
     expect(connections[1].retired, isFalse);
     await rig.back(connections[0]);
@@ -162,9 +163,9 @@ void main() {
 
   test('the next after 15 s if the previous does not come back', () async {
     final rig = _Rig();
-    rig.renewal.consider(_Connection('a', RenewalReason.suiteRefused));
-    rig.renewal.consider(_Connection('b', RenewalReason.suiteRefused));
-    await rig.seconds(19.9);
+    rig.renewal.consider(_Connection('a', RenewalReason.suitePreference));
+    rig.renewal.consider(_Connection('b', RenewalReason.suitePreference));
+    await rig.seconds(24.9);
     expect(rig.replaced, ['a']);
     await rig.seconds(0.1);
     expect(rig.replaced, ['a', 'b']);
@@ -199,6 +200,158 @@ void main() {
     rig.renewal.consider(_Connection('a', RenewalReason.suitePreference));
     await rig.seconds(30);
     expect(rig.replaced, ['a', 'a', 'b', 'a']);
+  });
+
+  for (final (number, retired, gone) in [(0, 5, 15), (15000, 20, 20)]) {
+    test('refused suites wait for nobody: due after $retired s, gone after '
+        '$gone s at the latest', () async {
+      final rig = _Rig()..draw.number = number;
+      final connections = [
+        for (var i = 0; i < 5; i++)
+          _Connection('$i', RenewalReason.suiteRefused)..idle = false,
+      ];
+      rig.renewal.policyChanged();
+      connections.forEach(rig.renewal.consider);
+      await rig.seconds(retired - 0.001);
+      expect(connections.where((c) => c.retired), isEmpty);
+      await rig.seconds(0.001);
+      expect(connections.where((c) => c.retired), hasLength(5));
+      await rig.seconds(gone - retired);
+      expect(rig.replaced, ['0', '1', '2', '3', '4']);
+    });
+  }
+
+  test('a refused suite is finished within the 20 s only', () async {
+    // due after 19 s, which leaves one
+    final rig = _Rig()..draw.number = 14000;
+    final connection = _Connection('a', RenewalReason.suiteRefused)
+      ..idle = false;
+    rig.renewal.policyChanged();
+    rig.renewal.consider(connection);
+    await rig.seconds(19.9);
+    expect(connection.retired, isTrue);
+    expect(connection.replaced, isFalse);
+    await rig.seconds(0.1);
+    expect(connection.replaced, isTrue);
+  });
+
+  test('one that stands after the change has no more time', () async {
+    final rig = _Rig()..draw.number = 15000;
+    rig.renewal.policyChanged();
+    await rig.seconds(8);
+    final connection = _Connection('a', RenewalReason.suiteRefused);
+    rig.renewal.consider(connection);
+    await rig.seconds(11.9);
+    expect(connection.replaced, isFalse);
+    await rig.seconds(0.1);
+    expect(connection.replaced, isTrue);
+  });
+
+  test('a suite refused while the connection waits for its turn', () async {
+    final rig = _Rig();
+    final first = _Connection('a', RenewalReason.suitePreference)..idle = false;
+    final second = _Connection('b', RenewalReason.suitePreference);
+    rig.renewal.consider(first);
+    rig.renewal.consider(second);
+    await rig.seconds(10);
+    expect(first.retired, isTrue);
+    second.reason = RenewalReason.suiteRefused;
+    rig.renewal.consider(second);
+    await rig.seconds(5);
+    expect(rig.replaced, ['b']);
+  });
+
+  test('a refused one gives up its turn', () async {
+    final rig = _Rig();
+    final first = _Connection('a', RenewalReason.suitePreference)..idle = false;
+    final second = _Connection('b', RenewalReason.suitePreference);
+    rig.renewal.consider(first);
+    rig.renewal.consider(second);
+    await rig.seconds(10);
+    second.reason = RenewalReason.suiteRefused;
+    rig.draw.number = 15000;
+    rig.renewal.consider(second);
+    first.idle = true;
+    await rig.seconds(0.25);
+    await rig.back(first);
+    expect(second.retired, isFalse);
+    await rig.seconds(20);
+    expect(rig.replaced, ['a', 'b']);
+  });
+
+  test('another reason draws another time', () async {
+    final rig = _Rig()..draw.number = 110000;
+    final connection = _Connection('a', RenewalReason.suitePreference);
+    rig.renewal.consider(connection);
+    await rig.seconds(1);
+    connection.reason = RenewalReason.suiteRefused;
+    rig.renewal.consider(connection);
+    await rig.seconds(20);
+    expect(connection.replaced, isTrue);
+  });
+
+  test('the 10 s are counted in checks, not read off the clock', () async {
+    final rig = _Rig();
+    final connection = _Connection('a', RenewalReason.suitePreference)
+      ..idle = false;
+    rig.renewal.consider(connection);
+    await rig.seconds(10);
+    expect(connection.retired, isTrue);
+    rig.time.now = rig.time.now.subtract(const Duration(hours: 1));
+    for (var check = 0; check < 39; check++) {
+      await rig.time.fire();
+    }
+    expect(connection.replaced, isFalse);
+    await rig.time.fire();
+    expect(connection.replaced, isTrue);
+  });
+
+  test('closing stops what is under way', () async {
+    final rig = _Rig();
+    final connections = [
+      _Connection('a', RenewalReason.suitePreference)..idle = false,
+      _Connection('b', RenewalReason.suiteRefused)..idle = false,
+    ];
+    connections.forEach(rig.renewal.consider);
+    await rig.seconds(11);
+    expect(connections.where((c) => c.retired), hasLength(2));
+    rig.renewal.close();
+    expect(rig.time.pending, isEmpty);
+    rig.renewal.consider(_Connection('c', RenewalReason.suiteRefused));
+    expect(rig.time.pending, isEmpty);
+    await rig.seconds(600);
+    expect(rig.replaced, isEmpty);
+  });
+
+  test('the 15 s of one that is back do not end the next', () async {
+    final rig = _Rig();
+    final connections = [
+      for (var i = 0; i < 3; i++)
+        _Connection('$i', RenewalReason.suitePreference),
+    ];
+    connections.forEach(rig.renewal.consider);
+    await rig.seconds(11);
+    await rig.back(connections[0]);
+    expect(rig.replaced, ['0', '1']);
+    // 15 s after the first was replaced
+    await rig.seconds(14.5);
+    expect(connections[2].retired, isFalse);
+    await rig.seconds(0.5);
+    expect(connections[2].retired, isTrue);
+  });
+
+  test('one that is lost while it waits takes no turn', () async {
+    final rig = _Rig();
+    final connections = [
+      for (var i = 0; i < 3; i++)
+        _Connection('$i', RenewalReason.suitePreference),
+    ];
+    connections.forEach(rig.renewal.consider);
+    await rig.seconds(10);
+    connections[1].alive = false;
+    await rig.back(connections[0]);
+    expect(rig.replaced, ['0', '2']);
+    expect(connections[1].retired, isFalse);
   });
 
   test('after closing nothing is renewed', () async {

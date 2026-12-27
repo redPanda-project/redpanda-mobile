@@ -71,6 +71,7 @@ import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
 import 'package:redpanda_light_client/src/network/v24/link24.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/network/v24/link_renewal.dart';
+import 'package:redpanda_light_client/src/network/v24/link_terms.dart';
 
 /// Whether a sealed rotation [box] is too large for one packet. One that
 /// stays pending marks a group too large for its last key change (T236).
@@ -531,6 +532,7 @@ class RedPandaLightClient implements RedPandaClient {
           for (final peer in List.of(_peers.values)) {
             peer.policyChanged();
           }
+          _renewal?.policyChanged();
           for (final peer in _sendablePeers.toList()) {
             _renewal?.consider(peer);
           }
@@ -546,7 +548,7 @@ class RedPandaLightClient implements RedPandaClient {
 
   LinkRenewal<ActivePeer> _newRenewal(HandshakeEnvironment environment) =>
       LinkRenewal(
-        now: _now,
+        elapsed: _elapsed,
         createTimer: _createTimer ?? Timer.new,
         random: environment.random,
         epoch: () => environment.currentPolicy().epoch,
@@ -562,24 +564,46 @@ class RedPandaLightClient implements RedPandaClient {
         replace: _replacePeer,
       );
 
-  /// The mailboxes [peer] hosts.
-  List<OHRegistration> _hostedBy(ActivePeer peer) => [
-    for (final oh in _registeredOHs)
-      if (oh.serverEndpoint case final endpoint?
-          when identical(_livePeerFor(endpoint), peer))
-        oh,
-  ];
+  /// The mailboxes [peer] hosts, also once it is disconnected.
+  Iterable<OHRegistration> _hostedBy(ActivePeer peer) {
+    // Not [_livePeerFor]: it passes over a disconnected peer.
+    final names = _resolvedEndpoints[peer.address] ?? const <String>{};
+    return _registeredOHs.where((oh) {
+      final endpoint = oh.serverEndpoint;
+      if (endpoint == null) return false;
+      final wanted =
+          _resolvedEndpoints[endpoint] ??
+          _literalEndpoint(endpoint) ??
+          const {};
+      return endpoint == peer.address || wanted.any(names.contains);
+    });
+  }
 
-  /// [peer] is about to be replaced after a new policy.
-  void _retirePeer(ActivePeer peer) {
-    // noted now: under which names the node is known shows only while it is
-    // connected
+  /// The gap until [peer] is back is our own doing and does not count against
+  /// its mailboxes, which are fetched then.
+  void _noteRenewing(ActivePeer peer) {
     for (final oh in _hostedBy(peer)) {
       _fetchesOf(oh)
         ..redialUntil = _elapsed() + renewalGrace
         ..awaitsHost = true;
     }
+  }
+
+  /// [peer] is about to be replaced after a new policy.
+  void _retirePeer(ActivePeer peer) {
+    _noteRenewing(peer);
     peer.retiring = true;
+  }
+
+  /// Whether the policy refuses the connection to [peer]: the node closes such
+  /// a one as well, and may come first.
+  bool _isRefused(ActivePeer peer) {
+    final environment = _dial24?.environment;
+    final reason = environment == null || peer.penalized
+        ? null
+        : peer.terms?.judge(environment.registry, environment.currentPolicy());
+    return reason == RenewalReason.suiteRefused ||
+        reason == RenewalReason.signaturesRefused;
   }
 
   /// As [_forceReconnect]: nothing is held against the node.
@@ -1259,6 +1283,12 @@ class RedPandaLightClient implements RedPandaClient {
                 );
                 _intentionalDisconnects.remove(address);
                 _handleBackoff(address); // Still backoff to ensure we rotate
+              } else if (_isRefused(peer)) {
+                // the node was quicker than the renewal
+                _noteRenewing(peer);
+                _nextRetryTime.remove(address);
+                _retryCounts.remove(address);
+                _redialSoon();
               } else {
                 _noteLost(peer, established: established);
                 if (established) _resumeFetchesOf(peer);
@@ -1853,21 +1883,11 @@ class RedPandaLightClient implements RedPandaClient {
     final host = _hostFetches[_hostKey(peer)];
     final hostPaused = host?.isPaused(now) ?? false;
     host?.resume();
-    // Not [_livePeerFor]: it passes over [peer], which is disconnected.
-    final names = _resolvedEndpoints[peer.address] ?? const <String>{};
-    for (final oh in _registeredOHs) {
-      final endpoint = oh.serverEndpoint;
-      if (endpoint == null) continue;
-      final wanted =
-          _resolvedEndpoints[endpoint] ??
-          _literalEndpoint(endpoint) ??
-          const {};
-      if (endpoint == peer.address || wanted.any(names.contains)) {
-        final state = _mailboxFetches[oh];
-        if (state != null && (hostPaused || state.isPaused(now))) {
-          state.resume();
-          state.awaitsHost = true;
-        }
+    for (final oh in _hostedBy(peer)) {
+      final state = _mailboxFetches[oh];
+      if (state != null && (hostPaused || state.isPaused(now))) {
+        state.resume();
+        state.awaitsHost = true;
       }
     }
   }

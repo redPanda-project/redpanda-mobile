@@ -34,6 +34,9 @@ class _Side {
   /// Instead of the judgement of the service.
   PolicyResult? verdict;
 
+  /// The judgement fails.
+  bool fail = false;
+
   /// While set, a judgement waits for it.
   Completer<void>? hold;
 
@@ -69,6 +72,7 @@ class _Side {
     judge: (bytes) async {
       judged++;
       await hold?.future;
+      if (fail) throw StateError('cannot judge');
       return verdict ?? await service.accept(bytes);
     },
     send: (command, body) =>
@@ -317,6 +321,59 @@ void main() {
       await pumpEventQueue();
       expect(side.penalties, 0);
     });
+  });
+
+  // Which decisions close the connection, for a policy that states an epoch
+  // below the one asked for and for one that states it.
+  const penalties = {
+    PolicyDecision.applied: (true, false),
+    PolicyDecision.same: (true, false),
+    PolicyDecision.tooLarge: (false, false),
+    PolicyDecision.malformed: (true, true),
+    PolicyDecision.belowFloor: (true, false),
+    PolicyDecision.wrongRoot: (false, false),
+    PolicyDecision.lowerEpoch: (true, false),
+    PolicyDecision.superseded: (false, false),
+    PolicyDecision.equivocation: (true, false),
+    PolicyDecision.signatureShape: (true, true),
+    PolicyDecision.badSignature: (true, true),
+    PolicyDecision.notStored: (false, false),
+  };
+
+  test('every decision has its row', () {
+    expect(penalties.keys, PolicyDecision.values);
+  });
+
+  for (final MapEntry(key: decision, value: (below, equal))
+      in penalties.entries) {
+    for (final (epoch, penalized) in [(3, below), (4, equal)]) {
+      test('${decision.name} of epoch $epoch when 4 was asked for: '
+          '${penalized ? 'closes' : 'stays'}', () async {
+        final side = await _Side.start(peerHello: 4);
+        side.verdict = PolicyResult(decision, epoch);
+        await side.answer(_signed[4]!);
+        expect(side.penalties, penalized ? 1 : 0);
+      });
+    }
+  }
+
+  test('a judgement that fails ends the request', () async {
+    final side = await _Side.start(peerHello: 2);
+    side.fail = true;
+    await side.answer(_signed[2]!);
+    await side.time.advance(const Duration(seconds: 65));
+    expect(side.count(Command24.policyRequest), 2);
+    expect(side.penalties, 0);
+  });
+
+  test('a lower announcement takes nothing back', () async {
+    final side = await _Side.start(peerHello: 3);
+    await side.announce(2);
+    side.verdict = const PolicyResult(PolicyDecision.notStored, 0);
+    await side.answer(_signed[3]!);
+    await side.service.accept(_signed[2]!);
+    await side.time.advance(const Duration(seconds: 65));
+    expect(side.count(Command24.policyRequest), 2);
   });
 
   group('delivering', () {

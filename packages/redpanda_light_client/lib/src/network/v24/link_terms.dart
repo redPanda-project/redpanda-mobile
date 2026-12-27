@@ -23,6 +23,9 @@ final class LinkTerms {
   /// The suites the node accepts, as its hello listed them.
   final List<int> peerSuites;
 
+  /// The suites accepted under the policy of the own hello.
+  final List<int> acceptedSuites;
+
   final int ownEpoch;
   final int peerEpoch;
 
@@ -32,6 +35,7 @@ final class LinkTerms {
   LinkTerms({
     required this.suite,
     required this.peerSuites,
+    required this.acceptedSuites,
     required this.ownEpoch,
     required this.peerEpoch,
     required this.signatureAlgorithms,
@@ -45,7 +49,17 @@ final class LinkTerms {
       return RenewalReason.signaturesRefused;
     }
     if (ownEpoch >= policy.epoch && peerEpoch >= policy.epoch) return null;
-    final first = negotiator.offer().where(peerSuites.contains).firstOrNull;
+    // A suite the node's hello did not name counts as one it cannot use only
+    // if that says something: its hello named this epoch or a later one, or
+    // both sides made the handshake under one epoch whose policy accepted it.
+    bool cannot(int number) =>
+        !peerSuites.contains(number) &&
+        (peerEpoch >= policy.epoch ||
+            (peerEpoch == ownEpoch && acceptedSuites.contains(number)));
+    final first = negotiator
+        .acceptance()
+        .where((number) => !cannot(number))
+        .firstOrNull;
     return first == null || first == suite
         ? null
         : RenewalReason.suitePreference;

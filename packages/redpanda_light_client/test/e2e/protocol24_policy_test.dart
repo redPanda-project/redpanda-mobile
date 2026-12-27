@@ -194,6 +194,9 @@ void main() async {
       await node(spreadPort);
       final standing = await _Client.start(spreadPort);
       expect(standing.epoch, 1);
+      final connection = standing.peer;
+      // more than one where the node, just started, has closed the first
+      final dials = standing.spies.length;
       // another client brings the policy to the node
       await _Client.start(spreadPort, holds: vectorPolicy('switch'));
       await waitFor(
@@ -202,6 +205,9 @@ void main() async {
         description: 'the new policy on the standing connection',
       );
       expect(standing.wrote(Command24.policyRequest), isTrue);
+      // over the connection that stood before, with no further dial
+      expect(standing.peer, same(connection));
+      expect(standing.spies, hasLength(dials));
       expect(standing.stored, vectorPolicy('switch'));
     });
 
@@ -250,12 +256,29 @@ void main() async {
         await _signed(2, {0x0112: 1, 0x0201: 2, 0x0202: 1, 0x0301: 2}),
       );
       await waitFor(() => client.epoch == 2, description: 'the new policy');
+      final sinceApplied = Stopwatch()..start();
+      await waitFor(
+        () => before.isDisconnected,
+        timeout: const Duration(seconds: 30),
+        description: 'the end of the forbidden connection',
+      );
+      // Both sides draw 5 to 20 s, the node from when it has the policy, which
+      // is after the client: whoever is first, not before 5 s, and the client
+      // by 20 s. The margins are for a loaded machine.
+      expect(sinceApplied.elapsed, greaterThan(const Duration(seconds: 4)));
+      expect(sinceApplied.elapsed, lessThan(const Duration(seconds: 22)));
+      // "local" is the client, anything else the node
+      print(
+        'the forbidden connection ended after '
+        '${sinceApplied.elapsed.inMilliseconds} ms: '
+        '${before.disconnectReason}',
+      );
       await waitFor(
         () =>
             client.peer != null &&
             !identical(client.peer, before) &&
             client.peer!.canSendCommands,
-        timeout: const Duration(seconds: 60),
+        timeout: const Duration(seconds: 30),
         description: 'the new connection',
       );
       expect(client.peer!.linkSuite, 'L-H2');

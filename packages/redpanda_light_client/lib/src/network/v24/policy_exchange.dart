@@ -82,7 +82,6 @@ final class PolicyExchange {
   void policyChanged() {
     final own = _current().epoch;
     if (own > _announced) _announce(own);
-    _askIfDue();
   }
 
   /// One of the three policy messages of the node. A body that cannot be read

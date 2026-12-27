@@ -167,6 +167,9 @@ final class Handshake {
   /// The suites the node accepts, as its final hello lists them.
   List<int> get peerSuites => _peerSuites;
 
+  /// The suite numbers accepted under the policy of the own hello.
+  List<int> get acceptedSuites => _negotiator.acceptance();
+
   /// The key schedule, to see that it is erased.
   @visibleForTesting
   KeySchedule? get schedule => _schedule;

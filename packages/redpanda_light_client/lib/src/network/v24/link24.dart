@@ -218,7 +218,7 @@ final class Link24 {
       // as on the wire, with the tag
       frameHeaderLength + body.length + channel.minimumLength(command.byte),
       () => channel.seal(command, body),
-      reply: command == Command24.pong,
+      reply: command == Command24.pong || command == Command24.policyAnswer,
     );
   }
 
@@ -320,6 +320,7 @@ final class Link24 {
       _terms = LinkTerms(
         suite: channel.suite,
         peerSuites: _handshake.peerSuites,
+        acceptedSuites: _handshake.acceptedSuites,
         ownEpoch: _handshake.ownEpoch,
         peerEpoch: _handshake.peerEpoch,
         signatureAlgorithms: [

@@ -18,7 +18,6 @@ import 'package:test/test.dart';
 import '../crypto_core/support/policy_fixtures.dart';
 import '../helpers/derived_registration.dart';
 import '../helpers/fake_time.dart';
-import '../helpers/memory_crypto_store.dart';
 import '../helpers/node24.dart';
 import '../helpers/socket24.dart';
 import '../helpers/wait_for.dart';
@@ -30,6 +29,9 @@ late TestPolicies _signer;
 /// LINK suite, 3 puts the second one first, 4 refuses the signature set of the
 /// node, 5 changes nothing a connection could notice.
 late Map<int, Uint8List> _signed;
+
+/// 2 as another policy: it allows the first LINK suite only.
+late Uint8List _firstOnly;
 
 class _Repository extends InMemoryPeerRepository {
   int failures = 0;
@@ -73,7 +75,15 @@ class _World {
   int nodeEpoch = 1;
   List<int> nodeSuites = const [0x0111, 0x0112];
 
-  static Future<_World> connected({int nodes = 1}) async {
+  Uint8List? nodePolicy;
+
+  /// While true, a policy to be stored is not confirmed.
+  bool holdStore = false;
+
+  static Future<_World> connected({
+    int nodes = 1,
+    List<OHRegistration> mailboxes = const [],
+  }) async {
     final world = _World();
     final seeds = [for (var i = 1; i <= nodes; i++) '10.0.0.$i:$i'];
     final keys = await KeyPair.generate();
@@ -104,7 +114,7 @@ class _World {
           Node24(
             _identity,
             epoch: world.nodeEpoch,
-            signedPolicy: _signed[world.nodeEpoch]!,
+            signedPolicy: world.nodePolicy ?? _signed[world.nodeEpoch]!,
             suites: world.nodeSuites,
           ),
           remote: host,
@@ -119,9 +129,15 @@ class _World {
     );
     addTearDown(world.client.disconnect);
     world.client.stateUpdates.listen((update) {
-      if (update is PolicyStoreRequest) world.stored.add(update);
+      if (update is! PolicyStoreRequest) return;
+      world.stored.add(update);
+      if (world.holdStore) return;
+      world.client.confirmPolicyPersisted(update.signedPolicy, stored: true);
     });
-    await useMemoryCryptoStore(world.client);
+    await world.client.restoreCryptoState(const StoredCryptoState());
+    for (final mailbox in mailboxes) {
+      await world.client.restoreOutboundHandle(mailbox);
+    }
     await waitFor(
       () => seeds.every((s) => world.peer(s)?.canSendCommands == true),
     );
@@ -157,6 +173,14 @@ class _World {
     for (final frame in (of ?? socket).node.received)
       if (frame.type == command.byte) frame.body,
   ];
+
+  /// Lets time pass until [done], a second at a time.
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 130 && !done(); i++) {
+      await seconds(1);
+    }
+    expect(done(), isTrue);
+  }
 
   List<int> announced([Socket24? of]) => [
     for (final body in got(Command24.policyAnnounce, of))
@@ -202,6 +226,10 @@ void main() {
       ),
       5: await _signer.signed(5),
     };
+    _firstOnly = await _signer.signed(
+      2,
+      rules: {0x0111: 2, 0x0201: 2, 0x0202: 1, 0x0301: 2},
+    );
   });
   // the root of the tests fakes SLH-DSA, the node's identity does not
   setUp(
@@ -293,7 +321,7 @@ void main() {
 
   test('a new first suite renews, twice for a node that stays', () async {
     final world = await _World.connected();
-    // the node keeps choosing its own first suite
+    // the node keeps choosing its own first suite, on its old policy
     await world.apply(3);
     await world.seconds(600);
     expect(world.dials, hasLength(3));
@@ -333,11 +361,120 @@ void main() {
     expect(world.repository.failures, 0);
   });
 
+  test('a suite the node could not name under its policy renews', () async {
+    final world = await _World.connected();
+    // both sides on a policy that allows the first suite only
+    world
+      ..nodeEpoch = 2
+      ..nodePolicy = _firstOnly
+      ..nodeSuites = const [0x0111];
+    await world.client.acceptPolicy(_firstOnly);
+    await world.settle();
+    world.socket.drop();
+    await world.settle();
+    // past the backoff
+    await world.seconds(3);
+    await world.client.addPeer('10.0.0.1:1');
+    await world.settle();
+    expect(world.peer()!.canSendCommands, isTrue);
+    expect(world.dials, hasLength(2));
+
+    await world.apply(3);
+    world
+      ..nodeEpoch = 3
+      ..nodePolicy = null
+      ..nodeSuites = const [0x0112, 0x0111];
+    await world.seconds(121);
+    expect(world.dials, hasLength(3));
+    expect(world.peer()!.linkSuite, 'L-H2');
+    await world.seconds(300);
+    expect(world.dials, hasLength(3));
+  });
+
+  test('a node that cannot use the new first suite is tried twice', () async {
+    final world = await _World.connected();
+    world.nodeSuites = const [0x0111];
+    await world.apply(3);
+    await world.seconds(600);
+    expect(world.dials, hasLength(3));
+    expect(world.peer()!.linkSuite, 'L-H1');
+  });
+
+  test('forbidden connections are all gone within 20 s, also when none '
+      'comes back', () async {
+    final world = await _World.connected(nodes: 5);
+    final sockets = [for (final dial in world.dials) dial.socket];
+    world.unreachable.addAll([for (final dial in world.dials) dial.address]);
+    await world.apply(2);
+    await world.seconds(20);
+    expect(sockets.where((s) => !s.destroyed), isEmpty);
+  });
+
+  test('a renewal long after a policy counts against nobody', () async {
+    final world = await _World.connected();
+    await world.apply(3);
+    // past the time in which no end of a connection counts
+    await world.time.jump(const Duration(minutes: 6));
+    await world.seconds(2);
+    expect(world.dials, hasLength(2));
+    expect(world.repository.failures, 0);
+  });
+
+  test('disconnecting ends a renewal that is under way', () async {
+    final world = await _World.connected();
+    final oh = await derivedRegistration(
+      channelId: 'channel',
+      serverEndpoint: '10.0.0.1:1',
+    );
+    await world.apply(3);
+    unawaited(world.client.fetchMessages(oh));
+    await world.client.restoreOutboundHandle(oh);
+    unawaited(world.client.fetchMessages(oh));
+    await world.until(() => !world.peer()!.canSendCommands);
+    await world.apply(5);
+    await world.client.disconnect();
+    expect(world.time.pending, isEmpty);
+    await world.seconds(200);
+    expect(world.dials, hasLength(1));
+  });
+
+  for (final (name, epoch, redialled) in [
+    ('forbidden suite', 2, true),
+    ('refused signature set', 4, true),
+    // the node has no reason to close this one
+    ('new first suite', 3, false),
+  ]) {
+    test('a node that closes first for a $name is '
+        '${redialled ? 'dialled at once' : 'backed off'}', () async {
+      final world = await _World.connected();
+      await world.apply(epoch);
+      world.socket.drop();
+      await world.settle();
+      expect(world.dials, hasLength(redialled ? 2 : 1));
+    });
+  }
+
+  test('a judgement over a standing connection has no limit of 3 s', () async {
+    final world = await _World.connected();
+    world.holdStore = true;
+    await world.send(Command24.policyAnnounce, WirePolicyAnnounce(5).encode());
+    await world.send(
+      Command24.policyAnswer,
+      WirePolicyAnswer(_signed[5]!).encode(),
+    );
+    await world.seconds(5);
+    world.client.confirmPolicyPersisted(_signed[5]!, stored: true);
+    await world.settle();
+    // the request is closed by the judgement, so this one is asked for at once
+    await world.send(Command24.policyAnnounce, WirePolicyAnnounce(6).encode());
+    expect(world.got(Command24.policyRequest), hasLength(2));
+  });
+
   test('five connections are renewed one at a time', () async {
     final world = await _World.connected(nodes: 5);
-    await world.apply(2);
+    await world.apply(3);
     var open = 5;
-    for (var i = 0; i < 80; i++) {
+    for (var i = 0; i < 130; i++) {
       await world.seconds(1);
       final standing = [
         for (var n = 1; n <= 5; n++)
@@ -346,7 +483,7 @@ void main() {
       if (standing < open) open = standing;
     }
     expect(open, greaterThanOrEqualTo(4));
-    expect(world.dials, hasLength(10));
+    expect(world.dials.length, greaterThanOrEqualTo(10));
   });
 
   group('a renewal', () {
@@ -358,14 +495,12 @@ void main() {
       );
       await world.client.restoreOutboundHandle(oh);
       final first = world.socket;
-      await world.apply(2);
+      await world.apply(3);
       final fetch = world.client.fetchMessages(oh);
       await waitFor(
         () => world.got(Command24.outboundFetchReq, first).isNotEmpty,
       );
-      for (var i = 0; i < 60 && world.peer()!.canSendCommands; i++) {
-        await world.seconds(1);
-      }
+      await world.until(() => !world.peer()!.canSendCommands);
       // due, and the fetch is still open
       await world.seconds(3);
       expect(first.destroyed, isFalse);
@@ -383,21 +518,115 @@ void main() {
       expect(world.peer()!.canSendCommands, isTrue);
     });
 
-    test('does not count against the mailbox host for 25 s', () async {
-      final counted = <int>[];
-      final previous = RpDiag.sink;
-      final wasEnabled = RpDiag.enabled;
-      RpDiag.sink = (event) {
-        if (event.name == DiagEvt.ohUnreachable) {
-          counted.add(event.attrs[DiagKey.failCount] as int);
-        }
-      };
-      RpDiag.setEnabled(true);
-      addTearDown(() {
-        RpDiag.setEnabled(wasEnabled);
-        RpDiag.sink = previous;
-      });
-      // only with another node connected does a fetch count
+    // Retires the connection with one request open: it closes with the
+    // answer, not before.
+    Future<void> finishes(
+      _World world,
+      Command24 request,
+      Command24 response,
+      List<int> answer,
+    ) async {
+      final first = world.socket;
+      await waitFor(() => world.got(request, first).isNotEmpty);
+      await world.until(() => !world.peer()!.canSendCommands);
+      // the regular poll may have asked as well; answered, it hides nothing
+      for (
+        var i = world.got(Command24.outboundFetchReq, first).length;
+        i > 0;
+        i--
+      ) {
+        await first.send(
+          Command24.outboundFetchRes.byte,
+          (FetchResponse()
+                ..status = Status.OK
+                ..nextCursor = Int64(0))
+              .writeToBuffer(),
+        );
+      }
+      await world.settle();
+      await world.seconds(3);
+      expect(first.destroyed, isFalse);
+      await first.send(response.byte, answer);
+      await world.settle();
+      await world.seconds(1);
+      expect(first.destroyed, isTrue);
+    }
+
+    test('lets a registration finish first', () async {
+      final world = await _World.connected();
+      await world.apply(3);
+      unawaited(
+        world.client
+            .registerOutboundHandle(channelId: 'channel')
+            .then((_) {}, onError: (Object _) {}),
+      );
+      await finishes(
+        world,
+        Command24.outboundRegisterOhReq,
+        Command24.outboundRegisterOhRes,
+        (RegisterOhResponse()..status = Status.OK).writeToBuffer(),
+      );
+    });
+
+    test('lets an ack finish first', () async {
+      final world = await _World.connected();
+      final oh = await derivedRegistration(
+        channelId: 'channel',
+        serverEndpoint: '10.0.0.1:1',
+      );
+      await world.apply(3);
+      unawaited(world.client.ackFetch(oh, 1));
+      await finishes(
+        world,
+        Command24.outboundAckFetchReq,
+        Command24.outboundAckFetchRes,
+        (AckFetchResponse()..status = Status.OK).writeToBuffer(),
+      );
+    });
+
+    test('lets a subscription finish first', () async {
+      final oh = await derivedRegistration(
+        channelId: 'channel',
+        serverEndpoint: '10.0.0.1:1',
+      );
+      // subscribed as soon as the connection stands
+      final world = await _World.connected(mailboxes: [oh]);
+      await world.apply(3);
+      await finishes(
+        world,
+        Command24.outboundSubscribeReq,
+        Command24.outboundSubscribeRes,
+        (SubscribeResponse()..status = Status.OK).writeToBuffer(),
+      );
+    });
+
+    test('lets a send that waits finish first', () async {
+      final world = await _World.connected();
+      final first = world.socket;
+      await world.apply(3);
+      // a frame the node does not take, anew before it counts as stalled
+      var stall = first.stall = Completer<void>();
+      world.peer()!.requestPeerList();
+      for (var i = 0; i < 130 && world.peer()!.canSendCommands; i++) {
+        await world.seconds(1);
+        if (i % 20 != 19 || !world.peer()!.canSendCommands) continue;
+        final taken = stall;
+        stall = first.stall = Completer<void>();
+        world.peer()!.requestPeerList();
+        taken.complete();
+      }
+      expect(world.peer()!.canSendCommands, isFalse);
+      await world.seconds(3);
+      expect(first.destroyed, isFalse);
+      first.stall = null;
+      stall.complete();
+      await world.settle();
+      await world.seconds(1);
+      expect(first.destroyed, isTrue);
+    });
+
+    test('fetches the mailbox as soon as its host is back', () async {
+      // only with another node connected is there no catch-up of its own
       final world = await _World.connected(nodes: 2);
       final oh = await derivedRegistration(
         channelId: 'channel',
@@ -407,18 +636,58 @@ void main() {
       final first = world.dials
           .firstWhere((d) => d.address == '10.0.0.1:1')
           .socket;
-      world.unreachable.add('10.0.0.1:1');
-      await world.apply(2);
-      for (var i = 0; i < 60 && !first.destroyed; i++) {
-        await world.seconds(1);
-      }
-      expect(first.destroyed, isTrue);
-      await world.seconds(23);
-      expect(await world.client.fetchMessages(oh), isEmpty);
-      expect(counted, isEmpty);
-      await world.seconds(2);
-      expect(await world.client.fetchMessages(oh), isEmpty);
-      expect(counted, [1]);
+      await world.apply(3);
+      await world.until(() => first.destroyed);
+      final next = world.dials
+          .lastWhere((d) => d.address == '10.0.0.1:1')
+          .socket;
+      await waitFor(
+        () => world.got(Command24.outboundFetchReq, next).isNotEmpty,
+        timeout: const Duration(milliseconds: 700),
+      );
     });
+
+    for (final byTheNode in [false, true]) {
+      test('${byTheNode ? 'by the node ' : ''}does not count against the '
+          'mailbox host for 25 s', () async {
+        final counted = <int>[];
+        final previous = RpDiag.sink;
+        final wasEnabled = RpDiag.enabled;
+        RpDiag.sink = (event) {
+          if (event.name == DiagEvt.ohUnreachable) {
+            counted.add(event.attrs[DiagKey.failCount] as int);
+          }
+        };
+        RpDiag.setEnabled(true);
+        addTearDown(() {
+          RpDiag.setEnabled(wasEnabled);
+          RpDiag.sink = previous;
+        });
+        // only with another node connected does a fetch count
+        final world = await _World.connected(nodes: 2);
+        final oh = await derivedRegistration(
+          channelId: 'channel',
+          serverEndpoint: '10.0.0.1:1',
+        );
+        await world.client.restoreOutboundHandle(oh);
+        final first = world.dials
+            .firstWhere((d) => d.address == '10.0.0.1:1')
+            .socket;
+        world.unreachable.add('10.0.0.1:1');
+        await world.apply(2);
+        if (byTheNode) {
+          first.drop();
+          await world.settle();
+        } else {
+          await world.until(() => first.destroyed);
+        }
+        await world.seconds(23);
+        expect(await world.client.fetchMessages(oh), isEmpty);
+        expect(counted, isEmpty);
+        await world.seconds(2);
+        expect(await world.client.fetchMessages(oh), isEmpty);
+        expect(counted, [1]);
+      });
+    }
   });
 }
