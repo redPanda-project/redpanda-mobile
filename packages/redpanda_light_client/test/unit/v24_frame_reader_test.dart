@@ -111,8 +111,33 @@ void main() {
       () => _next(other, accepts: (type) => type == 5),
       _refused(FrameFault.unexpectedType),
     );
+    // The type comes first: no limit is asked for one that is not accepted.
+    for (final length in [0, 0xFFFFFFFF]) {
+      final both = FrameReader()..feed(_header(9, length));
+      expect(
+        () => _next(both, accepts: (type) => type == 5, minLength: 16),
+        _refused(FrameFault.unexpectedType),
+      );
+    }
     final short = FrameReader()..feed(_header(5, 15));
     expect(() => _next(short, minLength: 16), _refused(FrameFault.tooShort));
+  });
+
+  test('grows by doubling and gives back what a large frame has used', () {
+    final bytes = FrameReader();
+    final sizes = <int>{};
+    for (var i = 0; i < 4096; i++) {
+      bytes.feed(const [0]);
+      sizes.add(bytes.capacity);
+    }
+    // 1, 2, 4, ... 4096
+    expect(sizes, hasLength(13));
+
+    final large = FrameReader()
+      ..feed([...frameBytes(0x23, Uint8List(65536)), 5, 0]);
+    expect(_next(large)!.body, hasLength(65536));
+    expect(large.buffered, 2);
+    expect(large.capacity, 2);
   });
 
   test('judges the next header only when asked for it', () {
