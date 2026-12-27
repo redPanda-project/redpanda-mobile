@@ -415,10 +415,13 @@ class ActivePeer {
       case Command24.outboundRegisterOhRes ||
           Command24.outboundFetchRes ||
           Command24.outboundAckFetchRes ||
+          Command24.outboundRevokeOhRes ||
           Command24.outboundSubscribeRes ||
           Command24.outboundNotify ||
           Command24.flaschenpostPutRes:
         onCommandResponse?.call(command.byte, body);
+      case Command24.sendPeerList:
+        _handlePeerList24(body);
       default:
         RpLog.debug('ActivePeer($address): ignoring ${command.name}');
     }
@@ -903,6 +906,7 @@ class ActivePeer {
 
   void requestPeerList() {
     if (protocol24) {
+      _peerListsAsked++;
       _link24?.send(Command24.requestPeerList);
       return;
     }
@@ -917,8 +921,11 @@ class ActivePeer {
   /// that has meanwhile shut down is still lost, as before.)
   void sendCommand(int command, Uint8List protobufBytes) {
     if (protocol24) {
+      // thrown here, so that such a command does not end as a timeout
       final known = Command24.of(command);
-      if (known == null) throw StateError('unknown command $command');
+      if (known == null || !known.fromClient) {
+        throw StateError('command $command is not sent on protocol 24');
+      }
       _link24?.send(known, protobufBytes);
       return;
     }
@@ -959,6 +966,43 @@ class ActivePeer {
     buffer.add(protoBytes);
 
     _sendData(buffer.toBytes());
+  }
+
+  /// The entries of one protocol-24 peer list that are read.
+  static const int maxPeerListEntries = 200;
+
+  /// The longest address text of an entry that is read.
+  static const int maxPeerAddressLength = 45;
+
+  /// Peer lists asked for and not yet taken (protocol 24).
+  int _peerListsAsked = 0;
+
+  /// Takes the addresses of a protocol-24 peer list, nothing else: only a
+  /// handshake shows who is at an address. One list is taken per request.
+  void _handlePeerList24(List<int> payload) {
+    if (_peerListsAsked == 0) return;
+    _peerListsAsked--;
+    final SendPeerList list;
+    try {
+      list = SendPeerList.fromBuffer(payload);
+    } catch (e) {
+      RpLog.debug('ActivePeer($address): Failed to parse peer list: $e');
+      return;
+    }
+    final peers = <DiscoveredPeer>[];
+    for (final entry in list.peers.take(maxPeerListEntries)) {
+      // Only IPv4 literals can be dialled; the entry without ip is the sender.
+      if (entry.ip.length > maxPeerAddressLength) continue;
+      final ip = InternetAddress.tryParse(entry.ip);
+      if (ip?.type != InternetAddressType.IPv4) continue;
+      if (entry.port < 1 || entry.port > 65535) continue;
+      // Written from the parsed bytes: the text may carry more behind a NUL,
+      // and InternetAddress.address gives it back as it came.
+      peers.add(
+        DiscoveredPeer(address: '${ip!.rawAddress.join('.')}:${entry.port}'),
+      );
+    }
+    onPeersReceived?.call(peers);
   }
 
   void _handlePeerList(List<int> payload) {

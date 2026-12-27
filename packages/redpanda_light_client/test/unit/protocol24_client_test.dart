@@ -27,6 +27,7 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:test/test.dart';
 
 import '../crypto_core/support/policy_fixtures.dart';
+import '../helpers/derived_registration.dart';
 import '../helpers/fake_time.dart';
 import '../helpers/garlic_test_utils.dart';
 import '../helpers/memory_crypto_store.dart';
@@ -384,6 +385,68 @@ void main() {
         );
       });
     }
+  });
+
+  test('garlic routes know a node by the identity it has proven', () async {
+    final lines = <String>[];
+    final sink = RpLog.sink;
+    final level = RpLog.minLevel;
+    RpLog.sink = (message, _) => lines.add(message);
+    RpLog.minLevel = LogLevel.debug;
+    addTearDown(() {
+      RpLog.sink = sink;
+      RpLog.minLevel = level;
+    });
+    final world = _World()
+      ..answers[_node] = (() => Socket24(_World.node()))
+      ..answers[_other] = () => Socket24(_World.node(identity: 1));
+    // two relays, one of them the node of the recipient's mailbox
+    final proven = _identities[1].fingerprint.bytes.sublist(0, 20);
+    final host = TestHop(proven, await TestHopKeys.generate());
+    final relay = await TestHop.generate(2);
+    // what is stored for that address is another pair
+    final stale = await TestHop.generate(3);
+    for (final (address, hop) in [
+      (_other, stale),
+      ('10.9.0.1:5000', host),
+      ('10.9.0.2:5000', relay),
+    ]) {
+      world.repository.updatePeer(
+        address,
+        nodeId: HEX.encode(hop.nodeId),
+        encryptionPublicKey: HEX.encode(hop.keys.publicKey),
+      );
+    }
+    await world.build(seeds: [_node, _other], hops: (peer) => true);
+    await useMemoryCryptoStore(world.client);
+    await world.settle();
+    // known from this connection, which is gone when the message is sent
+    world.answers.remove(_other);
+    world.dials.firstWhere((d) => d.address == _other).socket.drop();
+    await world.settle();
+    await world.nextCheck();
+
+    await world.client.restoreOutboundHandle(
+      await derivedRegistration(channelId: 'the-routes', serverEndpoint: _node),
+    );
+    world.client.addChannelKeys(
+      'the-routes',
+      List.filled(32, 1),
+      counterpartOhId: List.filled(20, 9),
+      counterpartOhEndpoint: _other,
+      isChannelCreator: true,
+    );
+    // the order of the relays is drawn anew each time
+    for (var i = 0; i < 30; i++) {
+      await world.client.sendMessage('the-routes', 'message $i');
+    }
+
+    final routes = lines.where((l) => l.contains('returnPath=ackOh=')).toList();
+    expect(routes, hasLength(30));
+    final name = '$_other/${HEX.encode(proven).substring(0, 8)}';
+    expect(routes.where((l) => l.contains(name)), isNotEmpty);
+    // the depositing node does not come first on the way back
+    expect(routes.where((l) => l.contains('via $name')), isEmpty);
   });
 
   group('a failed handshake', () {
@@ -908,8 +971,9 @@ void main() {
         Command24.outboundSubscribeRes,
         Command24.outboundNotify,
         Command24.flaschenpostPutRes,
+        Command24.outboundRevokeOhRes,
       ];
-      for (final command in [...answers, Command24.outboundRevokeOhRes]) {
+      for (final command in [...answers, Command24.keyBundleAnswer]) {
         await world.socket.send(command.byte, [1]);
       }
       final written = world.socket.written.length;

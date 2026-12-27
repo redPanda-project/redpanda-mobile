@@ -324,6 +324,15 @@ void main() {
     expect(wire.closedWith, isNull);
   });
 
+  test('closes when a frame cannot be sealed', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    wire.channel!.close();
+    wire.link.send(Command24.requestPeerList);
+    await pumpEventQueue();
+    expect(wire.closedWith, 'protocol24_internalError');
+  });
+
   test('writes and reports nothing once it is disposed of', () async {
     final wire = await _Link.start();
     await wire.toNode();
@@ -337,6 +346,31 @@ void main() {
     await wire.time.advance(const Duration(minutes: 1));
     expect(wire.written, isEmpty);
     expect(wire.closedWith, isNull);
+  });
+
+  test('writes nothing after dispose, at whatever microtask', () async {
+    // also between a frame taken from the queue and its write
+    for (var steps = 0; steps < 60; steps++) {
+      late _Link wire;
+      int? written;
+      Future<void> disposeLater() async {
+        for (var i = 0; i < steps; i++) {
+          await null;
+        }
+        wire.link.dispose();
+        written = wire.writes;
+      }
+
+      await _Link.start(
+        built: (link) {
+          wire = link;
+          // runs once start() has returned
+          scheduleMicrotask(disposeLater);
+        },
+      );
+      await pumpEventQueue();
+      expect(wire.writes, written, reason: '$steps steps after start');
+    }
   });
 
   test('erases the traffic keys when it is disposed of', () async {
