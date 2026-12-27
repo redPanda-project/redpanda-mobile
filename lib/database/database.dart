@@ -592,8 +592,8 @@ class AppDatabase extends _$AppDatabase {
           // the v18 step) — hence `from >= 17`, like the v18 backfill.
           if (from >= 17) {
             // Group rows are recognised by `sender_id <> conversation_id`,
-            // not by a join on group_channels: leaving a group deletes its
-            // group_channels row but keeps its messages, and those authors
+            // not by a join on group_channels: a group left with an earlier
+            // version lost that row but kept its messages, and those authors
             // must survive too. An incoming 1:1 row always had
             // sender_id = conversation_id, so it can never match.
             await m.database.customStatement(

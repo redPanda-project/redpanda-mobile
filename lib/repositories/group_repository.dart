@@ -5,7 +5,6 @@ import 'package:drift/drift.dart' as drift;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
-import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -32,6 +31,14 @@ class GroupRepository {
 
   Future<List<GroupChannelRow>> getAllGroups() {
     return _db.select(_db.groupChannels).get();
+  }
+
+  /// Whether any message is stored under [conversationId].
+  Future<bool> hasMessages(String conversationId) async {
+    final query = _db.select(_db.messages)
+      ..where((t) => t.conversationId.equals(conversationId))
+      ..limit(1);
+    return (await query.get()).isNotEmpty;
   }
 
   Future<bool> isGroup(String conversationId) async {
@@ -216,24 +223,16 @@ class GroupRepository {
     );
   }
 
-  /// Removes the group. Its messages stay; those not yet confirmed are
-  /// `failed` afterwards, so joining again does not send them by itself.
-  /// With [keepMessages] they are left as they are.
+  /// Removes the group and everything stored under its id: messages, receipts,
+  /// buffered items, members and a pending invite. With [keepMessages] the
+  /// messages stay. Without a group row no message is touched: the id of an
+  /// invite comes from the peer.
   Future<void> deleteGroup(String groupId, {bool keepMessages = false}) async {
     await _db.transaction(() async {
-      if (!keepMessages) {
-        await (_db.update(_db.messages)..where(
-              (t) =>
-                  t.conversationId.equals(groupId) &
-                  t.status.isIn(
-                    MessageLifecycle.sourcesOf(MessageStatus.failed),
-                  ),
-            ))
-            .write(
-              const MessagesCompanion(
-                status: drift.Value(MessageStatus.failed),
-              ),
-            );
+      if (!keepMessages && await getGroup(groupId) != null) {
+        await (_db.delete(
+          _db.messages,
+        )..where((t) => t.conversationId.equals(groupId))).go();
       }
       await (_db.delete(
         _db.groupMembers,
@@ -244,6 +243,7 @@ class GroupRepository {
       await (_db.delete(
         _db.messageReceipts,
       )..where((t) => t.conversationId.equals(groupId))).go();
+      await deleteInvite(groupId);
       await (_db.delete(
         _db.groupChannels,
       )..where((t) => t.groupId.equals(groupId))).go();
@@ -301,26 +301,32 @@ class GroupRepository {
     bool routed = false,
     bool delivered = false,
   }) async {
-    final existing =
-        await (_db.select(_db.messageReceipts)..where(
-              (t) =>
-                  t.conversationId.equals(conversationId) &
-                  t.messageId.equals(messageId) &
-                  t.memberId.equals(memberId),
-            ))
-            .getSingleOrNull();
-    await _db
-        .into(_db.messageReceipts)
-        .insert(
-          MessageReceiptsCompanion.insert(
-            conversationId: conversationId,
-            messageId: messageId,
-            memberId: memberId,
-            routed: drift.Value(routed || (existing?.routed ?? false)),
-            delivered: drift.Value(delivered || (existing?.delivered ?? false)),
-          ),
-          mode: drift.InsertMode.insertOrReplace,
-        );
+    await _db.transaction(() async {
+      // The group may have been left while the ack was on its way.
+      if (!await isGroup(conversationId)) return;
+      final existing =
+          await (_db.select(_db.messageReceipts)..where(
+                (t) =>
+                    t.conversationId.equals(conversationId) &
+                    t.messageId.equals(messageId) &
+                    t.memberId.equals(memberId),
+              ))
+              .getSingleOrNull();
+      await _db
+          .into(_db.messageReceipts)
+          .insert(
+            MessageReceiptsCompanion.insert(
+              conversationId: conversationId,
+              messageId: messageId,
+              memberId: memberId,
+              routed: drift.Value(routed || (existing?.routed ?? false)),
+              delivered: drift.Value(
+                delivered || (existing?.delivered ?? false),
+              ),
+            ),
+            mode: drift.InsertMode.insertOrReplace,
+          );
+    });
   }
 
   /// True when every current member except [ownMemberId] has the given
