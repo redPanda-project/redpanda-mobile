@@ -152,6 +152,9 @@ class DiagKey {
   static const intentional = 'intentional';
   static const mailboxHost = 'mailbox_host';
 
+  /// Protocol 24 only: whether a seed pin names the node's identity.
+  static const pinned = 'pinned';
+
   /// Number of connections that can carry commands right now.
   static const peers = 'peers';
   static const retry = 'retry';
@@ -271,6 +274,7 @@ class DiagCatalogue {
       DiagKey.dialMs,
       DiagKey.mailboxHost,
       DiagKey.peers,
+      DiagKey.pinned,
     ],
     DiagEvt.connDown: [
       DiagKey.addr,

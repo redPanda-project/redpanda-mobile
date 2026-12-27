@@ -10,6 +10,7 @@ import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:test/test.dart';
 
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/policy_vectors.dart';
 import '../helpers/protocol24_env.dart';
 import '../helpers/wait_for.dart';
@@ -39,6 +40,7 @@ void _worker(SendPort mainSendPort) {
           List<String> seeds = const [],
           bool protocol24 = false,
           String? testRootJson,
+          String seedPins = '',
         }) {
           final client = _ExitingClient(
             selfNodeId: selfNodeId,
@@ -118,8 +120,10 @@ void main() {
         selfKeys: keys,
         seeds: const [],
         protocol24: on,
+        testRootJson: testnetRootJson,
         socketFactory: (host, port) => Completer<Socket>().future,
       );
+      await useMemoryCryptoStore(client);
       await client.addPeer('127.0.0.1:1');
       await waitFor(() => client.peerForTesting('127.0.0.1:1') != null);
       expect(client.peerForTesting('127.0.0.1:1')!.protocol24, on);

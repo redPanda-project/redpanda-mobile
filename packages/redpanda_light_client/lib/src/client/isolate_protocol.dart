@@ -75,6 +75,7 @@ class CmdInit extends IsolateCommand {
   /// `RedPandaLightClient.testRootJson`.
   final bool protocol24;
   final String? testRootJson;
+  final String seedPins;
 
   CmdInit({
     this.nodeId,
@@ -82,6 +83,7 @@ class CmdInit extends IsolateCommand {
     this.seeds = const [],
     this.protocol24 = false,
     this.testRootJson,
+    this.seedPins = '',
   });
 }
 

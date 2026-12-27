@@ -123,6 +123,8 @@ class _RecordingClient implements RedPandaLightClient {
   }
 }
 
+final String _pins = '10.0.0.1:1=${'11' * 32},10.0.0.2:2=${'22' * 32}';
+
 /// The real worker command loop around a recording client.
 void _recordingWorker(SendPort mainSendPort) {
   runWorker(
@@ -134,6 +136,7 @@ void _recordingWorker(SendPort mainSendPort) {
           List<String> seeds = const [],
           bool protocol24 = false,
           String? testRootJson,
+          String seedPins = '',
         }) {
           final client = _RecordingClient()
             ..record('new', const [], {
@@ -142,6 +145,7 @@ void _recordingWorker(SendPort mainSendPort) {
               'seeds': seeds,
               'protocol24': protocol24,
               'testRootJson': testRootJson,
+              'seedPins': seedPins,
             });
           RpDiag.addListener(
             (enabled) =>
@@ -264,9 +268,10 @@ void main() {
       final client = RedPandaIsolateClient(
         selfNodeId: nodeId,
         selfKeys: keys,
-        seeds: const ['seed-a:1', 'seed-b:2'],
+        seeds: const ['10.0.0.1:1', '10.0.0.2:2'],
         protocol24: true,
         testRootJson: '{"root":1}',
+        seedPins: _pins,
         workerEntryPoint: _recordingWorker,
       );
       addTearDown(client.dispose);
@@ -335,9 +340,10 @@ void main() {
           {
             'nodeId': nodeId,
             'keyPair': _keys(keys),
-            'seeds': ['seed-a:1', 'seed-b:2'],
+            'seeds': ['10.0.0.1:1', '10.0.0.2:2'],
             'protocol24': true,
             'testRootJson': '{"root":1}',
+            'seedPins': _pins,
           },
           {
             ...created.named,
