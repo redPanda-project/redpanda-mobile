@@ -33,6 +33,14 @@ class GroupRepository {
     return _db.select(_db.groupChannels).get();
   }
 
+  /// Whether any message is stored under [conversationId].
+  Future<bool> hasMessages(String conversationId) async {
+    final query = _db.select(_db.messages)
+      ..where((t) => t.conversationId.equals(conversationId))
+      ..limit(1);
+    return (await query.get()).isNotEmpty;
+  }
+
   Future<bool> isGroup(String conversationId) async {
     return await getGroup(conversationId) != null;
   }

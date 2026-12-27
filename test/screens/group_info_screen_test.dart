@@ -7,8 +7,13 @@ import 'package:redpanda/screens/group/group_info_screen.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
-/// Refuses every removal as too large.
+/// Refuses every removal as too large and notes the groups that are left.
 class _RefusingGroupService implements GroupService {
+  final List<String> left = [];
+
+  @override
+  Future<void> leaveGroup(String groupId) async => left.add(groupId);
+
   @override
   Future<void> removeMember(String groupId, String memberId) async =>
       throw GroupTooLargeException(15);
@@ -18,7 +23,11 @@ class _RefusingGroupService implements GroupService {
 }
 
 void main() {
-  Future<void> pumpScreen(WidgetTester tester, {String? pending}) async {
+  Future<void> pumpScreen(
+    WidgetTester tester, {
+    String? pending,
+    GroupService? service,
+  }) async {
     GroupMemberRow member(String id, String name, int role) => GroupMemberRow(
       groupId: 'g',
       memberId: id,
@@ -50,7 +59,9 @@ void main() {
           groupMembersProvider.overrideWith(
             (ref, groupId) => Stream.value(members),
           ),
-          groupServiceProvider.overrideWithValue(_RefusingGroupService()),
+          groupServiceProvider.overrideWithValue(
+            service ?? _RefusingGroupService(),
+          ),
         ],
         child: const MaterialApp(home: GroupInfoScreen(groupId: 'g')),
       ),
@@ -102,5 +113,28 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('leaving says what is deleted, and cancelling keeps the group', (
+    tester,
+  ) async {
+    final service = _RefusingGroupService();
+    await pumpScreen(tester, service: service);
+
+    await tester.scrollUntilVisible(find.text('Leave group'), 300);
+    await tester.tap(find.text('Leave group'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'The group and its messages are deleted from this device. This '
+        'cannot be undone. Other members keep their copies.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(service.left, isEmpty);
+    expect(find.byType(AlertDialog), findsNothing);
   });
 }
