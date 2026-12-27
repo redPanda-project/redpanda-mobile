@@ -6,12 +6,14 @@ import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
+import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
 import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
 import 'package:redpanda_light_client/src/network/seed_pins.dart';
 import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
 import 'package:redpanda_light_client/src/network/v24/link24.dart';
+import 'package:redpanda_light_client/src/network/v24/link_terms.dart';
 import 'package:redpanda_light_client/src/security/gcm_framed_codec.dart';
 import 'package:redpanda_light_client/src/models/connection_status.dart';
 import 'package:redpanda_light_client/src/models/discovered_peer.dart';
@@ -30,7 +32,12 @@ class Dial24 {
   final DateTime Function() now;
   final TimerFactory? createTimer;
 
+  /// Judges a policy asked for over a standing connection; see
+  /// [Link24.new].
+  final Future<PolicyResult> Function(Uint8List signedPolicy)? judgePolicy;
+
   Dial24({
+    this.judgePolicy,
     required this.environment,
     required this.now,
     this.pins = SeedPins.none,
@@ -197,6 +204,7 @@ class ActivePeer {
   /// command to be the PING sent from the key-exchange finalization, which
   /// is queued before this flips.)
   bool get canSendCommands =>
+      !retiring &&
       _handshakeVerified &&
       (protocol24 || _codec != null || plaintextTransportForTesting);
   bool get isPongSent => _pongSent;
@@ -233,6 +241,22 @@ class ActivePeer {
   bool get protocol24 => dial24 != null;
 
   Link24? _link24;
+
+  /// Set when the connection is about to be replaced: it takes nothing new,
+  /// but reads on.
+  bool retiring = false;
+
+  /// See [Link24.terms]; null on protocol 23.
+  LinkTerms? get terms => _link24?.terms;
+
+  /// See [Link24.penalized].
+  bool get penalized => _link24?.penalized ?? false;
+
+  /// See [Link24.sendIdle].
+  bool get sendIdle => _link24?.sendIdle ?? true;
+
+  /// See [Link24.policyChanged].
+  void policyChanged() => _link24?.policyChanged();
 
   /// Whether a seed pin names the identity expected on this protocol-24
   /// connection.
@@ -356,6 +380,7 @@ class ActivePeer {
     final link = _link24 = Link24(
       environment: dial.environment,
       expectedFingerprint: expected,
+      judgePolicy: dial.judgePolicy,
       now: dial.now,
       createTimer: dial.createTimer,
       write: (frame) => _socket?.add(frame),
