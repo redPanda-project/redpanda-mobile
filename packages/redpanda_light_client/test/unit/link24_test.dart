@@ -41,6 +41,9 @@ class _Link {
   final List<Uint8List> written = [];
   int writes = 0;
 
+  /// The length of the stack trace at the first write after it was set to 0.
+  int? traceLength;
+
   /// While true, the writes are not taken before [take].
   bool stalled = false;
   final List<Completer<void>> _untaken = [];
@@ -49,6 +52,7 @@ class _Link {
     // one at a time, as a socket needs it
     expect(_untaken, isEmpty);
     writes++;
+    if (traceLength == 0) traceLength = StackTrace.current.toString().length;
     written.add(frame);
     if (!stalled) return Future.value();
     _untaken.add(Completer());
@@ -509,6 +513,43 @@ void main() {
       wire.written.clear();
     }
     expect(wire.closedWith, isNull);
+  });
+
+  test('takes no longer stack traces with more frames waiting', () async {
+    // A trace that grows with them makes the work quadratic wherever one is
+    // taken per step, as by the test runner and by writes that throw.
+    Future<int> traceWith(int waiting) async {
+      final wire = await _Link.start();
+      await wire.pump();
+      wire.traceLength = 0;
+      for (var i = 0; i < waiting; i++) {
+        wire.link.send(Command24.requestPeerList);
+      }
+      await pumpEventQueue();
+      return wire.traceLength!;
+    }
+
+    expect(await traceWith(1000), await traceWith(10));
+  });
+
+  test('writes what is queued at any point of its last write', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    for (var later = 0; later < 10; later++) {
+      final writes = wire.writes;
+      wire.stalled = true;
+      wire.link.send(Command24.requestPeerList);
+      await pumpEventQueue();
+      // the only frame is taken, and another one comes [later] steps after
+      wire.stalled = false;
+      unawaited(wire.take());
+      for (var i = 0; i < later; i++) {
+        await null;
+      }
+      wire.link.send(Command24.requestPeerList);
+      await pumpEventQueue();
+      expect(wire.writes, writes + 2, reason: '$later steps later');
+    }
   });
 
   test('goes on writing behind a write that has failed', () async {
