@@ -11,6 +11,8 @@ import 'dart:typed_data';
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
+import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
@@ -270,6 +272,40 @@ void main() {
       expect(socket.written, isEmpty);
     });
 
+    test('goes by the baseline while the stored policy cannot be read, and '
+        'redials when it can', () async {
+      var dials = 0;
+      final world = _World();
+      // the first node ends every dial before it has said anything
+      world.answers[_node] = () {
+        final socket = Socket24(_World.node());
+        if (dials++ == 0) scheduleMicrotask(socket.drop);
+        return socket;
+      };
+      await world.build();
+      world.client.stateUpdates.listen((update) {
+        if (update is PolicyStoreRequest) {
+          world.client.confirmPolicyPersisted(
+            update.signedPolicy,
+            stored: true,
+          );
+        }
+      });
+      await world.client.restoreCryptoState(
+        const StoredCryptoState(policyUnreadable: true),
+      );
+      await world.settle();
+      expect(world.dials, hasLength(1));
+
+      await world.client.restoreCryptoState(
+        StoredCryptoState(signedPolicy: vectorPolicy('switch')),
+      );
+      await world.settle();
+      // no clock has moved: the backoff was dropped
+      expect(world.dials, hasLength(2));
+      expect(world.client.peerForTesting(_node)!.canSendCommands, isTrue);
+    });
+
     test('closes a connection to a silent node after the deadline', () async {
       final world = _World()
         ..answers[_node] = () => Socket24(_World.node())..deaf = true;
@@ -508,9 +544,19 @@ void main() {
 
     test('that name the node mark the connection', () async {
       final world = _World()..answers[_node] = () => Socket24(_World.node());
+      final events = <DiagEvent>[];
+      final previous = RpDiag.sink;
+      RpDiag.sink = events.add;
+      RpDiag.setEnabled(true);
+      addTearDown(() {
+        RpDiag.setEnabled(false);
+        RpDiag.sink = previous;
+      });
       await world.build(seedPins: pin(0));
       await useMemoryCryptoStore(world.client);
       await world.settle();
+      final up = events.singleWhere((e) => e.name == DiagEvt.connUp);
+      expect(up.attrs[DiagKey.pinned], isTrue);
       expect(world.client.peerForTesting(_node)!.isPinned, isTrue);
       expect(world.client.peerForTesting(_node)!.canSendCommands, isTrue);
     });
