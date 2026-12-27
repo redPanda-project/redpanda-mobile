@@ -258,6 +258,45 @@ void main() {
     expect(await stored(), isEmpty);
   });
 
+  test('a sent invite whose row cannot be deleted is not sent again', () async {
+    final bob = await contact(1);
+    final carol = await contact(2);
+    client.failing[bob.id] = StateError('no route');
+    await db.customStatement(
+      'CREATE TRIGGER stop BEFORE DELETE ON unsent_invites '
+      "BEGIN SELECT RAISE(ABORT, 'stop'); END",
+    );
+
+    final groupId = await service.createGroup('Runde', [carol, bob]);
+    client.failing.clear();
+    await service.retryUnsentInvites();
+    await service.retryUnsentInvites();
+
+    expect(
+      [for (final sent in client.sentHandshakes) sent.channelId],
+      [carol.id, bob.id],
+    );
+    expect(await stored(), [(groupId, carol.id), (groupId, bob.id)]);
+
+    await db.customStatement('DROP TRIGGER stop');
+    await service.retryUnsentInvites();
+
+    expect(client.sentHandshakes, hasLength(2));
+    expect(await stored(), isEmpty);
+  });
+
+  test('an invite to a group that is gone is dropped', () async {
+    final bob = await contact(1);
+    await db.customStatement(
+      "INSERT INTO unsent_invites VALUES ('${'d' * 64}', '${bob.id}')",
+    );
+
+    await service.retryUnsentInvites();
+
+    expect(client.sentHandshakes, isEmpty);
+    expect(await stored(), isEmpty);
+  });
+
   test('an invite that can never be sent is dropped', () async {
     final bob = await contact(1);
     final carol = await contact(2);

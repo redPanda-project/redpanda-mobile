@@ -79,6 +79,10 @@ class GroupService {
   /// or failed with rows that could not be deleted.
   final Set<String> _creating = {};
 
+  /// Invites (group, conversation) that need no further send but whose row
+  /// could not be deleted.
+  final Set<(String, String)> _done = {};
+
   /// Groups whose invite is being accepted right now.
   final Set<String> _accepting = {};
 
@@ -251,10 +255,11 @@ class GroupService {
           !await _groups.hasUnsentInvite(row.groupId, row.conversationId)) {
         continue;
       }
-      // Nothing left to invite to, or to invite over.
-      if (await _groups.getGroup(row.groupId) == null ||
+      // Done with, or nothing left to invite to or to invite over.
+      if (_done.contains((row.groupId, row.conversationId)) ||
+          await _groups.getGroup(row.groupId) == null ||
           await _channelLabel(row.conversationId) == null) {
-        await _groups.deleteUnsentInvite(row.groupId, row.conversationId);
+        await _dropInvite(row.groupId, row.conversationId);
         continue;
       }
       await _trySendInvite(row.groupId, row.conversationId);
@@ -276,8 +281,20 @@ class GroupService {
       if (e is! DepositException || !e.isBadRequest) return _InviteResult.kept;
       result = _InviteResult.refused;
     }
-    await _groups.deleteUnsentInvite(groupId, conversationId);
+    await _dropInvite(groupId, conversationId);
     return result;
+  }
+
+  /// Deletes the row of an invite that is not to be sent (again). A failure
+  /// is only logged; the next pass tries the deletion again.
+  Future<void> _dropInvite(String groupId, String conversationId) async {
+    try {
+      await _groups.deleteUnsentInvite(groupId, conversationId);
+      _done.remove((groupId, conversationId));
+    } catch (e) {
+      debugPrint('GroupService: invite for $groupId not deleted: $e');
+      _done.add((groupId, conversationId));
+    }
   }
 
   /// Sends (or re-sends) an invite proposal for [groupId] over the 1:1
