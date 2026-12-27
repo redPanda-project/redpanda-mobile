@@ -248,8 +248,10 @@ class PeerInfoProto extends $pb.GeneratedMessage {
   /// Fields 5 and 6 exist on protocol 24 only; on protocol 23 they are neither set nor read.
   /// On protocol 24 node_id and encryption_public_key stay empty and are ignored, the KademliaId
   /// of an entry is the first 20 bytes of its fingerprint, and an entry without ip describes the
-  /// sender itself. A fingerprint here is a hint and never a proof: only the handshake and a
-  /// verified key bundle authenticate it.
+  /// sender itself; its port is ignored. A fingerprint here is a hint and never a proof: only the
+  /// handshake and a verified key bundle authenticate it. A fingerprint that is not 32 bytes long
+  /// is treated as absent. On protocol 24 ip is an IP literal of at most 45 characters: a sender
+  /// sends no longer one and a receiver skips an entry with a longer one.
   @$pb.TagNumber(5)
   $core.List<$core.int> get fingerprint => $_getN(4);
   @$pb.TagNumber(5)
@@ -271,6 +273,8 @@ class PeerInfoProto extends $pb.GeneratedMessage {
   void clearBundleSeq() => $_clearField(6);
 }
 
+/// On protocol 24 a sender puts at most 200 entries into one list, and no more than fit the frame
+/// limit of SEND_PEERLIST in the wire registry.
 class SendPeerList extends $pb.GeneratedMessage {
   factory SendPeerList({
     $core.Iterable<PeerInfoProto>? peers,
