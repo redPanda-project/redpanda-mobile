@@ -27,7 +27,8 @@ typedef BundleHint = ({Fingerprint fingerprint, int seq});
 final class HopBundles<C extends Object> {
   /// With this many usable bundles no missing one is asked for. Of what one
   /// connected node names, only [nodeShare] count towards it while another one
-  /// has names that are not fetched.
+  /// has names that are not fetched; from `target + nodeShare` usable ones on
+  /// none is asked for.
   static const int target = 32;
   static const int nodeShare = target ~/ 2;
 
@@ -202,25 +203,13 @@ final class HopBundles<C extends Object> {
         answered = bundle.content.seq;
       } on BundleException catch (e) {
         if (e.reason == BundleReason.anchorSignature) from.badSignatures++;
-        // the one held is as good as before
-        success = open.forSeq && e.reason == BundleReason.seqNotHigher;
       } catch (_) {
         // counts as an unsuccessful request
       }
     }
     if (_closed) return;
     from.open = null;
-    final named = _hints[from.node];
-    if (open.forSeq && answered < (named?[open.fingerprint] ?? 0)) {
-      named![open.fingerprint] = 0;
-      from.unmetHints++;
-    }
-    if (success) {
-      _pauses.remove(open.fingerprint);
-    } else {
-      _failed(open.fingerprint, from.node);
-    }
-    _wake(spacing);
+    _settle(from, open, success: success, answered: answered);
   }
 
   void close() {
@@ -235,7 +224,31 @@ final class HopBundles<C extends Object> {
   void _expire(_Connection from, _Request open) {
     open.timer.cancel();
     from.open = null;
-    _failed(open.fingerprint, from.node);
+    _settle(from, open, success: false);
+  }
+
+  /// Books the end of a request; [answered] is the `seq` of the bundle it has
+  /// brought, 0 for none. One for a newer `seq` that does not bring it drops
+  /// that hint and sets no pause.
+  void _settle(
+    _Connection from,
+    _Request open, {
+    required bool success,
+    int answered = 0,
+  }) {
+    final fingerprint = open.fingerprint;
+    if (open.seq == 0 ? success : answered >= open.seq) {
+      _pauses.remove(fingerprint);
+    } else if (open.seq == 0) {
+      _failed(fingerprint, from.node);
+    } else {
+      final named = _hints[from.node];
+      if (named != null && named.containsKey(fingerprint)) {
+        named[fingerprint] = 0;
+      }
+      from.unmetHints++;
+      _tried(_pauseOf(fingerprint), from.node);
+    }
     _wake(spacing);
   }
 
@@ -313,14 +326,25 @@ final class HopBundles<C extends Object> {
         for (final MapEntry(:key, :value) in view.entries)
           if (!_expiring(value)) key,
       };
+      final short = _short(usable);
       for (final (fingerprint, held) in due) {
         final forSeq = held != null && !_expiring(held);
-        if (!forSeq && _full(fingerprint, usable)) continue;
+        if (!forSeq &&
+            usable.length >= target &&
+            !short.contains(fingerprint)) {
+          continue;
+        }
         final connection = forSeq
             ? _connectionForSeq(fingerprint, held.content.seq)
             : _connectionFor(fingerprint);
         if (connection == null) continue;
-        _ask(connection, fingerprint, forSeq: forSeq);
+        _ask(
+          connection,
+          fingerprint,
+          seq: forSeq
+              ? _hints[_connections[connection]!.node]![fingerprint]!
+              : 0,
+        );
         return _wake(spacing);
       }
       _wake(idleInterval);
@@ -329,25 +353,30 @@ final class HopBundles<C extends Object> {
     }
   }
 
-  /// Whether [usable] bundles are enough to leave [fingerprint] be. For a name
-  /// of a connected node, what another one has beyond [nodeShare] does not
-  /// count.
-  bool _full(Fingerprint fingerprint, Set<Fingerprint> usable) {
-    if (usable.length < target) return false;
+  /// The names still to be fetched with [target] usable bundles or more: those
+  /// of a connected node for which the target is not reached without what
+  /// another one has beyond [nodeShare]; none from `target + nodeShare` on.
+  Set<Fingerprint> _short(Set<Fingerprint> usable) {
+    if (usable.length < target || usable.length >= target + nodeShare) {
+      return const {};
+    }
     final names = [
       for (final node in {for (final c in _connections.values) c.node})
         ?_hints[node],
     ];
-    return !names.where((own) => own.containsKey(fingerprint)).any((own) {
+    final held = [
+      for (final of in names) of.keys.where(usable.contains).toList(),
+    ];
+    final short = <Fingerprint>{};
+    for (final own in names) {
       var excess = 0;
-      for (final other in names) {
-        final theirs = other.keys
-            .where((f) => usable.contains(f) && !own.containsKey(f))
-            .length;
-        excess = math.max(excess, theirs - nodeShare);
+      for (final theirs in held) {
+        final others = theirs.where((f) => !own.containsKey(f)).length;
+        excess = math.max(excess, others - nodeShare);
       }
-      return usable.length - excess < target;
-    });
+      if (usable.length - excess < target) short.addAll(own.keys);
+    }
+    return short;
   }
 
   /// Whether [connection] may be asked at all now; starts its next day.
@@ -403,6 +432,8 @@ final class HopBundles<C extends Object> {
 
   /// A free connection whose node has named a higher `seq` than [held].
   C? _connectionForSeq(Fingerprint fingerprint, int held) {
+    final tried = _pauses[fingerprint]?.tried;
+    C? again;
     for (final MapEntry(key: connection, value: state)
         in _connections.entries) {
       if ((_hints[state.node]?[fingerprint] ?? 0) <= held) continue;
@@ -410,20 +441,21 @@ final class HopBundles<C extends Object> {
           state.open == null &&
           state.seqFetched < maxSeqRequests &&
           state.unmetHints < maxUnmetHints) {
-        return connection;
+        if (!(tried?.contains(state.node) ?? false)) return connection;
+        again ??= connection;
       }
     }
-    return null;
+    return again;
   }
 
-  void _ask(C connection, Fingerprint fingerprint, {required bool forSeq}) {
+  void _ask(C connection, Fingerprint fingerprint, {required int seq}) {
     final state = _connections[connection]!;
     late final _Request request;
     request = _Request(
       fingerprint,
       _elapsed(),
       state.day,
-      forSeq,
+      seq,
       _createTimer(answerDeadline, () {
         if (identical(state.open, request)) _expire(state, request);
       }),
@@ -431,7 +463,7 @@ final class HopBundles<C extends Object> {
     state
       ..open = request
       ..fetched += 1
-      ..seqFetched += forSeq ? 1 : 0;
+      ..seqFetched += seq == 0 ? 0 : 1;
     _send(
       connection,
       KeyBundleRequest(fingerprint: fingerprint.bytes).writeToBuffer(),
@@ -454,7 +486,7 @@ final class _Connection {
 }
 
 final class _Request {
-  _Request(this.fingerprint, this.sent, this.day, this.forSeq, this.timer);
+  _Request(this.fingerprint, this.sent, this.day, this.seq, this.timer);
 
   final Fingerprint fingerprint;
   final Duration sent;
@@ -462,8 +494,8 @@ final class _Request {
   /// The day of its connection it was sent in.
   final int day;
 
-  /// Only a newer `seq` of a held bundle is wanted.
-  final bool forSeq;
+  /// The newer `seq` of a held bundle that is wanted, 0 for any bundle.
+  final int seq;
   final Timer timer;
 
   /// Its answer is being verified.
