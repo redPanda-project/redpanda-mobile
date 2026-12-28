@@ -4250,18 +4250,19 @@ class RedPandaLightClient implements RedPandaClient {
   }
 
   /// [_buildOwnRgb] on protocol 24: every hop, the host [hostId] that closes
-  /// the path included, from its key bundle and under one suite.
+  /// the path included, from its key bundle and under one suite. If the path
+  /// cannot be closed, it stays open and the host is not one of its hops.
   ReverseGarlicBlock? _buildOwnRgb24(OHRegistration ownOh, String? hostId) {
-    final path = _bundleHops?.selectPath(
+    HopPath? select(String? closing) => _bundleHops?.selectPath(
       count: defaultHopCount,
-      closingNodeId: hostId,
+      closingNodeId: closing,
       excludeAddresses: _hostAddresses(ownOh.serverEndpoint),
-      excludeNodeIds: {?_hostNodeId(ownOh.serverEndpoint)},
+      excludeNodeIds: {?hostId, ?_hostNodeId(ownOh.serverEndpoint)},
     );
+    var path = hostId == null ? null : select(hostId);
     // the closing host alone is no reply path
-    if (path == null || path.hops.length < (hostId == null ? 1 : 2)) {
-      return null;
-    }
+    if (path == null || path.hops.length < 2) path = select(null);
+    if (path == null || path.hops.isEmpty) return null;
     return _rgbBuilder.build24(
       ohId: ownOh.ohId,
       path: path,

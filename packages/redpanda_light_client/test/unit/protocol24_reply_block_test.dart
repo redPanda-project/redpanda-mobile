@@ -720,6 +720,24 @@ void main() {
       expect(world.client.lastOwnRgbShape, OwnReplyPathShape.hostClosed);
     });
 
+    test('stays open at a host without a usable bundle', () async {
+      final world = await _World.connect();
+      final hops = world.client.bundleHopsForTesting!;
+      final host = hops.hopFor(
+        BundleHopSelector.nodeIdOf(_identity.fingerprint),
+      )!;
+      hops.unusableKeys.add(HEX.encode(host.hops.single.encryptionPublicKey));
+      // no relay, no block
+      expect(world.client.buildOwnRgbForTesting(_channel), isNull);
+      await learnRelay(world);
+      final block = world.client.buildOwnRgbForTesting(_channel)!;
+      expect(block.hops.map((hop) => HEX.encode(hop.nodeId)), [
+        BundleHopSelector.nodeIdOf((await Node24Identity.load(1)).fingerprint),
+      ]);
+      await world.send();
+      expect(world.client.lastOwnRgbShape, OwnReplyPathShape.open);
+    });
+
     test('is under a suite the policy still allows', () async {
       final world = await _World.connect();
       await learnRelay(world);
