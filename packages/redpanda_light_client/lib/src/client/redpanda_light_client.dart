@@ -4488,8 +4488,8 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// Hands [packet] to [chosen]. On protocol 24 a connection renewed while the
   /// packet was built is replaced by its successor to the same node; without
-  /// one this throws. Messages and key rotations are then retried; a channel
-  /// ack is dropped.
+  /// one, or if the connection does not take the packet, this throws. Messages
+  /// and key rotations are then retried; a channel ack is dropped.
   void _submit(ActivePeer chosen, Uint8List packet) {
     beforeSubmitForTesting?.call();
     var peer = chosen;
@@ -4500,7 +4500,9 @@ class RedPandaLightClient implements RedPandaClient {
         orElse: () => throw StateError('the connection was renewed or lost'),
       );
     }
-    peer.sendCommand(_cmdFlaschenpostV2, packet);
+    if (!peer.sendCommand(_cmdFlaschenpostV2, packet)) {
+      throw StateError('the connection did not take the packet');
+    }
   }
 
   /// Builds the tagged reply onion over the partner's RGB hops and hands it

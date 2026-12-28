@@ -344,7 +344,7 @@ void main() {
     await pumpEventQueue();
     expect(wire.written, isEmpty);
     expect(wire.closedWith, isNull);
-    wire.link.send(Command24.ping);
+    expect(wire.link.send(Command24.ping), isFalse);
     await wire.time.advance(const Duration(minutes: 1));
     expect(wire.written, isEmpty);
     expect(wire.closedWith, isNull);
@@ -539,13 +539,13 @@ void main() {
       final packet = Uint8List(30000);
       var sent = 0;
       while (sent <= Link24.maxUnwrittenBytes - packet.length) {
-        wire.link.send(Command24.flaschenpostV2, packet);
+        expect(wire.link.send(Command24.flaschenpostV2, packet), isTrue);
         sent += packet.length;
       }
       await pumpEventQueue();
       expect(wire.closedWith, isNull);
       wire.link.send(Command24.flaschenpostV2, packet);
-      wire.link.send(Command24.flaschenpostV2, packet);
+      expect(wire.link.send(Command24.flaschenpostV2, packet), isFalse);
       // not from inside the call of the sender
       expect(wire.closedWith, isNull);
       await pumpEventQueue();

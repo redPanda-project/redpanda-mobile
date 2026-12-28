@@ -197,6 +197,9 @@ class ActivePeer {
   /// Why the connection ended — the first reason [_shutdown] was given.
   /// Diagnostics only (T180); null while the connection is alive.
   String? disconnectReason;
+
+  /// Whether a dropped command of this connection has been logged.
+  bool _dropLogged = false;
   int averageLatencyMs = 9999;
   Stopwatch? _pingStopwatch;
 
@@ -962,15 +965,21 @@ class ActivePeer {
   /// pre-encryption queue here: deferring or dropping writes on a live peer
   /// would desync the client's FIFO response matching. (A write to a peer
   /// that has meanwhile shut down is still lost, as before.)
-  void sendCommand(int command, Uint8List protobufBytes) {
+  ///
+  /// False if protocol 24 did not queue the frame; on protocol 23 always true.
+  bool sendCommand(int command, Uint8List protobufBytes) {
     if (protocol24) {
       // thrown here, so that such a command does not end as a timeout
       final known = Command24.of(command);
       if (known == null || !known.fromClient) {
         throw StateError('command $command is not sent on protocol 24');
       }
-      _link24?.send(known, protobufBytes);
-      return;
+      final queued = _link24?.send(known, protobufBytes) ?? false;
+      if (!queued && !_dropLogged) {
+        _dropLogged = true;
+        RpLog.info('ActivePeer($address): command dropped, not queued');
+      }
+      return queued;
     }
     final buffer = BytesBuilder();
     buffer.addByte(command);
@@ -979,6 +988,7 @@ class ActivePeer {
     buffer.add(lengthData.buffer.asUint8List());
     buffer.add(protobufBytes);
     _sendData(buffer.toBytes());
+    return true;
   }
 
   void sendPeerList(List<String> peers) {

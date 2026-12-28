@@ -20,6 +20,7 @@ import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
+import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/garlic/bundle_hop_selector.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/hop_selector.dart';
@@ -621,6 +622,70 @@ void main() {
         throwsA(isA<GroupSendException>()),
       );
       expect(world.client.outstandingAcksForTesting, 1);
+    });
+
+    /// Fills the write queue of the connection, which then takes no more.
+    void fill(_World world) {
+      final peer = world.client.peerForTesting(_node)!;
+      final packet = Uint8List(30000);
+      while (peer.sendCommand(Command24.flaschenpostV2.byte, packet)) {}
+    }
+
+    Future<void> reconnected(_World world, Socket24 first) async {
+      for (var i = 0; i < 60 && identical(world.socket, first); i++) {
+        await world.time.advance(const Duration(seconds: 3));
+        await pumpEventQueue(times: 50);
+      }
+      await waitFor(
+        () => world.client.peerForTesting(_node)?.canSendCommands == true,
+      );
+    }
+
+    test('a message at a full queue fails and goes out once later', () async {
+      final world = await _World.connect();
+      await _Hops.learn(world);
+      final tags = world.client.outstandingAcksForTesting;
+      final first = world.socket;
+      world.client.beforeSubmitForTesting = () => fill(world);
+      await expectLater(
+        world.client.sendMessage(_channel, 'late'),
+        throwsA(isA<DepositException>()),
+      );
+      expect(world.client.outstandingAcksForTesting, tags);
+      world.client.beforeSubmitForTesting = null;
+      await reconnected(world, first);
+      final before = world.packets.length;
+      await world.client.sendMessage(_channel, 'late');
+      await waitFor(() => world.packets.length > before);
+      await pumpEventQueue(times: 50);
+      expect(world.packets.length, before + 1);
+      expect(world.client.outstandingAcksForTesting, tags + 1);
+    });
+
+    test('a group message at a full queue leaves no tag', () async {
+      final world = await _World.connect();
+      await _Hops.learn(world);
+      final group = await _group(world);
+      world.client.beforeSubmitForTesting = () => fill(world);
+      await expectLater(
+        world.client.sendGroupMessage(group, 'to all'),
+        throwsA(isA<GroupSendException>()),
+      );
+      expect(world.client.outstandingAcksForTesting, 0);
+    });
+
+    test('a lookup at a full queue leaves no tag', () async {
+      final world = await _World.connect(counterpart: false);
+      var tried = 0;
+      world.client.beforeSubmitForTesting = () {
+        tried++;
+        fill(world);
+      };
+      await _Hops.learn(world);
+      await world.send();
+      await waitFor(() => tried > 0);
+      await pumpEventQueue(times: 50);
+      expect(world.client.outstandingLookupsForTesting, 0);
     });
 
     test('rendezvous starts once a relay is known from its bundle', () async {

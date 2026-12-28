@@ -206,17 +206,18 @@ final class Link24 {
       })
       .catchError(_fail);
 
-  /// Seals [command] and writes it; dropped before the handshake is done and
-  /// after the end. A command the app does not send and a body over its limit
-  /// are a [StateError].
-  void send(Command24 command, [List<int> body = const []]) {
+  /// Seals [command] and writes it; dropped before the handshake is done,
+  /// after the end and with [maxUnwrittenBytes] waiting. False if dropped. A
+  /// command the app does not send and a body over its limit are a
+  /// [StateError].
+  bool send(Command24 command, [List<int> body = const []]) {
     final channel = _channel;
-    if (_closed || channel == null) return;
+    if (_closed || channel == null) return false;
     channel.checkSendable(command, body.length);
     if (_unwritten > maxUnwrittenBytes) {
       // not from inside the call of the sender
       scheduleMicrotask(() => _close('protocol24_write_queue_full'));
-      return;
+      return false;
     }
     _queue(
       // as on the wire, with the tag
@@ -224,6 +225,7 @@ final class Link24 {
       () => channel.seal(command, body),
       reply: command == Command24.pong || command == Command24.policyAnswer,
     );
+    return true;
   }
 
   void _queueFrame(Uint8List frame) => _queue(frame.length, () async => frame);
