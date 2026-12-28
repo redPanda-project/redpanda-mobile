@@ -12,6 +12,7 @@ import 'package:redpanda_light_client/src/network/seed_pins.dart';
 import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
+import 'package:redpanda_light_client/src/network/v24/hop_bundles.dart';
 import 'package:redpanda_light_client/src/network/v24/link24.dart';
 import 'package:redpanda_light_client/src/network/v24/link_terms.dart';
 import 'package:redpanda_light_client/src/security/gcm_framed_codec.dart';
@@ -130,6 +131,13 @@ class ActivePeer {
   final void Function(ConnectionStatus) onStatusChange;
   final void Function() onDisconnect;
   final void Function(List<DiscoveredPeer>)? onPeersReceived;
+
+  /// Protocol 24: the fingerprints of a peer list, with the `seq` named for
+  /// each (0 for none). Hints, never proof.
+  final void Function(List<BundleHint>)? onBundleHints;
+
+  /// Protocol 24: the body of a `KeyBundleAnswer`.
+  final void Function(Uint8List body)? onKeyBundleAnswer;
   final void Function(int latencyMs)? onLatencyUpdate;
   final void Function()? onHandshakeComplete;
 
@@ -290,6 +298,8 @@ class ActivePeer {
     required this.onDisconnect,
     Duration? handshakeDeadline,
     this.onPeersReceived,
+    this.onBundleHints,
+    this.onKeyBundleAnswer,
     this.onPeerListRequested,
     this.onLatencyUpdate,
     this.onHandshakeComplete,
@@ -452,6 +462,8 @@ class ActivePeer {
         onCommandResponse?.call(command.byte, body);
       case Command24.sendPeerList:
         _handlePeerList24(body);
+      case Command24.keyBundleAnswer:
+        onKeyBundleAnswer?.call(body);
       default:
         RpLog.debug('ActivePeer($address): ignoring ${command.name}');
     }
@@ -1008,8 +1020,9 @@ class ActivePeer {
   /// Peer lists asked for and not yet taken (protocol 24).
   int _peerListsAsked = 0;
 
-  /// Takes the addresses of a protocol-24 peer list, nothing else: only a
-  /// handshake shows who is at an address. One list is taken per request.
+  /// Takes the addresses of a protocol-24 peer list, and apart from them its
+  /// fingerprints as hints: only a handshake shows who is at an address. One
+  /// list is taken per request.
   void _handlePeerList24(List<int> payload) {
     if (_peerListsAsked == 0) return;
     _peerListsAsked--;
@@ -1021,7 +1034,16 @@ class ActivePeer {
       return;
     }
     final peers = <DiscoveredPeer>[];
+    final hints = <BundleHint>[];
     for (final entry in list.peers.take(maxPeerListEntries)) {
+      if (entry.fingerprint.length == Fingerprint.length) {
+        // a uint64 from 2^63 on is negative here
+        final seq = entry.bundleSeq.toInt();
+        hints.add((
+          fingerprint: Fingerprint(Uint8List.fromList(entry.fingerprint)),
+          seq: seq < 0 ? 0 : seq,
+        ));
+      }
       // Only IPv4 literals can be dialled; the entry without ip is the sender.
       if (entry.ip.length > maxPeerAddressLength) continue;
       final ip = InternetAddress.tryParse(entry.ip);
@@ -1034,6 +1056,7 @@ class ActivePeer {
       );
     }
     onPeersReceived?.call(peers);
+    onBundleHints?.call(hints);
   }
 
   void _handlePeerList(List<int> payload) {

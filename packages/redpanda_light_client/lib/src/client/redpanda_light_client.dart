@@ -66,8 +66,10 @@ import 'package:redpanda_light_client/src/models/peer_stats.dart';
 import 'package:redpanda_light_client/src/models/peer_stats_snapshot.dart';
 
 import 'package:redpanda_light_client/src/network/seed_pins.dart';
+import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
+import 'package:redpanda_light_client/src/network/v24/hop_bundles.dart';
 import 'package:redpanda_light_client/src/network/v24/link24.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/network/v24/link_renewal.dart';
@@ -386,6 +388,17 @@ class RedPandaLightClient implements RedPandaClient {
   Dial24? _dial24;
   StreamSubscription<AppliedPolicy>? _policyChanges;
 
+  /// Fetches the key bundles of possible hops; null until [cryptoReady].
+  HopBundles<ActivePeer>? _hopBundles;
+
+  @visibleForTesting
+  HopBundles<ActivePeer>? get hopBundlesForTesting => _hopBundles;
+
+  /// The verified, unexpired and policy-accepted key bundles known now; empty
+  /// without [protocol24].
+  Map<Fingerprint, VerifiedBundle> get hopBundles =>
+      _hopBundles?.view ?? const {};
+
   /// Makes connections anew after a new policy; null until [cryptoReady].
   LinkRenewal<ActivePeer>? _renewal;
 
@@ -523,6 +536,20 @@ class RedPandaLightClient implements RedPandaClient {
           judgePolicy: _judgePolicy,
         );
         _renewal = _newRenewal(_dial24!.environment);
+        _hopBundles = HopBundles(
+          bundles: state.bundles!,
+          unixSeconds: () => _now().millisecondsSinceEpoch ~/ 1000,
+          elapsed: _elapsed,
+          createTimer: _createTimer ?? Timer.new,
+          dailyLimit: crypto.registry.bundleLimits.fetchesPerConnectionAndDay,
+          // the only identity a light client has
+          isOwn: (fingerprint) =>
+              _hexEncode(fingerprint.bytes.sublist(0, NodeId.length)) ==
+              selfNodeId.toHex(),
+          usable: (peer) => peer.canSendCommands,
+          send: (peer, body) =>
+              peer.sendCommand(Command24.keyBundleRequest.byte, body),
+        );
         _policyChanges = state.policy!.changes.listen((_) {
           _policyAppliedAt = _now();
           _nextRetryTime.clear();
@@ -1280,6 +1307,9 @@ class RedPandaLightClient implements RedPandaClient {
                 _failedDials.connected(address);
                 _diagConnUp(peer, identityChanged: _noteIdentity(peer));
                 _renewal?.consider(peer);
+                if (peer.identity case final identity?) {
+                  _hopBundles?.connected(peer, identity);
+                }
               }
               _updateStatus(status);
               if (status == ConnectionStatus.connected) {
@@ -1304,6 +1334,7 @@ class RedPandaLightClient implements RedPandaClient {
             },
             onDisconnect: () {
               _responses.remove(peer)?.close();
+              _hopBundles?.closed(peer);
               _diagConnDown(
                 peer,
                 intentional: _intentionalDisconnects.contains(address),
@@ -1325,6 +1356,11 @@ class RedPandaLightClient implements RedPandaClient {
                 _noteLost(peer, established: established, dialledAt: dialledAt);
                 if (established) _resumeFetchesOf(peer);
               }
+            },
+            onBundleHints: (hints) => _hopBundles?.hinted(peer, hints),
+            onKeyBundleAnswer: (body) {
+              final hopBundles = _hopBundles;
+              if (hopBundles != null) unawaited(hopBundles.answer(peer, body));
             },
             onPeersReceived: (peers) {
               RpLog.debug(
@@ -2332,6 +2368,7 @@ class RedPandaLightClient implements RedPandaClient {
     _connectionTimer?.cancel();
     _policyChanges?.cancel();
     _renewal?.close();
+    _hopBundles?.close();
     _failedDials.clear();
     _cryptoState?.close();
     _pollingEnabled = false; // stop the self-rescheduling poll loop (T27)
