@@ -1067,8 +1067,34 @@ class RedPandaLightClient implements RedPandaClient {
     // subscription only work over the connection to exactly that node.
     final mailboxHosts = _ownMailboxHostAddresses();
 
+    bool dialableHost(String address) =>
+        !_peers.containsKey(address) &&
+        !_dialsInFlight.contains(address) &&
+        _livePeerFor(address)?.isDisconnected != false &&
+        !_notNow(address);
+
+    // While nothing is usable, one dial goes to a node that hosts none of our
+    // mailboxes: unreachable hosts would otherwise take every slot until
+    // their dials time out.
+    final reserved = _sendablePeers.isNotEmpty
+        ? null
+        : pickReservedDial(
+            candidates: [
+              ..._peerRepository.getBestPeers(10).map((p) => p.address),
+              ..._peerRepository.knownAddresses.toList()..shuffle(),
+            ],
+            hosts: mailboxHosts,
+            busy: {..._peers.keys, ..._dialsInFlight},
+            notNow: _notNow,
+          );
+
+    // The reserved dial must not cost a waiting host its slot.
     final limit = connectionLimit(
-      peerAddresses: _peers.keys,
+      peerAddresses: {
+        ..._peers.keys,
+        if (reserved != null) ..._dialsInFlight,
+        if (reserved != null) ...mailboxHosts.where(dialableHost),
+      },
       protected: mailboxHosts,
     );
 
@@ -1136,16 +1162,18 @@ class RedPandaLightClient implements RedPandaClient {
     int connectedCount = _peers.length + _dialsInFlight.length;
 
     final toConnect = <String>[];
+    // (unless another check has claimed it meanwhile)
+    if (reserved != null &&
+        connectedCount < limit &&
+        !_dialsInFlight.contains(reserved)) {
+      toConnect.add(reserved);
+      connectedCount++;
+    }
 
     // Own mailbox hosts first: a slot freed by a redial is theirs (T233).
     for (final address in mailboxHosts) {
       if (connectedCount >= limit) break;
-      if (_peers.containsKey(address) ||
-          _dialsInFlight.contains(address) ||
-          _livePeerFor(address)?.isDisconnected == false ||
-          _notNow(address)) {
-        continue;
-      }
+      if (!dialableHost(address)) continue;
       toConnect.add(address);
       connectedCount++;
     }
@@ -1384,6 +1412,21 @@ class RedPandaLightClient implements RedPandaClient {
   }) {
     final hosts = peerAddresses.where(protected.contains).length;
     return hosts >= maxConnections ? maxConnections + 1 : maxConnections;
+  }
+
+  /// The dial kept for a node outside [hosts] while no connection is usable,
+  /// or null: none of [candidates] can be dialled, or [busy] (connected or
+  /// being dialled) already holds such a node. Pure; public for tests only.
+  static String? pickReservedDial({
+    required Iterable<String> candidates,
+    required Set<String> hosts,
+    required Set<String> busy,
+    required bool Function(String address) notNow,
+  }) {
+    if (busy.any((a) => !hosts.contains(a))) return null;
+    return candidates
+        .where((a) => !hosts.contains(a) && !notNow(a))
+        .firstOrNull;
   }
 
   /// The roaming peer the connection check disconnects this cycle, or null.
