@@ -540,14 +540,14 @@ class SentryDiagUploader implements DiagUploader {
     }
   }
 
+  /// Completes once the SDK has buffered or dropped the log. The SDK may read
+  /// the device's details from a subprocess first, so this can take longer
+  /// than the caller's own disk write.
   @override
-  void send(String body, Map<String, SentryAttribute> attributes) {
-    unawaited(
+  Future<void> send(String body, Map<String, SentryAttribute> attributes) =>
       Future.sync(
         () => Sentry.logger.info(body, attributes: attributes),
-      ).catchError((Object _) {}),
-    );
-  }
+      ).catchError((Object _) {});
 
   @override
   void setLogsEnabled(bool enabled) {

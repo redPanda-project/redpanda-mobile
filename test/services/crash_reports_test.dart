@@ -52,8 +52,20 @@ class _BrokenMessage extends SentryMessage {
 
 /// The real uploader, without the network probe.
 class _Uploader extends SentryDiagUploader {
+  final _sends = <Future<void>>[];
+
   @override
   Future<bool> probe() async => true;
+
+  @override
+  Future<void> send(String body, Map<String, SentryAttribute> attributes) {
+    final sent = super.send(body, attributes);
+    _sends.add(sent);
+    return sent;
+  }
+
+  /// Completes once every log sent so far is in the SDK's buffer.
+  Future<void> buffered() => Future.wait(_sends);
 }
 
 void main() {
@@ -159,6 +171,7 @@ void main() {
     late _Transport transport;
     late SentryOptions options;
     late Directory dir;
+    late _Uploader uploader;
     FlutterExceptionHandler? flutterOnError;
     ErrorCallback? platformOnError;
     FieldDiagnosticsService? diagnostics;
@@ -169,6 +182,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       dir = Directory.systemTemp.createTempSync('crash_reports');
       transport = _Transport();
+      uploader = _Uploader();
       flutterOnError = FlutterError.onError;
       platformOnError = PlatformDispatcher.instance.onError;
     });
@@ -204,7 +218,7 @@ void main() {
     Future<FieldDiagnosticsService> newDiagnostics() async =>
         diagnostics = FieldDiagnosticsService(
           directory: () async => dir,
-          uploader: _Uploader(),
+          uploader: uploader,
           uploadInterval: const Duration(hours: 1),
           releaseMode: true,
         );
@@ -245,6 +259,7 @@ void main() {
         transport.items.any((item) => item.$2.contains(marker));
 
     Future<void> flushLogs() async {
+      await uploader.buffered();
       // ignore: invalid_use_of_internal_member
       await options.telemetryProcessor.flush();
     }
@@ -259,7 +274,7 @@ void main() {
           await Sentry.addBreadcrumb(Breadcrumb(message: 'secret-crumb'));
           Sentry.startTransaction('tx', 'op').finish();
           Sentry.metrics.count('metric', 1);
-          Sentry.logger.info('plain log');
+          await Sentry.logger.info('plain log');
           final names = await raise();
           if (diag) await service.uploadNow();
           await flushLogs();
@@ -519,7 +534,7 @@ void main() {
 
       await service.setEnabled(false);
       expect(options.enableLogs, isFalse);
-      Sentry.logger.info('after off');
+      await Sentry.logger.info('after off');
       await raise();
       await flushLogs();
       expect(transport.of('log'), hasLength(1));
