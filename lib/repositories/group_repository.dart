@@ -224,7 +224,15 @@ class GroupRepository {
   /// Whether the group is too large for its last key change: the other
   /// members did not get the key and cannot read new messages (T236).
   static bool isKeyChangeStuck(GroupChannelRow row) =>
-      _pendingRotations(row).values.any(isOversizeRotationBox);
+      _pendingRotations(row).values.any(
+        (box) => isOversizeRotationBox(
+          box,
+          // the sizes of the protocol in use, see `providers.dart`
+          const bool.fromEnvironment('RP_PROTOCOL24')
+              ? const OnionBudgets24()
+              : const OnionBudgets23(),
+        ),
+      );
 
   static GroupMemberInfo memberToInfo(GroupMemberRow row) {
     return GroupMemberInfo(

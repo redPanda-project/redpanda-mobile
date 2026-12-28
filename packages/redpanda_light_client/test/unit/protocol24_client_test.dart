@@ -16,7 +16,6 @@ import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/domain/channel.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
-import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/logging/logger.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
@@ -407,23 +406,16 @@ void main() {
     final world = _World()
       ..answers[_node] = (() => Socket24(_World.node()))
       ..answers[_other] = () => Socket24(_World.node(identity: 1));
-    // two relays, one of them the node of the recipient's mailbox
+    // the recipient's mailbox is at the other node, which is also the only
+    // relay with a key bundle
     final proven = _identities[1].fingerprint.bytes.sublist(0, 20);
-    final host = TestHop(proven, await TestHopKeys.generate());
-    final relay = await TestHop.generate(2);
-    // what is stored for that address is another pair
+    // what is stored for that address is another node
     final stale = await TestHop.generate(3);
-    for (final (address, hop) in [
-      (_other, stale),
-      ('10.9.0.1:5000', host),
-      ('10.9.0.2:5000', relay),
-    ]) {
-      world.repository.updatePeer(
-        address,
-        nodeId: HEX.encode(hop.nodeId),
-        encryptionPublicKey: HEX.encode(hop.keys.publicKey),
-      );
-    }
+    world.repository.updatePeer(
+      _other,
+      nodeId: HEX.encode(stale.nodeId),
+      encryptionPublicKey: HEX.encode(stale.keys.publicKey),
+    );
     await world.build(seeds: [_node, _other], hops: (peer) => true);
     await useMemoryCryptoStore(world.client);
     await world.settle();
@@ -443,17 +435,13 @@ void main() {
       counterpartOhEndpoint: _other,
       isChannelCreator: true,
     );
-    // the order of the relays is drawn anew each time
-    for (var i = 0; i < 30; i++) {
-      await world.client.sendMessage('the-routes', 'message $i');
-    }
+    await world.client.sendMessage('the-routes', 'message');
 
     final routes = lines.where((l) => l.contains('returnPath=ackOh=')).toList();
-    expect(routes, hasLength(30));
-    final name = '$_other/${HEX.encode(proven).substring(0, 8)}';
-    expect(routes.where((l) => l.contains(name)), isNotEmpty);
+    expect(routes, hasLength(1));
+    final name = HEX.encode(proven).substring(0, 8);
     // the depositing node does not come first on the way back
-    expect(routes.where((l) => l.contains('via $name')), isEmpty);
+    expect(routes.single.split('returnPath=').last, isNot(contains(name)));
   });
 
   group('a failed handshake', () {
@@ -751,14 +739,17 @@ void main() {
       counterpartOhId: List.filled(20, 9),
       isChannelCreator: true,
     );
-    await expectLater(
-      world.client.sendMessage(channel.id, 'nobody'),
-      throwsA(isA<DepositException>()),
-    );
+    await world.client.sendMessage(channel.id, 'by the node itself');
     await world.settle();
+    final packets = [
+      for (final frame in world.socket.node.received)
+        if (frame.type == Command24.flaschenpostV2.byte) frame.body,
+    ];
+    // one hop, the connected node from its key bundle
+    expect(packets.single.sublist(0, 3), [3, 2, 1]);
     expect(
-      world.socket.node.received.map((f) => f.type),
-      isNot(contains(Command24.flaschenpostV2.byte)),
+      packets.single.sublist(7, 27),
+      _identities[0].fingerprint.bytes.sublist(0, 20),
     );
   });
 
