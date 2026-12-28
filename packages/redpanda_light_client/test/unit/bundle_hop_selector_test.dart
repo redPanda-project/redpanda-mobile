@@ -48,7 +48,6 @@ class _World {
       repo,
       nodeScorer: scorer,
       nodeIdAt: (address) => proven[address],
-      dialFailing: (address) => failing.contains(address),
       softExclude: () => (addresses: softAddresses, nodeIds: <String>{}),
       connectedNodeIds: () => {for (final i in connected) id(i)},
     );
@@ -82,7 +81,6 @@ class _World {
   final Map<int, List<int>> named = {};
   final Map<String, String> proven = {};
   final Set<String> softAddresses = {};
-  final Set<String> failing = {};
 
   Uint8List _key(int identity, int alg) => Uint8List(32)
     ..[0] = identity
@@ -333,16 +331,102 @@ void main() {
     world.named[1] = [2, 3, 4];
 
     expect(world.hops.selectPath()!.hops, hasLength(3));
+  });
 
-    // and what cannot be reached is still left out
-    world.repo.updatePeer('10.0.0.4:1');
-    world.proven['10.0.0.4:1'] = world.id(4);
-    world.failing.add('10.0.0.4:1');
-    for (var i = 0; i < 20; i++) {
+  test('a node with failures is not chosen while others are left', () async {
+    for (var i = 1; i <= 6; i++) {
+      await world.add(i);
+    }
+    // 6 is the only one its namer named
+    world.connected.add(1);
+    world.named[1] = [2, 3, 4, 5];
+    world.named[9] = [6];
+    for (var i = 0; i < 6; i++) {
+      world.scorer.recordFailure([world.id(6)]);
+    }
+
+    for (var i = 0; i < 50; i++) {
       expect(
         world.idsOf(world.hops.selectPath()),
-        isNot(contains(world.id(4))),
+        isNot(contains(world.id(6))),
       );
     }
+  });
+
+  test('all usable nodes come before one with failures', () async {
+    for (var i = 1; i <= 4; i++) {
+      await world.add(i);
+    }
+    world.connected.add(1);
+    world.named[1] = [2];
+    world.named[8] = [3];
+    world.named[9] = [4];
+    for (var i = 0; i < 6; i++) {
+      world.scorer.recordFailure([world.id(3)]);
+      world.scorer.recordFailure([world.id(4)]);
+    }
+
+    for (var i = 0; i < 30; i++) {
+      expect(
+        world.idsOf(world.hops.selectPath()),
+        containsAll([world.id(1), world.id(2)]),
+      );
+    }
+  });
+
+  test('bundles without a known namer come last', () async {
+    for (var i = 1; i <= 5; i++) {
+      await world.add(i);
+    }
+    world.connected.add(1);
+    world.named[8] = [2];
+    world.named[9] = [3];
+
+    for (var i = 0; i < 30; i++) {
+      expect(world.idsOf(world.hops.selectPath()), {
+        world.id(1),
+        world.id(2),
+        world.id(3),
+      });
+    }
+  });
+
+  test('bundles without a known namer alone give a full path', () async {
+    for (var i = 1; i <= 4; i++) {
+      await world.add(i);
+    }
+
+    expect(world.hops.selectPath()!.hops, hasLength(3));
+  });
+
+  test('what only a left out connected node named comes last', () async {
+    for (var i = 1; i <= 6; i++) {
+      await world.add(i);
+    }
+    world.connected.addAll([1, 2]);
+    world.named[1] = [3, 4];
+    world.named[2] = [5];
+    world.named[9] = [6];
+    final ofLeftOut = {world.id(3), world.id(4)};
+
+    for (var i = 0; i < 30; i++) {
+      final ids = world.idsOf(
+        world.hops.selectPath(count: 2, excludeNodeIds: {world.id(1)}),
+      );
+      expect(ids, hasLength(2));
+      expect(ids.intersection(ofLeftOut), isEmpty);
+    }
+  });
+
+  test('a left out only connection still leaves a full path', () async {
+    for (var i = 1; i <= 4; i++) {
+      await world.add(i);
+    }
+    world.connected.add(1);
+    world.named[1] = [2, 3, 4];
+
+    final path = world.hops.selectPath(excludeNodeIds: {world.id(1)});
+
+    expect(world.idsOf(path), {world.id(2), world.id(3), world.id(4)});
   });
 }

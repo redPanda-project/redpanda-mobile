@@ -119,6 +119,8 @@ class HopSelector {
   ///
   /// With a [voucherOf], at most one of the chosen ids has the same non-null
   /// voucher, and none one of [takenVouchers], as long as others are left.
+  /// This is a preference among the ids neither avoided nor unreachable: those
+  /// come before all others.
   List<String> choose(
     List<String> nodeIds, {
     required int count,
@@ -126,12 +128,16 @@ class HopSelector {
     Set<String> takenVouchers = const {},
   }) {
     final candidates = List.of(nodeIds);
+    final (:failing, :unreachable) = _judgeDials();
+    bool sound(String id) =>
+        !unreachable.contains(id) && !(nodeScorer?.shouldAvoid(id) ?? false);
+
     // how many of [ids] a path can take without a voucher twice
     int room(Iterable<String> ids) {
       if (voucherOf == null) return ids.length;
       final vouchers = <String>{};
       var free = 0;
-      for (final id in ids) {
+      for (final id in ids.where(sound)) {
         final voucher = voucherOf(id);
         if (voucher == null) {
           free++;
@@ -147,15 +153,13 @@ class HopSelector {
         narrowed.length >= count &&
         room(narrowed) >= min(count, room(candidates));
 
-    final (:failing, :unreachable) = _judgeDials();
     final reachable = [
       for (final id in candidates)
         if (!unreachable.contains(id)) id,
     ];
     final good = [
       for (final id in reachable)
-        if (!failing.contains(id) && !(nodeScorer?.shouldAvoid(id) ?? false))
-          id,
+        if (!failing.contains(id) && sound(id)) id,
     ];
     if (enough(good)) {
       candidates
@@ -204,9 +208,14 @@ class HopSelector {
     }
 
     bool vouched(String id) => !usedVouchers.contains(voucherOf?.call(id));
-    take((id) => vouched(id) && !usedPrefixes.contains(id.substring(0, 2)));
-    take(vouched);
-    take((_) => true);
+    bool newPrefix(String id) => !usedPrefixes.contains(id.substring(0, 2));
+    // without vouchers no order is put between sound ids and others
+    for (final first in [if (voucherOf != null) sound, (String _) => true]) {
+      take((id) => first(id) && vouched(id) && newPrefix(id));
+      take((id) => first(id) && vouched(id));
+      take((id) => first(id) && newPrefix(id));
+      take(first);
+    }
     return selected;
   }
 
