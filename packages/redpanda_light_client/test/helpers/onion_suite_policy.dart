@@ -48,9 +48,12 @@ String? labOnionSuite(
 }
 
 /// The testnet root of the vectors with a baseline that prefers the onion suite
-/// [name] and keeps the other one active. Signed with the private keys that
+/// [name] and keeps the other one active, or forbids it with [forbidOther]. Signed with the private keys that
 /// derive from the public seeds of `policy.json`, which takes some seconds.
-Future<String> onionSuiteRootJson(String name) async {
+Future<String> onionSuiteRootJson(
+  String name, {
+  bool forbidOther = false,
+}) async {
   final preferred =
       onionSuites[name] ??
       (throw ArgumentError.value(name, 'name', 'O-C1 or O-C2'));
@@ -75,7 +78,12 @@ Future<String> onionSuiteRootJson(String name) async {
     1,
     rules: {
       ...baselineRules,
-      for (final suite in onionSuites.values) suite: suite == preferred ? 2 : 1,
+      for (final suite in onionSuites.values)
+        suite: suite == preferred
+            ? 2
+            : forbidOther
+            ? 4
+            : 1,
     },
   );
   final Uint8List signed = PolicyEnvelope.encode(

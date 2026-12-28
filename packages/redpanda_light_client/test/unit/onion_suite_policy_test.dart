@@ -24,6 +24,20 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
+  test('with the other suite forbidden only one is left', () async {
+    final service = await PolicyService.create(
+      registry,
+      parsePolicyRoot(
+        registry,
+        await onionSuiteRootJson('O-C2', forbidOther: true),
+      ),
+      MemoryPolicyStore(),
+    );
+    final order = service.current.acceptanceOrder(Layer.onion);
+    expect(order, hasLength(1));
+    expect(onionSuiteName(order.single), 'O-C2');
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
   test('RP_LAB_ONION_SUITE needs protocol 24 and no other root', () {
     String? ask(String? value, {bool on = true, bool root = false}) =>
         labOnionSuite(value, protocol24: on, ownRoot: root);

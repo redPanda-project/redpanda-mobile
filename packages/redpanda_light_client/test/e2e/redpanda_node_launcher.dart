@@ -163,11 +163,19 @@ class KeyBundleWatch {
   static const String _newIdentityLine = 'a new identity will be created';
   static const String _bundleLine = 'new key bundle:';
 
+  static final RegExp _fingerprintOf = RegExp(
+    r'new key bundle: fingerprint ([0-9a-f]+)',
+  );
+
+  /// The start of the node's fingerprint, in hex, as the bundle line names it.
+  String? fingerprint;
+
   bool _newIdentity = false;
   final Completer<void> _bundle = Completer<void>();
 
   void line(String line) {
     if (line.contains(_newIdentityLine)) _newIdentity = true;
+    fingerprint = _fingerprintOf.firstMatch(line)?.group(1) ?? fingerprint;
     if (line.contains(_bundleLine) && !_bundle.isCompleted) _bundle.complete();
   }
 
@@ -301,6 +309,12 @@ class RedPandaNodeLauncher {
   /// tracked.
   final Set<int> connectedPorts = {};
   String _stdoutCarry = '';
+
+  KeyBundleWatch _keyBundle = KeyBundleWatch();
+
+  /// The start of the node's fingerprint in hex; null unless the node has
+  /// logged a key bundle since [start].
+  String? get fingerprintPrefix => _keyBundle.fingerprint;
 
   // T78: forward through the NON-BLOCKING sinks, never through `stdout` /
   // `stderr` directly. Those are documented blocking IOSinks ("Provides a
@@ -486,7 +500,7 @@ class RedPandaNodeLauncher {
 
     final ready = Completer<void>();
     var switchReported = false;
-    final keyBundle = KeyBundleWatch();
+    final keyBundle = _keyBundle = KeyBundleWatch();
     final lastLines = <String>[];
     void onLine(String line) {
       lastLines.add(line);

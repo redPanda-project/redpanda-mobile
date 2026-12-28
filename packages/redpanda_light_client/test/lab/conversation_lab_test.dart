@@ -622,9 +622,13 @@ void main() {
             connect['${party.name}Ms'] = encrypted
                 ? clock.elapsedMilliseconds - startMs
                 : null;
+            // On protocol 24 the bundles come one by one; with only some of
+            // them a path can be short of a relay.
+            final wanted = testProtocol24
+                ? nodeCount
+                : RedPandaLightClient.defaultHopCount;
             final enoughHops = await _Party.waitUntil(
-              () =>
-                  party.hopCandidates() >= RedPandaLightClient.defaultHopCount,
+              () => party.hopCandidates() >= wanted,
               const Duration(seconds: 120),
             );
             hopCandidates['${party.name}Ms'] = enoughHops

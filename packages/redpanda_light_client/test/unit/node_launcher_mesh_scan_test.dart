@@ -1,6 +1,8 @@
+import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
 import 'package:test/test.dart';
 
 import '../e2e/redpanda_node_launcher.dart';
+import '../e2e/test_helpers.dart';
 
 /// The stdout parser behind `waitForNodeMesh` (T214), against redpandaj's
 /// `ConnectionHandler` line `Connected successfully to {}:{} (KadId: {})`.
@@ -71,6 +73,17 @@ void main() {
     expect(second.carry, isEmpty);
   });
 
+  test('relay ids come from the logged fingerprint and the bundles', () {
+    final fingerprint = Fingerprint(List.generate(32, (i) => i));
+    expect(
+      nodeIdsByPort(
+        {20591: '0001020304050607', 20592: 'ffff', 20593: null},
+        [fingerprint],
+      ),
+      {20591: '000102030405060708090a0b0c0d0e0f10111213'},
+    );
+  });
+
   group('the first key bundle', () {
     const newIdentity =
         'WARN OwnIdentityStartup - no identity anchor at ./data/a: a new '
@@ -83,6 +96,15 @@ void main() {
       watch.line(bundle);
       expect(watch.outstanding, isFalse);
       await watch.logged;
+    });
+
+    test('names the fingerprint of the node', () {
+      final watch = KeyBundleWatch()
+        ..line(
+          'INFO OwnIdentityStartup - new key bundle: fingerprint '
+          '9f2ac4e1b7003d5a, seq 1',
+        );
+      expect(watch.fingerprint, '9f2ac4e1b7003d5a');
     });
 
     test('is not waited for with a stored identity', () {

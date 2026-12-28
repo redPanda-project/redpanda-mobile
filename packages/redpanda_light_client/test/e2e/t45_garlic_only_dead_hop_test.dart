@@ -151,13 +151,17 @@ void main() async {
         );
 
         await waitForRelayCandidates(alice, allRelayAddresses, who: 'Alice');
-        final relayKadIds = {
-          for (final peer in alice.getDebugPeerStats())
-            if (allRelayAddresses.contains(peer.address) && peer.nodeId != null)
-              int.parse(peer.address.split(':').last): peer.nodeId!,
-        };
-        final deadPort = chooseDeadRelay(relayKadIds);
         final relays = launchers.sublist(1);
+        // On protocol 24 the ids are those of the bundles, not of peer lists.
+        final relayKadIds = testProtocol24
+            ? await waitForRelayIds(alice, relays)
+            : {
+                for (final peer in alice.getDebugPeerStats())
+                  if (allRelayAddresses.contains(peer.address) &&
+                      peer.nodeId != null)
+                    int.parse(peer.address.split(':').last): peer.nodeId!,
+              };
+        final deadPort = chooseDeadRelay(relayKadIds);
         final deadRelay = relays.firstWhere((l) => l.port == deadPort);
         final liveRelays = relays.where((l) => l != deadRelay).toList();
         String prefix(int port) => relayKadIds[port]!.substring(0, 2);

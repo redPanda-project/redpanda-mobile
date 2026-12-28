@@ -60,6 +60,9 @@ RP_LAB=1 RP_PROTOCOL24=true ...                              # nodes and clients
 RP_LAB=1 RP_PROTOCOL24=true RP_LAB_ONION_SUITE=O-C1 ...      # prefer O-C1 (or O-C2) by a test policy
 ```
 
+`test/e2e/protocol24_delivery_test.dart` runs on five nodes (ports 20280 to 20284, probe 20285) with the other onion
+suite forbidden. It runs nightly and on demand, not on pull requests.
+
 `RP_LAB_ONION_SUITE` signs a policy with the public test keys and cannot be combined with `RP_TEST_ROOT`.
 `onionSuites` in the report is the suite each client's hop selection takes. `RP_LAB_NODES` (default 5),
 `RP_LAB_WARM_ROUNDS` (default 2) and `RP_LAB_CLIENT_LOG` (a file for the clients' debug log) work with and without the

@@ -27,6 +27,9 @@ import 'test_helpers.dart';
 class _AlertedSocket extends SocketSpy {
   _AlertedSocket(super.socket);
 
+  /// Whether the `Alert` has been handed to the client.
+  bool injected = false;
+
   @override
   StreamSubscription<Uint8List> listen(
     void Function(Uint8List event)? onData, {
@@ -34,11 +37,10 @@ class _AlertedSocket extends SocketSpy {
     void Function()? onDone,
     bool? cancelOnError,
   }) {
-    var alerted = false;
     return super.listen(
       (data) {
-        if (alerted) return;
-        alerted = true;
+        if (injected) return;
+        injected = true;
         // code 1 (field 1), then three bytes as the signed policy (field 2)
         onData?.call(
           frameBytes(HandshakeType.alert, [0x08, 1, 0x12, 3, 1, 2, 3]),
@@ -52,10 +54,11 @@ class _AlertedSocket extends SocketSpy {
 }
 
 void main() async {
-  const nodePorts = [20280, 20281, 20282, 20283];
+  // Five: with mailbox host and submitting entry apart, three relays remain.
+  const nodePorts = [20280, 20281, 20282, 20283, 20284];
   final entries = nodePorts.take(2).map((p) => '127.0.0.1:$p').toList();
   final skip = e2eJarAvailable()
-      ? await protocol24Skip(port: 20284, testRootJson: testnetRootJson)
+      ? await protocol24Skip(port: 20285, testRootJson: testnetRootJson)
       : 'no backend JAR';
 
   group('protocol 24 delivery over several nodes', () {
@@ -88,7 +91,7 @@ void main() async {
     /// the first of them gets an `Alert` and is added there.
     Future<RedPandaLightClient> client(
       String rootJson, {
-      List<SocketSpy>? alerted,
+      List<_AlertedSocket>? alerted,
     }) async {
       final keys = await KeyPair.generate();
       final client = RedPandaLightClient(
@@ -171,7 +174,8 @@ void main() async {
 
     for (final suite in onionSuites.keys) {
       test('both directions, reply block and R-ACK under $suite', () async {
-        final rootJson = await onionSuiteRootJson(suite);
+        // the other suite forbidden: nodes and clients refuse a packet of it
+        final rootJson = await onionSuiteRootJson(suite, forbidOther: true);
         await network(rootJson);
         final alice = await client(rootJson);
         final bob = await client(rootJson);
@@ -185,9 +189,9 @@ void main() async {
     }
 
     test('an injected Alert on one link does not stop sending', () async {
-      final rootJson = await onionSuiteRootJson('O-C1');
+      final rootJson = await onionSuiteRootJson('O-C1', forbidOther: true);
       await network(rootJson);
-      final alerted = <SocketSpy>[];
+      final alerted = <_AlertedSocket>[];
       final alice = await client(rootJson, alerted: alerted);
       final bob = await client(rootJson);
       await waitFor(
@@ -195,6 +199,7 @@ void main() async {
         timeout: const Duration(seconds: 30),
         description: 'the alerted connection to end',
       );
+      expect(alerted.single.injected, isTrue);
       await waitForHopBundles(alice, nodePorts.length, who: 'Alice');
       await waitForHopBundles(bob, nodePorts.length, who: 'Bob');
       await converse(alice, bob);
