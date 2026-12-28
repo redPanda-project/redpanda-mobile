@@ -8,10 +8,19 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- No cloud backup and no device-to-device transfer: the app data holds
+         plaintext chats, channel secrets and ratchet state, and a ratchet
+         state copied to a second device breaks the channel. Android 11 and
+         older follow allowBackup/fullBackupContent; from Android 12 on some
+         vendors still transfer despite allowBackup="false", which the data
+         extraction rules cover. -->
     <application
         android:label="redpanda"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"
