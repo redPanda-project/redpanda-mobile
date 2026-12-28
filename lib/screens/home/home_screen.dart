@@ -7,9 +7,11 @@ import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/services/channel_health.dart';
+import 'package:redpanda/services/crash_reports.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/connection_status_badge.dart';
+import 'package:redpanda/shared/widgets/crash_report_card.dart';
 import 'package:redpanda/shared/widgets/field_diagnostics_indicator.dart';
 import 'package:redpanda/shared/widgets/glass_backdrop.dart';
 import 'package:redpanda/shared/widgets/glass_surface.dart';
@@ -194,6 +196,9 @@ class HomeScreen extends ConsumerWidget {
         if (group.keyEpoch > 0 || !openIds.contains(group.groupId)) group,
     ];
     final topInset = MediaQuery.paddingOf(context).top;
+    final askCrashReports = ref.watch(
+      crashReportProvider.select((s) => s.askNeeded),
+    );
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -219,6 +224,19 @@ class HomeScreen extends ConsumerWidget {
                   ],
                 ),
               );
+              // With the question open everything has to scroll: on small
+              // screens or with large text it does not fit at once.
+              if (askCrashReports) {
+                return ListView(
+                  padding: EdgeInsets.fromLTRB(0, topInset + 76, 0, 96),
+                  children: [
+                    _updateNotice(context, ref),
+                    const CrashReportCard(),
+                    const SizedBox(height: 32),
+                    empty,
+                  ],
+                );
+              }
               return Stack(
                 children: [
                   empty,
@@ -234,6 +252,7 @@ class HomeScreen extends ConsumerWidget {
               children: [
                 _updateNotice(context, ref),
                 _platformNotice(context),
+                const CrashReportCard(),
                 // MS08: pending group invites first — they need a decision.
                 for (final invite in invites)
                   Container(
