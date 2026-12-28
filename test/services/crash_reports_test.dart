@@ -8,6 +8,8 @@ import 'package:drift/drift.dart'
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hex/hex.dart';
+import 'package:redpanda/services/crash_report_scrubber.dart';
 import 'package:redpanda/services/crash_reports.dart';
 import 'package:redpanda/services/field_diagnostics.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -295,6 +297,16 @@ void main() {
         'executing statement',
       );
 
+      /// What package:hex really throws, so a new wording is noticed.
+      FormatException hexError() {
+        try {
+          HEX.decode('$secret key');
+        } on FormatException catch (e) {
+          return e;
+        }
+        throw StateError('decoded');
+      }
+
       final errors = <String, Object Function()>{
         'sqlite': sqlite,
         'wrapped by drift': () =>
@@ -313,6 +325,12 @@ void main() {
             return e;
           }
         },
+        'hex': hexError,
+        'hex wrapped': () =>
+            DriftWrappedException(message: 'hint', cause: hexError()),
+        'hex prefixed': () => StateError('loading failed: ${hexError()}'),
+        'host lookup': () =>
+            const SocketException("Failed host lookup: '$secret.invalid'"),
         'argument value': () =>
             ArgumentError.value('$secret: value', 'name', 'too long'),
         'argument value alone': () => ArgumentError.value('$secret value'),
@@ -397,6 +415,47 @@ void main() {
           'database or disk is full',
         );
         expect(event['contexts'], containsPair('dart', isNotNull));
+      });
+
+      test('the start of a hex or host lookup error stays', () {
+        expect(
+          scrubCrashText('${hexError()}'),
+          'FormatException: Non-hex character detected',
+        );
+        expect(
+          scrubCrashText("SocketException: Failed host lookup: '$secret'"),
+          'SocketException: Failed host lookup',
+        );
+      });
+
+      test('a mechanism keeps no description, data or meta', () {
+        final exception = SentryException(
+          type: 'StateError',
+          value: 'failed',
+          mechanism: Mechanism(
+            type: 'generic',
+            description: secret,
+            helpLink: secret,
+            data: {'d': secret},
+            meta: {'m': secret},
+            handled: false,
+            synthetic: true,
+            isExceptionGroup: true,
+            source: 'cause',
+            exceptionId: 2,
+            parentId: 1,
+          ),
+        );
+        scrubCrashEvent(SentryEvent(exceptions: [exception]), Hint());
+        expect(exception.mechanism!.toJson(), {
+          'type': 'generic',
+          'handled': false,
+          'synthetic': true,
+          'is_exception_group': true,
+          'source': 'cause',
+          'exception_id': 2,
+          'parent_id': 1,
+        });
       });
 
       test('message template, extra, tags and hints are dropped', () async {
