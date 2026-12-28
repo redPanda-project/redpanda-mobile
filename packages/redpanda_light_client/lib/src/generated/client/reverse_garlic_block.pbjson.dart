@@ -47,10 +47,20 @@ const ReverseGarlicBlock$json = {
       '6': '.im.redpanda.client.v1.RgbHop',
       '10': 'hops'
     },
+    {
+      '1': 'suite_id',
+      '3': 6,
+      '4': 1,
+      '5': 13,
+      '9': 2,
+      '10': 'suiteId',
+      '17': true
+    },
   ],
   '8': [
     {'1': '_version'},
     {'1': '_expiry_ts'},
+    {'1': '_suite_id'},
   ],
 };
 
@@ -59,7 +69,8 @@ final $typed_data.Uint8List reverseGarlicBlockDescriptor = $convert.base64Decode
     'ChJSZXZlcnNlR2FybGljQmxvY2sSHQoHdmVyc2lvbhgBIAEoDUgAUgd2ZXJzaW9uiAEBEiAKCW'
     'V4cGlyeV90cxgCIAEoA0gBUghleHBpcnlUc4gBARIfCgtzZXNzaW9uX3RhZxgDIAEoDFIKc2Vz'
     'c2lvblRhZxITCgVvaF9pZBgEIAEoDFIEb2hJZBIxCgRob3BzGAUgAygLMh0uaW0ucmVkcGFuZG'
-    'EuY2xpZW50LnYxLlJnYkhvcFIEaG9wc0IKCghfdmVyc2lvbkIMCgpfZXhwaXJ5X3Rz');
+    'EuY2xpZW50LnYxLlJnYkhvcFIEaG9wcxIeCghzdWl0ZV9pZBgGIAEoDUgCUgdzdWl0ZUlkiAEB'
+    'QgoKCF92ZXJzaW9uQgwKCl9leHBpcnlfdHNCCwoJX3N1aXRlX2lk');
 
 @$core.Deprecated('Use rgbHopDescriptor instead')
 const RgbHop$json = {

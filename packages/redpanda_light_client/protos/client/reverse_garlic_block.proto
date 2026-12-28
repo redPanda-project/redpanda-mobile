@@ -9,11 +9,13 @@ message ReverseGarlicBlock {
   // `optional` (explicit presence) because the original encoder always
   // writes fields 1 and 2, even when the value is 0; plain proto3 scalars
   // would drop a 0 and change the bytes.
-  optional uint32 version = 1;   // always 1
+  optional uint32 version = 1;   // 1, or 2 with suite_id
   optional int64 expiry_ts = 2;  // Unix ms; the RGB must not be used after it
   bytes session_tag = 3;         // 16 random bytes, correlates the reply
   bytes oh_id = 4;               // 20-byte KademliaId of the issuer's OH mailbox
   repeated RgbHop hops = 5;      // return-path relays, outermost first
+  // Onion suite of the hops, set together with version 2; absent in version 1.
+  optional uint32 suite_id = 6;
 }
 
 message RgbHop {

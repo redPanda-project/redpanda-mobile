@@ -544,6 +544,10 @@ class RedPandaLightClient implements RedPandaClient {
           judgePolicy: _judgePolicy,
         );
         _renewal = _newRenewal(_dial24!.environment);
+        // blocks restored until now were not judged by a policy
+        for (final MapEntry(:key, :value) in Map.of(_pendingRgbs).entries) {
+          if (!_replyBlockUsable(value)) _dropReplyBlock(key);
+        }
         _hopBundles = HopBundles(
           bundles: state.bundles!,
           unixSeconds: () => _now().millisecondsSinceEpoch ~/ 1000,
@@ -3199,16 +3203,44 @@ class RedPandaLightClient implements RedPandaClient {
     });
     if (pendingRgbHex != null) {
       try {
-        _pendingRgbs[channelId] = ReverseGarlicBlock.deserialize(
-          _hexDecode(pendingRgbHex),
-        );
+        final rgb = ReverseGarlicBlock.deserialize(_hexDecode(pendingRgbHex));
+        _pendingRgbs[channelId] = rgb;
+        // on protocol 23 an expired block is left to the next send
+        if (protocol24 ? !_replyBlockUsable(rgb) : rgb.suite != null) {
+          _dropReplyBlock(channelId);
+        }
       } on FormatException catch (e) {
         RpLog.info(
           'RedPandaLightClient: discarding unreadable persisted RGB for '
           'channel $channelId ($e)',
         );
+        if (protocol24) _emitGarlicSession(channelId);
       }
     }
+  }
+
+  /// Whether [rgb] is one the protocol in use may reply over: on 23 a block
+  /// without a suite, on 24 one with a suite the policy accepts.
+  bool _replyBlockUsable(ReverseGarlicBlock rgb) {
+    if (!protocol24) return rgb.suite == null && !rgb.isExpired();
+    if (!rgb.fitsProtocol24(
+      _now().millisecondsSinceEpoch,
+      crypto.registry.findOnion,
+    )) {
+      return false;
+    }
+    // no policy is in effect before [_dial24] is set
+    final policy = _dial24 == null ? null : _cryptoState?.policy?.current;
+    return policy == null || policy.accepts(rgb.suite!);
+  }
+
+  void _dropReplyBlock(String channelId) {
+    _pendingRgbs.remove(channelId);
+    _emitGarlicSession(channelId);
+    RpLog.info(
+      'RedPandaLightClient: dropping the reply path of channel $channelId, '
+      'using the forward path',
+    );
   }
 
   /// Publishes the garlic session state of [channelId] (outstanding tags +
@@ -3403,14 +3435,11 @@ class RedPandaLightClient implements RedPandaClient {
     // know (or pick a path to) it.
     final pendingRgb = _pendingRgbs[channelId];
     if (pendingRgb != null) {
-      if (pendingRgb.isExpired()) {
+      if (!_replyBlockUsable(pendingRgb)) {
         // OQ 3: expired RGB → discard it and fall back to the forward path.
-        _pendingRgbs.remove(channelId);
-        _emitGarlicSession(channelId);
-        RpLog.info(
-          'RedPandaLightClient: sendMessage() pending RGB for channel '
-          '$channelId expired, falling back to the forward path',
-        );
+        _dropReplyBlock(channelId);
+      } else if (protocol24) {
+        // kept: no send path builds a packet from such a block yet
       } else if (_routeFor(channelId, payload.length).kind ==
           _RouteKind.viaRgb) {
         await _sendViaRgb(
@@ -4155,17 +4184,22 @@ class RedPandaLightClient implements RedPandaClient {
     // counterpartOhEndpoint exclusion on the forward path; excluded by
     // address AND node id, it may be known under several addresses) — it
     // closes the path instead (T162, see [_ownHostHop]).
-    final host = closeAtHost ? _ownHostHop(ownOh) : null;
-    final rgb = _rgbBuilder.build(
-      ohId: ownOh.ohId,
-      hopCount: defaultHopCount,
-      excludeAddresses: _hostAddresses(ownOh.serverEndpoint),
-      excludeNodeIds: {
-        ?_hostNodeId(ownOh.serverEndpoint),
-        if (host != null) _hexEncode(host.nodeId),
-      },
-      closingHop: host,
-    );
+    final ReverseGarlicBlock? rgb;
+    if (protocol24) {
+      rgb = _buildOwnRgb24(ownOh, closeAtHost ? _ownHostId(ownOh) : null);
+    } else {
+      final host = closeAtHost ? _ownHostHop(ownOh) : null;
+      rgb = _rgbBuilder.build(
+        ohId: ownOh.ohId,
+        hopCount: defaultHopCount,
+        excludeAddresses: _hostAddresses(ownOh.serverEndpoint),
+        excludeNodeIds: {
+          ?_hostNodeId(ownOh.serverEndpoint),
+          if (host != null) _hexEncode(host.nodeId),
+        },
+        closingHop: host,
+      );
+    }
     if (rgb == null) {
       RpLog.info(
         'RedPandaLightClient: sendMessage() no eligible return hops known, '
@@ -4174,6 +4208,42 @@ class RedPandaLightClient implements RedPandaClient {
     }
     return rgb;
   }
+
+  /// [_buildOwnRgb] on protocol 24: every hop, the host [hostId] that closes
+  /// the path included, from its key bundle and under one suite.
+  ReverseGarlicBlock? _buildOwnRgb24(OHRegistration ownOh, String? hostId) {
+    final path = _bundleHops?.selectPath(
+      count: defaultHopCount,
+      closingNodeId: hostId,
+      excludeAddresses: _hostAddresses(ownOh.serverEndpoint),
+      excludeNodeIds: {?_hostNodeId(ownOh.serverEndpoint)},
+    );
+    // the closing host alone is no reply path
+    if (path == null || path.hops.length < (hostId == null ? 1 : 2)) {
+      return null;
+    }
+    return _rgbBuilder.build24(
+      ohId: ownOh.ohId,
+      path: path,
+      nowMs: _now().millisecondsSinceEpoch,
+    );
+  }
+
+  /// The node id of the host of [ownOh], known from our own live connection to
+  /// it (see [_ownHostHop]); on protocol 24 its key comes from its bundle.
+  String? _ownHostId(OHRegistration ownOh) {
+    if (!protocol24) {
+      final host = _ownHostHop(ownOh);
+      return host == null ? null : _hexEncode(host.nodeId);
+    }
+    final endpoint = ownOh.serverEndpoint;
+    final live = endpoint == null ? null : _livePeerFor(endpoint);
+    return live == null || live.isDisconnected ? null : live.discoveredNodeId;
+  }
+
+  @visibleForTesting
+  ReverseGarlicBlock? buildOwnRgbForTesting(String channelId) =>
+      _buildOwnRgb(channelId);
 
   /// T162/C5 + review F2: the RGB rides inside the encrypted payload, and
   /// closing it at the host adds a hop descriptor (~58 bytes); the R-ACK
@@ -4259,7 +4329,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// and [defaultHopCount] forward hops — conservative in small networks.
   ({_RouteKind kind, bool acked}) _routeFor(String channelId, int length) {
     final pending = _pendingRgbs[channelId];
-    final rgbHops = pending != null && !pending.isExpired()
+    // a block with a suite is not one the 23 builder can send over
+    final rgbHops =
+        pending != null && pending.suite == null && !pending.isExpired()
         ? pending.hops.length
         : 0;
     final hasTargets =
@@ -4303,9 +4375,8 @@ class RedPandaLightClient implements RedPandaClient {
   bool _endsAtOwnHost(String channelId, List<GarlicHop> hops) {
     if (hops.isEmpty) return false;
     final ownOh = _ownOhFor(channelId);
-    final host = ownOh == null ? null : _ownHostHop(ownOh);
-    return host != null &&
-        _hexEncode(hops.last.nodeId) == _hexEncode(host.nodeId);
+    final hostId = ownOh == null ? null : _ownHostId(ownOh);
+    return hostId != null && _hexEncode(hops.last.nodeId) == hostId;
   }
 
   /// Registers the session tag of the RGB that is actually sent.
@@ -7687,9 +7758,9 @@ class RedPandaLightClient implements RedPandaClient {
     if (replyPath == null || replyPath.isEmpty) return false;
     try {
       final rgb = ReverseGarlicBlock.deserialize(replyPath);
-      if (rgb.isExpired()) {
+      if (!_replyBlockUsable(rgb)) {
         RpLog.info(
-          'RedPandaLightClient: ignoring already expired reply path for '
+          'RedPandaLightClient: ignoring an unusable reply path for '
           'channel $channelId',
         );
         return false;

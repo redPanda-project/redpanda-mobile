@@ -25,6 +25,7 @@ class ReverseGarlicBlock extends $pb.GeneratedMessage {
     $core.List<$core.int>? sessionTag,
     $core.List<$core.int>? ohId,
     $core.Iterable<RgbHop>? hops,
+    $core.int? suiteId,
   }) {
     final result = ReverseGarlicBlock._();
     if (version != null) result.version = version;
@@ -32,6 +33,7 @@ class ReverseGarlicBlock extends $pb.GeneratedMessage {
     if (sessionTag != null) result.sessionTag = sessionTag;
     if (ohId != null) result.ohId = ohId;
     if (hops != null) result.hops.addAll(hops);
+    if (suiteId != null) result.suiteId = suiteId;
     return result;
   }
 
@@ -57,6 +59,7 @@ class ReverseGarlicBlock extends $pb.GeneratedMessage {
         4, _omitFieldNames ? '' : 'ohId', $pb.PbFieldType.OY)
     ..pPM<RgbHop>(5, _omitFieldNames ? '' : 'hops',
         subBuilder: RgbHop.$_createMessage)
+    ..aI(6, _omitFieldNames ? '' : 'suiteId', fieldType: $pb.PbFieldType.OU3)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -122,6 +125,16 @@ class ReverseGarlicBlock extends $pb.GeneratedMessage {
 
   @$pb.TagNumber(5)
   $pb.PbList<RgbHop> get hops => $_getList(4);
+
+  /// Onion suite of the hops, set together with version 2; absent in version 1.
+  @$pb.TagNumber(6)
+  $core.int get suiteId => $_getIZ(5);
+  @$pb.TagNumber(6)
+  set suiteId($core.int value) => $_setUnsignedInt32(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasSuiteId() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearSuiteId() => $_clearField(6);
 }
 
 class RgbHop extends $pb.GeneratedMessage {
