@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:redpanda/services/crash_report_scrubber.dart';
 import 'package:redpanda/services/field_diagnostics.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:sentry/sentry.dart';
@@ -126,7 +127,8 @@ const _sentryDsn =
 ///
 /// The SDK runs whatever the two switches say, so that either takes effect
 /// without a restart; by itself it sends nothing. Crash reports pass
-/// `beforeSend`, which asks [crashReports] each time; the structured logs of
+/// `beforeSend`, which asks [crashReports] each time and then shortens their
+/// texts ([scrubCrashEvent]); the structured logs of
 /// the field diagnostics pass `beforeSendLog`. Everything else the SDK could
 /// send is switched off.
 Future<void> startSentry(
@@ -137,10 +139,19 @@ Future<void> startSentry(
     options.dsn = _sentryDsn;
     options.sendDefaultPii = false;
     // The one gate for every event: errors from any source (the handlers
-    // below, the SDK's own isolate listener, direct captures), feedback and
-    // transactions (tracing is off anyway).
-    options.beforeSend = (event, hint) =>
-        crashReports.allowsSending ? event : null;
+    // below, the SDK's own isolate listener, direct captures). Feedback and
+    // transactions are no crash reports and are not sent.
+    options.beforeSend = (event, hint) {
+      if (!crashReports.allowsSending) return null;
+      if (event is SentryTransaction || event.type == 'feedback') return null;
+      // The SDK sends the event unchanged if this callback throws.
+      try {
+        scrubCrashEvent(event, hint);
+        return event;
+      } catch (_) {
+        return null;
+      }
+    };
     // Log lines could end up in a report as breadcrumbs: keep none.
     options.maxBreadcrumbs = 0;
     // Counts of dropped events would go out past the gate, and so would
