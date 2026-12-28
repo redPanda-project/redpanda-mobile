@@ -81,11 +81,12 @@ Want to help carry the network? [Run a node](https://github.com/redPanda-project
 - **The network is still small,** and most of its nodes are run by the project. Until many independent people run
   nodes, the detour over several nodes protects less than it could, and a message may take fewer stops.
 - **On your phone:** chats and their keys are stored without extra encryption, protected by the phone's own lock and
-  encryption. Android's automatic backup may copy them to your Google account.
+  encryption. On Android they stay out of backups, so a new phone starts with an empty app. On an iPhone they are still
+  part of the iCloud backup.
 - **The QR code is the key to the chat.** Whoever sees it can join, so show it in person and do not send it around.
-- **Crash reports:** release builds, including the one from the steps above, send crash reports to Sentry. They are not
-  meant to contain chats or personal data, and you cannot switch them off yet. A separate diagnostics switch, off by
-  default, sends connection details such as mailbox ids and addresses for troubleshooting.
+- **Crash reports are your choice.** The app asks once and sends nothing without your yes. Reports go to Sentry and
+  should not contain your chats. A separate diagnostics switch, off by default, sends connection details such as mailbox
+  ids and addresses for troubleshooting.
 
 The full picture, including known weaknesses, is in the
 [threat model](https://github.com/redPanda-project/docs/blob/main/docs/threat_model.adoc).
