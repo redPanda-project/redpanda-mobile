@@ -209,10 +209,13 @@ class HopSelector {
 
     bool vouched(String id) => !usedVouchers.contains(voucherOf?.call(id));
     bool newPrefix(String id) => !usedPrefixes.contains(id.substring(0, 2));
+    bool notTaken(String id) => !takenVouchers.contains(voucherOf?.call(id));
     // without vouchers no order is put between sound ids and others
     for (final first in [if (voucherOf != null) sound, (String _) => true]) {
       take((id) => first(id) && vouched(id) && newPrefix(id));
       take((id) => first(id) && vouched(id));
+      take((id) => first(id) && notTaken(id) && newPrefix(id));
+      take((id) => first(id) && notTaken(id));
       take((id) => first(id) && newPrefix(id));
       take(first);
     }
