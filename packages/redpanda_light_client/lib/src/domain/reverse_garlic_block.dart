@@ -1,8 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:fixnum/fixnum.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/client_proto.dart';
+import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
+import 'package:redpanda_light_client/src/garlic/return_path24.dart';
 import 'package:redpanda_light_client/src/generated/client/reverse_garlic_block.pb.dart'
     as client_pb;
 
@@ -27,14 +30,23 @@ import 'package:redpanda_light_client/src/generated/client/reverse_garlic_block.
 /// The serialized block travels channel-encrypted inside the
 /// `ChannelMessage.reply_path` field — only the channel partner reads it.
 class ReverseGarlicBlock {
-  /// The only supported RGB version.
+  /// The version of protocol 23, which names no suite.
   static const int currentVersion = 1;
+
+  /// The version of protocol 24, which names the onion suite of its hops.
+  static const int suiteVersion = 2;
+
+  /// How long a block is good for after it was built.
+  static const Duration lifetime = Duration(hours: 24);
 
   /// Random session tags are exactly this many bytes (backend
   /// `FlaschenpostV2.SESSION_TAG_LEN`).
   static const int sessionTagLength = GarlicBuilder.sessionTagLength;
 
   final int version;
+
+  /// The onion suite of [hops]; set in [suiteVersion] only.
+  final SuiteId? suite;
 
   /// Unix ms after which the RGB must not be used anymore.
   final int expiryTs;
@@ -52,14 +64,18 @@ class ReverseGarlicBlock {
 
   ReverseGarlicBlock({
     this.version = currentVersion,
+    this.suite,
     required this.expiryTs,
     required List<int> sessionTag,
     required List<int> ohId,
     required this.hops,
   }) : sessionTag = Uint8List.fromList(sessionTag),
        ohId = Uint8List.fromList(ohId) {
-    if (version != currentVersion) {
-      throw FormatException('ReverseGarlicBlock: unsupported version $version');
+    if (version != (suite == null ? currentVersion : suiteVersion)) {
+      throw FormatException(
+        'ReverseGarlicBlock: unsupported version $version '
+        '${suite == null ? 'without' : 'with'} a suite',
+      );
     }
     if (this.sessionTag.length != sessionTagLength) {
       throw FormatException(
@@ -82,6 +98,22 @@ class ReverseGarlicBlock {
   bool isExpired([int? nowMs]) =>
       (nowMs ?? DateTime.now().millisecondsSinceEpoch) >= expiryTs;
 
+  /// Whether protocol 24 may build a packet from this block at [nowMs]: it
+  /// names a shipped suite, its hops fit that suite, and it has neither expired
+  /// nor reaches further than a block can. Says nothing about the policy.
+  bool fitsProtocol24(int nowMs, OnionSuite? Function(SuiteId) findSuite) {
+    final id = suite;
+    if (id == null || isExpired(nowMs)) return false;
+    const tolerance = Duration(seconds: ReturnPath24.clockToleranceSeconds);
+    if (expiryTs > nowMs + (lifetime + tolerance).inMilliseconds) return false;
+    final onion = findSuite(id);
+    return onion != null &&
+        hops.length <= ReturnPath24.maxHops &&
+        hops.every(
+          (hop) => hop.encryptionPublicKey.length == onion.dh.publicKeyLength,
+        );
+  }
+
   /// Lowercase hex of [sessionTag] (lookup key of the session tag store).
   String get sessionTagHex => _hexEncode(sessionTag);
 
@@ -95,6 +127,10 @@ class ReverseGarlicBlock {
       for (final hop in hops)
         client_pb.RgbHop(kadId: hop.nodeId, encPub: hop.encryptionPublicKey),
     ],
+    suiteId: switch (suite) {
+      final id? => ByteData.sublistView(id.toBytes()).getUint16(0),
+      null => null,
+    },
   ).writeToBuffer();
 
   /// Decodes a block from its proto3 binary form.
@@ -117,11 +153,20 @@ class ReverseGarlicBlock {
     }
     return ReverseGarlicBlock(
       version: pb.version,
+      suite: pb.hasSuiteId() ? _suiteOf(pb.suiteId) : null,
       expiryTs: pb.expiryTs.toInt(),
       sessionTag: pb.sessionTag,
       ohId: pb.ohId,
       hops: [for (final hop in pb.hops) _toHop(hop)],
     );
+  }
+
+  static SuiteId _suiteOf(int value) {
+    try {
+      return SuiteId.fromWire(value);
+    } on UnknownCryptoIdException {
+      throw const FormatException('ReverseGarlicBlock: suite_id is a u16');
+    }
   }
 
   static GarlicHop _toHop(client_pb.RgbHop hop) {

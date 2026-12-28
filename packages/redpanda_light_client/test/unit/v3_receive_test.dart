@@ -27,11 +27,13 @@ import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
+import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
@@ -78,24 +80,36 @@ class Rig {
 
   /// Garlic deposits the client made into the counterpart mailbox.
   final depositsToPartner = <Uint8List>[];
-  final states = <StateUpdate>[];
+  final List<StateUpdate> states;
   var _cursor = 0;
 
-  Rig._(this.client, this.socket, this.relays, this.ownOh, this.partner) {
+  Rig._(
+    this.client,
+    this.socket,
+    this.relays,
+    this.ownOh,
+    this.partner,
+    this.states,
+  ) {
     socket.onCommandFrame = _handle;
-    final sub = client.stateUpdates.listen(states.add);
-    addTearDown(sub.cancel);
   }
 
-  static Future<Rig> create({Map<String, int>? sessionTags}) async {
+  static Future<Rig> create({
+    Map<String, int>? sessionTags,
+    String? pendingRgbHex,
+  }) async {
     final (client, socket, relays) = await connectedClient();
     addTearDown(client.disconnect);
+    final states = <StateUpdate>[];
+    final sub = client.stateUpdates.listen(states.add);
+    addTearDown(sub.cancel);
     client.addChannelKeys(
       channelId,
       channelKey,
       counterpartOhId: counterpartOhId,
       isChannelCreator: false,
       sessionTags: sessionTags,
+      pendingRgbHex: pendingRgbHex,
     );
     final ownOh = OHRegistration(
       ohId: List<int>.generate(20, (i) => 60 + i),
@@ -109,7 +123,7 @@ class Rig {
       channelKey: channelKey,
       isChannelCreator: true,
     );
-    return Rig._(client, socket, relays, ownOh, partner);
+    return Rig._(client, socket, relays, ownOh, partner, states);
   }
 
   void _handle(int command, Uint8List payload) {
@@ -620,5 +634,49 @@ void main() {
       expect(await rig.ackedIds(), [HEX.encode(id(2))]);
       expectCursorAdvanced(rig, 2);
     });
+  });
+
+  // Without protocol 24 a block that names a suite is not one to reply over.
+  final suiteBlock = ReverseGarlicBlock(
+    version: ReverseGarlicBlock.suiteVersion,
+    suite: const SuiteId(0x0201),
+    expiryTs: DateTime.now()
+        .add(const Duration(hours: 1))
+        .millisecondsSinceEpoch,
+    sessionTag: id(7),
+    ohId: counterpartOhId,
+    hops: [
+      GarlicHop(
+        nodeId: List.filled(20, 1),
+        encryptionPublicKey: List.filled(32, 2),
+      ),
+    ],
+  ).serialize();
+
+  test(
+    'a message with a suite reply path is delivered, the path not',
+    () async {
+      final rig = await Rig.create();
+      rig.batches.add([
+        rig.item(await rig.v4(chat(1, 'hello', replyPath: suiteBlock))),
+      ]);
+      final messages = await rig.client.fetchMessages(rig.ownOh);
+      await pumpEventQueue();
+      expect(messages.map((m) => m.content), ['hello']);
+      expect(rig.states.whereType<GarlicSessionUpdate>(), isEmpty);
+    },
+  );
+
+  test('a stored suite reply path is removed from persistence, a message '
+      'still delivered', () async {
+    final rig = await Rig.create(pendingRgbHex: HEX.encode(suiteBlock));
+    await pumpEventQueue();
+    expect(
+      rig.states.whereType<GarlicSessionUpdate>().single.pendingRgbHex,
+      isNull,
+    );
+    rig.batches.add([rig.item(await rig.v4(chat(1, 'hello')))]);
+    final messages = await rig.client.fetchMessages(rig.ownOh);
+    expect(messages.map((m) => m.content), ['hello']);
   });
 }

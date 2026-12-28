@@ -2,6 +2,7 @@ import 'package:hex/hex.dart';
 
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
+import 'package:redpanda_light_client/src/garlic/bundle_hop_selector.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/hop_selector.dart';
 
@@ -16,7 +17,7 @@ class RgbBuilder {
   /// RGBs expire this long after creation (master spec MS05, section 6).
   /// The responder must not use an expired RGB; the issuer prunes the
   /// matching session tag after [SessionTagStore.maxTagAge].
-  static const Duration rgbLifetime = Duration(hours: 24);
+  static const Duration rgbLifetime = ReverseGarlicBlock.lifetime;
 
   final HopSelector _hopSelector;
 
@@ -64,6 +65,27 @@ class RgbBuilder {
       sessionTag: crypto.random.bytes(GarlicBuilder.sessionTagLength),
       ohId: ohId,
       hops: [...relays, ?closingHop],
+    );
+  }
+
+  /// The protocol-24 block over [path], whose last hop is the host of [ohId]
+  /// if it is known. It expires a lifetime after [nowMs], and no later than a
+  /// lifetime after the first key bundle of the path does.
+  ReverseGarlicBlock build24({
+    required List<int> ohId,
+    required HopPath path,
+    required int nowMs,
+  }) {
+    final bundleEndMs = path.notAfter * 1000;
+    return ReverseGarlicBlock(
+      version: ReverseGarlicBlock.suiteVersion,
+      suite: path.suite.id,
+      expiryTs:
+          (bundleEndMs < nowMs ? bundleEndMs : nowMs) +
+          rgbLifetime.inMilliseconds,
+      sessionTag: crypto.random.bytes(GarlicBuilder.sessionTagLength),
+      ohId: ohId,
+      hops: path.hops,
     );
   }
 }
