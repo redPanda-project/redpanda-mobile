@@ -52,6 +52,7 @@ import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/hop_selector.dart';
 import 'package:redpanda_light_client/src/garlic/onion_router.dart';
 import 'package:redpanda_light_client/src/garlic/onion_router_v23.dart';
+import 'package:redpanda_light_client/src/garlic/onion_router_v24.dart';
 import 'package:redpanda_light_client/src/garlic/node_scorer.dart';
 import 'package:redpanda_light_client/src/garlic/bundle_hop_selector.dart';
 import 'package:redpanda_light_client/src/garlic/rgb_builder.dart';
@@ -382,8 +383,8 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// Runtime switch for protocol 24, off by default. On means the client
   /// speaks protocol 24 only, off protocol 23 only. On, it dials nobody before
-  /// [cryptoReady], and never without a root to trust. Until the client takes
-  /// hop keys from key bundles it has no garlic hop candidates then.
+  /// [cryptoReady], and never without a root to trust. Garlic hops and their
+  /// keys then come from verified key bundles alone.
   final bool protocol24;
 
   /// The identities expected at pinned addresses (see [SeedPins.parse]); read
@@ -400,8 +401,7 @@ class RedPandaLightClient implements RedPandaClient {
   @visibleForTesting
   HopBundles<ActivePeer>? get hopBundlesForTesting => _hopBundles;
 
-  /// Chooses hops from those bundles; null until [cryptoReady]. No send path
-  /// uses it yet.
+  /// Chooses hops from those bundles; null until [cryptoReady].
   BundleHopSelector? _bundleHops;
 
   @visibleForTesting
@@ -867,7 +867,13 @@ class RedPandaLightClient implements RedPandaClient {
       },
     );
     _rgbBuilder = RgbBuilder(_hopSelector);
-    _onion = OnionRouter23(_hopSelector);
+    _onion = protocol24
+        ? OnionRouter24(
+            hops: () => _bundleHops,
+            policy: () => _cryptoState?.policy?.current,
+            now: _now,
+          )
+        : OnionRouter23(_hopSelector);
     _cryptoState = _createCryptoState(policyPersistTimeout);
     if (protocol24) _openProtocol24();
     _peerRepository.load().then((_) {
@@ -2246,7 +2252,7 @@ class RedPandaLightClient implements RedPandaClient {
     return path.withHops(const []);
   }
 
-  /// T234: [hops] of a path to a mailbox of an earlier app version, ending at
+  /// T234: [path] to a mailbox of an earlier app version, ending at
   /// the host behind [endpoint] itself, which deposits locally — the host
   /// takes the place of the last relay, so the hop count and with it the size
   /// budget stay. Null without a live connection of our own to the host; one
@@ -3231,6 +3237,29 @@ class RedPandaLightClient implements RedPandaClient {
     }
   }
 
+  /// A block under a SUNSET suite is used only while no mailbox of the partner
+  /// is known; otherwise it is dropped unused (protocol 24).
+  void _dropSunsetReplyBlock(String channelId) {
+    final suite = _pendingRgbs[channelId]?.suite;
+    final policy = _cryptoState?.policy?.current;
+    if (suite == null ||
+        policy == null ||
+        policy.stateOf(suite) != SuiteState.sunset) {
+      return;
+    }
+    final forward =
+        _channelCounterpartOhSet[channelId]?.any(
+          (t) => t.ohId.length == GarlicHop.nodeIdLength,
+        ) ??
+        false;
+    if (!forward) return;
+    RpLog.info(
+      'RedPandaLightClient: reply path of channel $channelId uses a suite '
+      'that is being phased out, using the forward path',
+    );
+    _dropReplyBlock(channelId);
+  }
+
   /// Whether [rgb] is one the protocol in use may reply over: on 23 a block
   /// without a suite, on 24 one with a suite the policy accepts.
   bool _replyBlockUsable(ReverseGarlicBlock rgb) {
@@ -3408,6 +3437,7 @@ class RedPandaLightClient implements RedPandaClient {
     // optional reply path) and encrypt it into a v4 payload with the channel
     // ratchet (MS03b): the AES-GCM key is the per-message key MK_n, not the
     // static K_enc.
+    _dropSunsetReplyBlock(channelId);
     final timestampMs = DateTime.now().millisecondsSinceEpoch;
     ChannelMessage messageWith(ReverseGarlicBlock? reply) => ChannelMessage(
       messageId: messageIdBytes,
@@ -3451,7 +3481,7 @@ class RedPandaLightClient implements RedPandaClient {
         // OQ 3: expired RGB → discard it and fall back to the forward path.
         _dropReplyBlock(channelId);
       } else if (_onion.blockPath(pendingRgb) == null) {
-        // kept: no send path builds a packet from such a block yet
+        // kept: a hop of it cannot be used
       } else if (_routeFor(channelId, payload.length).kind ==
           _RouteKind.viaRgb) {
         await _sendViaRgb(
@@ -4019,8 +4049,10 @@ class RedPandaLightClient implements RedPandaClient {
     // [_endAtHost].
     bool endAtHost = false,
   }) {
+    final closingNodeId = endAtHost ? _hostNodeId(ohEndpoint) : null;
     var path = _onion.selectPath(
       count: defaultHopCount,
+      closingNodeId: closingNodeId,
       excludeAddresses: {submitVia.address, ..._hostAddresses(ohEndpoint)},
       excludeNodeIds: {
         ?submitVia.discoveredNodeId,
@@ -4035,6 +4067,7 @@ class RedPandaLightClient implements RedPandaClient {
       // routeCount × hopCount relay candidates).
       path = _onion.selectPath(
         count: defaultHopCount,
+        closingNodeId: closingNodeId,
         excludeAddresses: {submitVia.address, ..._hostAddresses(ohEndpoint)},
         excludeNodeIds: {?submitVia.discoveredNodeId, ?_hostNodeId(ohEndpoint)},
       );
@@ -4408,6 +4441,67 @@ class RedPandaLightClient implements RedPandaClient {
     }
   }
 
+  @visibleForTesting
+  void submitForTesting(ActivePeer chosen, Uint8List packet) =>
+      _submit(chosen, packet);
+
+  @visibleForTesting
+  int get outstandingAcksForTesting => _ackTagStore.outstanding;
+
+  @visibleForTesting
+  int get outstandingLookupsForTesting => _recordLookupTags.length;
+
+  /// Runs before a packet is handed to its connection.
+  @visibleForTesting
+  void Function()? beforeSubmitForTesting;
+
+  /// Builds the deliver packet and submits it. On protocol 24 a failure takes
+  /// the ack tag of [returnPath] back: no hop is blamed for a packet not sent.
+  Future<Uint8List> _deliverAndSubmit(
+    ActivePeer submitVia, {
+    required OnionPath path,
+    required List<int> ohId,
+    required List<int> payload,
+    List<int>? sessionTag,
+    OnionReturnPath? returnPath,
+    void Function()? beforeSubmit,
+  }) async {
+    try {
+      final packet = await _onion.deliver(
+        path: path,
+        ohId: ohId,
+        payload: payload,
+        sessionTag: sessionTag,
+        returnPath: returnPath,
+      );
+      beforeSubmit?.call();
+      _submit(submitVia, packet);
+      return packet;
+    } catch (_) {
+      if (protocol24 && returnPath != null) {
+        _ackTagStore.consume(_hexEncode(returnPath.ackSessionTag));
+      }
+      rethrow;
+    }
+  }
+
+  /// Hands [packet] to [chosen]. On protocol 24 a connection renewed while the
+  /// packet was built is replaced by its successor to the same node; without
+  /// one this throws. Messages and key rotations are then retried; a channel
+  /// ack is dropped.
+  void _submit(ActivePeer chosen, Uint8List packet) {
+    beforeSubmitForTesting?.call();
+    var peer = chosen;
+    if (protocol24 && (!peer.canSendCommands || peer.isDisconnected)) {
+      peer = _sendablePeers.firstWhere(
+        (p) =>
+            !p.isDisconnected && p.discoveredNodeId == chosen.discoveredNodeId,
+        orElse: () => throw StateError('the connection was renewed or lost'),
+      );
+    }
+    peer.sendCommand(_cmdFlaschenpostV2, packet);
+  }
+
   /// Builds the tagged reply onion over the partner's RGB hops and hands it
   /// to the connected node (command 142). The inner message_id deduplicates
   /// re-sends. With an own OH (MS06) the innermost layer requests an R-ACK.
@@ -4434,14 +4528,14 @@ class RedPandaLightClient implements RedPandaClient {
             tagged: true,
           )
         : null;
-    final packet = await _onion.deliver(
+    final packet = await _deliverAndSubmit(
+      submitVia,
       path: over,
       ohId: rgb.ohId,
       payload: payload,
       sessionTag: rgb.sessionTag,
       returnPath: returnPath,
     );
-    submitVia.sendCommand(_cmdFlaschenpostV2, packet);
     _diagSendAttempt(
       kind: 'rgb-reply',
       submitVia: submitVia,
@@ -4500,6 +4594,7 @@ class RedPandaLightClient implements RedPandaClient {
     final closed = _closeAtOwnHost(
       _onion.selectPath(
         count: defaultHopCount,
+        closingNodeId: _ownHostId(ownOh),
         excludeAddresses: {
           ..._hostAddresses(ownOh.serverEndpoint),
           submitVia.address,
@@ -4518,6 +4613,7 @@ class RedPandaLightClient implements RedPandaClient {
           tagged: tagged,
           returnHopCount: back.length,
           suite: forward.suite,
+          returnSuite: back.suite,
         );
     // T162 review F2: the closing host costs a hop descriptor of the acked
     // budget — rather drop the host than the R-ACK (a lost unacked send is
@@ -4554,6 +4650,11 @@ class RedPandaLightClient implements RedPandaClient {
 
     final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
     final ackTagHex = _hexEncode(ackTag);
+    final result = _onion.returnPath(
+      ackOhId: ownOh.ohId,
+      ackSessionTag: ackTag,
+      path: back,
+    );
     _ackTagStore.store(
       ackTagHex,
       channelId: channelId,
@@ -4572,11 +4673,7 @@ class RedPandaLightClient implements RedPandaClient {
       isRotation: isRotation,
       targetOhIdHex: targetOhId == null ? null : _hexEncode(targetOhId),
     );
-    return _onion.returnPath(
-      ackOhId: ownOh.ohId,
-      ackSessionTag: ackTag,
-      path: back,
-    );
+    return result;
   }
 
   /// Picks up to [defaultHopCount] garlic relay hops for [channelId],
@@ -4661,13 +4758,13 @@ class RedPandaLightClient implements RedPandaClient {
             forwardClosingHostHex: closingHostHex,
           )
         : null;
-    final packet = await _onion.deliver(
+    final packet = await _deliverAndSubmit(
+      submitVia,
       path: path,
       ohId: counterpartOhId,
       payload: payload,
       returnPath: returnPath,
     );
-    submitVia.sendCommand(_cmdFlaschenpostV2, packet);
     _diagSendAttempt(
       kind: diagKind,
       submitVia: submitVia,
@@ -5475,6 +5572,12 @@ class RedPandaLightClient implements RedPandaClient {
   /// isolated single-node network this is 1, keeping the whole rendezvous
   /// network layer dormant so it never competes with the mailbox pairing path.
   bool get _hasRendezvousRelays {
+    if (protocol24) {
+      // from key bundles: a relay besides the node the packet goes through
+      final submit = _sendablePeers.firstOrNull?.discoveredNodeId;
+      return submit != null &&
+          (_bundleHops?.hasRelay(excludeNodeIds: {submit}) ?? false);
+    }
     var n = 0;
     final keyHexLength = crypto.onion.dh.publicKeyLength * 2;
     for (final address in _peerRepository.knownAddresses) {
@@ -5680,7 +5783,7 @@ class RedPandaLightClient implements RedPandaClient {
       final store = await _rendezvous.buildSignedStore(channelId, now);
       if (store == null) return false;
       final packet = await _onion.recordStore(path: path, kademliaStore: store);
-      submitVia.sendCommand(_cmdFlaschenpostV2, packet);
+      _submit(submitVia, packet);
       // Mark as published only on an actual send with hops — otherwise the
       // poll cycle keeps retrying until garlic hops become available (the
       // publish-on-registration can race ahead of hop discovery).
@@ -5872,6 +5975,7 @@ class RedPandaLightClient implements RedPandaClient {
       _closeAtOwnHost(
         _onion.selectPath(
           count: defaultHopCount,
+          closingNodeId: _ownHostId(ownOh),
           excludeAddresses: {
             ..._hostAddresses(ownOh.serverEndpoint),
             submitVia.address,
@@ -5891,9 +5995,11 @@ class RedPandaLightClient implements RedPandaClient {
     final keys = await _rendezvous.lookupKeys(channelId, now);
     var sent = 0;
     for (final recordKey in [keys[day]]) {
+      String? tag;
       try {
         final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
         final ackTagHex = _hexEncode(ackTag);
+        tag = ackTagHex;
         _recordLookupTags[ackTagHex] = channelId;
         hold?.track(ackTagHex, decisive: day == 0);
         _recordLookupTagCreatedAt[ackTagHex] = DateTime.now();
@@ -5906,13 +6012,17 @@ class RedPandaLightClient implements RedPandaClient {
             path: back,
           ),
         );
-        submitVia.sendCommand(_cmdFlaschenpostV2, packet);
+        _submit(submitVia, packet);
         sent++;
         RpLog.debug(
           'RedPandaLightClient: rendezvous lookup for $channelId sent over '
           '${path.length} hops',
         );
       } catch (e) {
+        if (protocol24 && tag != null) {
+          _recordLookupTags.remove(tag);
+          _recordLookupTagCreatedAt.remove(tag);
+        }
         RpLog.info('RedPandaLightClient: rendezvous lookup failed: $e');
       }
     }
@@ -7942,7 +8052,7 @@ class RedPandaLightClient implements RedPandaClient {
       ohId: counterpartOhId,
       payload: payload,
     );
-    activePeer.sendCommand(_cmdFlaschenpostV2, packet);
+    _submit(activePeer, packet);
     // `msg` is the ACKED message: the Channel-ACK's own id is never seen
     // anywhere else.
     _diagSendAttempt(
@@ -8217,16 +8327,18 @@ class RedPandaLightClient implements RedPandaClient {
             isRotation: isRotation,
           )
         : null;
-    final packet = await _onion.deliver(
+    await _deliverAndSubmit(
+      submitVia,
       path: path,
       ohId: ohId,
       payload: payload,
       returnPath: returnPath,
+      beforeSubmit: () {
+        if (_isGone(group)) {
+          throw StateError('group ${group.groupId} was left');
+        }
+      },
     );
-    if (_isGone(group)) {
-      throw StateError('group ${group.groupId} was left');
-    }
-    submitVia.sendCommand(_cmdFlaschenpostV2, packet);
     return returnPath != null;
   }
 
@@ -8564,7 +8676,7 @@ class RedPandaLightClient implements RedPandaClient {
       ohId: counterpartOhId,
       payload: payload,
     );
-    activePeer.sendCommand(_cmdFlaschenpostV2, packet);
+    _submit(activePeer, packet);
   }
 
   /// Broadcasts a rename to the group (admin only): a GroupControl info

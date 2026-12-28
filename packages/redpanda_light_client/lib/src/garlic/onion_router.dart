@@ -29,6 +29,10 @@ class OnionPath {
 
   /// This path continued by [next], which was chosen for the same suite.
   OnionPath followedBy(OnionPath next) {
+    assert(
+      suite == null || next.suite == null || suite!.id == next.suite!.id,
+      'one suite per path',
+    );
     final a = notAfter;
     final b = next.notAfter;
     return OnionPath(
@@ -56,14 +60,17 @@ abstract interface class OnionBudgets {
     required bool tagged,
     required int returnHopCount,
     OnionSuite? suite,
+    OnionSuite? returnSuite,
   });
 }
 
 /// Chooses hops and builds onions for one protocol version.
 abstract interface class OnionRouter implements OnionBudgets {
-  /// Up to [count] relays; empty if none is eligible.
+  /// Up to [count] relays; empty if none is eligible. [closingNodeId] names
+  /// the node the caller will close the path with, so that the relays fit it.
   OnionPath selectPath({
     required int count,
+    String? closingNodeId,
     Set<String> excludeAddresses = const {},
     Set<String> excludeNodeIds = const {},
   });

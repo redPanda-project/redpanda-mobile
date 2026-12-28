@@ -37,6 +37,11 @@ class BundleHopSelector {
   final Set<Fingerprint> Function() _connectedNodes;
   final Set<Fingerprint> Function(Fingerprint) _namedBy;
 
+  /// Hop keys (hex) that cannot be used; a node with such a key is left out for
+  /// the rest of the run. By key, so that a wrong key named by somebody else
+  /// does not take the node with it.
+  final Set<String> unusableKeys = {};
+
   BundleHopSelector(
     this._selector, {
     required this._registry,
@@ -122,9 +127,41 @@ class BundleHopSelector {
     return null;
   }
 
+  /// Whether a node outside [excludeNodeIds] can be a hop.
+  bool hasRelay({Set<String> excludeNodeIds = const {}}) =>
+      _byNodeId().entries.any(
+        (entry) =>
+            !excludeNodeIds.contains(entry.key) &&
+            _suites().any((suite) => _keyOf(entry.value, suite) != null),
+      );
+
+  /// The key values (hex, top bit cleared) no shared secret can be made with.
+  static final Set<String> _noSecret = {
+    '00' * 32,
+    '01${'00' * 31}',
+    'e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800',
+    '5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157',
+    'ec${'ff' * 30}7f',
+    'ed${'ff' * 30}7f',
+    'ee${'ff' * 30}7f',
+  };
+
+  /// What [_isUsable] found, by key (hex).
+  final Map<String, bool> _checked = {};
+
+  bool _isUsable(PublicKey key) {
+    final hex = HEX.encode(key.bytes);
+    if (unusableKeys.contains(hex)) return false;
+    return _checked[hex] ??=
+        key.bytes.length != 32 ||
+        !_noSecret.contains(
+          HEX.encode([...key.bytes.sublist(0, 31), key.bytes[31] & 0x7f]),
+        );
+  }
+
   Map<String, VerifiedBundle> _byNodeId() => {
     for (final MapEntry(:key, :value) in _bundles().entries)
-      nodeIdOf(key): value,
+      if (value.content.kemKeys.every(_isUsable)) nodeIdOf(key): value,
   };
 
   Iterable<OnionSuite> _suites() sync* {
