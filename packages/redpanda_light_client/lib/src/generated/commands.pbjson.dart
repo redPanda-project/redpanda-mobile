@@ -132,13 +132,15 @@ const KademliaGet$json = {
       '6': '.im.redpanda.proto.KademliaIdProto',
       '10': 'searchedId'
     },
+    {'1': 'signer_id', '3': 3, '4': 1, '5': 12, '10': 'signerId'},
   ],
 };
 
 /// Descriptor for `KademliaGet`. Decode as a `google.protobuf.DescriptorProto`.
 final $typed_data.Uint8List kademliaGetDescriptor = $convert.base64Decode(
     'CgtLYWRlbWxpYUdldBIVCgZqb2JfaWQYASABKAVSBWpvYklkEkMKC3NlYXJjaGVkX2lkGAIgAS'
-    'gLMiIuaW0ucmVkcGFuZGEucHJvdG8uS2FkZW1saWFJZFByb3RvUgpzZWFyY2hlZElk');
+    'gLMiIuaW0ucmVkcGFuZGEucHJvdG8uS2FkZW1saWFJZFByb3RvUgpzZWFyY2hlZElkEhsKCXNp'
+    'Z25lcl9pZBgDIAEoDFIIc2lnbmVySWQ=');
 
 @$core.Deprecated('Use kademliaGetAnswerDescriptor instead')
 const KademliaGetAnswer$json = {
@@ -149,6 +151,14 @@ const KademliaGetAnswer$json = {
     {'1': 'public_key', '3': 3, '4': 1, '5': 12, '10': 'publicKey'},
     {'1': 'content', '3': 4, '4': 1, '5': 12, '10': 'content'},
     {'1': 'signature', '3': 5, '4': 1, '5': 12, '10': 'signature'},
+    {
+      '1': 'record',
+      '3': 6,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.proto.DhtRecord',
+      '10': 'record'
+    },
   ],
 };
 
@@ -156,7 +166,8 @@ const KademliaGetAnswer$json = {
 final $typed_data.Uint8List kademliaGetAnswerDescriptor = $convert.base64Decode(
     'ChFLYWRlbWxpYUdldEFuc3dlchIVCgZhY2tfaWQYASABKAVSBWFja0lkEhwKCXRpbWVzdGFtcB'
     'gCIAEoA1IJdGltZXN0YW1wEh0KCnB1YmxpY19rZXkYAyABKAxSCXB1YmxpY0tleRIYCgdjb250'
-    'ZW50GAQgASgMUgdjb250ZW50EhwKCXNpZ25hdHVyZRgFIAEoDFIJc2lnbmF0dXJl');
+    'ZW50GAQgASgMUgdjb250ZW50EhwKCXNpZ25hdHVyZRgFIAEoDFIJc2lnbmF0dXJlEjQKBnJlY2'
+    '9yZBgGIAEoCzIcLmltLnJlZHBhbmRhLnByb3RvLkRodFJlY29yZFIGcmVjb3Jk');
 
 @$core.Deprecated('Use kademliaStoreDescriptor instead')
 const KademliaStore$json = {
@@ -167,6 +178,14 @@ const KademliaStore$json = {
     {'1': 'public_key', '3': 3, '4': 1, '5': 12, '10': 'publicKey'},
     {'1': 'content', '3': 4, '4': 1, '5': 12, '10': 'content'},
     {'1': 'signature', '3': 5, '4': 1, '5': 12, '10': 'signature'},
+    {
+      '1': 'record',
+      '3': 6,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.proto.DhtRecord',
+      '10': 'record'
+    },
   ],
 };
 
@@ -174,7 +193,43 @@ const KademliaStore$json = {
 final $typed_data.Uint8List kademliaStoreDescriptor = $convert.base64Decode(
     'Cg1LYWRlbWxpYVN0b3JlEhUKBmpvYl9pZBgBIAEoBVIFam9iSWQSHAoJdGltZXN0YW1wGAIgAS'
     'gDUgl0aW1lc3RhbXASHQoKcHVibGljX2tleRgDIAEoDFIJcHVibGljS2V5EhgKB2NvbnRlbnQY'
-    'BCABKAxSB2NvbnRlbnQSHAoJc2lnbmF0dXJlGAUgASgMUglzaWduYXR1cmU=');
+    'BCABKAxSB2NvbnRlbnQSHAoJc2lnbmF0dXJlGAUgASgMUglzaWduYXR1cmUSNAoGcmVjb3JkGA'
+    'YgASgLMhwuaW0ucmVkcGFuZGEucHJvdG8uRGh0UmVjb3JkUgZyZWNvcmQ=');
+
+@$core.Deprecated('Use dhtRecordDescriptor instead')
+const DhtRecord$json = {
+  '1': 'DhtRecord',
+  '2': [
+    {'1': 'kind', '3': 1, '4': 1, '5': 13, '10': 'kind'},
+    {'1': 'location', '3': 2, '4': 1, '5': 12, '10': 'location'},
+    {'1': 'timestamp_ms', '3': 3, '4': 1, '5': 3, '10': 'timestampMs'},
+    {
+      '1': 'keys',
+      '3': 4,
+      '4': 3,
+      '5': 11,
+      '6': '.im.redpanda.crypto.proto.TypedKey',
+      '10': 'keys'
+    },
+    {'1': 'content', '3': 5, '4': 1, '5': 12, '10': 'content'},
+    {
+      '1': 'signature',
+      '3': 6,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.crypto.proto.SignatureBlock',
+      '10': 'signature'
+    },
+  ],
+};
+
+/// Descriptor for `DhtRecord`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List dhtRecordDescriptor = $convert.base64Decode(
+    'CglEaHRSZWNvcmQSEgoEa2luZBgBIAEoDVIEa2luZBIaCghsb2NhdGlvbhgCIAEoDFIIbG9jYX'
+    'Rpb24SIQoMdGltZXN0YW1wX21zGAMgASgDUgt0aW1lc3RhbXBNcxI2CgRrZXlzGAQgAygLMiIu'
+    'aW0ucmVkcGFuZGEuY3J5cHRvLnByb3RvLlR5cGVkS2V5UgRrZXlzEhgKB2NvbnRlbnQYBSABKA'
+    'xSB2NvbnRlbnQSRgoJc2lnbmF0dXJlGAYgASgLMiguaW0ucmVkcGFuZGEuY3J5cHRvLnByb3Rv'
+    'LlNpZ25hdHVyZUJsb2NrUglzaWduYXR1cmU=');
 
 @$core.Deprecated('Use jobAckDescriptor instead')
 const JobAck$json = {

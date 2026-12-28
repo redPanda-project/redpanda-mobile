@@ -62,6 +62,22 @@ const RegisterOhRequest$json = {
     {'1': 'nonce', '3': 5, '4': 1, '5': 12, '10': 'nonce'},
     {'1': 'signature', '3': 6, '4': 1, '5': 12, '10': 'signature'},
     {'1': 'owner_signature', '3': 7, '4': 1, '5': 12, '10': 'ownerSignature'},
+    {
+      '1': 'auth_keys',
+      '3': 8,
+      '4': 3,
+      '5': 11,
+      '6': '.im.redpanda.crypto.proto.TypedKey',
+      '10': 'authKeys'
+    },
+    {
+      '1': 'auth_signature',
+      '3': 9,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.crypto.proto.SignatureBlock',
+      '10': 'authSignature'
+    },
   ],
 };
 
@@ -71,7 +87,10 @@ final $typed_data.Uint8List registerOhRequestDescriptor = $convert.base64Decode(
     'xpY19rZXkYAiABKAxSD29oQXV0aFB1YmxpY0tleRIwChRyZXF1ZXN0ZWRfZXhwaXJlc19hdBgD'
     'IAEoA1IScmVxdWVzdGVkRXhwaXJlc0F0EiEKDHRpbWVzdGFtcF9tcxgEIAEoA1ILdGltZXN0YW'
     '1wTXMSFAoFbm9uY2UYBSABKAxSBW5vbmNlEhwKCXNpZ25hdHVyZRgGIAEoDFIJc2lnbmF0dXJl'
-    'EicKD293bmVyX3NpZ25hdHVyZRgHIAEoDFIOb3duZXJTaWduYXR1cmU=');
+    'EicKD293bmVyX3NpZ25hdHVyZRgHIAEoDFIOb3duZXJTaWduYXR1cmUSPwoJYXV0aF9rZXlzGA'
+    'ggAygLMiIuaW0ucmVkcGFuZGEuY3J5cHRvLnByb3RvLlR5cGVkS2V5UghhdXRoS2V5cxJPCg5h'
+    'dXRoX3NpZ25hdHVyZRgJIAEoCzIoLmltLnJlZHBhbmRhLmNyeXB0by5wcm90by5TaWduYXR1cm'
+    'VCbG9ja1INYXV0aFNpZ25hdHVyZQ==');
 
 @$core.Deprecated('Use registerOhResponseDescriptor instead')
 const RegisterOhResponse$json = {
@@ -106,6 +125,14 @@ const FetchRequest$json = {
     {'1': 'timestamp_ms', '3': 4, '4': 1, '5': 3, '10': 'timestampMs'},
     {'1': 'nonce', '3': 5, '4': 1, '5': 12, '10': 'nonce'},
     {'1': 'signature', '3': 6, '4': 1, '5': 12, '10': 'signature'},
+    {
+      '1': 'auth_signature',
+      '3': 7,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.crypto.proto.SignatureBlock',
+      '10': 'authSignature'
+    },
   ],
 };
 
@@ -114,7 +141,8 @@ final $typed_data.Uint8List fetchRequestDescriptor = $convert.base64Decode(
     'CgxGZXRjaFJlcXVlc3QSEwoFb2hfaWQYASABKAxSBG9oSWQSFAoFbGltaXQYAiABKA1SBWxpbW'
     'l0EhYKBmN1cnNvchgDIAEoBFIGY3Vyc29yEiEKDHRpbWVzdGFtcF9tcxgEIAEoA1ILdGltZXN0'
     'YW1wTXMSFAoFbm9uY2UYBSABKAxSBW5vbmNlEhwKCXNpZ25hdHVyZRgGIAEoDFIJc2lnbmF0dX'
-    'Jl');
+    'JlEk8KDmF1dGhfc2lnbmF0dXJlGAcgASgLMiguaW0ucmVkcGFuZGEuY3J5cHRvLnByb3RvLlNp'
+    'Z25hdHVyZUJsb2NrUg1hdXRoU2lnbmF0dXJl');
 
 @$core.Deprecated('Use mailItemDescriptor instead')
 const MailItem$json = {
@@ -178,6 +206,14 @@ const AckFetchRequest$json = {
     {'1': 'timestamp_ms', '3': 3, '4': 1, '5': 3, '10': 'timestampMs'},
     {'1': 'nonce', '3': 4, '4': 1, '5': 12, '10': 'nonce'},
     {'1': 'signature', '3': 5, '4': 1, '5': 12, '10': 'signature'},
+    {
+      '1': 'auth_signature',
+      '3': 6,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.crypto.proto.SignatureBlock',
+      '10': 'authSignature'
+    },
   ],
 };
 
@@ -186,7 +222,8 @@ final $typed_data.Uint8List ackFetchRequestDescriptor = $convert.base64Decode(
     'Cg9BY2tGZXRjaFJlcXVlc3QSEwoFb2hfaWQYASABKAxSBG9oSWQSKgoRYWNrZWRfc2VxdWVuY2'
     'VfaWQYAiABKARSD2Fja2VkU2VxdWVuY2VJZBIhCgx0aW1lc3RhbXBfbXMYAyABKANSC3RpbWVz'
     'dGFtcE1zEhQKBW5vbmNlGAQgASgMUgVub25jZRIcCglzaWduYXR1cmUYBSABKAxSCXNpZ25hdH'
-    'VyZQ==');
+    'VyZRJPCg5hdXRoX3NpZ25hdHVyZRgGIAEoCzIoLmltLnJlZHBhbmRhLmNyeXB0by5wcm90by5T'
+    'aWduYXR1cmVCbG9ja1INYXV0aFNpZ25hdHVyZQ==');
 
 @$core.Deprecated('Use ackFetchResponseDescriptor instead')
 const AckFetchResponse$json = {
@@ -274,6 +311,14 @@ const RevokeOhRequest$json = {
     {'1': 'timestamp_ms', '3': 2, '4': 1, '5': 3, '10': 'timestampMs'},
     {'1': 'nonce', '3': 3, '4': 1, '5': 12, '10': 'nonce'},
     {'1': 'signature', '3': 4, '4': 1, '5': 12, '10': 'signature'},
+    {
+      '1': 'auth_signature',
+      '3': 5,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.crypto.proto.SignatureBlock',
+      '10': 'authSignature'
+    },
   ],
 };
 
@@ -281,7 +326,8 @@ const RevokeOhRequest$json = {
 final $typed_data.Uint8List revokeOhRequestDescriptor = $convert.base64Decode(
     'Cg9SZXZva2VPaFJlcXVlc3QSEwoFb2hfaWQYASABKAxSBG9oSWQSIQoMdGltZXN0YW1wX21zGA'
     'IgASgDUgt0aW1lc3RhbXBNcxIUCgVub25jZRgDIAEoDFIFbm9uY2USHAoJc2lnbmF0dXJlGAQg'
-    'ASgMUglzaWduYXR1cmU=');
+    'ASgMUglzaWduYXR1cmUSTwoOYXV0aF9zaWduYXR1cmUYBSABKAsyKC5pbS5yZWRwYW5kYS5jcn'
+    'lwdG8ucHJvdG8uU2lnbmF0dXJlQmxvY2tSDWF1dGhTaWduYXR1cmU=');
 
 @$core.Deprecated('Use revokeOhResponseDescriptor instead')
 const RevokeOhResponse$json = {
@@ -313,6 +359,14 @@ const SubscribeRequest$json = {
     {'1': 'timestamp_ms', '3': 2, '4': 1, '5': 3, '10': 'timestampMs'},
     {'1': 'nonce', '3': 3, '4': 1, '5': 12, '10': 'nonce'},
     {'1': 'signature', '3': 4, '4': 1, '5': 12, '10': 'signature'},
+    {
+      '1': 'auth_signature',
+      '3': 5,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.crypto.proto.SignatureBlock',
+      '10': 'authSignature'
+    },
   ],
 };
 
@@ -320,7 +374,8 @@ const SubscribeRequest$json = {
 final $typed_data.Uint8List subscribeRequestDescriptor = $convert.base64Decode(
     'ChBTdWJzY3JpYmVSZXF1ZXN0EhMKBW9oX2lkGAEgASgMUgRvaElkEiEKDHRpbWVzdGFtcF9tcx'
     'gCIAEoA1ILdGltZXN0YW1wTXMSFAoFbm9uY2UYAyABKAxSBW5vbmNlEhwKCXNpZ25hdHVyZRgE'
-    'IAEoDFIJc2lnbmF0dXJl');
+    'IAEoDFIJc2lnbmF0dXJlEk8KDmF1dGhfc2lnbmF0dXJlGAUgASgLMiguaW0ucmVkcGFuZGEuY3'
+    'J5cHRvLnByb3RvLlNpZ25hdHVyZUJsb2NrUg1hdXRoU2lnbmF0dXJl');
 
 @$core.Deprecated('Use subscribeResponseDescriptor instead')
 const SubscribeResponse$json = {
