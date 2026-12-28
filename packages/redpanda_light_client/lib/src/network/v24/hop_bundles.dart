@@ -38,8 +38,10 @@ final class HopBundles<C extends Object> {
   /// The pause between two requests.
   static const Duration spacing = Duration(seconds: 1);
 
-  /// How often it is looked for expired bundles and ended pauses.
-  static const Duration idleInterval = Duration(minutes: 1);
+  /// The longest sleep without a request. What time makes due is waited for,
+  /// but the wall clock can run apart from the timers (sleeping device, clock
+  /// set), and a bundle can be dropped from the cache in the meantime.
+  static const Duration maxSleep = Duration(hours: 1);
 
   /// The pause after the first unsuccessful request for an identity; it
   /// doubles with each further one, up to [maxPause].
@@ -158,6 +160,9 @@ final class HopBundles<C extends Object> {
       _wake(spacing);
     }
   }
+
+  /// Another policy is in effect: other bundles may be acceptable now.
+  void policyChanged() => _wake(spacing);
 
   /// A peer list of [connection] has named these identities.
   void hinted(C connection, List<BundleHint> hints) {
@@ -357,10 +362,39 @@ final class HopBundles<C extends Object> {
         );
         return _wake(spacing);
       }
-      _wake(idleInterval);
+      _wake(_sleep());
     } finally {
       _stepping = false;
     }
+  }
+
+  /// How long nothing can become due by time alone: until a pause ends, a
+  /// held bundle starts to end or a connection at a limit starts its next day.
+  /// Everything else wakes by a call. A connection that is not usable does not
+  /// become usable again.
+  Duration _sleep() {
+    var sleep = maxSleep;
+    void until(Duration wait) {
+      if (wait > Duration.zero && wait < sleep) sleep = wait;
+    }
+
+    final now = _elapsed();
+    for (final pause in _pauses.values) {
+      until(pause.until - now);
+    }
+    final unix = _unixSeconds();
+    for (final bundle in view.values) {
+      final left = Duration(seconds: bundle.content.notAfter - unix);
+      until(left - expiryMargin);
+    }
+    for (final c in _connections.values) {
+      if (c.fetched >= _dailyLimit ||
+          c.seqFetched >= maxSeqRequests ||
+          c.badSignatures >= maxBadSignatures) {
+        until(c.since + Duration(days: c.day + 1) - now);
+      }
+    }
+    return sleep < spacing ? spacing : sleep;
   }
 
   /// The names still to be fetched with [target] usable bundles or more: those

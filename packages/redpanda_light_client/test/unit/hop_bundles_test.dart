@@ -42,7 +42,10 @@ class _World {
       bundles: verifier,
       unixSeconds: unix,
       elapsed: () => time.now.difference(start),
-      createTimer: time.create,
+      createTimer: (wait, callback) => time.create(wait, () {
+        if (wait != HopBundles.answerDeadline) wakeups++;
+        callback();
+      }),
       dailyLimit: dailyLimit,
       isOwn: (fingerprint) => fingerprint == print(_own),
       usable: (_) => true,
@@ -62,6 +65,9 @@ class _World {
   late final BundleVerifier verifier;
   late final HopBundles<String> hops;
   bool accepted = true;
+
+  /// How often the step timer has fired.
+  int wakeups = 0;
   final List<({String connection, Fingerprint fingerprint})> sent = [];
 
   int unix() => time.now.millisecondsSinceEpoch ~/ 1000;
@@ -124,8 +130,12 @@ class _World {
   }
 
   /// A connection whose node's bundle the handshake has cached already.
-  Future<void> connect(String name, int identity) async {
-    await verifier.verify(await bundle(identity));
+  Future<void> connect(
+    String name,
+    int identity, {
+    int notAfter = _now + 20 * _day,
+  }) async {
+    await verifier.verify(await bundle(identity, notAfter: notAfter));
     hops.connected(name, print(identity));
   }
 
@@ -285,9 +295,9 @@ void main() {
 
   test('a connected node is asked for its own bundle', () async {
     await w.connect('a', 1);
-    await w.connect('b', 2);
+    await w.connect('b', 2, notAfter: _now + _day + 3600);
     w.hint('a', [2]);
-    await w.step(const Duration(days: 19, minutes: 2));
+    await w.step(const Duration(hours: 1, minutes: 2));
     expect(
       w.sent.firstWhere((s) => s.fingerprint == w.print(2)).connection,
       'b',
@@ -407,7 +417,7 @@ void main() {
     }
     expect(w.sent, hasLength(HopBundles.maxSeqRequests));
     w.hint('a', [200]);
-    await w.step(HopBundles.idleInterval);
+    await w.step(const Duration(minutes: 1));
     expect(asked().last, w.print(200));
   });
 
@@ -465,17 +475,17 @@ void main() {
     await w.step();
     expect(w.sent, isEmpty);
     w.hint('a', [100], seq: 6);
-    await w.step(HopBundles.idleInterval);
+    await w.step(const Duration(minutes: 1));
     expect(asked(), [w.print(100)]);
   });
 
   test('a bundle about to expire is fetched again', () async {
     await w.connect('a', 1);
-    await w.verifier.verify(await w.bundle(100, notAfter: _now + 2 * _day));
+    await w.verifier.verify(await w.bundle(100, notAfter: _now + _day + 3600));
     w.hint('a', [100]);
     await w.step();
     expect(w.sent, isEmpty);
-    await w.step(const Duration(days: 1, minutes: 1));
+    await w.step(const Duration(hours: 1, minutes: 1));
     expect(asked().first, w.print(100));
   });
 
@@ -497,14 +507,14 @@ void main() {
     await w.connect('a', 1);
     for (var i = 1; i < HopBundles.target; i++) {
       await w.verifier.verify(
-        await w.bundle(100 + i, notAfter: _now + 3 * _day),
+        await w.bundle(100 + i, notAfter: _now + _day + 3 * 3600),
       );
     }
     w.hint('a', [200]);
     await w.step(const Duration(hours: 1));
     expect(w.sent, isEmpty);
     // those expire, and the fetching goes on
-    await w.step(const Duration(days: 2, minutes: 1));
+    await w.step(const Duration(hours: 2, minutes: 1));
     expect(asked(), contains(w.print(200)));
   });
 
@@ -518,6 +528,64 @@ void main() {
     expect(w.sent.map((s) => s.connection), ['a', 'b']);
     w.hops.closed('b');
     expect(w.time.pending, isEmpty);
+  });
+
+  group('the sleep between requests', () {
+    const second = Duration(seconds: 1);
+
+    test('a quiet day wakes about once an hour', () async {
+      await w.connect('a', 1);
+      await w.connect('b', 2);
+      w.hint('a', [2]);
+      await w.step(const Duration(days: 1));
+      expect(w.sent, isEmpty);
+      expect(w.wakeups, lessThanOrEqualTo(26));
+    });
+
+    test('ends with a pause', () async {
+      await w.connect('a', 1);
+      w.hint('a', [100]);
+      await w.step();
+      await w.answer('a', 100);
+      await w.step(HopBundles.firstPause - second);
+      expect(w.sent, hasLength(1));
+      await w.step(second * 2);
+      expect(w.sent, hasLength(2));
+    });
+
+    test('ends when a bundle starts to end', () async {
+      await w.connect('a', 1);
+      await w.verifier.verify(
+        await w.bundle(100, notAfter: _now + _day + 5000),
+      );
+      w.hint('a', [100]);
+      await w.step(const Duration(seconds: 4999));
+      expect(w.sent, isEmpty);
+      await w.step(second * 2);
+      expect(w.sent, hasLength(1));
+    });
+
+    test('ends with the day of a connection at its limit', () async {
+      w = _World(dailyLimit: 1);
+      await w.connect('a', 1);
+      w.hint('a', [101, 102]);
+      await w.step();
+      await w.answer('a', 101, await w.bundle(101));
+      // up to two seconds before the day is over
+      await w.step(const Duration(days: 1) - second * 3);
+      expect(w.sent, hasLength(1));
+      await w.step(second * 3);
+      expect(w.sent, hasLength(2));
+    });
+
+    test('ends with another policy', () async {
+      await w.connect('a', 1);
+      await w.step(const Duration(minutes: 1));
+      w.accepted = false;
+      w.hops.policyChanged();
+      await w.step();
+      expect(w.sent, hasLength(1));
+    });
   });
 
   test('without a connection there is no timer', () async {
