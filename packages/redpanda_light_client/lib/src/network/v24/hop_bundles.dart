@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:meta/meta.dart';
 
 import '../../crypto/identity/identity.dart';
-import '../../generated/crypto.pb.dart';
+import '../../crypto/proto/proto.dart';
 import 'link24.dart' show TimerFactory;
 
 /// What a peer list says about an identity: the highest `seq` of its key
@@ -170,11 +170,10 @@ final class HopBundles<C extends Object> {
     final from = _connections[connection];
     final open = from?.open;
     if (_closed || from == null || open == null || open.judging) return;
-    final KeyBundleAnswer answer;
+    final WireKeyBundleAnswer answer;
     try {
-      answer = KeyBundleAnswer.fromBuffer(body);
-      if (Fingerprint(Uint8List.fromList(answer.fingerprint)) !=
-          open.fingerprint) {
+      answer = WireKeyBundleAnswer.parse(body);
+      if (Fingerprint(answer.fingerprint) != open.fingerprint) {
         return;
       }
     } catch (_) {
@@ -464,10 +463,7 @@ final class HopBundles<C extends Object> {
       ..open = request
       ..fetched += 1
       ..seqFetched += seq == 0 ? 0 : 1;
-    _send(
-      connection,
-      KeyBundleRequest(fingerprint: fingerprint.bytes).writeToBuffer(),
-    );
+    _send(connection, WireKeyBundleRequest(fingerprint.bytes).encode());
   }
 }
 
