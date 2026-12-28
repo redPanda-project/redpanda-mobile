@@ -365,6 +365,34 @@ void main() {
     expect(world.router.hopOf(nodeId: bad, handshakeKey: null), isNull);
   });
 
+  test('a bad key in a block ends that block, not the node', () async {
+    final node = await world.add(1);
+    final path = world.router.selectPath(count: 1);
+    final block = ReverseGarlicBlock(
+      version: ReverseGarlicBlock.suiteVersion,
+      suite: suiteId(_c1),
+      expiryTs: _now * 1000 + 1000,
+      sessionTag: _tag,
+      ohId: _ohId,
+      hops: [
+        GarlicHop(
+          nodeId: path.hops.single.nodeId,
+          encryptionPublicKey: Uint8List(32),
+        ),
+      ],
+    );
+    await expectLater(
+      world.router.deliver(
+        path: world.router.blockPath(block)!,
+        ohId: _ohId,
+        payload: [1],
+      ),
+      throwsStateError,
+    );
+    expect(world.router.blockPath(block), isNull);
+    expect(world.router.hopOf(nodeId: node, handshakeKey: null), isNotNull);
+  });
+
   for (final id in [_c1, _c2]) {
     test('the budgets of suite $id are the limits of the builder', () async {
       world.policy.order = [suiteId(id)];

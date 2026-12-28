@@ -37,8 +37,10 @@ class BundleHopSelector {
   final Set<Fingerprint> Function() _connectedNodes;
   final Set<Fingerprint> Function(Fingerprint) _namedBy;
 
-  /// Node ids left out for the rest of the run: their key cannot be used.
-  final Set<String> unusable = {};
+  /// Hop keys (hex) that cannot be used; a node with such a key is left out for
+  /// the rest of the run. By key, so that a wrong key named by somebody else
+  /// does not take the node with it.
+  final Set<String> unusableKeys = {};
 
   BundleHopSelector(
     this._selector, {
@@ -127,7 +129,10 @@ class BundleHopSelector {
 
   Map<String, VerifiedBundle> _byNodeId() => {
     for (final MapEntry(:key, :value) in _bundles().entries)
-      if (!unusable.contains(nodeIdOf(key))) nodeIdOf(key): value,
+      if (!value.content.kemKeys.any(
+        (kem) => unusableKeys.contains(HEX.encode(kem.bytes)),
+      ))
+        nodeIdOf(key): value,
   };
 
   Iterable<OnionSuite> _suites() sync* {

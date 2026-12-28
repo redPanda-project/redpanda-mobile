@@ -125,8 +125,10 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
     final id = block.suite;
     final suite = id == null ? null : crypto.registry.findOnion(id);
     if (suite == null || !(_policy()?.accepts(suite.id) ?? false)) return null;
-    final unusable = _hops()?.unusable ?? const <String>{};
-    if (block.hops.any((hop) => unusable.contains(HEX.encode(hop.nodeId)))) {
+    final unusable = _hops()?.unusableKeys ?? const <String>{};
+    if (block.hops.any(
+      (hop) => unusable.contains(HEX.encode(hop.encryptionPublicKey)),
+    )) {
       return null;
     }
     return OnionPath(block.hops, suite: suite);
@@ -253,7 +255,7 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
         suite.dh.publicKeyFromBytes(hop.encryptionPublicKey),
       );
       if (OnionPacketV24.isDegenerate(shared)) {
-        _hops()?.unusable.add(HEX.encode(hop.nodeId));
+        _hops()?.unusableKeys.add(HEX.encode(hop.encryptionPublicKey));
       }
     }
   }
