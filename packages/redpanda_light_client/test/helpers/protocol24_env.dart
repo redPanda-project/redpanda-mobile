@@ -28,6 +28,23 @@ class Protocol24Env {
     return path == null ? null : File(path).readAsStringSync();
   }
 
+  /// Throws [StateError] for a node that would get the switch of the run and no
+  /// root: without a crypto policy it neither dials nor accepts links, and a
+  /// suite only times out. A launch that names [protocol24] or [testRootJson]
+  /// itself is left alone.
+  void checkRoot({bool? protocol24, String? testRootJson}) {
+    if (this.protocol24 &&
+        protocol24 == null &&
+        testRootJson == null &&
+        testRootPath == null) {
+      throw StateError(
+        'RP_PROTOCOL24 is on without a test root: set RP_TEST_ROOT, for '
+        'example test/crypto_core/vectors/redpandaj/policy-root-testnet.json '
+        '(the lab also takes RP_LAB_ONION_SUITE instead)',
+      );
+    }
+  }
+
   /// What to add to the environment of a node. A node inherits [inherited], so
   /// a node variable set there without its counterpart here is overridden:
   /// otherwise the nodes would switch while the clients do not.
