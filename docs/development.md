@@ -1,0 +1,65 @@
+# Development
+
+## Structure
+
+| Path | What it is |
+|---|---|
+| `lib/` | The Flutter app: `screens/`, `services/`, `repositories/`, `database/` (Drift), `shared/`, `domain/` |
+| `packages/redpanda_light_client/` | Network, protocol and cryptography as a separate Dart package ([README](../packages/redpanda_light_client/README.md)) |
+| `test/` | Unit and widget tests of the app |
+| `integration_test/` | Two app instances talking to each other; the header of each file says how to run it |
+| `tool/` | Scripts for tests, code generation and the pictures of the README |
+
+The app uses Riverpod for state, GoRouter for navigation and Drift (SQLite) for storage. The network runs in its own
+isolate, so the interface stays responsive. The cryptography is Ed25519, X25519, AES-256-GCM and HKDF-SHA-256, using
+the `cryptography` package.
+
+The message formats belong to [redpandaj](https://github.com/redPanda-project/redpandaj). The copies in
+`packages/redpanda_light_client/protos/` and the generated code are never edited by hand.
+
+## Set-up
+
+Use exactly the Flutter version named as `flutter-version` in
+[`flutter_ci.yml`](../.github/workflows/flutter_ci.yml): the formatter changes its output between releases, and
+another version fails the CI.
+
+```bash
+flutter pub get
+(cd packages/redpanda_light_client && flutter pub get)
+dart run build_runner build --delete-conflicting-outputs   # database code
+flutter run
+```
+
+Java 21 or newer is needed only for tests against a local node, `protoc` only for changes to the message formats.
+
+## Tests
+
+```bash
+tool/t some_test            # a few tests, fast; --changed picks those of your changes
+tool/pre_push_validation.sh # format, analysis and all unit tests; run it before every push
+```
+
+`tool/pre_push_validation.sh --with-e2e` also runs the end-to-end tests of the light client against a local node.
+It needs Java 21 or newer and the node's jar:
+
+```bash
+gh release download latest --repo redPanda-project/redpandaj --pattern redpanda.jar --dir references/redPandaj/target
+```
+
+The emulator tests with two phones are described in
+[`tool/emu_duo_e2e/README.md`](../tool/emu_duo_e2e/README.md).
+
+## CI
+
+[`flutter_ci.yml`](../.github/workflows/flutter_ci.yml) runs on pull requests, on pushes to `main`, nightly and on
+demand. The job `build` is green only if all three parts are:
+
+- **`package`**: format, analysis and unit tests of the light client.
+- **`app`**: format, code generation, analysis and tests of the app.
+- **`e2e`**: the light client against the latest node. Pull requests and pushes run a short selection, nightly and
+  manual runs (`gh workflow run flutter_ci.yml --ref <branch>`) all of them.
+
+## Pictures of the README
+
+`tool/readme_screenshots/render.sh` renders them from the real app with made-up chats. It needs Flutter and Chrome,
+but no phone and no network. Run it again after visible changes to the app.
