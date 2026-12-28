@@ -97,7 +97,8 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
     );
     var closed = closingNodeId != null;
     var path = closed ? select(closingNodeId) : null;
-    if (path == null) {
+    // a path of the closing node alone leaves no relay
+    if (path == null || (closed && path.hops.length < 2)) {
       closed = false;
       path = select(null);
     }
@@ -131,7 +132,7 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
     )) {
       return null;
     }
-    return OnionPath(block.hops, suite: suite);
+    return _BlockPath(block.hops, suite);
   }
 
   int get _seconds => _now().millisecondsSinceEpoch ~/ 1000;
@@ -237,6 +238,12 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
     if (policy == null || suite == null || path.isEmpty) {
       throw StateError('no onion path');
     }
+    // accepted is enough for the path of a block only
+    final offered = policy.preferenceOrder(Layer.onion);
+    if ((path is! _BlockPath && !offered.contains(suite.id)) ||
+        (back != null && !offered.contains(back.suite.id))) {
+      throw StateError('the suite of the path is not produced any more');
+    }
     try {
       return await build(policy, suite);
     } on ArgumentError catch (e) {
@@ -259,6 +266,11 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
       }
     }
   }
+}
+
+/// The path of a received reply block, whose suite is the partner's choice.
+class _BlockPath extends OnionPath {
+  const _BlockPath(super.hops, OnionSuite suite) : super(suite: suite);
 }
 
 class _ReturnPath24 implements OnionReturnPath {

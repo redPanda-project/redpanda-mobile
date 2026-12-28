@@ -4444,10 +4444,52 @@ class RedPandaLightClient implements RedPandaClient {
   void submitForTesting(ActivePeer chosen, Uint8List packet) =>
       _submit(chosen, packet);
 
+  @visibleForTesting
+  int get outstandingAcksForTesting => _ackTagStore.outstanding;
+
+  @visibleForTesting
+  int get outstandingLookupsForTesting => _recordLookupTags.length;
+
+  /// Runs before a packet is handed to its connection.
+  @visibleForTesting
+  void Function()? beforeSubmitForTesting;
+
+  /// Builds the deliver packet and submits it. On protocol 24 a failure takes
+  /// the ack tag of [returnPath] back: no hop is blamed for a packet not sent.
+  Future<Uint8List> _deliverAndSubmit(
+    ActivePeer submitVia, {
+    required OnionPath path,
+    required List<int> ohId,
+    required List<int> payload,
+    List<int>? sessionTag,
+    OnionReturnPath? returnPath,
+    void Function()? beforeSubmit,
+  }) async {
+    try {
+      final packet = await _onion.deliver(
+        path: path,
+        ohId: ohId,
+        payload: payload,
+        sessionTag: sessionTag,
+        returnPath: returnPath,
+      );
+      beforeSubmit?.call();
+      _submit(submitVia, packet);
+      return packet;
+    } catch (_) {
+      if (protocol24 && returnPath != null) {
+        _ackTagStore.consume(_hexEncode(returnPath.ackSessionTag));
+      }
+      rethrow;
+    }
+  }
+
   /// Hands [packet] to [chosen]. On protocol 24 a connection renewed while the
   /// packet was built is replaced by its successor to the same node; without
-  /// one this throws, so that the send is retried.
+  /// one this throws. Messages and key rotations are then retried; a channel
+  /// ack is dropped.
   void _submit(ActivePeer chosen, Uint8List packet) {
+    beforeSubmitForTesting?.call();
     var peer = chosen;
     if (protocol24 && (!peer.canSendCommands || peer.isDisconnected)) {
       peer = _sendablePeers.firstWhere(
@@ -4485,14 +4527,14 @@ class RedPandaLightClient implements RedPandaClient {
             tagged: true,
           )
         : null;
-    final packet = await _onion.deliver(
+    final packet = await _deliverAndSubmit(
+      submitVia,
       path: over,
       ohId: rgb.ohId,
       payload: payload,
       sessionTag: rgb.sessionTag,
       returnPath: returnPath,
     );
-    _submit(submitVia, packet);
     _diagSendAttempt(
       kind: 'rgb-reply',
       submitVia: submitVia,
@@ -4607,6 +4649,11 @@ class RedPandaLightClient implements RedPandaClient {
 
     final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
     final ackTagHex = _hexEncode(ackTag);
+    final result = _onion.returnPath(
+      ackOhId: ownOh.ohId,
+      ackSessionTag: ackTag,
+      path: back,
+    );
     _ackTagStore.store(
       ackTagHex,
       channelId: channelId,
@@ -4625,11 +4672,7 @@ class RedPandaLightClient implements RedPandaClient {
       isRotation: isRotation,
       targetOhIdHex: targetOhId == null ? null : _hexEncode(targetOhId),
     );
-    return _onion.returnPath(
-      ackOhId: ownOh.ohId,
-      ackSessionTag: ackTag,
-      path: back,
-    );
+    return result;
   }
 
   /// Picks up to [defaultHopCount] garlic relay hops for [channelId],
@@ -4714,13 +4757,13 @@ class RedPandaLightClient implements RedPandaClient {
             forwardClosingHostHex: closingHostHex,
           )
         : null;
-    final packet = await _onion.deliver(
+    final packet = await _deliverAndSubmit(
+      submitVia,
       path: path,
       ohId: counterpartOhId,
       payload: payload,
       returnPath: returnPath,
     );
-    _submit(submitVia, packet);
     _diagSendAttempt(
       kind: diagKind,
       submitVia: submitVia,
@@ -5528,6 +5571,12 @@ class RedPandaLightClient implements RedPandaClient {
   /// isolated single-node network this is 1, keeping the whole rendezvous
   /// network layer dormant so it never competes with the mailbox pairing path.
   bool get _hasRendezvousRelays {
+    if (protocol24) {
+      // from key bundles: a relay besides the node the packet goes through
+      final submit = _sendablePeers.firstOrNull?.discoveredNodeId;
+      return submit != null &&
+          (_bundleHops?.hasRelay(excludeNodeIds: {submit}) ?? false);
+    }
     var n = 0;
     final keyHexLength = crypto.onion.dh.publicKeyLength * 2;
     for (final address in _peerRepository.knownAddresses) {
@@ -5945,9 +5994,11 @@ class RedPandaLightClient implements RedPandaClient {
     final keys = await _rendezvous.lookupKeys(channelId, now);
     var sent = 0;
     for (final recordKey in [keys[day]]) {
+      String? tag;
       try {
         final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
         final ackTagHex = _hexEncode(ackTag);
+        tag = ackTagHex;
         _recordLookupTags[ackTagHex] = channelId;
         hold?.track(ackTagHex, decisive: day == 0);
         _recordLookupTagCreatedAt[ackTagHex] = DateTime.now();
@@ -5967,6 +6018,10 @@ class RedPandaLightClient implements RedPandaClient {
           '${path.length} hops',
         );
       } catch (e) {
+        if (protocol24 && tag != null) {
+          _recordLookupTags.remove(tag);
+          _recordLookupTagCreatedAt.remove(tag);
+        }
         RpLog.info('RedPandaLightClient: rendezvous lookup failed: $e');
       }
     }
@@ -8271,16 +8326,18 @@ class RedPandaLightClient implements RedPandaClient {
             isRotation: isRotation,
           )
         : null;
-    final packet = await _onion.deliver(
+    await _deliverAndSubmit(
+      submitVia,
       path: path,
       ohId: ohId,
       payload: payload,
       returnPath: returnPath,
+      beforeSubmit: () {
+        if (_isGone(group)) {
+          throw StateError('group ${group.groupId} was left');
+        }
+      },
     );
-    if (_isGone(group)) {
-      throw StateError('group ${group.groupId} was left');
-    }
-    _submit(submitVia, packet);
     return returnPath != null;
   }
 

@@ -9,12 +9,15 @@ import 'dart:typed_data';
 import 'package:fixnum/fixnum.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
+import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
+import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
 import 'package:redpanda_light_client/src/garlic/bundle_hop_selector.dart';
@@ -129,6 +132,9 @@ class _World {
       now: world.time.clock,
       elapsed: () => world.time.now.difference(start),
       createTimer: world.time.create,
+      rendezvousTiming: RendezvousTiming(
+        prePublishHoldMax: const Duration(milliseconds: 100),
+      ),
     );
     addTearDown(client.disconnect);
     client.stateUpdates.listen((update) {
@@ -170,6 +176,8 @@ class _World {
     _key,
     isChannelCreator: false,
     counterpartOhId: _counterpart ? List.filled(20, 4) : null,
+    // without a known mailbox of the partner, the rendezvous is under test
+    channelSecret: _counterpart ? null : List.filled(32, 2),
     sessionTags: {'05' * 16: _nowMs},
     pendingRgbHex: pendingRgbHex,
   );
@@ -220,6 +228,46 @@ class _World {
     } catch (_) {}
     await pumpEventQueue(times: 50);
   }
+}
+
+/// Registers a group of the own side and two members with their mailboxes at
+/// an unknown host; returns its id.
+Future<String> _group(_World world) async {
+  final id = '0a' * 32;
+  final sign = await crypto.signatures.signer.generateKeyPair();
+  final dh = await crypto.e2e.dh.generateKeyPair();
+  final members = [
+    for (var i = 0; i < 3; i++)
+      GroupMemberInfo(
+        memberIdHex: i == 0 ? HEX.encode(sign.publicKey.bytes) : '0$i' * 32,
+        displayName: 'member $i',
+        ohId: List.filled(20, 40 + i),
+        x25519PubHex: HEX.encode(dh.publicKey.bytes),
+        role: i == 0 ? GroupMemberInfo.roleAdmin : GroupMemberInfo.roleMember,
+      ),
+  ];
+  await world.client.restoreOutboundHandle(
+    await derivedRegistration(channelId: id, serverEndpoint: _node),
+  );
+  final session = GroupCryptoSession.empty(id);
+  await session.installEpoch(1, crypto.random.bytes(32), [
+    for (final member in members) member.memberIdHex,
+  ]);
+  world.client.registerGroup(
+    GroupRegistration(
+      groupId: id,
+      label: 'group',
+      isAdmin: true,
+      myMemberIdHex: members.first.memberIdHex,
+      mySignSeed: sign.privateKey.bytes,
+      myX25519Priv: dh.privateKey.bytes,
+      keyEpoch: 1,
+      members: members,
+      cryptoStateJson: session.toJson(),
+    ),
+  );
+  await pumpEventQueue(times: 50);
+  return id;
 }
 
 /// The two identities of the vectors with their onion keys: 0 is the node, 1
@@ -518,12 +566,107 @@ void main() {
     test('every packet, state sends included, names a suite', () async {
       final world = await _World.connect();
       await _Hops.learn(world);
-      final before = world.packets.length;
-      await world.client.sendGroupHandshake(_channel, [1, 2, 3]);
-      await waitFor(() => world.packets.length > before);
+      Future<void> sends(Future<void> Function() send) async {
+        final before = world.packets.length;
+        await send();
+        await waitFor(() => world.packets.length > before);
+      }
+
+      await sends(() => world.client.sendGroupHandshake(_channel, [1, 2, 3]));
+      await sends(world.send);
+      // a received message is answered with a channel ack
+      await sends(() => world.receive(_block()));
+      // and this message goes over its block
+      await sends(world.send);
+      expect(world.client.lastSendViaRgb, isTrue);
+      final group = await _group(world);
+      await sends(() => world.client.sendGroupMessage(group, 'to all'));
       for (final packet in world.packets) {
         expect(packet.first, OnionPacketV24.version);
       }
+    });
+
+    for (final (name, block) in [
+      ('a message', false),
+      ('a reply over a block', true),
+    ]) {
+      test('$name whose connection retires leaves no ack tag', () async {
+        final world = await _World.connect();
+        await _Hops.learn(world);
+        if (block) await world.receive(_block());
+        final peer = world.client.peerForTesting(_node)!;
+        final before = world.packets.length;
+        final tags = world.client.outstandingAcksForTesting;
+        world.client.beforeSubmitForTesting = () => peer.retiring = true;
+        await expectLater(
+          world.client.sendMessage(_channel, 'lost'),
+          throwsA(anything),
+        );
+        expect(world.client.outstandingAcksForTesting, tags);
+        await pumpEventQueue(times: 50);
+        expect(world.packets.length, before);
+      });
+    }
+
+    test('a failing group copy leaves only the tag of the other', () async {
+      final world = await _World.connect();
+      await _Hops.learn(world);
+      final group = await _group(world);
+      var copies = 0;
+      world.client.beforeSubmitForTesting = () {
+        if (++copies == 2) throw StateError('lost');
+      };
+      await expectLater(
+        world.client.sendGroupMessage(group, 'to all'),
+        throwsA(isA<GroupSendException>()),
+      );
+      expect(world.client.outstandingAcksForTesting, 1);
+    });
+
+    test('rendezvous starts once a relay is known from its bundle', () async {
+      final world = await _World.connect(counterpart: false);
+      await pumpEventQueue(times: 50);
+      expect(world.packets, isEmpty);
+      final hops = await _Hops.learn(world);
+      Future<Set<int>> commands() async => {
+        for (final packet in world.packets)
+          (await hops.open(packet, [1])).first,
+      };
+      var seen = <int>{};
+      var answered = 0;
+      for (var i = 0; i < 200 && seen.length < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        // the mailbox is empty; the poll cycle goes on to the rendezvous
+        final asked = world.socket.node.received
+            .where((frame) => frame.type == Command24.outboundFetchReq.byte)
+            .length;
+        for (; answered < asked; answered++) {
+          await world.socket.send(
+            Command24.outboundFetchRes.byte,
+            (FetchResponse()..status = Status.OK).writeToBuffer(),
+          );
+        }
+        seen = await commands();
+      }
+      expect(seen, {
+        GarlicBuilder.cmdRecordLookup,
+        GarlicBuilder.cmdRecordStore,
+      });
+    });
+
+    test('a lookup that is not sent leaves no tag', () async {
+      final world = await _World.connect(counterpart: false);
+      var tried = 0;
+      world.client.beforeSubmitForTesting = () {
+        tried++;
+        throw StateError('lost');
+      };
+      await _Hops.learn(world);
+      // no mailbox of the partner is known: the send looks it up
+      await world.send();
+      await waitFor(() => tried > 0);
+      await pumpEventQueue(times: 50);
+      expect(world.client.outstandingLookupsForTesting, 0);
     });
 
     test('a packet for a renewed connection takes its successor', () async {

@@ -39,8 +39,11 @@ class _Policy implements PolicyView {
   @override
   List<SuiteId> preferenceOrder(Layer layer) => order;
 
+  List<SuiteId> sunset = [];
+
   @override
-  bool accepts(SuiteId suite) => order.contains(suite);
+  bool accepts(SuiteId suite) =>
+      order.contains(suite) || sunset.contains(suite);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -352,17 +355,76 @@ void main() {
     expect(world.router.hopOf(nodeId: added, handshakeKey: null), isNotNull);
   });
 
-  test('a hop whose key cannot be used is left out afterwards', () async {
+  test('a node whose key cannot be used is never a hop', () async {
     await world.add(1);
     final bad = await world.add(2, unusable: true);
-    final path = world.router.selectPath(count: 3);
-    expect(path.length, 2);
-    await expectLater(
-      world.router.deliver(path: path, ohId: _ohId, payload: [1]),
-      throwsStateError,
-    );
     expect(world.router.selectPath(count: 3).length, 1);
     expect(world.router.hopOf(nodeId: bad, handshakeKey: null), isNull);
+    expect(world.hops.hasRelay(), isTrue);
+  });
+
+  test('every value left out gives no shared secret', () async {
+    final dh = world.suite(_c1).dh;
+    final own = await dh.generateKeyPair();
+    for (final value in [
+      '00' * 32,
+      '01${'00' * 31}',
+      'e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800',
+      '5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157',
+      'ec${'ff' * 30}7f',
+      'ed${'ff' * 30}7f',
+      'ee${'ff' * 30}7f',
+    ]) {
+      for (final top in [0, 0x80]) {
+        final bytes = HEX.decode(value)..[31] |= top;
+        final shared = await dh.agree(
+          own.privateKey,
+          dh.publicKeyFromBytes(bytes),
+        );
+        expect(OnionPacketV24.isDegenerate(shared), isTrue, reason: value);
+      }
+    }
+  });
+
+  test('a closing node that leaves no relay leaves the path open', () async {
+    final host = await world.add(9, suites: [_c2]);
+    await world.add(1, suites: [_c1]);
+    final path = world.router.selectPath(count: 3, closingNodeId: host);
+    expect(path.length, 1);
+    expect(path.suite!.id, suiteId(_c1));
+  });
+
+  test('a suite no longer produced is not built with', () async {
+    final path = await threeHops();
+    final back = world.router.returnPath(
+      ackOhId: _ohId,
+      ackSessionTag: _tag,
+      path: path,
+    );
+    final block = world.router.blockPath(
+      ReverseGarlicBlock(
+        version: ReverseGarlicBlock.suiteVersion,
+        suite: suiteId(_c1),
+        expiryTs: _now * 1000 + 1000,
+        sessionTag: _tag,
+        ohId: _ohId,
+        hops: path.hops,
+      ),
+    )!;
+    // still accepted, no longer offered
+    world.policy
+      ..order = [suiteId(_c2)]
+      ..sunset = [suiteId(_c1)];
+    Future<Uint8List> send(OnionPath over, [OnionReturnPath? returnPath]) =>
+        world.router.deliver(
+          path: over,
+          ohId: _ohId,
+          payload: [1],
+          returnPath: returnPath,
+        );
+    await expectLater(send(path), throwsStateError);
+    await expectLater(send(block, back), throwsStateError);
+    await world.open(await send(block), block);
   });
 
   test('a bad key in a block ends that block, not the node', () async {
