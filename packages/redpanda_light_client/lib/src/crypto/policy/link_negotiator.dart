@@ -36,6 +36,12 @@ final class LinkNegotiator {
       suiteIdValue(suite.id),
   ];
 
+  /// Everything this side would accept, preference order.
+  List<int> acceptance() => [
+    for (final suite in _overKem(_policy.acceptanceOrder(Layer.link)))
+      suiteIdValue(suite.id),
+  ];
+
   /// The suite of [number], a suite number of a hello; null if this side does
   /// not accept it.
   NegotiatedLink? select(int number) {

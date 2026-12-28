@@ -6,12 +6,14 @@ import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
+import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
 import 'package:redpanda_light_client/src/crypto/suite/suite.dart';
 import 'package:redpanda_light_client/src/network/seed_pins.dart';
 import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
 import 'package:redpanda_light_client/src/network/v24/link24.dart';
+import 'package:redpanda_light_client/src/network/v24/link_terms.dart';
 import 'package:redpanda_light_client/src/security/gcm_framed_codec.dart';
 import 'package:redpanda_light_client/src/models/connection_status.dart';
 import 'package:redpanda_light_client/src/models/discovered_peer.dart';
@@ -30,7 +32,12 @@ class Dial24 {
   final DateTime Function() now;
   final TimerFactory? createTimer;
 
+  /// Judges a policy asked for over a standing connection; see
+  /// [Link24.new].
+  final Future<PolicyResult> Function(Uint8List signedPolicy)? judgePolicy;
+
   Dial24({
+    this.judgePolicy,
     required this.environment,
     required this.now,
     this.pins = SeedPins.none,
@@ -197,6 +204,7 @@ class ActivePeer {
   /// command to be the PING sent from the key-exchange finalization, which
   /// is queued before this flips.)
   bool get canSendCommands =>
+      !retiring &&
       _handshakeVerified &&
       (protocol24 || _codec != null || plaintextTransportForTesting);
   bool get isPongSent => _pongSent || (_link24?.pongSent ?? false);
@@ -233,6 +241,22 @@ class ActivePeer {
   bool get protocol24 => dial24 != null;
 
   Link24? _link24;
+
+  /// Set when the connection is about to be replaced: it takes nothing new,
+  /// but reads on.
+  bool retiring = false;
+
+  /// See [Link24.terms]; null on protocol 23.
+  LinkTerms? get terms => _link24?.terms;
+
+  /// See [Link24.penalized].
+  bool get penalized => _link24?.penalized ?? false;
+
+  /// See [Link24.sendIdle].
+  bool get sendIdle => _link24?.sendIdle ?? true;
+
+  /// See [Link24.policyChanged].
+  void policyChanged() => _link24?.policyChanged();
 
   /// Whether a seed pin names the identity expected on this protocol-24
   /// connection.
@@ -356,6 +380,7 @@ class ActivePeer {
     final link = _link24 = Link24(
       environment: dial.environment,
       expectedFingerprint: expected,
+      judgePolicy: dial.judgePolicy,
       now: dial.now,
       createTimer: dial.createTimer,
       write: _write24,
@@ -415,10 +440,13 @@ class ActivePeer {
       case Command24.outboundRegisterOhRes ||
           Command24.outboundFetchRes ||
           Command24.outboundAckFetchRes ||
+          Command24.outboundRevokeOhRes ||
           Command24.outboundSubscribeRes ||
           Command24.outboundNotify ||
           Command24.flaschenpostPutRes:
         onCommandResponse?.call(command.byte, body);
+      case Command24.sendPeerList:
+        _handlePeerList24(body);
       default:
         RpLog.debug('ActivePeer($address): ignoring ${command.name}');
     }
@@ -903,6 +931,7 @@ class ActivePeer {
 
   void requestPeerList() {
     if (protocol24) {
+      _peerListsAsked++;
       _link24?.send(Command24.requestPeerList);
       return;
     }
@@ -917,8 +946,11 @@ class ActivePeer {
   /// that has meanwhile shut down is still lost, as before.)
   void sendCommand(int command, Uint8List protobufBytes) {
     if (protocol24) {
+      // thrown here, so that such a command does not end as a timeout
       final known = Command24.of(command);
-      if (known == null) throw StateError('unknown command $command');
+      if (known == null || !known.fromClient) {
+        throw StateError('command $command is not sent on protocol 24');
+      }
       _link24?.send(known, protobufBytes);
       return;
     }
@@ -959,6 +991,43 @@ class ActivePeer {
     buffer.add(protoBytes);
 
     _sendData(buffer.toBytes());
+  }
+
+  /// The entries of one protocol-24 peer list that are read.
+  static const int maxPeerListEntries = 200;
+
+  /// The longest address text of an entry that is read.
+  static const int maxPeerAddressLength = 45;
+
+  /// Peer lists asked for and not yet taken (protocol 24).
+  int _peerListsAsked = 0;
+
+  /// Takes the addresses of a protocol-24 peer list, nothing else: only a
+  /// handshake shows who is at an address. One list is taken per request.
+  void _handlePeerList24(List<int> payload) {
+    if (_peerListsAsked == 0) return;
+    _peerListsAsked--;
+    final SendPeerList list;
+    try {
+      list = SendPeerList.fromBuffer(payload);
+    } catch (e) {
+      RpLog.debug('ActivePeer($address): Failed to parse peer list: $e');
+      return;
+    }
+    final peers = <DiscoveredPeer>[];
+    for (final entry in list.peers.take(maxPeerListEntries)) {
+      // Only IPv4 literals can be dialled; the entry without ip is the sender.
+      if (entry.ip.length > maxPeerAddressLength) continue;
+      final ip = InternetAddress.tryParse(entry.ip);
+      if (ip?.type != InternetAddressType.IPv4) continue;
+      if (entry.port < 1 || entry.port > 65535) continue;
+      // Written from the parsed bytes: the text may carry more behind a NUL,
+      // and InternetAddress.address gives it back as it came.
+      peers.add(
+        DiscoveredPeer(address: '${ip!.rawAddress.join('.')}:${entry.port}'),
+      );
+    }
+    onPeersReceived?.call(peers);
   }
 
   void _handlePeerList(List<int> payload) {

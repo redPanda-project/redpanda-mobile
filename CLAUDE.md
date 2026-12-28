@@ -21,6 +21,14 @@ ad-hoc `cmd | tail && echo OK` chain, and never pipe the script itself into
 both the CI pin and your local toolchain version and refuses to run when they
 differ — see *Flutter / Dart Versions* below.
 
+## Fast test loop (T252)
+
+While iterating use `tool/t some_test [other_test#part of a name]`,
+`tool/t --changed [ref]` (tests belonging to your changes plus the rule tests)
+and `tool/t --compile` (analysis only). Little output, full log in `.t/test.log`,
+`T_JOBS` sets the parallelism (default 2). `e2e` and `lab` tests never run here,
+and formatting is not checked: the pre-push validation above stays the gate.
+
 ## Key Rules
 
 - **dart format**: CI checks ALL files in `packages/redpanda_light_client/` and the
@@ -139,7 +147,11 @@ root).
   nothing about a node to the peer repository before the node has
   authenticated itself. Seed pins: `--dart-define=RP_SEED_PINS=ip:port=<64
   hex>,...` (`network/seed_pins.dart`), IPv4 only; with pins every seed needs
-  one and host names are not dialled. Connection set-up is timed with
+  one and host names are not dialled. A new crypto policy spreads over the
+  standing connections (`network/v24/policy_exchange.dart`), and connections
+  it no longer fits are replaced (`network/v24/link_renewal.dart`): one with a
+  refused suite at once within its time limit, the others one at a time; the
+  delays and counts are constants there. Connection set-up is timed with
   `packages/redpanda_light_client/tool/measure_handshake.dart`.
 - **Frozen bytes**: `test/golden/**` (package and app) and
   `test/golden/fixtures/replay_vectors.json` pin today's wire and stored bytes

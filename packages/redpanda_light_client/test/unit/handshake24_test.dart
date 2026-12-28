@@ -788,6 +788,8 @@ void main() {
       await world.connect();
       expect(world.handshake.start, throwsStateError);
       world.handshake.abort();
+      world.handshake.refuseFrame(FrameFault.tooLong);
+      expect(world.handshake.failure, isNull);
       await world.toNode(await world.channel.seal(Command24.ping));
       expect(world.node.received, hasLength(1));
     });

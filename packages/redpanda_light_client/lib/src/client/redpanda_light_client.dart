@@ -70,6 +70,8 @@ import 'package:redpanda_light_client/src/network/v24/handshake.dart';
 import 'package:redpanda_light_client/src/network/v24/handshake_failure.dart';
 import 'package:redpanda_light_client/src/network/v24/link24.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
+import 'package:redpanda_light_client/src/network/v24/link_renewal.dart';
+import 'package:redpanda_light_client/src/network/v24/link_terms.dart';
 
 /// Whether a sealed rotation [box] is too large for one packet. One that
 /// stays pending marks a group too large for its last key change (T236).
@@ -240,6 +242,10 @@ class RedPandaLightClient implements RedPandaClient {
   static const int fetchBatchLimit = 50;
   static const int reducedFetchBatchLimit = 5;
 
+  /// Follow-up fetches of one mailbox in a row (protocol 24); after that the
+  /// regular poll asks on.
+  static const int maxFetchFollowUps = 32;
+
   /// What the fetches so far tell about each own mailbox; goes with it.
   final Expando<_MailboxFetches> _mailboxFetches = Expando();
 
@@ -380,6 +386,13 @@ class RedPandaLightClient implements RedPandaClient {
   Dial24? _dial24;
   StreamSubscription<AppliedPolicy>? _policyChanges;
 
+  /// Makes connections anew after a new policy; null until [cryptoReady].
+  LinkRenewal<ActivePeer>? _renewal;
+
+  /// How long a mailbox host may be away for its renewal without that counting
+  /// towards the failover: what is under way, then the dial.
+  static const Duration renewalGrace = Duration(seconds: 25);
+
   /// How long a handshake waits for the judgement of a policy of the node,
   /// which goes on behind it.
   static const Duration policyWait = Duration(seconds: 3);
@@ -395,6 +408,16 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// The identity last authenticated behind an address in this run.
   final Map<String, Fingerprint> _identities = {};
+
+  /// The node id (hex) at [address]: the one authenticated there in this run
+  /// (protocol 24), else the stored one.
+  String? _knownNodeId(String address) {
+    final proven = _identities[address];
+    return proven == null
+        ? _peerRepository.getPeer(address)?.nodeId
+        : _hexEncode(proven.bytes.sublist(0, NodeId.length));
+  }
+
   final Set<String> _identityChangeSaid = {};
 
   DateTime? _lastPinLine;
@@ -444,14 +467,12 @@ class RedPandaLightClient implements RedPandaClient {
   /// cases.
   Future<PolicyResult> _acceptFromNode(Uint8List signedPolicy) {
     const unjudged = PolicyResult(PolicyDecision.notStored, 0);
-    if (_policiesWaiting >= maxPoliciesWaiting) return Future.value(unjudged);
-    _policiesWaiting++;
     final answer = Completer<PolicyResult>();
     final timer = (_createTimer ?? Timer.new)(policyWait, () {
       if (!answer.isCompleted) answer.complete(unjudged);
     });
     unawaited(
-      acceptPolicy(signedPolicy)
+      _judgePolicy(signedPolicy)
           .then(
             (result) {
               if (!answer.isCompleted) answer.complete(result);
@@ -460,12 +481,22 @@ class RedPandaLightClient implements RedPandaClient {
               if (!answer.isCompleted) answer.completeError(e, stack);
             },
           )
-          .whenComplete(() {
-            _policiesWaiting--;
-            timer.cancel();
-          }),
+          .whenComplete(timer.cancel),
     );
     return answer.future;
+  }
+
+  /// [acceptPolicy] for bytes of a node: not read while too many wait.
+  Future<PolicyResult> _judgePolicy(Uint8List signedPolicy) async {
+    if (_policiesWaiting >= maxPoliciesWaiting) {
+      return const PolicyResult(PolicyDecision.notStored, 0);
+    }
+    _policiesWaiting++;
+    try {
+      return await acceptPolicy(signedPolicy);
+    } finally {
+      _policiesWaiting--;
+    }
   }
 
   /// Waits for the policy in effect, which protocol 24 dials with.
@@ -489,11 +520,20 @@ class RedPandaLightClient implements RedPandaClient {
           pins: _pins,
           now: _now,
           createTimer: _createTimer,
+          judgePolicy: _judgePolicy,
         );
+        _renewal = _newRenewal(_dial24!.environment);
         _policyChanges = state.policy!.changes.listen((_) {
           _policyAppliedAt = _now();
           _nextRetryTime.clear();
           _retryCounts.clear();
+          for (final peer in List.of(_peers.values)) {
+            peer.policyChanged();
+          }
+          _renewal?.policyChanged();
+          for (final peer in _sendablePeers.toList()) {
+            _renewal?.consider(peer);
+          }
           _redialSoon();
         });
         _runConnectionCheck();
@@ -502,6 +542,76 @@ class RedPandaLightClient implements RedPandaClient {
         RpLog.info('protocol 24: no crypto policy, not connecting');
       },
     );
+  }
+
+  LinkRenewal<ActivePeer> _newRenewal(HandshakeEnvironment environment) =>
+      LinkRenewal(
+        elapsed: _elapsed,
+        createTimer: _createTimer ?? Timer.new,
+        random: environment.random,
+        epoch: () => environment.currentPolicy().epoch,
+        judge: (peer) => peer.terms?.judge(
+          environment.registry,
+          environment.currentPolicy(),
+        ),
+        addressOf: (peer) => peer.address,
+        alive: (peer) =>
+            !peer.isDisconnected && identical(_peers[peer.address], peer),
+        idle: (peer) => peer.sendIdle && (_responses[peer]?.idle ?? true),
+        retire: _retirePeer,
+        replace: _replacePeer,
+      );
+
+  /// The mailboxes [peer] hosts, also once it is disconnected.
+  Iterable<OHRegistration> _hostedBy(ActivePeer peer) {
+    // Not [_livePeerFor]: it passes over a disconnected peer.
+    final names = _resolvedEndpoints[peer.address] ?? const <String>{};
+    return _registeredOHs.where((oh) {
+      final endpoint = oh.serverEndpoint;
+      if (endpoint == null) return false;
+      final wanted =
+          _resolvedEndpoints[endpoint] ??
+          _literalEndpoint(endpoint) ??
+          const {};
+      return endpoint == peer.address || wanted.any(names.contains);
+    });
+  }
+
+  /// The gap until [peer] is back is our own doing and does not count against
+  /// its mailboxes, which are fetched then.
+  void _noteRenewing(ActivePeer peer) {
+    for (final oh in _hostedBy(peer)) {
+      _fetchesOf(oh)
+        ..redialUntil = _elapsed() + renewalGrace
+        ..awaitsHost = true;
+    }
+  }
+
+  /// [peer] is about to be replaced after a new policy.
+  void _retirePeer(ActivePeer peer) {
+    _noteRenewing(peer);
+    peer.retiring = true;
+  }
+
+  /// Whether the policy refuses the connection to [peer]: the node closes such
+  /// a one as well, and may come first.
+  bool _isRefused(ActivePeer peer) {
+    final environment = _dial24?.environment;
+    final reason = environment == null || peer.penalized
+        ? null
+        : peer.terms?.judge(environment.registry, environment.currentPolicy());
+    return reason == RenewalReason.suiteRefused ||
+        reason == RenewalReason.signaturesRefused;
+  }
+
+  /// As [_forceReconnect]: nothing is held against the node.
+  void _replacePeer(ActivePeer peer) {
+    final address = peer.address;
+    _intentionalDisconnects.add(address);
+    unawaited(peer.disconnect());
+    _nextRetryTime.remove(address);
+    _retryCounts.remove(address);
+    _redialSoon();
   }
 
   /// One connection check for all who ask in this turn. A callback of a peer
@@ -578,6 +688,12 @@ class RedPandaLightClient implements RedPandaClient {
     // Before the node has authenticated itself nothing is stored about it,
     // and a refusal by suite, bundle or policy is no fault of anybody.
     if (refusal || _inPolicyGrace()) {
+      _handleBackoff(address);
+      return;
+    }
+    // a penalty for a policy, held in memory only
+    if (peer.penalized) {
+      _noteFailedDial(address);
       _handleBackoff(address);
       return;
     }
@@ -1130,6 +1246,7 @@ class RedPandaLightClient implements RedPandaClient {
                 established = true;
                 _failedDials.connected(address);
                 _diagConnUp(peer, identityChanged: _noteIdentity(peer));
+                _renewal?.consider(peer);
               }
               _updateStatus(status);
               if (status == ConnectionStatus.connected) {
@@ -1138,6 +1255,14 @@ class RedPandaLightClient implements RedPandaClient {
               }
             },
             onNodeIdDiscovered: (nodeId, encryptionPublicKey) {
+              // An id without a key (protocol 24) does not go next to a
+              // stored key: that pair stays as it is, and the proven id is
+              // the one in [_identities].
+              if (encryptionPublicKey == null &&
+                  _peerRepository.getPeer(address)?.encryptionPublicKey !=
+                      null) {
+                return;
+              }
               _peerRepository.updatePeer(
                 address,
                 nodeId: nodeId,
@@ -1156,6 +1281,13 @@ class RedPandaLightClient implements RedPandaClient {
                 );
                 _intentionalDisconnects.remove(address);
                 _handleBackoff(address); // Still backoff to ensure we rotate
+              } else if (_isRefused(peer)) {
+                // the node was quicker than the renewal
+                _noteRenewing(peer);
+                _nextRetryTime.remove(address);
+                _retryCounts.remove(address);
+                _resumeFetchesOf(peer);
+                _redialSoon();
               } else {
                 _noteLost(peer, established: established);
                 if (established) _resumeFetchesOf(peer);
@@ -1406,6 +1538,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// The peer built for [address], if any (tests).
   @visibleForTesting
   ActivePeer? peerForTesting(String address) => _peers[address];
+
+  @visibleForTesting
+  String? knownNodeIdForTesting(String address) => _knownNodeId(address);
 
   /// The relay scores, to seed round trips (tests).
   @visibleForTesting
@@ -1750,21 +1885,11 @@ class RedPandaLightClient implements RedPandaClient {
     final host = _hostFetches[_hostKey(peer)];
     final hostPaused = host?.isPaused(now) ?? false;
     host?.resume();
-    // Not [_livePeerFor]: it passes over [peer], which is disconnected.
-    final names = _resolvedEndpoints[peer.address] ?? const <String>{};
-    for (final oh in _registeredOHs) {
-      final endpoint = oh.serverEndpoint;
-      if (endpoint == null) continue;
-      final wanted =
-          _resolvedEndpoints[endpoint] ??
-          _literalEndpoint(endpoint) ??
-          const {};
-      if (endpoint == peer.address || wanted.any(names.contains)) {
-        final state = _mailboxFetches[oh];
-        if (state != null && (hostPaused || state.isPaused(now))) {
-          state.resume();
-          state.awaitsHost = true;
-        }
+    for (final oh in _hostedBy(peer)) {
+      final state = _mailboxFetches[oh];
+      if (state != null && (hostPaused || state.isPaused(now))) {
+        state.resume();
+        state.awaitsHost = true;
       }
     }
   }
@@ -1839,6 +1964,10 @@ class RedPandaLightClient implements RedPandaClient {
     _queueFollowUp(_hexEncode(oh.ohId));
     if (!_pollInProgress) _armPollTimer();
   }
+
+  /// The mailboxes (hex ids) a follow-up fetch is queued for.
+  @visibleForTesting
+  Set<String> get queuedFollowUpsForTesting => {..._pollFollowUpOhs};
 
   void _queueFollowUp(String ohHex) {
     if (_pollFollowUpOhs.isEmpty) {
@@ -2055,7 +2184,7 @@ class RedPandaLightClient implements RedPandaClient {
   String _diagHop(List<int> nodeId) {
     final hex = _hexEncode(nodeId);
     for (final address in _peerRepository.knownAddresses) {
-      if (_peerRepository.getPeer(address)?.nodeId == hex) {
+      if (_knownNodeId(address) == hex) {
         return '$address/${hex.substring(0, 8)}';
       }
     }
@@ -2155,6 +2284,7 @@ class RedPandaLightClient implements RedPandaClient {
     _disconnected = true;
     _connectionTimer?.cancel();
     _policyChanges?.cancel();
+    _renewal?.close();
     _cryptoState?.close();
     _pollingEnabled = false; // stop the self-rescheduling poll loop (T27)
     _nextPollAt = null;
@@ -4223,13 +4353,11 @@ class RedPandaLightClient implements RedPandaClient {
       returnHops,
       ownOh,
       exit: _hexEncode(forwardHops.last.nodeId),
-      // Without a connection to the host, what the peer list says about its
-      // address: good enough for keeping a node off the first place.
+      // Without a connection to the host, what is known about its address:
+      // good enough for keeping a node off the first place.
       depositor:
           _hostNodeId(targetHost) ??
-          (targetHost == null
-              ? null
-              : _peerRepository.getPeer(targetHost)?.nodeId),
+          (targetHost == null ? null : _knownNodeId(targetHost)),
     );
 
     final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
@@ -6709,7 +6837,15 @@ class RedPandaLightClient implements RedPandaClient {
       return false;
     }
 
-    final response = RegisterOhResponse.fromBuffer(responseBytes);
+    final response = _readAnswer(
+      activePeer,
+      RegisterOhResponse.fromBuffer,
+      responseBytes,
+    );
+    if (response == null) {
+      diagResult('unreadable_answer');
+      return false;
+    }
     _noteNodeAnswer(activePeer, response.status);
     if (_givenUp[oh] == true) return false;
     _silentSince.remove(key);
@@ -6982,7 +7118,20 @@ class RedPandaLightClient implements RedPandaClient {
     if (_givenUp[oh] == true) return [];
 
     // Parse FetchResponse protobuf
-    final response = FetchResponse.fromBuffer(responseBytes);
+    final response = _readAnswer(
+      activePeer,
+      FetchResponse.fromBuffer,
+      responseBytes,
+    );
+    if (response == null) {
+      _emitFetchStatus(oh, false, 'unreadable answer');
+      return [];
+    }
+    // A protocol-24 node sends no more items than asked for.
+    if (activePeer.protocol24 && response.items.length > limit) {
+      _emitFetchStatus(oh, false, 'oversized answer');
+      return [];
+    }
     respondedAt = sinceStart();
     _silentSince.remove(_hexEncode(oh.ohId));
     _noteClockAnswer(response.status);
@@ -7009,10 +7158,14 @@ class RedPandaLightClient implements RedPandaClient {
       return [];
     }
 
-    // A full reduced batch: more is likely waiting.
-    if (limit < fetchBatchLimit && response.items.length >= limit) {
-      _fetchSoon(oh);
-    }
+    // Whether more is likely waiting. A protocol-24 node also cuts an answer
+    // by length, so it is asked until one is empty; the cursor has to rise,
+    // or the same items would be asked for again and again. Else: a full
+    // reduced batch.
+    final more = activePeer.protocol24
+        ? response.items.isNotEmpty && response.nextCursor > request.cursor
+        : limit < fetchBatchLimit && response.items.length >= limit;
+    if (more && !activePeer.protocol24) _fetchSoon(oh);
 
     // The node answered OK — the mailbox was checked, regardless of whether
     // the items can be decrypted below.
@@ -7054,6 +7207,16 @@ class RedPandaLightClient implements RedPandaClient {
         _diagFetchItem(oh, item, _DiagItem()..drop('no_key'));
       }
       return [];
+    }
+
+    // Only here on protocol 24: without a key nothing would be read.
+    if (activePeer.protocol24) {
+      if (!more) {
+        state.followUps = 0;
+      } else if (state.followUps < maxFetchFollowUps) {
+        state.followUps++;
+        _fetchSoon(oh);
+      }
     }
 
     // Decrypt each MailItem. The dedup id and sender timestamp come from the
@@ -8661,6 +8824,22 @@ class RedPandaLightClient implements RedPandaClient {
     return data.buffer.asUint8List();
   }
 
+  /// Reads the answer of [peer]. One that cannot be read is null on protocol
+  /// 24; on protocol 23 the error reaches the caller.
+  T? _readAnswer<T>(
+    ActivePeer peer,
+    T Function(List<int> bytes) parse,
+    List<int> bytes,
+  ) {
+    try {
+      return parse(bytes);
+    } catch (e) {
+      if (!peer.protocol24) rethrow;
+      RpLog.info('RedPandaLightClient: dropping an unreadable answer: $e');
+      return null;
+    }
+  }
+
   /// Sends an AckFetchRequest for [oh] confirming receipt of all mail items
   /// up to and including [ackedSequenceId]; the Full Node deletes them.
   /// Returns true if the node confirmed the acknowledgement.
@@ -8717,7 +8896,12 @@ class RedPandaLightClient implements RedPandaClient {
       return false;
     }
 
-    final response = AckFetchResponse.fromBuffer(responseBytes);
+    final response = _readAnswer(
+      activePeer,
+      AckFetchResponse.fromBuffer,
+      responseBytes,
+    );
+    if (response == null) return false;
     if (response.status != Status.OK) {
       RpLog.info(
         'RedPandaLightClient: ackFetch() non-OK status: ${response.status}',
@@ -9363,6 +9547,10 @@ class _PeerResponses {
   final _ResponseQueue fetches;
   final _ResponseQueue acks;
 
+  /// Whether no answer is waited for.
+  bool get idle =>
+      registers.idle && subscribes.idle && fetches.idle && acks.idle;
+
   /// The connection is gone, and with it every response it still owed.
   void close() {
     registers.close();
@@ -9434,6 +9622,9 @@ class _MailboxFetches extends _Unanswered {
 
   /// To be fetched as soon as its host is connected.
   bool awaitsHost = false;
+
+  /// Follow-ups for more items since an answer that had no more.
+  int followUps = 0;
 }
 
 /// FIFO matcher for one response command on one connection (the node answers
@@ -9456,6 +9647,9 @@ class _ResponseQueue {
   final Queue<Duration> _abandoned = Queue();
 
   bool _closed = false;
+
+  /// Whether no answer is waited for.
+  bool get idle => _pending.isEmpty;
 
   /// Enqueues and returns a completer for the next response. On a closed
   /// queue it has already failed like a timeout.

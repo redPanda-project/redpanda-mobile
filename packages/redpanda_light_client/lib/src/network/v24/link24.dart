@@ -3,10 +3,13 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import '../../crypto/identity/identity.dart';
+import '../../crypto/policy/policy.dart';
 import 'frame_reader.dart';
 import 'frame_type.dart';
 import 'handshake.dart';
 import 'handshake_failure.dart';
+import 'link_terms.dart';
+import 'policy_exchange.dart';
 import 'secure_channel.dart';
 
 typedef TimerFactory = Timer Function(Duration wait, void Function() callback);
@@ -47,6 +50,8 @@ final class Link24 {
   static const int maxUnwrittenBytes = 4 * 1024 * 1024;
 
   final Handshake _handshake;
+  final HandshakeEnvironment _environment;
+  final Future<PolicyResult> Function(Uint8List signedPolicy) _judgePolicy;
   final Duration _deadline;
 
   /// Writes one frame; completes when the socket has taken its bytes, and is
@@ -85,6 +90,8 @@ final class Link24 {
   Completer<void>? _taken;
 
   SecureChannel? _channel;
+  PolicyExchange? _policy;
+  bool _penalized = false;
   Timer? _timer;
   bool _closed = false;
   bool _connected = false;
@@ -109,6 +116,9 @@ final class Link24 {
   Link24({
     required HandshakeEnvironment environment,
     Fingerprint? expectedFingerprint,
+    // Judges a policy asked for over the standing connection; by default as
+    // one of the handshake.
+    Future<PolicyResult> Function(Uint8List signedPolicy)? judgePolicy,
     required this.write,
     required this.onConnected,
     required this.onCommand,
@@ -120,6 +130,8 @@ final class Link24 {
          environment,
          expectedFingerprint: expectedFingerprint,
        ),
+       _environment = environment,
+       _judgePolicy = judgePolicy ?? environment.acceptPolicy,
        _deadline = Duration(
          seconds: environment.registry.handshakeLimits.deadlineSeconds,
        ),
@@ -138,6 +150,19 @@ final class Link24 {
 
   /// The policy epoch of the own hello; 0 before it.
   int get heldEpoch => _handshake.ownEpoch;
+
+  /// What the handshake has agreed on; null before the connection stands.
+  LinkTerms? get terms => _terms;
+  LinkTerms? _terms;
+
+  /// Whether the node has delivered a policy that is at fault.
+  bool get penalized => _penalized;
+
+  /// Whether the socket has taken every frame of [send].
+  bool get sendIdle => _unwritten == 0;
+
+  /// The policy in force has changed; tells the node.
+  void policyChanged() => _policy?.policyChanged();
 
   /// Sends the hello and starts the deadline; to call once, when the
   /// connection stands.
@@ -197,7 +222,7 @@ final class Link24 {
       // as on the wire, with the tag
       frameHeaderLength + body.length + channel.minimumLength(command.byte),
       () => channel.seal(command, body),
-      reply: command == Command24.pong,
+      reply: command == Command24.pong || command == Command24.policyAnswer,
     );
   }
 
@@ -253,6 +278,7 @@ final class Link24 {
     _closed = true;
     _tx.clear();
     _timer?.cancel();
+    _policy?.close();
     _handshake.abort();
     _handshake.established?.close();
     final taken = _taken;
@@ -307,7 +333,19 @@ final class Link24 {
       _timer?.cancel();
       _lastTick = now;
       _armTick();
+      _terms = LinkTerms(
+        suite: channel.suite,
+        peerSuites: _handshake.peerSuites,
+        acceptedSuites: _handshake.acceptedSuites,
+        ownEpoch: _handshake.ownEpoch,
+        peerEpoch: _handshake.peerEpoch,
+        signatureAlgorithms: [
+          for (final key in channel.bundle.content.sigKeys) key.alg,
+        ],
+      );
+      final policy = _policy = _newPolicyExchange();
       onConnected(channel);
+      if (!_closed) policy.connected();
     }
     if (received == null || _closed) return;
     switch (received.command) {
@@ -325,10 +363,28 @@ final class Link24 {
         if (!took.isNegative && took <= silenceAfterPing) {
           onLatency(took.inMilliseconds);
         }
+      case Command24.policyAnnounce ||
+          Command24.policyRequest ||
+          Command24.policyAnswer:
+        _policy!.receive(received.command, received.body);
       default:
         onCommand(received.command, received.body);
     }
   }
+
+  PolicyExchange _newPolicyExchange() => PolicyExchange(
+    ownHelloEpoch: _handshake.ownEpoch,
+    peerHelloEpoch: _handshake.peerEpoch,
+    current: _environment.currentPolicy,
+    judge: _judgePolicy,
+    send: send,
+    penalize: () {
+      _penalized = true;
+      _close('protocol24_policy_penalty');
+    },
+    now: _now,
+    createTimer: _createTimer,
+  );
 
   void _armTick() => _timer = _createTimer(tickInterval, _tick);
 

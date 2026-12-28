@@ -33,6 +33,7 @@ class _Link {
 
   final Node24 node;
   late final Link24 link;
+  late final PolicyService policies;
   final FakeTime time = FakeTime(
     DateTime.fromMillisecondsSinceEpoch(node24Now * 1000),
   );
@@ -112,6 +113,7 @@ class _Link {
       MemoryPolicyStore(),
     );
     final wire = _Link._(Node24(_identity, epoch: 1, signedPolicy: _baseline));
+    wire.policies = service;
     wire.link = Link24(
       environment: HandshakeEnvironment(
         registry: registry,
@@ -324,6 +326,15 @@ void main() {
     expect(wire.closedWith, isNull);
   });
 
+  test('closes when a frame cannot be sealed', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    wire.channel!.close();
+    wire.link.send(Command24.requestPeerList);
+    await pumpEventQueue();
+    expect(wire.closedWith, 'protocol24_internalError');
+  });
+
   test('writes and reports nothing once it is disposed of', () async {
     final wire = await _Link.start();
     await wire.toNode();
@@ -337,6 +348,31 @@ void main() {
     await wire.time.advance(const Duration(minutes: 1));
     expect(wire.written, isEmpty);
     expect(wire.closedWith, isNull);
+  });
+
+  test('writes nothing after dispose, at whatever microtask', () async {
+    // also between a frame taken from the queue and its write
+    for (var steps = 0; steps < 60; steps++) {
+      late _Link wire;
+      int? written;
+      Future<void> disposeLater() async {
+        for (var i = 0; i < steps; i++) {
+          await null;
+        }
+        wire.link.dispose();
+        written = wire.writes;
+      }
+
+      await _Link.start(
+        built: (link) {
+          wire = link;
+          // runs once start() has returned
+          scheduleMicrotask(disposeLater);
+        },
+      );
+      await pumpEventQueue();
+      expect(wire.writes, written, reason: '$steps steps after start');
+    }
   });
 
   test('erases the traffic keys when it is disposed of', () async {
@@ -441,6 +477,24 @@ void main() {
       // all but the one that was taken still wait
       expect(wire.written, hasLength(2));
       expect(wire.closedWith, isNull);
+    });
+
+    test('counts a delivered policy as an answer', () async {
+      final wire = await _Link.start();
+      await wire.pump();
+      await wire.policies.accept(await _signer.signed(2));
+      final pong =
+          frameHeaderLength + wire.channel!.minimumLength(Command24.pong.byte);
+      // as many PONGs as may wait, then a policy and one command
+      final bytes = [
+        ...await wire.flood(Link24.backpressureBytes ~/ pong),
+        ...await wire.node.send(Command24.policyRequest.byte),
+        ...await wire.node.send(Command24.outboundNotify.byte, [2]),
+      ];
+      wire.stalled = true;
+      unawaited(wire.link.receive(bytes));
+      await wire.settle();
+      expect(wire.commands, hasLength(1));
     });
 
     test('is read on whatever the app sends on its own', () async {
@@ -587,6 +641,14 @@ void main() {
       expect(wire.closedWith, isNull, reason: 'suspension ${i + 1}');
       await wire.pump();
     }
+  });
+
+  test('leaves no open request behind when it is disposed of', () async {
+    final wire = await _Link.start();
+    await wire.pump();
+    await wire.traffic(Command24.policyAnnounce.byte, const [0x08, 5]);
+    wire.link.dispose();
+    expect(wire.time.pending, isEmpty);
   });
 
   group('the round trip is not', () {
