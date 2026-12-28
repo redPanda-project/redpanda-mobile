@@ -173,6 +173,13 @@ final class BundleVerifier {
   Future<VerifiedBundle> verify(List<int> signedBundle) =>
       _verify(signedBundle, null);
 
+  /// [verify] for a bundle asked for by its fingerprint: another one is
+  /// rejected right after decoding.
+  Future<VerifiedBundle> verifyRequested(
+    List<int> signedBundle,
+    Fingerprint fingerprint,
+  ) => _verify(signedBundle, null, expected: fingerprint);
+
   /// [verify] for a bundle that a ref announced, together with the signature
   /// its sender has to prove itself with. Another fingerprint or `seq`, or
   /// `sig_keys` of other algorithms than the entries of [signature], are
@@ -192,8 +199,9 @@ final class BundleVerifier {
 
   Future<VerifiedBundle> _verify(
     List<int> signedBundle,
-    ({Fingerprint fingerprint, int seq, List<AlgId> algIds})? ref,
-  ) async {
+    ({Fingerprint fingerprint, int seq, List<AlgId> algIds})? ref, {
+    Fingerprint? expected,
+  }) async {
     if (signedBundle.length > _limits.maxSignedBundleBytes) {
       throw BundleException(BundleReason.tooLarge);
     }
@@ -203,6 +211,9 @@ final class BundleVerifier {
     final signed = SignedBundle.decode(_registry, signedBundle);
     final content = BundleContent.decode(_registry, signed.bundle);
     final fingerprint = content.anchor.fingerprint;
+    if (expected != null && expected != fingerprint) {
+      throw BundleException(BundleReason.unexpectedRef);
+    }
     if (ref != null) {
       if (ref.fingerprint != fingerprint || ref.seq != content.seq) {
         throw BundleException(BundleReason.unexpectedRef);
@@ -296,6 +307,16 @@ final class BundleVerifier {
     } finally {
       _report();
     }
+  }
+
+  /// The identities whose bundle bytes are cached.
+  List<Fingerprint> get cachedFingerprints => List.of(_cache.keys);
+
+  /// [find] without verifying anything and without touching the order of use:
+  /// null also for restored bytes that have not been used yet.
+  VerifiedBundle? peek(Fingerprint fingerprint) {
+    final verified = _cache[fingerprint]?.verified;
+    return verified != null && _acceptable(verified.content) ? verified : null;
   }
 
   /// Whether `not_after` and the policy accept the bundle at this moment.

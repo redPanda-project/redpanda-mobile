@@ -37,10 +37,14 @@ final class BundleLimits {
   /// How long a failed bundle is remembered.
   final int negativeCacheSeconds;
 
+  /// Most bundles a node hands out on one connection within a day.
+  final int fetchesPerConnectionAndDay;
+
   /// Throws [ArgumentError] unless every value is positive,
   /// [renewAfterSeconds] is below [maxLifetimeSeconds] and the proof of work
   /// can be met.
   BundleLimits({
+    required this.fetchesPerConnectionAndDay,
     required this.maxSignedBundleBytes,
     required this.maxLifetimeSeconds,
     required this.notAfterToleranceSeconds,

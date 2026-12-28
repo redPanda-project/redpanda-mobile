@@ -295,6 +295,7 @@ void main() {
         int bits = 8,
         int suites = 1,
       }) => BundleLimits(
+        fetchesPerConnectionAndDay: 256,
         maxSignedBundleBytes: 1,
         maxLifetimeSeconds: 2,
         notAfterToleranceSeconds: 1,

@@ -11,6 +11,7 @@ import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/oh_fetch_status.dart';
+import 'package:redpanda_light_client/src/generated/crypto.pb.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/generated/commands.pb.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
@@ -33,9 +34,10 @@ const _node = '10.0.0.1:1';
 
 /// A connected client, its one node and a restored mailbox there.
 class _World {
-  _World._(this.client, this.repository, this.socket, this.oh);
+  _World._(this.client, this.time, this.repository, this.socket, this.oh);
 
   final RedPandaLightClient client;
+  final FakeTime time;
   final PeerRepository repository;
   final Socket24 socket;
   final OHRegistration oh;
@@ -51,6 +53,7 @@ class _World {
       DateTime.fromMillisecondsSinceEpoch(node24Now * 1000),
     );
     final repository = stored ?? InMemoryPeerRepository();
+    final start = time.now;
     final socket = Socket24(
       Node24(identity, epoch: 1, signedPolicy: vectorPolicy('baseline')),
     );
@@ -66,6 +69,7 @@ class _World {
           ? socket
           : throw const SocketException('unreachable in this test'),
       now: time.clock,
+      elapsed: () => time.now.difference(start),
       createTimer: time.create,
     );
     addTearDown(client.disconnect);
@@ -83,7 +87,7 @@ class _World {
       serverEndpoint: _node,
     );
     await client.restoreOutboundHandle(oh);
-    return _World._(client, repository, socket, oh);
+    return _World._(client, time, repository, socket, oh);
   }
 
   /// The bodies of the frames of [command] the node has got.
@@ -128,6 +132,77 @@ PeerInfoProto _entry(String ip, int port, [List<int>? fingerprint]) {
 void main() {
   late Node24Identity identity;
   setUpAll(() async => identity = await Node24Identity.load());
+
+  group('key bundles of hops', () {
+    test('an identity of a peer list is asked for and taken', () async {
+      final other = await Node24Identity.load(1);
+      final world = await _World.connect(identity, channelKey: false);
+      expect(world.client.hopBundles.keys, [identity.fingerprint]);
+      final entry = _entry('10.0.0.2', 2, other.fingerprint.bytes)
+        ..bundleSeq = Int64(other.seq);
+      await world.answer(
+        Command24.sendPeerList,
+        (SendPeerList()..peers.add(entry)).writeToBuffer(),
+      );
+      await waitFor(() => world.repository.getPeer('10.0.0.2:2') != null);
+      await world.time.advance(const Duration(seconds: 2));
+      await waitFor(() => world.got(Command24.keyBundleRequest).isNotEmpty);
+      await world.answer(
+        Command24.keyBundleAnswer,
+        KeyBundleAnswer(
+          fingerprint: other.fingerprint.bytes,
+          signedKeyBundle: other.signedBundle,
+        ).writeToBuffer(),
+      );
+      await waitFor(() => world.client.hopBundles.length == 2);
+      expect(world.client.hopBundles.keys, contains(other.fingerprint));
+    });
+
+    test('the old key fields of a list are ignored', () async {
+      final stored = InMemoryPeerRepository()
+        ..updatePeer(
+          '10.0.0.2:2',
+          nodeId: 'aa' * 20,
+          encryptionPublicKey: 'bb' * 32,
+        );
+      final world = await _World.connect(
+        identity,
+        stored: stored,
+        channelKey: false,
+      );
+      final entry = _entry('10.0.0.2', 2)
+        ..nodeId = (NodeIdProto()..publicKeyBytes = List.filled(64, 7))
+        ..encryptionPublicKey = List.filled(32, 7);
+      // the second address tells that the list has been read
+      await world.answer(
+        Command24.sendPeerList,
+        (SendPeerList()..peers.addAll([entry, _entry('10.0.0.3', 3)]))
+            .writeToBuffer(),
+      );
+      await waitFor(() => stored.getPeer('10.0.0.3:3') != null);
+      final kept = stored.getPeer('10.0.0.2:2')!;
+      expect(kept.nodeId, 'aa' * 20);
+      expect(kept.encryptionPublicKey, 'bb' * 32);
+      await world.time.advance(const Duration(seconds: 3));
+      expect(world.got(Command24.keyBundleRequest), isEmpty);
+      expect(world.client.hopBundles.keys, [identity.fingerprint]);
+    });
+
+    test('with the switch off there is none and no timer', () async {
+      final time = FakeTime(DateTime.now());
+      final keys = await KeyPair.generate();
+      final client = RedPandaLightClient(
+        selfNodeId: NodeId.fromPublicKey(keys),
+        selfKeys: keys,
+        seeds: const [],
+        createTimer: time.create,
+      );
+      addTearDown(client.disconnect);
+      await useMemoryCryptoStore(client);
+      expect(client.hopBundles, isEmpty);
+      expect(time.pending, isEmpty);
+    });
+  });
 
   group('mailbox commands', () {
     test('a registration is answered to the caller', () async {

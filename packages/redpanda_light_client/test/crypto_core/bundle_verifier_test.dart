@@ -36,6 +36,7 @@ BundleLimits _limits({
   int tombstones = 256,
   int failed = 16,
 }) => BundleLimits(
+  fetchesPerConnectionAndDay: 256,
   maxSignedBundleBytes: 57344,
   maxLifetimeSeconds: 30 * _day,
   notAfterToleranceSeconds: _day,
