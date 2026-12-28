@@ -429,4 +429,37 @@ void main() {
 
     expect(world.idsOf(path), {world.id(2), world.id(3), world.id(4)});
   });
+
+  test('a second of one namer comes before one without a namer', () async {
+    for (var i = 1; i <= 7; i++) {
+      await world.add(i);
+    }
+    world.connected.add(1);
+    world.named[1] = [2, 3, 4, 5];
+    final unnamed = {world.id(6), world.id(7)};
+
+    for (var i = 0; i < 50; i++) {
+      final ids = world.idsOf(world.hops.selectPath());
+      expect(ids, hasLength(3));
+      expect(ids.intersection(unnamed), isEmpty);
+    }
+  });
+
+  test('and before one only a left out connected node named', () async {
+    for (var i = 1; i <= 7; i++) {
+      await world.add(i);
+    }
+    world.connected.addAll([1, 2]);
+    world.named[1] = [3, 4];
+    world.named[2] = [5, 6, 7];
+    final ofLeftOut = {world.id(3), world.id(4)};
+
+    for (var i = 0; i < 50; i++) {
+      final ids = world.idsOf(
+        world.hops.selectPath(excludeNodeIds: {world.id(1)}),
+      );
+      expect(ids, hasLength(3));
+      expect(ids.intersection(ofLeftOut), isEmpty);
+    }
+  });
 }
