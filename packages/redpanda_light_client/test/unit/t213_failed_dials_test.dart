@@ -59,13 +59,74 @@ void main() {
         expect(dials.failing(address), isNull, reason: address);
       }
     });
+
+    test('a failure counts if another connection was heard since the dial', () {
+      final since = now;
+      dials.heard('other');
+      for (var i = 0; i < 3; i++) {
+        dials.dialFailed(relay, since: since);
+      }
+      expect(dials.failing(relay), isTrue);
+    });
+
+    test('what was heard before the dial, or over itself, proves nothing', () {
+      dials.heard('other');
+      now = now.add(const Duration(seconds: 1));
+      for (var i = 0; i < 3; i++) {
+        dials.dialFailed(relay, since: now);
+        dials.heard(relay);
+      }
+      expect(dials.failing(relay), isFalse);
+    });
+
+    test('an unproven failure counts once, if data arrives soon', () {
+      void failThenHear(Duration later) {
+        now = now.add(const Duration(seconds: 1));
+        dials.dialFailed(relay, since: now);
+        now = now.add(later);
+        dials.heard('other');
+        dials.heard('other');
+      }
+
+      // in a dead spot many dials fail; the data after it counts one
+      for (var i = 0; i < 3; i++) {
+        dials.dialFailed(relay, since: now);
+      }
+      failThenHear(FailedDials.proofWithin);
+      failThenHear(FailedDials.proofWithin);
+      expect(dials.failing(relay), isFalse);
+      failThenHear(FailedDials.proofWithin + const Duration(seconds: 1));
+      expect(dials.failing(relay), isFalse);
+      failThenHear(Duration.zero);
+      expect(dials.failing(relay), isTrue);
+    });
+
+    test('connecting or clearing drops an unproven failure', () {
+      fail(relay, 2);
+      dials.dialFailed(relay, since: now);
+      dials.clear();
+      dials.heard('other');
+      expect(dials.failing(relay), isFalse);
+      dials.dialFailed(relay, since: now.add(const Duration(seconds: 1)));
+      dials.connected(relay);
+      fail(relay, 2);
+      dials.heard('other');
+      expect(dials.failing(relay), isFalse);
+    });
   });
 
   // Each dial waits for a tick of the connection routine (3 s in production).
   const checkInterval = Duration(milliseconds: 300);
 
   /// Lets the client dial [address] again until it was dialled [times] more.
-  Future<void> redials(ScriptedNetwork net, String address, int times) async {
+  /// With [heard] the other nodes send a pong after each dial, as they do
+  /// while we are online (the plaintext transport of the tests never pings).
+  Future<void> redials(
+    ScriptedNetwork net,
+    String address,
+    int times, {
+    bool heard = true,
+  }) async {
     int count() => net.dialled.where((a) => a == address).length;
     final target = count() + times;
     while (count() < target) {
@@ -76,6 +137,12 @@ void main() {
         timeout: const Duration(seconds: 20),
         description: 'another dial',
       );
+      if (heard) {
+        for (final node in net.nodes) {
+          if (node.endpoint != address && node.reachable) node.reply([6]);
+        }
+        await Future<void>.delayed(Duration.zero);
+      }
     }
     await Future<void>.delayed(const Duration(milliseconds: 100));
   }
@@ -90,6 +157,20 @@ void main() {
     await redials(net, relay, 3);
 
     expect(net.client.dialFailingForTesting(relay), isTrue);
+  });
+
+  test('failed dials in a dead spot are not counted', () async {
+    final net = await ScriptedNetwork.start(
+      relayCount: 1,
+      connectionCheckInterval: checkInterval,
+    );
+    addTearDown(net.client.disconnect);
+
+    // the connection looks usable, and nothing arrives on it
+    await redials(net, relay, 4, heard: false);
+
+    expect(net.client.activePeerAddresses, hasLength(1));
+    expect(net.client.dialFailingForTesting(relay), isFalse);
   });
 
   test('failed dials without any connection are not counted', () async {

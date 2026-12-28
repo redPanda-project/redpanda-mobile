@@ -132,6 +132,9 @@ class ActivePeer {
   final void Function(List<DiscoveredPeer>)? onPeersReceived;
   final void Function(int latencyMs)? onLatencyUpdate;
   final void Function()? onHandshakeComplete;
+
+  /// Called for every chunk the node sends, on either protocol.
+  final void Function()? onDataReceived;
   final List<String> Function()? onPeerListRequested;
 
   /// Called once the peer's identity is known: the KademliaId and the
@@ -290,6 +293,7 @@ class ActivePeer {
     this.onPeerListRequested,
     this.onLatencyUpdate,
     this.onHandshakeComplete,
+    this.onDataReceived,
     this.onNodeIdDiscovered,
     this.dial24,
   }) : _handshakeDeadline = handshakeDeadline ?? handshakeTimeout {
@@ -403,6 +407,7 @@ class ActivePeer {
     late final StreamSubscription<Uint8List> reading;
     reading = socket.listen(
       (data) {
+        onDataReceived?.call();
         reading.pause();
         link.receive(data).whenComplete(reading.resume);
       },
@@ -487,6 +492,7 @@ class ActivePeer {
   }
 
   void _handleSocketData(Uint8List data) {
+    onDataReceived?.call();
     // Chain inbound chunks so async GCM frame decryption keeps the receive
     // counter and the parse buffer in strict arrival order.
     _rxChain = _rxChain

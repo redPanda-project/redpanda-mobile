@@ -647,7 +647,11 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// Books the end of a connection that was not ours to end. [established]:
   /// it had been connected.
-  void _noteLost(ActivePeer peer, {required bool established}) {
+  void _noteLost(
+    ActivePeer peer, {
+    required bool established,
+    required DateTime dialledAt,
+  }) {
     final address = peer.address;
     // Only of a connection that never came up: what the handshake says about
     // the node, if anything.
@@ -693,11 +697,11 @@ class RedPandaLightClient implements RedPandaClient {
     }
     // a penalty for a policy, held in memory only
     if (peer.penalized) {
-      _noteFailedDial(address);
+      _noteFailedDial(address, since: dialledAt);
       _handleBackoff(address);
       return;
     }
-    if (!established) _noteFailedDial(address);
+    if (!established) _noteFailedDial(address, since: dialledAt);
     if (ruled) {
       _handleBackoff(address);
     } else {
@@ -1241,6 +1245,7 @@ class RedPandaLightClient implements RedPandaClient {
 
     try {
       for (final address in toConnect) {
+        final dialledAt = _now();
         try {
           final resolved = await _resolveEndpoint(address);
           if (_disconnected) break; // shut down during the lookup
@@ -1317,7 +1322,7 @@ class RedPandaLightClient implements RedPandaClient {
                 _resumeFetchesOf(peer);
                 _redialSoon();
               } else {
-                _noteLost(peer, established: established);
+                _noteLost(peer, established: established, dialledAt: dialledAt);
                 if (established) _resumeFetchesOf(peer);
               }
             },
@@ -1349,6 +1354,7 @@ class RedPandaLightClient implements RedPandaClient {
                   .take(20)
                   .toList();
             },
+            onDataReceived: () => _failedDials.heard(address),
             onHandshakeComplete: () {
               _peerRepository.updatePeer(address, isSuccess: true);
               // Clear backoff
@@ -1375,7 +1381,7 @@ class RedPandaLightClient implements RedPandaClient {
           // reached _peers, so its onDisconnect will never fire and only the
           // backoff armed here keeps the next check from redialling it on the
           // very next 3 s tick.
-          _noteFailedDial(address);
+          _noteFailedDial(address, since: dialledAt);
           _recordConnectionFailure(address);
         } finally {
           // Released in the same synchronous step that inserted into [_peers]
@@ -1570,12 +1576,10 @@ class RedPandaLightClient implements RedPandaClient {
   bool _notNow(String address) =>
       _waitInBackoff(address) || (protocol24 && !_pins.mayDial(address));
 
-  /// Counts a dial that never connected, but only while another connection is
-  /// usable: otherwise the cause is likely on our side.
-  void _noteFailedDial(String address) {
-    if (_sendablePeers.any((p) => p.address != address)) {
-      _failedDials.failed(address);
-    }
+  /// Books a dial that began at [since] and never connected; whether it
+  /// counts is [FailedDials.dialFailed]'s call.
+  void _noteFailedDial(String address, {required DateTime since}) {
+    if (!_disconnected) _failedDials.dialFailed(address, since: since);
   }
 
   /// The peer built for [address], if any (tests).
@@ -2328,6 +2332,7 @@ class RedPandaLightClient implements RedPandaClient {
     _connectionTimer?.cancel();
     _policyChanges?.cancel();
     _renewal?.close();
+    _failedDials.clear();
     _cryptoState?.close();
     _pollingEnabled = false; // stop the self-rescheduling poll loop (T27)
     _nextPollAt = null;
