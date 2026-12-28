@@ -17,9 +17,9 @@ const String kAllowMissingJarEnv = 'E2E_ALLOW_MISSING_JAR';
 /// failing it, which is what a developer without a built backend wants.
 ///
 /// In CI that same skip is a trap (TD033): the workflow downloads the JAR
-/// from redpandaj's `latest` release in a `continue-on-error` step, so a gap
-/// in that release — or any download hiccup — leaves no JAR behind, every
-/// e2e test skips, and the run goes green with ZERO e2e coverage. That
+/// from redpandaj's `latest` release. When that step was `continue-on-error`,
+/// a gap in the release — or any download hiccup — left no JAR behind, every
+/// e2e test skipped, and the run went green with ZERO e2e coverage. That
 /// happened for real on 2026-08-09 (PR #90: ~3 min instead of ~17). A green
 /// run that tested nothing is worse than a red one, so in CI this fails
 /// closed and throws instead of returning `false`.
@@ -38,10 +38,9 @@ bool e2eJarAvailable() {
     'Expected: <repo>/references/redPandaj/target/redpanda.jar '
     '(or <repo>/redpandaj/target/redpanda.jar), non-empty.\n'
     'In CI the JAR comes from the "Download RedPanda JAR (Backend)" step '
-    '(gh release download latest --repo redPanda-project/redpandaj). That '
-    'step is continue-on-error, so a missing/incomplete redpandaj `latest` '
-    'release leaves the JAR absent. Skipping here would produce a green run '
-    'with zero e2e coverage (TD033), so the suite fails instead.\n'
+    '(gh release download latest --repo redPanda-project/redpandaj), which '
+    'fails the job when it gets no JAR. Skipping here would produce a green '
+    'run with zero e2e coverage (TD033), so the suite fails instead.\n'
     'Fix the release/download; set $kAllowMissingJarEnv=1 only to allow the '
     'skip on purpose.\n'
     'CI was detected via $ciSignal — if that is wrong, this is a local shell '

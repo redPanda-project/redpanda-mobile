@@ -1,4 +1,4 @@
-@Tags(['e2e'])
+@Tags(['e2e', 'pr'])
 @Retry(2)
 library;
 

@@ -4,6 +4,9 @@ tags:
     # concurrent load): this tag timeout overrides the @Timeout annotations
     # in the test files.
     timeout: 10m
+  pr:
+    # The short E2E selection that CI runs on pull requests and pushes. Set it
+    # beside `e2e` on a suite, or with `tags:` on a single test.
   lab:
     # Conversation lab (test/lab): opt-in via RP_LAB=1, one long test that
     # starts its own node network. The tag timeout overrides the @Timeout

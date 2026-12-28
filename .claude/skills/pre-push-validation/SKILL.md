@@ -1,8 +1,8 @@
 ---
 name: Pre-Push Validation
 description: >
-  Mirrors the Flutter CI pipeline except for the E2E suites, which CI runs
-  before the merge. Run this before every push to catch formatting, analysis,
+  Mirrors the Flutter CI pipeline except for the E2E suites (CI runs a short
+  selection on a PR, all of them nightly). Run this before every push to catch formatting, analysis,
   and unit-test failures locally — avoiding red CI runs.
   No push is allowed without a successful run.
 ---
@@ -13,11 +13,13 @@ description: >
 
 This skill reproduces the steps of `.github/workflows/flutter_ci.yml`
 so failures are caught **before** pushing to GitHub. The node-backed E2E suites
-are the exception: CI runs them on every PR into `main`, and they must be green
-there **before the merge**; locally they are optional (`--with-e2e`).
+are the exception: CI runs a short selection of them on every PR into `main`,
+which must be green **before the merge**, and all of them nightly and on a manual
+run (`gh workflow run flutter_ci.yml --ref <branch>`); locally they are optional
+(`--with-e2e`).
 
 > **Rule:** Always run this validation **before** pushing or committing
-> changes. Do not skip any step except 1e (E2E), which CI covers.
+> changes. Do not skip any step except 1e (E2E).
 
 ## When to Run
 
@@ -173,8 +175,8 @@ flutter analyze
 #     opt-in conversation lab, tag `lab`)
 flutter test --exclude-tags 'e2e || lab'
 
-# 1e) E2E suites — CI always runs these, serially, before the merge;
-#     optional locally via --with-e2e
+# 1e) E2E suites, serially. All of them: nightly and manual CI runs; a PR runs
+#     a short selection. Optional locally via --with-e2e
 flutter test test/e2e --tags e2e --concurrency=1
 ```
 
@@ -205,8 +207,8 @@ dart run build_runner build --delete-conflicting-outputs
 # 2d) Static analysis
 flutter analyze
 
-# 2e) Run tests (if test/ directory exists)
-if [ -d "test" ]; then flutter test; else echo "No test directory, skipping."; fi
+# 2e) Run tests
+flutter test
 ```
 
 > This regenerates `database.g.dart` and other generated files. If the generated
@@ -251,12 +253,14 @@ AND the `OK` line** — check both.
 > and judge by `$rc` plus the last line of `validation.log`.
 
 Flags: `--with-e2e` also runs the node-backed E2E suites (`--tags e2e
---concurrency=1`, like CI). CI **always** runs them; locally they are opt-in
-because they take ~20 min — so a default run ends with a `WARNING: E2E suites
-NOT run` line before the `OK`. That is enough for a push. **Before merging a PR,
-Flutter CI including E2E must be green on its head commit**; GitHub does not
-enforce it. Pass `--with-e2e` when you want the answer sooner, e.g. while
-working on `test/e2e`, and always before a push that no PR run covers. It needs Java 21
+--concurrency=1`, like the full CI run). Locally they are opt-in because they
+take ~20 min, so a default run ends with a `WARNING: E2E suites NOT run` line
+before the `OK`. That is enough for a push. **Before merging a PR, Flutter CI,
+which runs a short E2E selection on a PR, must be green on its head commit**;
+GitHub does not enforce it. Pass `--with-e2e` (or run
+`gh workflow run flutter_ci.yml --ref <branch>`) for changes the selection does
+not cover, e.g. while working on `test/e2e`, and always before a push that no PR
+run covers. It needs Java 21
 and a non-empty backend JAR at `references/redPandaj/target/redpanda.jar` or
 `redpandaj/target/redpanda.jar` (the script fails fast if either is missing,
 because the suites would otherwise *skip*, not fail); CI always downloads the
@@ -298,10 +302,10 @@ Use this checklist to track progress:
 - [ ] App: `dart format --output=none --set-exit-if-changed .`
 - [ ] App: `dart run build_runner build --delete-conflicting-outputs`
 - [ ] App: `flutter analyze`
-- [ ] App: `flutter test` (if test/ exists)
+- [ ] App: `flutter test`
 
 **Only when all items are ✅ may you push.**
 
 Before the merge:
 
-- [ ] Flutter CI, including the E2E suites, is green on the PR's head commit
+- [ ] Flutter CI, including its E2E selection, is green on the PR's head commit

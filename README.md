@@ -112,10 +112,11 @@ describes how to run it. The emulator tests have a harness, see
 
 ## ⚙️ CI/CD
 
-A GitHub Actions workflow (`.github/workflows/flutter_ci.yml`) runs on every push to `main`/`develop` and on pull requests. It performs:
+A GitHub Actions workflow (`.github/workflows/flutter_ci.yml`) runs on every push to `main`/`develop`, on pull requests, nightly and on demand. Three jobs run side by side, and the job `build` is green only if all three are:
 
-1. **Light Client**: dependency install → format check → static analysis → unit/e2e tests.
-2. **Main App**: dependency install → format check → code generation → static analysis → tests.
+1. **Light Client** (`package`): dependency install → format check → static analysis → unit tests.
+2. **Main App** (`app`): dependency install → format check → code generation → static analysis → tests.
+3. **E2E** (`e2e`): the light client against the latest RedPanda full node. Pushes and pull requests run a short selection; the nightly and manual runs (`gh workflow run flutter_ci.yml --ref <branch>`) run all suites.
 
 ## 🗺 Roadmap
 
