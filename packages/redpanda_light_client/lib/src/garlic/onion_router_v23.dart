@@ -24,6 +24,7 @@ class OnionBudgets23 implements OnionBudgets {
     required bool tagged,
     required int returnHopCount,
     OnionSuite? suite,
+    OnionSuite? returnSuite,
   }) => GarlicBuilder.maxAckedPayloadLength(
     hopCount,
     tagged: tagged,
@@ -41,6 +42,7 @@ class OnionRouter23 extends OnionBudgets23 implements OnionRouter {
   @override
   OnionPath selectPath({
     required int count,
+    String? closingNodeId,
     Set<String> excludeAddresses = const {},
     Set<String> excludeNodeIds = const {},
   }) => OnionPath(

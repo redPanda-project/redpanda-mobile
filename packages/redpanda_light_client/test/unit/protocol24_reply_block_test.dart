@@ -20,6 +20,9 @@ import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
 import 'package:redpanda_light_client/src/garlic/bundle_hop_selector.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/hop_selector.dart';
+import 'package:redpanda_light_client/src/garlic/onion_open_v24.dart';
+import 'package:redpanda_light_client/src/garlic/onion_packet_v24.dart';
+import 'package:redpanda_light_client/src/garlic/return_path24.dart';
 import 'package:redpanda_light_client/src/garlic/rgb_builder.dart';
 import 'package:redpanda_light_client/src/generated/client/reverse_garlic_block.pb.dart'
     as pb;
@@ -87,19 +90,24 @@ class _World {
   final FakeTime time = FakeTime(DateTime.fromMillisecondsSinceEpoch(_nowMs));
   final List<GarlicSessionUpdate> updates = [];
   late final RedPandaLightClient client;
-  late final Socket24 socket;
+
+  /// The connection of the latest dial.
+  late Socket24 socket;
   late final OHRegistration oh;
 
   static Future<_World> connect({
     int policy = 1,
     String? stored,
     int? storedPolicy,
+    bool counterpart = true,
   }) async {
-    final world = _World();
+    final world = _World().._counterpart = counterpart;
     final start = world.time.now;
-    world.socket = Socket24(
+    var dials = 0;
+    Socket24 dial() => Socket24(
       Node24(_identity, epoch: policy, signedPolicy: _signed[policy]!),
     );
+    world.socket = dial();
     final keys = await KeyPair.generate();
     final client = world.client = RedPandaLightClient(
       selfNodeId: NodeId.fromPublicKey(keys),
@@ -116,7 +124,7 @@ class _World {
       }),
       peerRepository: InMemoryPeerRepository(),
       socketFactory: (host, port) async => '$host:$port' == _node
-          ? world.socket
+          ? (dials++ == 0 ? world.socket : world.socket = dial())
           : throw const SocketException('unreachable in this test'),
       now: world.time.clock,
       elapsed: () => world.time.now.difference(start),
@@ -149,11 +157,19 @@ class _World {
     return world;
   }
 
+  bool _counterpart = true;
+
+  /// The packets the node has got.
+  List<Uint8List> get packets => [
+    for (final frame in socket.node.received)
+      if (frame.type == Command24.flaschenpostV2.byte) frame.body,
+  ];
+
   void register(String? pendingRgbHex) => client.addChannelKeys(
     _channel,
     _key,
     isChannelCreator: false,
-    counterpartOhId: List.filled(20, 4),
+    counterpartOhId: _counterpart ? List.filled(20, 4) : null,
     sessionTags: {'05' * 16: _nowMs},
     pendingRgbHex: pendingRgbHex,
   );
@@ -206,6 +222,74 @@ class _World {
   }
 }
 
+/// The two identities of the vectors with their onion keys: 0 is the node, 1
+/// another one, learnt from its bundle.
+class _Hops {
+  _Hops(this.hops, this.keys);
+
+  final List<GarlicHop> hops;
+  final List<PrivateKey> keys;
+
+  GarlicHop hop(int index) => hops[index];
+
+  static Future<_Hops> learn(_World world) async {
+    final file =
+        jsonDecode(
+              File(
+                'test/crypto_core/vectors/redpandaj/key-bundle.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    await world.client.bundleVerifier!.verify(
+      (await Node24Identity.load(1)).signedBundle,
+    );
+    final kem = [
+      for (final bundle in file['bundles'] as List)
+        (bundle as Map)['kemKeys'][0] as Map,
+    ];
+    return _Hops(
+      [
+        for (var i = 0; i < 2; i++)
+          GarlicHop(
+            nodeId: (await Node24Identity.load(
+              i,
+            )).fingerprint.bytes.sublist(0, GarlicHop.nodeIdLength),
+            encryptionPublicKey: HEX.decode(kem[i]['publicKey'] as String),
+          ),
+      ],
+      [
+        for (var i = 0; i < 2; i++)
+          PrivateKey(
+            const AlgId(0x0181),
+            Uint8List.fromList(HEX.decode(kem[i]['seed'] as String)),
+          ),
+      ],
+    );
+  }
+
+  /// Opens [packet] at the identities [route] in turn.
+  Future<Uint8List> open(Uint8List packet, List<int> route) async {
+    final suite = _signer.registry.findOnion(const SuiteId(0x0201))!;
+    var current = packet;
+    for (var i = 0; ; i++) {
+      expect(current.first, OnionPacketV24.version);
+      expect(current.sublist(7, 27), hops[route[i]].nodeId);
+      final plain = await openOnionLayerV24(
+        current,
+        keys[route[i]],
+        _signer.registry.findOnion,
+      );
+      if (i == route.length - 1) return plain;
+      expect(plain.first, GarlicBuilder.cmdForward);
+      current = OnionPacketV24.buildPacket(
+        suite,
+        plain.sublist(1, 21),
+        plain.sublist(21),
+      );
+    }
+  }
+}
+
 Future<List<Uint8List>> _rootKeys() async {
   final ed = await _signer.provider
       .signer(ed25519Id)
@@ -222,6 +306,11 @@ void main() {
       2: await _signer.signed(
         2,
         rules: {0x0111: 2, 0x0112: 1, 0x0201: 4, 0x0202: 2, 0x0301: 2},
+      ),
+      // 3 phases O-C1 out
+      3: await _signer.signed(
+        3,
+        rules: {0x0111: 2, 0x0112: 1, 0x0201: 3, 0x0202: 2, 0x0301: 2},
       ),
     };
   });
@@ -340,16 +429,30 @@ void main() {
   });
 
   group('before use', () {
-    test('a usable block is kept and not sent over', () async {
+    test('a usable block is sent over, once', () async {
       final world = await _World.connect();
       await world.receive(_block());
-      final published = world.updates.length;
+      await world.send();
+      expect(world.client.lastSendViaRgb, isTrue);
+      expect(world.persisted, isNull);
+    });
+
+    test('a SUNSET block gives way to the forward path', () async {
+      final world = await _World.connect(policy: 3);
+      await world.client.acceptPolicy(_signed[3]!);
+      await world.receive(_block());
+      expect(world.persisted, _hex(_block()));
       await world.send();
       expect(world.client.lastSendViaRgb, isFalse);
-      expect(
-        world.updates.skip(published).map((u) => u.pendingRgbHex),
-        everyElement(_hex(_block())),
-      );
+      expect(world.persisted, isNull);
+    });
+
+    test('a SUNSET block is used without a forward path', () async {
+      final world = await _World.connect(policy: 3, counterpart: false);
+      await world.client.acceptPolicy(_signed[3]!);
+      await world.receive(_block());
+      await world.send();
+      expect(world.client.lastSendViaRgb, isTrue);
     });
 
     test('a block that has expired meanwhile is dropped', () async {
@@ -372,6 +475,82 @@ void main() {
       );
       await world.send();
       expect(world.persisted, isNull);
+    });
+  });
+
+  group('sending', () {
+    test('a message asks the mailbox for an R-ACK', () async {
+      final world = await _World.connect();
+      final hops = await _Hops.learn(world);
+      final before = world.packets.length;
+      await world.send();
+      final packet = world.packets.skip(before).single;
+      // the node itself is the submit node, so the other one is the relay
+      final inner = await hops.open(packet, [1]);
+      expect(inner.first, GarlicBuilder.cmdDeliverAcked);
+      expect(inner.sublist(1, 21), List.filled(20, 4));
+      expect(world.client.lastSendAckRequested, isTrue);
+    });
+
+    test('a reply goes over the block, with a return path', () async {
+      final world = await _World.connect();
+      final hops = await _Hops.learn(world);
+      await world.receive(
+        ReverseGarlicBlock(
+          version: ReverseGarlicBlock.suiteVersion,
+          suite: const SuiteId(0x0201),
+          expiryTs: _nowMs + _day,
+          sessionTag: List.filled(16, 3),
+          ohId: List.filled(20, 4),
+          hops: [hops.hop(1), hops.hop(0)],
+        ),
+      );
+      final before = world.packets.length;
+      await world.send();
+      final inner = await hops.open(world.packets.skip(before).single, [1, 0]);
+      expect(inner.first, GarlicBuilder.cmdDeliverAcked);
+      expect(inner.sublist(22, 38), List.filled(16, 3));
+      final back = inner.sublist(38);
+      expect(back.first, ReturnPath24.version);
+      expect(SuiteId.readFrom(back, 1), const SuiteId(0x0201));
+    });
+
+    test('every packet, state sends included, names a suite', () async {
+      final world = await _World.connect();
+      await _Hops.learn(world);
+      final before = world.packets.length;
+      await world.client.sendGroupHandshake(_channel, [1, 2, 3]);
+      await waitFor(() => world.packets.length > before);
+      for (final packet in world.packets) {
+        expect(packet.first, OnionPacketV24.version);
+      }
+    });
+
+    test('a packet for a renewed connection takes its successor', () async {
+      final world = await _World.connect();
+      final old = world.client.peerForTesting(_node)!;
+      final first = world.socket;
+      first.drop();
+      for (var i = 0; i < 60 && identical(world.socket, first); i++) {
+        await world.time.advance(const Duration(seconds: 3));
+        await pumpEventQueue(times: 50);
+      }
+      await waitFor(
+        () => world.client.peerForTesting(_node)?.canSendCommands == true,
+      );
+      final packet = Uint8List.fromList([3, 2, 1]);
+      world.client.submitForTesting(old, packet);
+      await waitFor(() => world.packets.isNotEmpty);
+      expect(world.packets.last, packet);
+    });
+
+    test('a packet for a connection without a successor is refused', () async {
+      final world = await _World.connect();
+      final peer = world.client.peerForTesting(_node)!..retiring = true;
+      expect(
+        () => world.client.submitForTesting(peer, Uint8List(1)),
+        throwsStateError,
+      );
     });
   });
 

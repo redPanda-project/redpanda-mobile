@@ -37,6 +37,9 @@ class BundleHopSelector {
   final Set<Fingerprint> Function() _connectedNodes;
   final Set<Fingerprint> Function(Fingerprint) _namedBy;
 
+  /// Node ids left out for the rest of the run: their key cannot be used.
+  final Set<String> unusable = {};
+
   BundleHopSelector(
     this._selector, {
     required this._registry,
@@ -124,7 +127,7 @@ class BundleHopSelector {
 
   Map<String, VerifiedBundle> _byNodeId() => {
     for (final MapEntry(:key, :value) in _bundles().entries)
-      nodeIdOf(key): value,
+      if (!unusable.contains(nodeIdOf(key))) nodeIdOf(key): value,
   };
 
   Iterable<OnionSuite> _suites() sync* {
