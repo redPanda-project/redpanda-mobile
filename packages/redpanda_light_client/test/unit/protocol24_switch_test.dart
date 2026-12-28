@@ -177,6 +177,29 @@ void main() {
       );
     });
 
+    test('the switch of a run without a root is refused', () {
+      final on = Protocol24Env(const {'RP_PROTOCOL24': 'true'});
+      expect(
+        on.checkRoot,
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('RP_TEST_ROOT'),
+          ),
+        ),
+      );
+      // a launch that says itself what it wants
+      on.checkRoot(protocol24: true);
+      on.checkRoot(protocol24: false);
+      on.checkRoot(testRootJson: '{}');
+      Protocol24Env(const {
+        'RP_PROTOCOL24': 'true',
+        'RP_TEST_ROOT': 'root.json',
+      }).checkRoot();
+      Protocol24Env(const {}).checkRoot();
+    });
+
     test('node variables set from outside do not switch the nodes alone', () {
       expect(
         Protocol24Env(const {}).nodeEnvironment(const {

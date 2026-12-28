@@ -412,6 +412,10 @@ class RedPandaNodeLauncher {
   }
 
   Future<void> start() async {
+    testProtocol24Env.checkRoot(
+      protocol24: protocol24,
+      testRootJson: testRootJson,
+    );
     connectedPorts.clear();
     _stdoutCarry = '';
     final jarPath = jar ?? _findJarPath();
