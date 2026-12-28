@@ -23,7 +23,8 @@ typedef HopPath = ({
 /// Hops are spread over the nodes that named them: a bundle named by several
 /// counts for itself, any other goes with the one node that named it (a
 /// connected node with itself), and a path takes one of each such node while
-/// others are left.
+/// others are left. Bundles without a known namer, and those of a connected
+/// node that is left out, are taken only when nothing else is left.
 class BundleHopSelector {
   final HopSelector _selector;
   final SuiteRegistry _registry;
@@ -65,7 +66,7 @@ class BundleHopSelector {
       if (connected.contains(fingerprint)) return nodeId;
       final namers = _namedBy(fingerprint).difference({fingerprint});
       if (namers.length > 1) return null;
-      // those no node is known to have named count as of one
+      // '' stands for no known namer
       return namers.isEmpty ? '' : nodeIdOf(namers.single);
     }
 
@@ -73,6 +74,12 @@ class BundleHopSelector {
       ...excludeNodeIds,
       ?closingNodeId,
       for (final address in excludeAddresses) ?_selector.knownNodeId(address),
+    };
+
+    final taken = {
+      '',
+      for (final fingerprint in connected)
+        if (excluded.contains(nodeIdOf(fingerprint))) nodeIdOf(fingerprint),
     };
 
     HopPath? best;
@@ -89,7 +96,10 @@ class BundleHopSelector {
         ],
         count: count,
         voucherOf: voucherOf,
-        takenVouchers: {if (closingNodeId != null) ?voucherOf(closingNodeId)},
+        takenVouchers: {
+          ...taken,
+          if (closingNodeId != null) ?voucherOf(closingNodeId),
+        },
       );
       if (relays.length <= bestRelays) continue;
       final ids = [...relays, ?closingNodeId];
