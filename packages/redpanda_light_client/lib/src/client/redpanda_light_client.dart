@@ -51,6 +51,7 @@ import 'package:redpanda_light_client/src/garlic/ack_tag_store.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/hop_selector.dart';
 import 'package:redpanda_light_client/src/garlic/node_scorer.dart';
+import 'package:redpanda_light_client/src/garlic/bundle_hop_selector.dart';
 import 'package:redpanda_light_client/src/garlic/return_path.dart';
 import 'package:redpanda_light_client/src/garlic/rgb_builder.dart';
 import 'package:redpanda_light_client/src/streams/seeded_stream.dart';
@@ -394,6 +395,13 @@ class RedPandaLightClient implements RedPandaClient {
   @visibleForTesting
   HopBundles<ActivePeer>? get hopBundlesForTesting => _hopBundles;
 
+  /// Chooses hops from those bundles; null until [cryptoReady]. No send path
+  /// uses it yet.
+  BundleHopSelector? _bundleHops;
+
+  @visibleForTesting
+  BundleHopSelector? get bundleHopsForTesting => _bundleHops;
+
   /// The verified, unexpired and policy-accepted key bundles known now; empty
   /// without [protocol24].
   Map<Fingerprint, VerifiedBundle> get hopBundles =>
@@ -549,6 +557,15 @@ class RedPandaLightClient implements RedPandaClient {
           usable: (peer) => peer.canSendCommands,
           send: (peer, body) =>
               peer.sendCommand(Command24.keyBundleRequest.byte, body),
+        );
+        final hopBundles = _hopBundles!;
+        _bundleHops = BundleHopSelector(
+          _hopSelector,
+          registry: crypto.registry,
+          suiteOrder: () => state.policy!.current.preferenceOrder(Layer.onion),
+          bundles: () => hopBundles.view,
+          connectedNodes: () => hopBundles.connectedNodes,
+          namedBy: hopBundles.namedBy,
         );
         _policyChanges = state.policy!.changes.listen((_) {
           _policyAppliedAt = _now();
@@ -824,6 +841,15 @@ class RedPandaLightClient implements RedPandaClient {
       // on protocol 24 no stored key is one of a checked key bundle
       candidateFilter: hopCandidateFilter ?? (protocol24 ? (_) => false : null),
       nodeScorer: _nodeScorer,
+      // a peer list proves no identity
+      nodeIdAt: protocol24
+          ? (address) => switch (_identities[address]) {
+              final proven? => _hexEncode(
+                proven.bytes.sublist(0, NodeId.length),
+              ),
+              null => null,
+            }
+          : null,
       softExclude: _ownMailboxHosts,
       dialFailing: _failedDials.failing,
       connectedNodeIds: () => {

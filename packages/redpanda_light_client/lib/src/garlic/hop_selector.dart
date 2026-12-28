@@ -56,8 +56,13 @@ class HopSelector {
   /// Node ids of the connections that can be used right now.
   final Set<String> Function()? connectedNodeIds;
 
+  /// The node id at an address, where the peer list is not to be believed
+  /// about it; null takes the stored one.
+  final String? Function(String address)? nodeIdAt;
+
   HopSelector(
     this._peerRepository, {
+    this.nodeIdAt,
     this.candidateFilter,
     this.nodeScorer,
     this.softExclude,
@@ -93,22 +98,71 @@ class HopSelector {
       candidates.add(peer);
     }
 
+    final byId = {for (final peer in candidates) peer.nodeId!: peer};
+    return [
+      for (final nodeId in choose(byId.keys.toList(), count: count))
+        GarlicHop(
+          nodeId: HEX.decode(nodeId),
+          encryptionPublicKey: HEX.decode(byId[nodeId]!.encryptionPublicKey!),
+        ),
+    ];
+  }
+
+  /// The node id behind [address], if known.
+  String? knownNodeId(String address) {
+    final at = nodeIdAt;
+    return at != null ? at(address) : _peerRepository.getPeer(address)?.nodeId;
+  }
+
+  /// Picks up to [count] of the distinct node ids [nodeIds], best first: dial
+  /// failures, soft exclusion, scores and diversity as described above.
+  ///
+  /// With a [voucherOf], at most one of the chosen ids has the same non-null
+  /// voucher, and none one of [takenVouchers], as long as others are left.
+  List<String> choose(
+    List<String> nodeIds, {
+    required int count,
+    String? Function(String nodeId)? voucherOf,
+    Set<String> takenVouchers = const {},
+  }) {
+    final candidates = List.of(nodeIds);
+    // how many of [ids] a path can take without a voucher twice
+    int room(Iterable<String> ids) {
+      if (voucherOf == null) return ids.length;
+      final vouchers = <String>{};
+      var free = 0;
+      for (final id in ids) {
+        final voucher = voucherOf(id);
+        if (voucher == null) {
+          free++;
+        } else if (!takenVouchers.contains(voucher)) {
+          vouchers.add(voucher);
+        }
+      }
+      return free + vouchers.length;
+    }
+
+    // whether [narrowed] still fills a path as well as all candidates do
+    bool enough(List<String> narrowed) =>
+        narrowed.length >= count &&
+        room(narrowed) >= min(count, room(candidates));
+
     final (:failing, :unreachable) = _judgeDials();
     final reachable = [
-      for (final peer in candidates)
-        if (!unreachable.contains(peer.nodeId)) peer,
+      for (final id in candidates)
+        if (!unreachable.contains(id)) id,
     ];
-    final good = reachable.where(
-      (peer) =>
-          !failing.contains(peer.nodeId) &&
-          !(nodeScorer?.shouldAvoid(peer.nodeId!) ?? false),
-    );
-    if (good.length >= count) {
+    final good = [
+      for (final id in reachable)
+        if (!failing.contains(id) && !(nodeScorer?.shouldAvoid(id) ?? false))
+          id,
+    ];
+    if (enough(good)) {
       candidates
         ..clear()
         ..addAll(reachable);
     }
-    _applySoftExclusion(candidates, count, unreachable);
+    _applySoftExclusion(candidates, unreachable, enough);
     candidates.shuffle();
 
     // MS06: drop unreliable nodes when the candidate set allows it, then
@@ -117,52 +171,43 @@ class HopSelector {
     final scorer = nodeScorer;
     if (scorer != null) {
       final reliable = candidates
-          .where((peer) => !scorer.shouldAvoid(peer.nodeId!))
+          .where((id) => !scorer.shouldAvoid(id))
           .toList();
-      if (reliable.length >= count) {
+      if (enough(reliable)) {
         candidates
           ..clear()
           ..addAll(reliable);
       }
       final random = Random();
       final jittered = <String, double>{
-        for (final peer in candidates)
-          peer.nodeId!:
-              scorer.score(peer.nodeId!) + random.nextDouble() * scoreJitter,
+        for (final id in candidates)
+          id: scorer.score(id) + random.nextDouble() * scoreJitter,
       };
-      candidates.sort(
-        (a, b) => jittered[b.nodeId!]!.compareTo(jittered[a.nodeId!]!),
-      );
+      candidates.sort((a, b) => jittered[b]!.compareTo(jittered[a]!));
     }
 
     // Greedy diversity pass: prefer candidates whose KademliaId first byte
     // differs from already selected hops; top up with the remainder if the
-    // candidate set is too uniform.
-    final selected = <PeerStats>[];
+    // candidate set is too uniform, and only then with a voucher again.
+    final selected = <String>[];
     final usedPrefixes = <String>{};
-    final skipped = <PeerStats>[];
-    for (final peer in candidates) {
-      if (selected.length == count) break;
-      final prefix = peer.nodeId!.substring(0, 2);
-      if (usedPrefixes.add(prefix)) {
-        selected.add(peer);
-      } else {
-        skipped.add(peer);
+    final usedVouchers = {...takenVouchers};
+    void take(bool Function(String id) fits) {
+      for (final id in candidates) {
+        if (selected.length == count) return;
+        if (selected.contains(id) || !fits(id)) continue;
+        selected.add(id);
+        usedPrefixes.add(id.substring(0, 2));
+        final voucher = voucherOf?.call(id);
+        if (voucher != null) usedVouchers.add(voucher);
       }
     }
-    for (final peer in skipped) {
-      if (selected.length == count) break;
-      selected.add(peer);
-    }
 
-    return selected
-        .map(
-          (peer) => GarlicHop(
-            nodeId: HEX.decode(peer.nodeId!),
-            encryptionPublicKey: HEX.decode(peer.encryptionPublicKey!),
-          ),
-        )
-        .toList();
+    bool vouched(String id) => !usedVouchers.contains(voucherOf?.call(id));
+    take((id) => vouched(id) && !usedPrefixes.contains(id.substring(0, 2)));
+    take(vouched);
+    take((_) => true);
+    return selected;
   }
 
   /// The nodes every dialable address of which keeps failing ([failing]), and
@@ -175,7 +220,7 @@ class HopSelector {
     final connected = <String>{};
     for (final address in _peerRepository.knownAddresses.toList()) {
       final peer = _peerRepository.getPeer(address);
-      final nodeId = peer?.nodeId;
+      final nodeId = knownNodeId(address);
       if (peer == null || nodeId == null) continue;
       final verdict = judge(address);
       if (peer.successCount > 0) connected.add(nodeId);
@@ -187,20 +232,19 @@ class HopSelector {
   }
 
   /// Narrows [candidates] to the usable ones outside [softExclude] if one of
-  /// them is excluded and at least [count] usable others remain.
+  /// them is excluded and the usable others are [enough].
   void _applySoftExclusion(
-    List<PeerStats> candidates,
-    int count,
+    List<String> candidates,
     Set<String> unreachable,
+    bool Function(List<String>) enough,
   ) {
     final soft = softExclude?.call();
     if (soft == null) return;
     final excluded = {
       ...soft.nodeIds,
-      for (final address in soft.addresses)
-        ?_peerRepository.getPeer(address)?.nodeId,
+      for (final address in soft.addresses) ?knownNodeId(address),
     };
-    if (!candidates.any((peer) => excluded.contains(peer.nodeId))) return;
+    if (!candidates.any(excluded.contains)) return;
 
     final connected = connectedNodeIds?.call() ?? const <String>{};
     bool usable(String nodeId) =>
@@ -210,10 +254,10 @@ class HopSelector {
                 !(nodeScorer?.failedSinceSuccess(nodeId) ?? false)) ||
             (nodeScorer?.deliveredRecently(nodeId) ?? false));
     final others = [
-      for (final peer in candidates)
-        if (!excluded.contains(peer.nodeId) && usable(peer.nodeId!)) peer,
+      for (final id in candidates)
+        if (!excluded.contains(id) && usable(id)) id,
     ];
-    if (others.length < count) return;
+    if (!enough(others)) return;
     candidates
       ..clear()
       ..addAll(others);

@@ -111,6 +111,17 @@ final class HopBundles<C extends Object> {
       if (!_isOwn(fingerprint)) fingerprint: ?_bundles.peek(fingerprint),
   });
 
+  /// The nodes a connection stands to.
+  Set<Fingerprint> get connectedNodes => {
+    for (final connection in _connections.values) connection.node,
+  };
+
+  /// The nodes whose peer lists named [fingerprint], as far as hints are held.
+  Set<Fingerprint> namedBy(Fingerprint fingerprint) => {
+    for (final MapEntry(:key, :value) in _hints.entries)
+      if (value.containsKey(fingerprint)) key,
+  };
+
   /// The number of hints held.
   int get hintCount => _hints.values.fold(0, (sum, of) => sum + of.length);
 
