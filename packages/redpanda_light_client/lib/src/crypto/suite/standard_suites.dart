@@ -76,6 +76,9 @@ abstract final class StandardSuites {
   );
   static const int _day = 24 * 60 * 60;
 
+  /// Longest lifetime of a return path of protocol 24.
+  static const int returnPathMaxLifetimeSeconds = _day;
+
   /// Policy size and list limits (`values.limits` of the registry).
   static final PolicyLimits policyLimits = PolicyLimits(
     maxSignedPolicyBytes: 40960,
