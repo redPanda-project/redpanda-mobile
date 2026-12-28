@@ -151,7 +151,7 @@ void main() async {
       );
       expect(third.client.isEncryptionActive, isFalse);
       expect(third.types, isNot(contains(HandshakeType.finished)));
-    });
+    }, tags: 'pr');
 
     test('L-H2 after a retry, and the policy of the node', () async {
       await node(switchPort, policy: 'switch');
