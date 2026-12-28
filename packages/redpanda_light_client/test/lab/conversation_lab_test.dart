@@ -19,6 +19,7 @@ import 'package:redpanda_light_client/src/models/node_id.dart';
 
 import '../e2e/redpanda_node_launcher.dart';
 import '../helpers/memory_crypto_store.dart';
+import '../helpers/onion_suite_policy.dart';
 import '../helpers/protocol24_env.dart';
 
 /// Conversation lab: can two light clients hold a short back-and-forth
@@ -90,6 +91,11 @@ import '../helpers/protocol24_env.dart';
 /// `RP_LAB_REPORT` is a file the JSON report is written to (it is always
 /// printed as well); `RP_LAB_CLIENT_LOG` is a file that receives both
 /// clients' debug log, stamped with the lab clock.
+///
+/// `RP_PROTOCOL24=true` runs nodes and clients on protocol 24 (local nodes
+/// only); `RP_LAB_ONION_SUITE=O-C1|O-C2` then gives both a test policy that
+/// prefers that onion suite. The report names the suite each client's hop
+/// selection takes (`onionSuites`), not what was read off a packet.
 const Duration conversationBudget = Duration(seconds: 10);
 const Duration pairingBudget = Duration(seconds: 30);
 const int messagesPerRound = 5;
@@ -184,10 +190,18 @@ class _Party {
     return arrivals[content];
   }
 
-  int hopCandidates() => client
-      .getDebugPeerStats()
-      .where((p) => p.encryptionPublicKey != null && p.nodeId != null)
-      .length;
+  /// On protocol 24 hops come from verified key bundles only.
+  int hopCandidates() => testProtocol24
+      ? client.hopBundles.length
+      : client
+            .getDebugPeerStats()
+            .where((p) => p.encryptionPublicKey != null && p.nodeId != null)
+            .length;
+
+  /// The onion suite this side's hop selection takes now; null without
+  /// protocol 24 or without a usable hop.
+  String? onionSuite() =>
+      onionSuiteName(client.bundleHopsForTesting?.selectPath()?.suite.id);
 
   Future<void> close() async {
     await _messageSub.cancel();
@@ -213,18 +227,19 @@ Future<_Party> _newParty(
   String name,
   Stopwatch clock,
   List<String>? seeds,
+  String? rootJson,
 ) async {
   final keys = await KeyPair.generate();
   final client = seeds == null
       ? RedPandaLightClient(
           protocol24: testProtocol24,
-          testRootJson: testRootJson,
+          testRootJson: rootJson,
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,
         )
       : RedPandaLightClient(
           protocol24: testProtocol24,
-          testRootJson: testRootJson,
+          testRootJson: rootJson,
           selfNodeId: NodeId.fromPublicKey(keys),
           selfKeys: keys,
           seeds: seeds,
@@ -428,6 +443,11 @@ void main() {
       'switch the clients only, not the testnet nodes.',
     );
   }
+  final onionSuite = labOnionSuite(
+    Platform.environment['RP_LAB_ONION_SUITE'],
+    protocol24: testProtocol24,
+    ownRoot: testRootJson != null,
+  );
   print('lab: protocol24=$testProtocol24, testRoot=${testRootJson != null}');
   final nodeCount =
       int.tryParse(Platform.environment['RP_LAB_NODES'] ?? '') ?? 5;
@@ -483,7 +503,8 @@ void main() {
       final report = <String, Object?>{
         'net': useTestnet ? 'testnet' : 'local',
         'protocol24': testProtocol24,
-        'testRoot': testRootJson != null,
+        'testRoot': testRootJson != null || onionSuite != null,
+        'onionSuiteAsked': onionSuite,
         'nodes': useTestnet ? null : nodeCount,
         'singleIsolate': true,
         'clientDebugLog': logClients,
@@ -547,12 +568,19 @@ void main() {
         }
       });
 
+      final rootJson = onionSuite == null
+          ? testRootJson
+          : await onionSuiteRootJson(onionSuite);
+
       // ── Network ──────────────────────────────────────────────────────
       if (!useTestnet) {
         for (var i = 0; i < nodeCount; i++) {
           launchers.add(
             RedPandaNodeLauncher(
               port: basePort + i,
+              // a root of our own says all about the launch
+              protocol24: onionSuite == null ? null : true,
+              testRootJson: onionSuite == null ? null : rootJson,
               seeds: [
                 for (final address in nodeAddresses)
                   if (address != nodeAddresses[i]) address,
@@ -573,8 +601,8 @@ void main() {
       // Like the app: every client starts from the same two seeds and
       // discovers the rest of the network on its own.
       final seeds = useTestnet ? null : nodeAddresses.take(2).toList();
-      final alice = await _newParty('alice', clock, seeds);
-      final bob = await _newParty('bob', clock, seeds);
+      final alice = await _newParty('alice', clock, seeds, rootJson);
+      final bob = await _newParty('bob', clock, seeds, rootJson);
       parties.addAll([alice, bob]);
 
       // ── Cold start ───────────────────────────────────────────────────
@@ -615,6 +643,18 @@ void main() {
             '${hopCandidates['${party.name}Known']} garlic hop '
             'candidates after 120 s',
           );
+        }
+      }
+
+      if (testProtocol24) {
+        report['onionSuites'] = {
+          for (final party in parties) party.name: party.onionSuite(),
+        };
+        for (final party in parties) {
+          final taken = party.onionSuite();
+          if (onionSuite != null && taken != onionSuite) {
+            fail('${party.name} would use $taken, not $onionSuite');
+          }
         }
       }
 

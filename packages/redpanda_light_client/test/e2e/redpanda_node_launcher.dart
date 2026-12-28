@@ -120,11 +120,19 @@ final RegExp _connectedLine = RegExp(
   r'Connected successfully to \S*:(\d+) \(KadId',
 );
 
-/// Parses node stdout for redpandaj's `ConnectionHandler` line
-/// `Connected successfully to <ip>:<port> (KadId: <id>)`. [carry] is the
-/// unterminated tail of the previous chunk; returns the listening ports of
-/// the complete lines (greedy host, so IPv6 literals work; port 0 = a light
-/// client, skipped) and the new tail (dropped beyond 4096 chars).
+/// The same on protocol 24 (`LinkV24`). A light client has no fingerprint.
+final RegExp _linked24Line = RegExp(
+  r'protocol 24 link established with \S*:(\d+), fingerprint (?!none\b)',
+);
+
+/// Parses node stdout for redpandaj's lines of a new link, `ConnectionHandler`'s
+/// `Connected successfully to <ip>:<port> (KadId: <id>)` and on protocol 24
+/// `protocol 24 link established with <ip>:<port>, fingerprint <hex>, ...`.
+/// [carry] is the unterminated tail of the previous chunk; returns the ports of
+/// the complete lines (greedy host, so IPv6 literals work) and the new tail
+/// (dropped beyond 4096 chars). Light clients are skipped (port 0, or no
+/// fingerprint), and so is a port no test node can have: the side that accepted
+/// may name the ephemeral port of the other one.
 ({List<int> ports, String carry}) scanConnectedPorts(
   String carry,
   String chunk,
@@ -134,11 +142,40 @@ final RegExp _connectedLine = RegExp(
   var rest = lastNewline < 0 ? text : text.substring(lastNewline + 1);
   if (rest.length > 4096) rest = '';
   if (lastNewline < 0) return (ports: const [], carry: rest);
+  final complete = text.substring(0, lastNewline);
   final ports = [
-    for (final m in _connectedLine.allMatches(text.substring(0, lastNewline)))
-      int.parse(m.group(1)!),
+    for (final line in [_connectedLine, _linked24Line])
+      for (final m in line.allMatches(complete)) int.parse(m.group(1)!),
   ];
-  return (ports: ports.where((p) => p != 0).toList(), carry: rest);
+  return (
+    ports: ports
+        .where((p) => p != 0 && p <= RedPandaNodeLauncher.maxNodePort)
+        .toList(),
+    carry: rest,
+  );
+}
+
+/// Follows the output of a protocol-24 node up to its first key bundle. A node
+/// that creates its identity is ready before the bundle exists, and closes
+/// every link until it does. A node that starts with a stored identity loads
+/// its bundle and logs nothing about it, so nothing is waited for then.
+class KeyBundleWatch {
+  static const String _newIdentityLine = 'a new identity will be created';
+  static const String _bundleLine = 'new key bundle:';
+
+  bool _newIdentity = false;
+  final Completer<void> _bundle = Completer<void>();
+
+  void line(String line) {
+    if (line.contains(_newIdentityLine)) _newIdentity = true;
+    if (line.contains(_bundleLine) && !_bundle.isCompleted) _bundle.complete();
+  }
+
+  /// Whether the node is still to log the bundle of its new identity.
+  bool get outstanding => _newIdentity && !_bundle.isCompleted;
+
+  /// Completes with the first bundle the node logs.
+  Future<void> get logged => _bundle.future;
 }
 
 /// Starts [nodes] one after the other, in list order. If a start fails, every
@@ -449,11 +486,13 @@ class RedPandaNodeLauncher {
 
     final ready = Completer<void>();
     var switchReported = false;
+    final keyBundle = KeyBundleWatch();
     final lastLines = <String>[];
     void onLine(String line) {
       lastLines.add(line);
       if (lastLines.length > _quotedLines) lastLines.removeAt(0);
       if (line.contains(_switchOnLine)) switchReported = true;
+      keyBundle.line(line);
       if (line.contains(_readyLine) && !ready.isCompleted) ready.complete();
     }
 
@@ -521,6 +560,16 @@ class RedPandaNodeLauncher {
     if (on && !switchReported) {
       await stop();
       throw Protocol24Unsupported(jarPath);
+    }
+    if (on && keyBundle.outstanding) {
+      final left = _startTimeout - elapsed.elapsed;
+      await Future.any([
+        keyBundle.logged,
+        exited,
+      ]).timeout(left.isNegative ? Duration.zero : left, onTimeout: () {});
+      if (keyBundle.outstanding || exitCode != null) {
+        await fail('waiting for its first key bundle');
+      }
     }
 
     var connected = false;

@@ -49,6 +49,22 @@ gh release download latest --repo redPanda-project/redpandaj --pattern redpanda.
 The emulator tests with two phones are described in
 [`tool/emu_duo_e2e/README.md`](../tool/emu_duo_e2e/README.md).
 
+## Conversation lab
+
+Two light clients talk over a local network of nodes, and a JSON report says how long it took. It needs Java and the
+node's jar (above), with protocol 24 a jar that knows the switch. Run it in `packages/redpanda_light_client`:
+
+```bash
+RP_LAB=1 RP_LAB_REPORT=/tmp/lab.json flutter test test/lab/conversation_lab_test.dart --tags lab
+RP_LAB=1 RP_PROTOCOL24=true ...                              # nodes and clients on protocol 24
+RP_LAB=1 RP_PROTOCOL24=true RP_LAB_ONION_SUITE=O-C1 ...      # prefer O-C1 (or O-C2) by a test policy
+```
+
+`RP_LAB_ONION_SUITE` signs a policy with the public test keys and cannot be combined with `RP_TEST_ROOT`.
+`onionSuites` in the report is the suite each client's hop selection takes. `RP_LAB_NODES` (default 5),
+`RP_LAB_WARM_ROUNDS` (default 2) and `RP_LAB_CLIENT_LOG` (a file for the clients' debug log) work with and without the
+switch; `RP_LAB_NET=testnet` runs against the public testnet, without the switch only.
+
 ## CI
 
 [`flutter_ci.yml`](../.github/workflows/flutter_ci.yml) runs on pull requests, on pushes to `main`, nightly and on

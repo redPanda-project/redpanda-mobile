@@ -44,6 +44,16 @@ Future<void> waitForRelayCandidates(
   Set<String> relayAddresses, {
   required String who,
 }) {
+  // Protocol 24 takes no hop keys from peer lists, and a bundle names no
+  // address: wait for one per relay and per other node the client is at.
+  if (client.protocol24) {
+    return waitForHopBundles(
+      client,
+      relayAddresses.length +
+          client.activePeerAddresses.difference(relayAddresses).length,
+      who: who,
+    );
+  }
   int known() => client
       .getDebugPeerStats()
       .where(
@@ -63,6 +73,21 @@ Future<void> waitForRelayCandidates(
         'candidates with encryption keys',
   );
 }
+
+/// Waits until the protocol-24 [client] holds [count] usable key bundles, which
+/// is what it chooses hops from.
+Future<void> waitForHopBundles(
+  RedPandaLightClient client,
+  int count, {
+  required String who,
+}) => waitFor(
+  () => client.hopBundles.length >= count,
+  timeout: const Duration(seconds: 120),
+  interval: const Duration(seconds: 1),
+  onPoll: client.requestPeerLists,
+  message: () =>
+      '$who has only ${client.hopBundles.length} of $count usable key bundles',
+);
 
 /// Accumulates messages delivered to [client] via its production delivery
 /// path — the mailbox poll loop, which decrypts fetched items and publishes
