@@ -152,16 +152,13 @@ const _suiteOrder = [
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
 /// Entries of `values.limits` and `values.lifetimes` Dart does not use yet:
-/// the room for early frames, which only an accepting node needs, the key
-/// bundle fetch limit per connection, and the longest lifetime of a return path
-/// of protocol 24.
+/// the room for early frames, which only an accepting node needs, and the key
+/// bundle fetch limit per connection.
 const Map<String, int> _notImplementedLimits = {
   'handshakeEarlyFramesMaxBytes': 65536,
   'bundleFetchesPerConnectionAndDay': 256,
 };
-const Map<String, int> _notImplementedLifetimes = {
-  'returnPathMaxLifetimeSeconds': 86400,
-};
+const Map<String, int> _notImplementedLifetimes = {};
 
 Map<String, int> _limits() {
   final bundle = StandardSuites.bundleLimits;
@@ -198,6 +195,7 @@ Map<String, int> _lifetimes() {
     'bundleRenewAfterSeconds': bundle.renewAfterSeconds,
     'nodeBundleNegativeCacheSeconds': bundle.negativeCacheSeconds,
     'handshakeDeadlineSeconds': StandardSuites.handshakeLimits.deadlineSeconds,
+    'returnPathMaxLifetimeSeconds': StandardSuites.returnPathMaxLifetimeSeconds,
   };
 }
 

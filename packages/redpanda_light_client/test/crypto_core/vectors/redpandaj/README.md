@@ -7,6 +7,7 @@ The format is described in the `README.md` of that directory. Do not edit them b
 `handshake_v24_vectors_test.dart` reads the cases of `handshake-v24.json` and
 `handshake-v24-flows.json`; `handshake_v24_dialer_vectors_test.dart` plays them
 through the dialing side, their `mustFail` and `goesOn` lists included.
+`onion_v24_vectors_test.dart` reads `onion-v24.json`.
 
 | File | SHA-256 | redpandaj commit |
 | --- | --- | --- |
@@ -15,6 +16,7 @@ through the dialing side, their `mustFail` and `goesOn` lists included.
 | `identity-fingerprint.json` | `f0b04d9591e3824041592e2e7892db75767528e6c401ab5ee8a555101a77eec0` | `a35842fa04ee24de2f52c768e3e39845b0eb9776` |
 | `kem-0x0120.json` | `348efc5ed9821ba168317653531212e6b2af501e0064ce3fe457ce27f32c2fd1` | `43c7ac3b072b26d78fbe0462abf1f11d2f5f6b7f` |
 | `key-bundle.json` | `08c9d0126b92d3ffdf68f83d79d4d708f0c2ab240b8b1407ed54b74586223763` | `3cbc43bb000f434587b9cf430b7667a2253393b6` |
+| `onion-v24.json` | `8402c602766642755df63c0a5c65502721fa270337fa7dff1b778bc43862af47` | `2701fb8341b4dfce632194d7d2c4853fcc6c80a6` |
 | `policy-root-testnet.json` | `1b1e3afece05deb766b74a40b8a7bc10470f3b4016491229fbd5d5416aa42bd1` | `b32ad39c43b67c5d46d33b7b44079924f1fc369d` |
 | `policy.json` | `9a4d262360cc403167f8f6130049f9f891004acf96842ea0b217160a7df00f5a` | `3cbc43bb000f434587b9cf430b7667a2253393b6` |
 | `signature-block-S-C.json` | `d56a3c9da440af6e449c61ed053fc37fe8448b30617040ef613fcc10e36c7c21` | `43c7ac3b072b26d78fbe0462abf1f11d2f5f6b7f` |
