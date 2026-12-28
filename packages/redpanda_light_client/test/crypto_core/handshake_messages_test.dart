@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/crypto/proto/proto.dart';
+import 'package:redpanda_light_client/src/generated/crypto.pb.dart';
 import 'package:test/test.dart';
 
 import 'support/hex.dart';
@@ -21,6 +22,8 @@ final Map<String, Uint8List Function(List<int>)> _rewrite = {
   'Finished': (b) => WireFinished.parse(b).encode(),
   'PolicyAnnounce': (b) => WirePolicyAnnounce.parse(b).encode(),
   'PolicyAnswer': (b) => WirePolicyAnswer.parse(b).encode(),
+  'KeyBundleRequest': (b) => WireKeyBundleRequest.parse(b).encode(),
+  'KeyBundleAnswer': (b) => WireKeyBundleAnswer.parse(b).encode(),
 };
 
 /// A canonical encoding of each, with every field set.
@@ -55,6 +58,11 @@ final Map<String, Uint8List> _samples = {
   'Finished': WireFinished(List.filled(64, 8)).encode(),
   'PolicyAnnounce': WirePolicyAnnounce(300).encode(),
   'PolicyAnswer': WirePolicyAnswer([9]).encode(),
+  'KeyBundleRequest': WireKeyBundleRequest(List.filled(32, 9)).encode(),
+  'KeyBundleAnswer': WireKeyBundleAnswer(
+    fingerprint: List.filled(32, 9),
+    signedKeyBundle: List.filled(300, 10),
+  ).encode(),
 };
 
 final Matcher _malformed = throwsA(isA<MalformedCryptoMessageException>());
@@ -66,6 +74,33 @@ final Uint8List _longVarint = unhex('78${'80' * 9}81');
 final Uint8List _unknown = unhex('a2060155');
 
 void main() {
+  test('the key bundle messages are those of the generated classes', () {
+    final fingerprint = List.filled(32, 9);
+    // empty, and long enough for a length of two bytes
+    for (final bundle in [<int>[], List.filled(300, 10)]) {
+      final written = WireKeyBundleAnswer(
+        fingerprint: fingerprint,
+        signedKeyBundle: bundle,
+      ).encode();
+      final generated = KeyBundleAnswer(
+        fingerprint: fingerprint,
+        signedKeyBundle: bundle.isEmpty ? null : bundle,
+      ).writeToBuffer();
+      expect(written, generated);
+      final read = WireKeyBundleAnswer.parse(generated);
+      expect(read.fingerprint, fingerprint);
+      expect(read.signedKeyBundle, bundle);
+      expect(KeyBundleAnswer.fromBuffer(written).signedKeyBundle, bundle);
+    }
+    final written = WireKeyBundleRequest(fingerprint).encode();
+    final generated = KeyBundleRequest(
+      fingerprint: fingerprint,
+    ).writeToBuffer();
+    expect(written, generated);
+    expect(WireKeyBundleRequest.parse(generated).fingerprint, fingerprint);
+    expect(KeyBundleRequest.fromBuffer(written).fingerprint, fingerprint);
+  });
+
   for (final MapEntry(key: name, value: sample) in _samples.entries) {
     group(name, () {
       final rewrite = _rewrite[name]!;

@@ -304,6 +304,46 @@ void main() {
     expect(w.sent.single.connection, 'b');
   });
 
+  test('a silent node leaves a newer seq to the next one', () async {
+    await w.connect('a', 1);
+    await w.connect('b', 2);
+    await w.verifier.verify(await w.bundle(100));
+    w.hint('a', [100], seq: 9);
+    w.hint('b', [100], seq: 9);
+    await w.step();
+    await w.step(HopBundles.answerDeadline);
+    // named again by the silent one: the other is still asked first
+    w.hint('a', [100], seq: 9);
+    await w.step();
+    expect(w.sent.map((s) => s.connection), ['a', 'b']);
+  });
+
+  test('a list during verification keeps a correct answer', () async {
+    await w.connect('a', 1);
+    await w.verifier.verify(await w.bundle(100));
+    w.hint('a', [100], seq: 6);
+    await w.step();
+    final answered = w.answer('a', 100, await w.bundle(100, seq: 6));
+    w.hint('a', [100], seq: 7);
+    await answered;
+    await w.step();
+    expect(w.sent, hasLength(2), reason: 'the seq of the new list');
+  });
+
+  test('nothing missing is asked for from the upper bound on', () async {
+    await w.connect('a', 1);
+    await w.connect('b', 2);
+    const bound = HopBundles.target + HopBundles.nodeShare;
+    final names = [for (var i = 100; i < 100 + bound - 2; i++) i];
+    for (final i in names) {
+      await w.verifier.verify(await w.bundle(i));
+    }
+    w.hint('a', names);
+    w.hint('b', [300]);
+    await w.step(const Duration(hours: 1));
+    expect(w.sent, isEmpty);
+  });
+
   for (final (name, signed) in <(String, Future<List<int>> Function(_World))>[
     ('an empty', (w) async => const []),
     ('the held', (w) => w.bundle(100)),
@@ -322,6 +362,10 @@ void main() {
       }
       await w.step(const Duration(hours: 3));
       expect(w.sent, hasLength(3), reason: 'no further hint is followed');
+      await w.connect('b', 2);
+      w.hint('b', [100], seq: 9);
+      await w.step();
+      expect(w.sent.last.connection, 'b', reason: 'no pause is left');
     });
   }
 
