@@ -1,138 +1,116 @@
-# RedPanda Mobile
+<p align="center">
+  <img src="docs/images/hero.png" alt="RedPanda: the messenger without a company in the middle. Two phones showing a private chat and a group chat." width="100%">
+</p>
 
-RedPanda Mobile is a decentralized, peer-to-peer (P2P) messaging application built with Flutter. It implements the RedPanda protocol, enabling secure, end-to-end encrypted communication without relying on central servers. The app runs on **Android, iOS, Web, Linux, macOS, and Windows**.
+# RedPanda
 
-## 🚀 Project Overview
+**Chat with your friends without a company in the middle.** RedPanda is an open-source messenger that works
+without a phone number, without an account and without a central server. Your messages travel encrypted through a
+network of nodes that anyone can run, even on a Raspberry Pi.
 
-The project consists of a Flutter application and a specialized `redpanda_light_client` Dart package designed for mobile and desktop environments. It communicates with the RedPanda network through a custom TCP-based protocol, featuring Kademlia-inspired peer discovery and end-to-end encryption.
+> **Beta.** Chats and groups work today and are covered by end-to-end tests against real nodes. The protocol is
+> still changing, so an update may ask you to reconnect your chats. For now you build the app yourself, see
+> [Try it](#try-it). Nobody has audited the security yet: please do not rely on RedPanda where your safety depends on
+> it.
 
-### Key Components
+## What it looks like
 
-- **Mobile App (`/lib`)**: The Flutter frontend with a modern chat UI, navigation, and state management.
-- **Light Client (`/packages/redpanda_light_client`)**: A standalone Dart package that handles the P2P networking, protocol framing, and cryptographic operations. See [its own README](packages/redpanda_light_client/README.md) for details.
-- **Protocol Buffer Definitions (`/packages/redpanda_light_client/protos`)**: Standardized message formats for cross-platform compatibility with other RedPanda nodes (e.g., the [Java Full Node](https://github.com/redPanda-project/redpandaj)).
+| Your chats | One to one | Groups, in the dark | Invite by QR code |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/images/screen-chats.png" alt="List of chats, each with a green health dot" width="200"> | <img src="docs/images/screen-chat.png" alt="Private chat with delivery ticks" width="200"> | <img src="docs/images/screen-group.png" alt="Group chat in dark mode" width="200"> | <img src="docs/images/screen-invite.png" alt="QR code that invites a friend" width="200"> |
 
-## 📁 Project Structure
+<sub>Rendered from the real app with made-up chats.</sub>
 
+## What you can do today
+
+- **Add a friend by QR code.** Scan it and you are connected. No address book, no sign-up.
+- **Chat privately.** End-to-end encrypted, with fresh keys as the conversation goes on (Double Ratchet).
+- **Chat in groups** of up to 20 people. When members change, the group gets new keys.
+- **See what happened to a message.** One tick: it is in your friend's mailbox. Two ticks: it is on their phone.
+- **Write to someone who is offline.** Encrypted messages wait in a mailbox in the network.
+- **Find out what is wrong.** Every one-to-one chat has a health light and a connection doctor.
+
+**Not there yet:** push notifications, photos and voice messages, using one identity on several devices.
+
+| Platform | State |
+|---|---|
+| Android | Main platform. Receives in the background; for that, Android shows a permanent notification. |
+| iPhone | Works, but receives messages only while the app is open. |
+| Linux | Runs, used for development and tests. |
+| Windows, macOS | Project files exist, not tested regularly. |
+| Web | Does not work: browsers cannot open the direct connections the app needs. |
+
+## How a message travels
+
+```mermaid
+flowchart LR
+  A["Your phone"] --> R1["Node"] --> R2["Node"] --> R3["Node"] --> M[("Mailbox<br>of your friend")] --> B["Your friend's phone"]
+  B -. "two ticks" .-> A
 ```
-redpanda-mobile/
-├── lib/
-│   ├── main.dart                  # App entry point
-│   ├── router.dart                # GoRouter navigation
-│   ├── database/                  # Drift (SQLite) local database
-│   ├── repositories/              # Data-access layer
-│   ├── services/                  # Peer persistence service
-│   ├── screens/                   # UI screens (home, chat, channels, onboarding, debug)
-│   └── shared/                    # Riverpod providers & reusable widgets
-├── packages/
-│   └── redpanda_light_client/     # P2P networking & crypto library
-├── integration_test/              # Flutter integration tests
-└── android/ ios/ web/ linux/ macos/ windows/   # Platform runners
-```
 
-## ✨ Features
+Your phone wraps each message in several layers of encryption, like an onion, and normally sends it through three
+randomly chosen nodes. Each one removes a layer and learns only the next stop. The last one puts the message into
+your friend's mailbox, where it waits until their phone picks it up. No node on the way can read it.
 
-- [x] **Protobuf Integration**: Fully functional command serialization/deserialization.
-- [x] **End-to-End Encryption**: ECC-based handshake with Diffie-Hellman shared secret derivation (using `pointycastle`).
-- [x] **Protocol Robustness**: Resolved race conditions in encryption activation; DNS/IP-based connection deduplication.
-- [x] **Peer Discovery**: Automatic peer list exchange with Kademlia-inspired routing.
-- [x] **Isolate-Based Client**: Key generation and networking run in a background isolate, keeping the UI responsive.
-- [x] **Local Database**: Message and peer persistence via Drift (SQLite).
-- [x] **Channel Management**: Create and join channels; share channel invites via QR codes.
-- [x] **Real-Time UI**: Connection status badge with live peer count tracking.
-- [x] **Onboarding Flow**: First-launch onboarding screen for new users.
-- [x] **Multi-Platform**: Verified on Android, iOS, Web, Linux, macOS, and Windows.
+## Try it
 
-## 🛠 Tech Stack
-
-| Layer              | Technology                          |
-|--------------------|-------------------------------------|
-| UI Framework       | Flutter / Dart                      |
-| State Management   | Riverpod                            |
-| Navigation         | GoRouter                            |
-| Local Database     | Drift (SQLite)                      |
-| Networking         | TCP Sockets (`dart:io`)             |
-| Cryptography       | PointyCastle (ECC, SHA-256)         |
-| Serialization      | Protocol Buffers (Protobuf)         |
-| QR Codes           | qr_flutter / mobile_scanner         |
-| Architecture       | Repository layer (guideline, unenforced) |
-
-## 📦 Getting Started
-
-### Prerequisites
-
-- Flutter SDK — the exact version pinned as `flutter-version:` in
-  `.github/workflows/flutter_ci.yml` (not "latest stable": the formatter's output
-  changes between Dart releases, so a different version fails CI on formatting)
-- Java 21+ (only if running the reference full node locally)
-- Protobuf compiler (`protoc`) and Dart plugin (only for protocol changes)
-
-### Setup
-
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/redPanda-project/redpanda-mobile.git
-   cd redpanda-mobile
-   ```
-
-2. **Install dependencies**:
-   ```bash
-   flutter pub get
-   cd packages/redpanda_light_client
-   flutter pub get
-   cd ../..
-   ```
-
-3. **Run code generation** (Drift database models):
-   ```bash
-   dart run build_runner build --delete-conflicting-outputs
-   ```
-
-4. **Run the app**:
-   ```bash
-   flutter run
-   ```
-
-## 🧪 Testing
-
-### Light Client – Unit & E2E Tests
+There is no ready-made download yet, so for now this takes some experience with developer tools. You need Git,
+[Flutter](https://docs.flutter.dev/get-started/install) with the Android SDK (use the version named as
+`flutter-version` in [`flutter_ci.yml`](.github/workflows/flutter_ci.yml)) and an Android phone with USB debugging
+switched on. For an iPhone you need a Mac with Xcode.
 
 ```bash
-cd packages/redpanda_light_client
-flutter test
+git clone https://github.com/redPanda-project/redpanda-mobile.git
+cd redpanda-mobile
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
+flutter run --release
 ```
 
-The light client includes tests for encryption handshakes, peer deduplication, connection logic, channel operations, backoff strategies, and full end-to-end client flows (E2E tests can interact with a local Java-based RedPanda full node).
+Do the same on a second phone, create a channel on one, scan its QR code with the other, and say hi. The app
+connects to our public test network by itself.
 
-### Main App – Integration Tests
+Want to help carry the network? [Run a node](https://github.com/redPanda-project/redpandaj#run-a-node).
 
-The tests in `integration_test/` drive two app instances; the header of each file
-describes how to run it. The emulator tests have a harness, see
-[`tool/emu_duo_e2e/README.md`](tool/emu_duo_e2e/README.md).
+## Privacy, honestly
 
-## ⚙️ CI/CD
+- **What is protected:** nodes cannot read your messages, and no single relay sees both ends of a conversation.
+- **What is not:** the node that keeps your mailbox sees your IP address and when messages arrive. The node that keeps
+  your friend's mailbox can usually tell which mailbox is yours. Someone who can watch the whole network can work out
+  who talks to whom.
+- **The network is still small,** and most of its nodes are run by the project. Until many independent people run
+  nodes, the detour over several nodes protects less than it could, and a message may take fewer stops.
+- **On your phone:** chats and their keys are stored without extra encryption, protected by the phone's own lock and
+  encryption. Android's automatic backup may copy them to your Google account.
+- **The QR code is the key to the chat.** Whoever sees it can join, so show it in person and do not send it around.
+- **Crash reports:** release builds, including the one from the steps above, send crash reports to Sentry. They are not
+  meant to contain chats or personal data, and you cannot switch them off yet. A separate diagnostics switch, off by
+  default, sends connection details such as mailbox ids and addresses for troubleshooting.
 
-A GitHub Actions workflow (`.github/workflows/flutter_ci.yml`) runs on every push to `main`/`develop`, on pull requests, nightly and on demand. Three jobs run side by side, and the job `build` is green only if all three are:
+The full picture, including known weaknesses, is in the
+[threat model](https://github.com/redPanda-project/docs/blob/main/docs/threat_model.adoc).
 
-1. **Light Client** (`package`): dependency install → format check → static analysis → unit tests.
-2. **Main App** (`app`): dependency install → format check → code generation → static analysis → tests.
-3. **E2E** (`e2e`): the light client against the latest RedPanda full node. Pushes and pull requests run a short selection; the nightly and manual runs (`gh workflow run flutter_ci.yml --ref <branch>`) run all suites.
+## What comes next
 
-## 🗺 Roadmap
+- **Replaceable cryptography**, including methods meant to withstand quantum computers. Parts are already in the
+  code, switched off.
+- **Push notifications**, so that phones can sleep, without telling Google and Apple more than necessary.
 
-- [x] Private Channel Implementation (QR-based key sharing).
-- [x] Message Persistence (Local Database via Drift).
-- [ ] Multi-device synchronization.
-- [ ] Enhanced Kademlia routing for mobile peers.
-- [ ] Push notifications for background message delivery.
-- [ ] Group channels with multi-party encryption.
+The [milestones](https://github.com/redPanda-project/docs/blob/main/docs/milestones/00_status_overview.md) show the
+details.
 
-## 🤝 Contributing
+## Take part
 
-1. Fork the repository.
-2. Create a feature branch from `develop`.
-3. Run `dart format .` and `flutter analyze` before submitting.
-4. Open a pull request targeting `develop`.
+Try it, break it and [tell us what happened](https://github.com/redPanda-project/redpanda-mobile/issues). Code is
+welcome too: branch from `main` and open a pull request. [docs/development.md](docs/development.md) explains the
+structure of the project, the tests and the CI.
 
----
-**[RedPanda Project](https://github.com/redPanda-project)** – *Secure, Private, Decentralized.*
+| Repository | What it is |
+|---|---|
+| **redpanda-mobile** | This app |
+| [redpandaj](https://github.com/redPanda-project/redpandaj) | The node that carries the network |
+| [docs](https://github.com/redPanda-project/docs) | Architecture, protocol and milestones |
+
+## License
+
+[GNU General Public License v3.0](LICENSE)

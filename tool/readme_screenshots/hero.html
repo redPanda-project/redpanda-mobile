@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- Title picture of the README, 1600x860. See render.sh. -->
+<meta charset="utf-8">
+<style>
+  * { margin: 0; box-sizing: border-box }
+  body { width: 1600px; height: 860px; overflow: hidden; position: relative;
+    font-family: Roboto, "Noto Sans", "DejaVu Sans", sans-serif; color: #fff1e6;
+    background: radial-gradient(900px 700px at 78% 30%, #b1502c 0, transparent 70%),
+      radial-gradient(700px 600px at 5% 100%, #5e2a4a 0, transparent 70%), #1d0f0c }
+  .text { position: absolute; left: 90px; top: 120px; width: 640px }
+  .text img { width: 230px; display: block; margin: 0 0 30px -8px; filter: drop-shadow(3px 0 0 #fff1e6) drop-shadow(-3px 0 0 #fff1e6) drop-shadow(0 3px 0 #fff1e6) drop-shadow(0 -3px 0 #fff1e6) }
+  h1 { font-size: 92px; letter-spacing: -2px; line-height: 1 }
+  p { font-size: 34px; line-height: 1.35; margin-top: 26px; color: #ffdccb }
+  .tags { margin-top: 36px; display: flex; gap: 14px; flex-wrap: wrap }
+  .tags span { font-size: 22px; padding: 10px 20px; border-radius: 99px;
+    background: #ffffff1c; border: 1px solid #ffffff38 }
+  .phone { position: absolute; border-radius: 52px; padding: 11px; background: #0c0706;
+    box-shadow: 0 40px 80px #0009, 0 0 0 2px #ffffff30 }
+  .phone img { width: 330px; display: block; border-radius: 42px }
+  .phone::after { content: ""; position: absolute; top: 25px; left: 50%; width: 15px; height: 15px;
+    margin-left: -7px; border-radius: 50%; background: #0c0706 }
+  .a { left: 790px; top: 130px; transform: rotate(-5deg) }
+  .b { left: 1170px; top: 60px; transform: rotate(4deg) }
+</style>
+<div class="text">
+  <img src="../../docs/images/logo.png" alt="">
+  <h1>RedPanda</h1>
+  <p>The messenger without a company in the middle.</p>
+  <div class="tags"><span>No phone number</span><span>No account</span><span>No central server</span><span>End-to-end encrypted</span></div>
+</div>
+<div class="phone a"><img src="../../docs/images/screen-chat.png" alt=""></div>
+<div class="phone b"><img src="../../docs/images/screen-group.png" alt=""></div>
