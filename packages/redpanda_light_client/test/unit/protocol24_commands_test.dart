@@ -157,6 +157,8 @@ void main() {
       );
       await waitFor(() => world.client.hopBundles.length == 2);
       expect(world.client.hopBundles.keys, contains(other.fingerprint));
+      final path = world.client.bundleHopsForTesting!.selectPath()!;
+      expect(path.hops, hasLength(2));
     });
 
     test('the old key fields of a list are ignored', () async {
