@@ -72,6 +72,7 @@ abstract final class StandardSuites {
     tombstoneEntries: 65536,
     negativeCacheEntries: 4096,
     negativeCacheSeconds: 600,
+    fetchesPerConnectionAndDay: 256,
   );
   static const int _day = 24 * 60 * 60;
 

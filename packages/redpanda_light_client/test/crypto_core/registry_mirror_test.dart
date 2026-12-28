@@ -152,11 +152,9 @@ const _suiteOrder = [
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
 /// Entries of `values.limits` and `values.lifetimes` Dart does not use yet:
-/// the room for early frames, which only an accepting node needs, and the key
-/// bundle fetch limit per connection.
+/// the room for early frames, which only an accepting node needs.
 const Map<String, int> _notImplementedLimits = {
   'handshakeEarlyFramesMaxBytes': 65536,
-  'bundleFetchesPerConnectionAndDay': 256,
 };
 const Map<String, int> _notImplementedLifetimes = {};
 
@@ -184,6 +182,7 @@ Map<String, int> _limits() {
     'handshakeOfferMaxBytes': handshake.offerMaxBytes,
     'handshakeAlertMaxBytes': handshake.alertMaxBytes,
     'handshakeMessageMaxBytes': handshake.messageMaxBytes,
+    'bundleFetchesPerConnectionAndDay': bundle.fetchesPerConnectionAndDay,
   };
 }
 

@@ -298,6 +298,56 @@ final class WirePolicyAnswer {
   Uint8List encode() => (_Writer()..bytes(1, signedPolicy)).take();
 }
 
+/// `KeyBundleRequest`.
+final class WireKeyBundleRequest {
+  final Uint8List fingerprint;
+
+  WireKeyBundleRequest(List<int> fingerprint)
+    : fingerprint = _copy(fingerprint);
+
+  factory WireKeyBundleRequest.parse(List<int> input) =>
+      WireKeyBundleRequest(_onlyBytes(input));
+
+  Uint8List encode() => (_Writer()..bytes(1, fingerprint)).take();
+}
+
+/// `KeyBundleAnswer`.
+final class WireKeyBundleAnswer {
+  final Uint8List fingerprint;
+  final Uint8List signedKeyBundle;
+
+  WireKeyBundleAnswer({
+    List<int> fingerprint = const [],
+    List<int> signedKeyBundle = const [],
+  }) : fingerprint = _copy(fingerprint),
+       signedKeyBundle = _copy(signedKeyBundle);
+
+  factory WireKeyBundleAnswer.parse(List<int> input) {
+    var fingerprint = _empty;
+    var signedKeyBundle = _empty;
+    _scan(input, (reader, tag) {
+      switch ((tag.field, tag.type)) {
+        case (1, WireType.lengthDelimited):
+          fingerprint = reader.bytes();
+        case (2, WireType.lengthDelimited):
+          signedKeyBundle = reader.bytes();
+        default:
+          reader.skip(tag);
+      }
+    });
+    return WireKeyBundleAnswer(
+      fingerprint: fingerprint,
+      signedKeyBundle: signedKeyBundle,
+    );
+  }
+
+  Uint8List encode() =>
+      (_Writer()
+            ..bytes(1, fingerprint)
+            ..bytes(2, signedKeyBundle))
+          .take();
+}
+
 /// Hands every field of [input] to [field], which reads or skips its value.
 void _scan(
   List<int> input,
