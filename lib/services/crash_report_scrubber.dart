@@ -24,6 +24,10 @@ final _inputStarts = [
   RegExp(r'Sorry, |\w+Companion\('),
   // File paths, peer addresses and URLs of dart:io exceptions.
   RegExp(', (?:path|address|uri) ?='),
+  // HEX.decode of package:hex appends the whole input.
+  RegExp(r'(Non-hex character detected).*'),
+  // SocketException of a name that does not resolve.
+  RegExp(r'(Failed host lookup).*'),
 ];
 
 /// The part of an error text that may be sent.

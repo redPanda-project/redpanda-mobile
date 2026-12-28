@@ -8,6 +8,8 @@ import 'package:drift/drift.dart'
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hex/hex.dart';
+import 'package:redpanda/services/crash_report_scrubber.dart';
 import 'package:redpanda/services/crash_reports.dart';
 import 'package:redpanda/services/field_diagnostics.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -50,8 +52,20 @@ class _BrokenMessage extends SentryMessage {
 
 /// The real uploader, without the network probe.
 class _Uploader extends SentryDiagUploader {
+  final _sends = <Future<void>>[];
+
   @override
   Future<bool> probe() async => true;
+
+  @override
+  Future<void> send(String body, Map<String, SentryAttribute> attributes) {
+    final sent = super.send(body, attributes);
+    _sends.add(sent);
+    return sent;
+  }
+
+  /// Completes once every log sent so far is in the SDK's buffer.
+  Future<void> buffered() => Future.wait(_sends);
 }
 
 void main() {
@@ -157,6 +171,7 @@ void main() {
     late _Transport transport;
     late SentryOptions options;
     late Directory dir;
+    late _Uploader uploader;
     FlutterExceptionHandler? flutterOnError;
     ErrorCallback? platformOnError;
     FieldDiagnosticsService? diagnostics;
@@ -167,6 +182,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       dir = Directory.systemTemp.createTempSync('crash_reports');
       transport = _Transport();
+      uploader = _Uploader();
       flutterOnError = FlutterError.onError;
       platformOnError = PlatformDispatcher.instance.onError;
     });
@@ -202,7 +218,7 @@ void main() {
     Future<FieldDiagnosticsService> newDiagnostics() async =>
         diagnostics = FieldDiagnosticsService(
           directory: () async => dir,
-          uploader: _Uploader(),
+          uploader: uploader,
           uploadInterval: const Duration(hours: 1),
           releaseMode: true,
         );
@@ -243,6 +259,7 @@ void main() {
         transport.items.any((item) => item.$2.contains(marker));
 
     Future<void> flushLogs() async {
+      await uploader.buffered();
       // ignore: invalid_use_of_internal_member
       await options.telemetryProcessor.flush();
     }
@@ -257,7 +274,7 @@ void main() {
           await Sentry.addBreadcrumb(Breadcrumb(message: 'secret-crumb'));
           Sentry.startTransaction('tx', 'op').finish();
           Sentry.metrics.count('metric', 1);
-          Sentry.logger.info('plain log');
+          await Sentry.logger.info('plain log');
           final names = await raise();
           if (diag) await service.uploadNow();
           await flushLogs();
@@ -295,6 +312,16 @@ void main() {
         'executing statement',
       );
 
+      /// What package:hex really throws, so a new wording is noticed.
+      FormatException hexError() {
+        try {
+          HEX.decode('$secret key');
+        } on FormatException catch (e) {
+          return e;
+        }
+        throw StateError('decoded');
+      }
+
       final errors = <String, Object Function()>{
         'sqlite': sqlite,
         'wrapped by drift': () =>
@@ -313,6 +340,12 @@ void main() {
             return e;
           }
         },
+        'hex': hexError,
+        'hex wrapped': () =>
+            DriftWrappedException(message: 'hint', cause: hexError()),
+        'hex prefixed': () => StateError('loading failed: ${hexError()}'),
+        'host lookup': () =>
+            const SocketException("Failed host lookup: '$secret.invalid'"),
         'argument value': () =>
             ArgumentError.value('$secret: value', 'name', 'too long'),
         'argument value alone': () => ArgumentError.value('$secret value'),
@@ -399,6 +432,47 @@ void main() {
         expect(event['contexts'], containsPair('dart', isNotNull));
       });
 
+      test('the start of a hex or host lookup error stays', () {
+        expect(
+          scrubCrashText('${hexError()}'),
+          'FormatException: Non-hex character detected',
+        );
+        expect(
+          scrubCrashText("SocketException: Failed host lookup: '$secret'"),
+          'SocketException: Failed host lookup',
+        );
+      });
+
+      test('a mechanism keeps no description, data or meta', () {
+        final exception = SentryException(
+          type: 'StateError',
+          value: 'failed',
+          mechanism: Mechanism(
+            type: 'generic',
+            description: secret,
+            helpLink: secret,
+            data: {'d': secret},
+            meta: {'m': secret},
+            handled: false,
+            synthetic: true,
+            isExceptionGroup: true,
+            source: 'cause',
+            exceptionId: 2,
+            parentId: 1,
+          ),
+        );
+        scrubCrashEvent(SentryEvent(exceptions: [exception]), Hint());
+        expect(exception.mechanism!.toJson(), {
+          'type': 'generic',
+          'handled': false,
+          'synthetic': true,
+          'is_exception_group': true,
+          'source': 'cause',
+          'exception_id': 2,
+          'parent_id': 1,
+        });
+      });
+
       test('message template, extra, tags and hints are dropped', () async {
         await start('yes');
         await Sentry.captureEvent(
@@ -460,7 +534,7 @@ void main() {
 
       await service.setEnabled(false);
       expect(options.enableLogs, isFalse);
-      Sentry.logger.info('after off');
+      await Sentry.logger.info('after off');
       await raise();
       await flushLogs();
       expect(transport.of('log'), hasLength(1));
