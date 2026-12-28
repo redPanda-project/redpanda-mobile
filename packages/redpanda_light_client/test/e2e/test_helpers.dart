@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:hex/hex.dart';
+import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
+import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
@@ -8,6 +11,7 @@ import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:test/test.dart';
 
 import '../helpers/wait_for.dart';
+import 'redpanda_node_launcher.dart';
 
 // The topology lock (bound loopback port 59557) is gone (T30): every
 // multi-node suite now uses suite-private ports and seeds its relays
@@ -44,6 +48,16 @@ Future<void> waitForRelayCandidates(
   Set<String> relayAddresses, {
   required String who,
 }) {
+  // Protocol 24 takes no hop keys from peer lists, and a bundle names no
+  // address: wait for one per relay and per other node the client is at.
+  if (client.protocol24) {
+    return waitForHopBundles(
+      client,
+      relayAddresses.length +
+          client.activePeerAddresses.difference(relayAddresses).length,
+      who: who,
+    );
+  }
   int known() => client
       .getDebugPeerStats()
       .where(
@@ -63,6 +77,53 @@ Future<void> waitForRelayCandidates(
         'candidates with encryption keys',
   );
 }
+
+/// Waits until the protocol-24 [client] holds [count] usable key bundles, which
+/// is what it chooses hops from.
+Future<void> waitForHopBundles(
+  RedPandaLightClient client,
+  int count, {
+  required String who,
+}) => waitFor(
+  () => client.hopBundles.length >= count,
+  timeout: const Duration(seconds: 120),
+  interval: const Duration(seconds: 1),
+  onPoll: client.requestPeerLists,
+  message: () =>
+      '$who has only ${client.hopBundles.length} of $count usable key bundles',
+);
+
+/// The node ids (hex) of protocol-24 [relays] by port, from the fingerprint each
+/// logged and the bundles [client] holds: the peer table knows no id of a node
+/// the client is not connected to. Waits until all are there.
+Future<Map<int, String>> waitForRelayIds(
+  RedPandaLightClient client,
+  List<RedPandaNodeLauncher> relays,
+) async {
+  Map<int, String> known() => nodeIdsByPort({
+    for (final relay in relays) relay.port: relay.fingerprintPrefix,
+  }, client.hopBundles.keys);
+  await waitFor(
+    () => known().length == relays.length,
+    timeout: const Duration(seconds: 120),
+    interval: const Duration(seconds: 1),
+    onPoll: client.requestPeerLists,
+    message: () => 'ids of ${known().length} of ${relays.length} relays known',
+  );
+  return known();
+}
+
+/// The node id of each port whose fingerprint prefix starts one of
+/// [fingerprints].
+Map<int, String> nodeIdsByPort(
+  Map<int, String?> prefixes,
+  Iterable<Fingerprint> fingerprints,
+) => {
+  for (final MapEntry(key: port, value: prefix) in prefixes.entries)
+    for (final fingerprint in fingerprints)
+      if (prefix != null && HEX.encode(fingerprint.bytes).startsWith(prefix))
+        port: HEX.encode(fingerprint.bytes.sublist(0, NodeId.length)),
+};
 
 /// Accumulates messages delivered to [client] via its production delivery
 /// path — the mailbox poll loop, which decrypts fetched items and publishes
