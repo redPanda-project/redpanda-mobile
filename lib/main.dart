@@ -1,10 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/router.dart';
+import 'package:redpanda/services/crash_reports.dart';
 import 'package:redpanda/services/field_diagnostics.dart';
 import 'package:redpanda/services/field_logging.dart';
 import 'package:redpanda/services/foreground_service.dart';
@@ -13,14 +13,6 @@ import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
-import 'package:sentry/sentry.dart';
-
-/// Public client key for the redpanda-mobile Sentry project (crash reporting
-/// only — no tracing, no PII). Pure Dart `sentry` package on purpose: the
-/// `sentry_flutter` native plugin (JNI interop since 9.x) destabilized the
-/// light client's worker-isolate networking in the emulator E2E gate.
-const _sentryDsn =
-    'https://193dc757933e3ea94c9b1c7ca51aba5d@o235168.ingest.us.sentry.io/4511756564496384';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,35 +29,12 @@ Future<void> main() async {
   } catch (e) {
     debugPrint('Failed to restore field diagnostics setting: $e');
   }
+  final crashReports = CrashReportService.instance;
+  await crashReports.init();
   RpDiag.emit(DiagEvt.appLifecycle, {DiagKey.state: 'start'});
-  if (!kReleaseMode) {
-    // Debug and profile runs (dev, E2E gate) report crashes locally;
-    // keep Sentry to field release builds.
-    runApp(const ProviderScope(child: MyApp()));
-    return;
-  }
-  await Sentry.init((options) {
-    options.dsn = _sentryDsn;
-    options.tracesSampleRate = 0;
-    options.sendDefaultPii = false;
-    // T180 field diagnostics (testnet only, opt-in): structured logs are
-    // on only while the switch is; beforeSendLog drops any log otherwise
-    // and restores each event's original device time.
-    options.enableLogs = RpDiag.enabled;
-    options.beforeSendLog = FieldDiagnosticsService.beforeSendLog;
-    SentryDiagUploader.options = options;
-    SentryDiagUploader.probeHost = Uri.parse(_sentryDsn).host;
-  });
-  FlutterError.onError = (details) {
-    FlutterError.presentError(details);
-    unawaited(
-      Sentry.captureException(details.exception, stackTrace: details.stack),
-    );
-  };
-  PlatformDispatcher.instance.onError = (error, stack) {
-    unawaited(Sentry.captureException(error, stackTrace: stack));
-    return true;
-  };
+  // Debug and profile runs (dev, E2E gate) report errors locally only;
+  // Sentry runs in field release builds.
+  if (crashReports.available) await startSentry(crashReports);
   runApp(const ProviderScope(child: MyApp()));
 }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:redpanda/screens/crash_report_section.dart';
 import 'package:redpanda/screens/field_diagnostics_section.dart';
 import 'package:redpanda/services/field_logging.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -27,6 +28,7 @@ class DebugPeerStatsScreen extends ConsumerWidget {
           onChanged: (value) =>
               ref.read(fieldLoggingProvider.notifier).setEnabled(value),
         ),
+        const CrashReportSection(),
         // T180: testnet-only, renders nothing elsewhere.
         const FieldDiagnosticsSection(),
       ],
@@ -67,10 +69,11 @@ class DebugPeerStatsScreen extends ConsumerWidget {
           });
 
           if (peerStatsList.isEmpty) {
-            return Column(
+            return ListView(
               children: [
                 loggingToggle,
-                const Expanded(
+                const Padding(
+                  padding: EdgeInsets.all(32),
                   child: Center(child: Text('No peers known yet.')),
                 ),
               ],
