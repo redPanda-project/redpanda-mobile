@@ -27,6 +27,7 @@ import '../helpers/fake_time.dart';
 import '../helpers/memory_crypto_store.dart';
 import '../helpers/node24.dart';
 import '../helpers/policy_vectors.dart';
+import '../helpers/scripted_socket.dart';
 import '../helpers/socket24.dart';
 import '../helpers/wait_for.dart';
 
@@ -186,6 +187,54 @@ void main() {
       await world.time.advance(const Duration(seconds: 3));
       expect(world.got(Command24.keyBundleRequest), isEmpty);
       expect(world.client.hopBundles.keys, [identity.fingerprint]);
+    });
+
+    test('a closed connection leaves no connection and no timer', () async {
+      final world = await _World.connect(identity, channelKey: false);
+      final hopBundles = world.client.hopBundlesForTesting!;
+      expect(hopBundles.activity, (connections: 1, timer: true));
+      world.socket.drop();
+      await waitFor(
+        () => hopBundles.activity == (connections: 0, timer: false),
+      );
+    });
+
+    test('a protocol-23 peer list leads to no request', () async {
+      ActivePeer.plaintextTransportForTesting = true;
+      addTearDown(() => ActivePeer.plaintextTransportForTesting = false);
+      final time = FakeTime(DateTime.now());
+      final repository = InMemoryPeerRepository();
+      final socket = ScriptedSocket();
+      final commands = <int>[];
+      socket.onCommandFrame = (command, _) => commands.add(command);
+      final keys = await KeyPair.generate();
+      final client = RedPandaLightClient(
+        selfNodeId: NodeId.fromPublicKey(keys),
+        selfKeys: keys,
+        seeds: [_node],
+        peerRepository: repository,
+        socketFactory: (host, port) async => socket,
+        createTimer: time.create,
+      );
+      addTearDown(client.disconnect);
+      await useMemoryCryptoStore(client);
+      await waitFor(
+        () => client.peerForTesting(_node)?.canSendCommands == true,
+      );
+      socket.replyCommand(
+        8,
+        (SendPeerList()
+              ..peers.add(
+                _entry('10.0.0.2', 2, identity.fingerprint.bytes)
+                  ..bundleSeq = Int64(1),
+              ))
+            .writeToBuffer(),
+      );
+      await waitFor(() => repository.getPeer('10.0.0.2:2') != null);
+      await pumpEventQueue();
+      expect(commands, isNot(contains(Command24.keyBundleRequest.byte)));
+      expect(client.hopBundlesForTesting, isNull);
+      expect(time.pending, isEmpty);
     });
 
     test('with the switch off there is none and no timer', () async {

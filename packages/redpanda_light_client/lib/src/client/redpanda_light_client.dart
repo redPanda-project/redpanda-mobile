@@ -391,6 +391,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// Fetches the key bundles of possible hops; null until [cryptoReady].
   HopBundles<ActivePeer>? _hopBundles;
 
+  @visibleForTesting
+  HopBundles<ActivePeer>? get hopBundlesForTesting => _hopBundles;
+
   /// The verified, unexpired and policy-accepted key bundles known now; empty
   /// without [protocol24].
   Map<Fingerprint, VerifiedBundle> get hopBundles =>

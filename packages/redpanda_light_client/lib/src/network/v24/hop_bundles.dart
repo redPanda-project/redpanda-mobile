@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
+
 import '../../crypto/identity/identity.dart';
 import '../../generated/crypto.pb.dart';
 import 'link24.dart' show TimerFactory;
@@ -17,9 +19,17 @@ typedef BundleHint = ({Fingerprint fingerprint, int seq});
 ///
 /// One request is open per connection and per identity. Requests go out one at
 /// a time, [spacing] apart. Without a connection there is no timer.
+///
+/// A missing or ending bundle is asked for at the identity itself if it is
+/// connected, then at a node that named it, then at the others, at each of them
+/// once before the first one again. A bundle that is held and only named with
+/// a higher `seq` is asked for at the node that named that `seq`.
 final class HopBundles<C extends Object> {
-  /// With this many usable bundles no missing one is asked for.
+  /// With this many usable bundles no missing one is asked for. Of what one
+  /// connected node names, only [nodeShare] count towards it while another one
+  /// has names that are not fetched.
   static const int target = 32;
+  static const int nodeShare = target ~/ 2;
 
   /// How long a request is open (`KeyBundleRequest` in `crypto.proto`).
   static const Duration answerDeadline = Duration(seconds: 10);
@@ -44,6 +54,17 @@ final class HopBundles<C extends Object> {
   static const int maxHintsPerNode = 200;
   static const int maxHintingNodes = 8;
 
+  /// Requests of one connection within a day for a newer `seq` of a bundle
+  /// that is held. They count towards the daily limit as well.
+  static const int maxSeqRequests = 16;
+
+  /// After this many answers that did not bear out its `seq`, the `seq` hints
+  /// of a connection are left aside.
+  static const int maxUnmetHints = 3;
+
+  /// Nodes remembered as asked for one identity.
+  static const int maxTried = 16;
+
   /// Pauses remembered.
   static const int maxPauses = 2048;
 
@@ -62,7 +83,8 @@ final class HopBundles<C extends Object> {
 
   final Map<C, _Connection> _connections = {};
 
-  /// By the node that named them, the one heard last at the end.
+  /// By the node that named them, the one heard last at the end: each identity
+  /// with the `seq` that node has named, 0 for none.
   final Map<Fingerprint, Map<Fingerprint, int>> _hints = {};
 
   final Map<Fingerprint, _Pause> _pauses = {};
@@ -92,6 +114,11 @@ final class HopBundles<C extends Object> {
   /// The number of hints held.
   int get hintCount => _hints.values.fold(0, (sum, of) => sum + of.length);
 
+  /// The number of connections and whether the step timer runs.
+  @visibleForTesting
+  ({int connections, bool timer}) get activity =>
+      (connections: _connections.length, timer: _timer?.isActive ?? false);
+
   /// A connection to the authenticated [node] stands.
   void connected(C connection, Fingerprint node) {
     if (_closed) return;
@@ -106,7 +133,11 @@ final class HopBundles<C extends Object> {
     if (open != null && !open.judging) {
       open.timer.cancel();
       // no pause, but another connection is asked first
-      _pauseOf(open.fingerprint).asked = gone.node;
+      _tried(_pauseOf(open.fingerprint), gone.node);
+    }
+    // a `seq` hint lasts as long as its node is connected
+    if (!_connections.values.any((c) => c.node == gone.node)) {
+      _hints[gone.node]?.updateAll((_, _) => 0);
     }
     if (_connections.isEmpty) {
       _timer?.cancel();
@@ -155,9 +186,10 @@ final class HopBundles<C extends Object> {
     }
     open.timer.cancel();
     var success = false;
+    var answered = 0;
     if (answer.signedKeyBundle.isEmpty) {
       // does not count towards the daily limit
-      from.fetched--;
+      if (from.day == open.day) from.fetched--;
     } else {
       open.judging = true;
       try {
@@ -165,17 +197,24 @@ final class HopBundles<C extends Object> {
           answer.signedKeyBundle,
           open.fingerprint,
         );
-        success =
-            !_expiring(bundle) &&
-            bundle.content.seq >= _hintedSeq(open.fingerprint);
+        // a newer `seq` named elsewhere is asked for there
+        success = !_expiring(bundle);
+        answered = bundle.content.seq;
       } on BundleException catch (e) {
         if (e.reason == BundleReason.anchorSignature) from.badSignatures++;
+        // the one held is as good as before
+        success = open.forSeq && e.reason == BundleReason.seqNotHigher;
       } catch (_) {
         // counts as an unsuccessful request
       }
     }
     if (_closed) return;
     from.open = null;
+    final named = _hints[from.node];
+    if (open.forSeq && answered < (named?[open.fingerprint] ?? 0)) {
+      named![open.fingerprint] = 0;
+      from.unmetHints++;
+    }
     if (success) {
       _pauses.remove(open.fingerprint);
     } else {
@@ -212,12 +251,16 @@ final class HopBundles<C extends Object> {
     if (wait > maxPause) wait = maxPause;
     pause
       ..failures += 1
-      ..until = _elapsed() + wait
-      ..asked = node;
+      ..until = _elapsed() + wait;
+    _tried(pause, node);
   }
 
-  int _hintedSeq(Fingerprint fingerprint) =>
-      _hints.values.fold(0, (seq, of) => math.max(seq, of[fingerprint] ?? 0));
+  void _tried(_Pause pause, Fingerprint node) {
+    pause.tried
+      ..remove(node)
+      ..add(node);
+    if (pause.tried.length > maxTried) pause.tried.remove(pause.tried.first);
+  }
 
   bool _expiring(VerifiedBundle bundle) =>
       bundle.content.notAfter - _unixSeconds() <= expiryMargin.inSeconds;
@@ -264,19 +307,20 @@ final class HopBundles<C extends Object> {
         }
         final pause = _pauses[fingerprint];
         if (pause != null && _elapsed() < pause.until) continue;
-        if (held == null ||
-            _expiring(held) ||
-            held.content.seq < _hintedSeq(fingerprint)) {
-          due.add((fingerprint, held));
-        }
+        due.add((fingerprint, held));
       }
-      final full = view.values.where((b) => !_expiring(b)).length >= target;
+      final usable = {
+        for (final MapEntry(:key, :value) in view.entries)
+          if (!_expiring(value)) key,
+      };
       for (final (fingerprint, held) in due) {
-        // at the target only what counts towards it is renewed
-        if (full && (held == null || _expiring(held))) continue;
-        final connection = _connectionFor(fingerprint);
+        final forSeq = held != null && !_expiring(held);
+        if (!forSeq && _full(fingerprint, usable)) continue;
+        final connection = forSeq
+            ? _connectionForSeq(fingerprint, held.content.seq)
+            : _connectionFor(fingerprint);
         if (connection == null) continue;
-        _ask(connection, fingerprint);
+        _ask(connection, fingerprint, forSeq: forSeq);
         return _wake(spacing);
       }
       _wake(idleInterval);
@@ -285,51 +329,109 @@ final class HopBundles<C extends Object> {
     }
   }
 
-  /// A free connection within its daily limit, another one than was asked for
-  /// this identity last if there is any.
-  C? _connectionFor(Fingerprint fingerprint) {
-    final last = _pauses[fingerprint]?.asked;
-    final now = _elapsed();
-    C? again;
-    var others = false;
-    for (final MapEntry(key: connection, value: state)
-        in _connections.entries) {
-      if (!_usable(connection)) continue;
-      // days count from the start of the connection
-      final day = (now - state.since).inHours ~/ 24;
-      if (day != state.day) {
-        state
-          ..day = day
-          ..fetched = 0
-          ..badSignatures = 0;
+  /// Whether [usable] bundles are enough to leave [fingerprint] be. For a name
+  /// of a connected node, what another one has beyond [nodeShare] does not
+  /// count.
+  bool _full(Fingerprint fingerprint, Set<Fingerprint> usable) {
+    if (usable.length < target) return false;
+    final names = [
+      for (final node in {for (final c in _connections.values) c.node})
+        ?_hints[node],
+    ];
+    return !names.where((own) => own.containsKey(fingerprint)).any((own) {
+      var excess = 0;
+      for (final other in names) {
+        final theirs = other.keys
+            .where((f) => usable.contains(f) && !own.containsKey(f))
+            .length;
+        excess = math.max(excess, theirs - nodeShare);
       }
-      if (state.fetched >= _dailyLimit ||
-          state.badSignatures >= maxBadSignatures) {
-        continue;
-      }
-      if (state.node != last) {
-        others = true;
-        if (state.open == null) return connection;
-      } else if (state.open == null) {
-        again = connection;
-      }
-    }
-    return others ? null : again;
+      return usable.length - excess < target;
+    });
   }
 
-  void _ask(C connection, Fingerprint fingerprint) {
+  /// Whether [connection] may be asked at all now; starts its next day.
+  bool _mayAsk(C connection, _Connection state) {
+    if (!_usable(connection)) return false;
+    // days count from the start of the connection
+    final day = (_elapsed() - state.since).inHours ~/ 24;
+    if (day != state.day) {
+      state
+        ..day = day
+        ..fetched = 0
+        ..seqFetched = 0
+        ..badSignatures = 0;
+    }
+    return state.fetched < _dailyLimit &&
+        state.badSignatures < maxBadSignatures;
+  }
+
+  /// The free connection to ask for a missing or ending bundle.
+  C? _connectionFor(Fingerprint fingerprint) {
+    final eligible = [
+      for (final MapEntry(:key, :value) in _connections.entries)
+        if (_mayAsk(key, value)) (key, value),
+    ];
+    final tried = _pauses[fingerprint]?.tried ?? <Fingerprint>{};
+    var open = [
+      for (final c in eligible)
+        if (!tried.contains(c.$2.node)) c,
+    ];
+    if (open.isEmpty && eligible.isNotEmpty) {
+      // all have been asked: from the start, but not the last one again
+      final last = tried.lastOrNull;
+      open = [
+        for (final c in eligible)
+          if (c.$2.node != last) c,
+      ];
+      if (open.isEmpty) open = eligible;
+      tried.clear();
+      if (last != null) tried.add(last);
+    }
+    int rank(Fingerprint node) => node == fingerprint
+        ? 0
+        : (_hints[node]?.containsKey(fingerprint) ?? false)
+        ? 1
+        : 2;
+    (C, _Connection)? best;
+    for (final c in open) {
+      if (c.$2.open != null) continue;
+      if (best == null || rank(c.$2.node) < rank(best.$2.node)) best = c;
+    }
+    return best?.$1;
+  }
+
+  /// A free connection whose node has named a higher `seq` than [held].
+  C? _connectionForSeq(Fingerprint fingerprint, int held) {
+    for (final MapEntry(key: connection, value: state)
+        in _connections.entries) {
+      if ((_hints[state.node]?[fingerprint] ?? 0) <= held) continue;
+      if (_mayAsk(connection, state) &&
+          state.open == null &&
+          state.seqFetched < maxSeqRequests &&
+          state.unmetHints < maxUnmetHints) {
+        return connection;
+      }
+    }
+    return null;
+  }
+
+  void _ask(C connection, Fingerprint fingerprint, {required bool forSeq}) {
     final state = _connections[connection]!;
     late final _Request request;
     request = _Request(
       fingerprint,
       _elapsed(),
+      state.day,
+      forSeq,
       _createTimer(answerDeadline, () {
         if (identical(state.open, request)) _expire(state, request);
       }),
     );
     state
       ..open = request
-      ..fetched += 1;
+      ..fetched += 1
+      ..seqFetched += forSeq ? 1 : 0;
     _send(
       connection,
       KeyBundleRequest(fingerprint: fingerprint.bytes).writeToBuffer(),
@@ -346,14 +448,22 @@ final class _Connection {
   _Request? open;
   int day = 0;
   int fetched = 0;
+  int seqFetched = 0;
   int badSignatures = 0;
+  int unmetHints = 0;
 }
 
 final class _Request {
-  _Request(this.fingerprint, this.sent, this.timer);
+  _Request(this.fingerprint, this.sent, this.day, this.forSeq, this.timer);
 
   final Fingerprint fingerprint;
   final Duration sent;
+
+  /// The day of its connection it was sent in.
+  final int day;
+
+  /// Only a newer `seq` of a held bundle is wanted.
+  final bool forSeq;
   final Timer timer;
 
   /// Its answer is being verified.
@@ -364,6 +474,6 @@ final class _Pause {
   int failures = 0;
   Duration until = Duration.zero;
 
-  /// The node asked last.
-  Fingerprint? asked;
+  /// The nodes asked without success, the last one at the end.
+  final Set<Fingerprint> tried = {};
 }

@@ -214,7 +214,6 @@ void main() {
     ('an empty', (w) async => const []),
     ('a corrupt', (w) async => const [1, 2, 3]),
     ('a wrongly signed', (w) => w.bundle(100, signer: 7)),
-    ('a lower seq', (w) => w.bundle(100, seq: 4)),
     ('an expiring', (w) => w.bundle(100, notAfter: _now + 3600)),
     ('no', (w) async => const [0]),
   ]) {
@@ -269,6 +268,150 @@ void main() {
     w.time.now = w.time.now.add(HopBundles.answerDeadline);
     await w.answer('a', 100, await w.bundle(100));
     expect(w.hops.view, hasLength(1));
+  });
+
+  test('each connection is asked, the one that named it first', () async {
+    await w.connect('a', 1);
+    await w.connect('b', 2);
+    await w.connect('c', 3);
+    w.hint('c', [100]);
+    await w.step();
+    for (var i = 0; i < 2; i++) {
+      await w.answer(w.sent.last.connection, 100);
+      await w.step(const Duration(minutes: 5));
+    }
+    expect(w.sent.map((s) => s.connection), ['c', 'a', 'b', 'c']);
+  });
+
+  test('a connected node is asked for its own bundle', () async {
+    await w.connect('a', 1);
+    await w.connect('b', 2);
+    w.hint('a', [2]);
+    await w.step(const Duration(days: 19, minutes: 2));
+    expect(
+      w.sent.firstWhere((s) => s.fingerprint == w.print(2)).connection,
+      'b',
+    );
+  });
+
+  test('a newer seq is asked of the node that named it', () async {
+    await w.connect('a', 1);
+    await w.connect('b', 2);
+    await w.verifier.verify(await w.bundle(100));
+    w.hint('a', [100]);
+    w.hint('b', [100], seq: 9);
+    await w.step();
+    expect(w.sent.single.connection, 'b');
+  });
+
+  for (final (name, signed) in <(String, Future<List<int>> Function(_World))>[
+    ('an empty', (w) async => const []),
+    ('the held', (w) => w.bundle(100)),
+    ('an older', (w) => w.bundle(100, seq: 4)),
+  ]) {
+    test('$name answer drops the named seq without a pause', () async {
+      await w.connect('a', 1);
+      for (var i = 100; i < 105; i++) {
+        await w.verifier.verify(await w.bundle(i));
+      }
+      w.hint('a', [for (var i = 100; i < 105; i++) i], seq: 9);
+      for (var i = 0; i < 3; i++) {
+        await w.step();
+        final id = 100 + i;
+        await w.answer('a', id, id == 100 ? await signed(w) : const []);
+      }
+      await w.step(const Duration(hours: 3));
+      expect(w.sent, hasLength(3), reason: 'no further hint is followed');
+    });
+  }
+
+  test('a seq hint ends with the connection of its sender', () async {
+    await w.connect('a', 1);
+    await w.connect('b', 2);
+    await w.verifier.verify(await w.bundle(100));
+    w.hint('a', [100], seq: 9);
+    w.hops.closed('a');
+    w.hops.connected('a', w.print(1));
+    await w.step(const Duration(hours: 1));
+    expect(w.sent, isEmpty);
+  });
+
+  test('an older bundle for a newer seq sets no pause', () async {
+    await w.connect('a', 1);
+    await w.connect('b', 2);
+    await w.verifier.verify(await w.bundle(100));
+    w.hint('a', [100], seq: 9);
+    await w.step();
+    await w.answer('a', 100, await w.bundle(100, seq: 4));
+    w.hint('b', [100], seq: 9);
+    await w.step();
+    expect(w.sent.map((s) => s.connection), ['a', 'b']);
+  });
+
+  test('requests for a newer seq have a daily share of their own', () async {
+    await w.connect('a', 1);
+    const count = HopBundles.maxSeqRequests + 4;
+    for (var i = 0; i < count; i++) {
+      await w.verifier.verify(await w.bundle(100 + i));
+    }
+    w.hint('a', [for (var i = 0; i < count; i++) 100 + i], seq: 6);
+    for (var i = 0; i < count; i++) {
+      await w.step();
+      if (w.sent.length > i) {
+        await w.answer('a', 100 + i, await w.bundle(100 + i, seq: 6));
+      }
+    }
+    expect(w.sent, hasLength(HopBundles.maxSeqRequests));
+    w.hint('a', [200]);
+    await w.step(HopBundles.idleInterval);
+    expect(asked().last, w.print(200));
+  });
+
+  test('a second node gets its share of the target', () async {
+    await w.connect('a', 1);
+    w.hint('a', [for (var i = 100; i < 200; i++) i]);
+    Future<void> serve(int steps) async {
+      var n = w.sent.length;
+      for (var s = 0; s < steps; s++) {
+        await w.step();
+        while (n < w.sent.length) {
+          final r = w.sent[n++];
+          final id = [
+            for (var i = 100; i < 320; i++) i,
+          ].firstWhere((i) => w.print(i) == r.fingerprint);
+          await w.answer(r.connection, id, await w.bundle(id));
+        }
+      }
+    }
+
+    await serve(60);
+    final first = w.sent.length;
+    await w.connect('b', 2);
+    w.hint('b', [for (var i = 300; i < 320; i++) i]);
+    await serve(120);
+    // half of the target is left, less the two connected nodes
+    expect(w.sent.length - first, HopBundles.target - HopBundles.nodeShare - 2);
+  });
+
+  test('no request after three bad signatures, for a day', () async {
+    await w.connect('a', 1);
+    w.hint('a', [100, 101, 102, 103]);
+    for (var i = 100; i < 103; i++) {
+      await w.step();
+      await w.answer('a', i, await w.bundle(i, signer: 7));
+    }
+    await w.step(const Duration(hours: 23));
+    expect(w.sent, hasLength(3));
+    await w.step(const Duration(hours: 2));
+    expect(w.sent.length, greaterThan(3));
+  });
+
+  test('the hints of eight nodes are kept', () async {
+    for (var n = 1; n <= 9; n++) {
+      await w.connect('$n', n);
+      w.hint('$n', [100 + n]);
+    }
+    expect(w.hops.hintCount, HopBundles.maxHintingNodes);
   });
 
   test('a higher hinted seq is fetched', () async {
