@@ -584,6 +584,7 @@ class RedPandaLightClient implements RedPandaClient {
             peer.policyChanged();
           }
           _renewal?.policyChanged();
+          _hopBundles?.policyChanged();
           for (final peer in _sendablePeers.toList()) {
             _renewal?.consider(peer);
           }
