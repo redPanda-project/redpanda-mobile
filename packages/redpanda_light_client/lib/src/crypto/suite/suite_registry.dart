@@ -328,6 +328,10 @@ final class SuiteRegistry {
   HandshakeLimits get handshakeLimits =>
       _handshakeLimits ?? (throw StateError('no handshake limits registered'));
 
+  /// The longest lifetime of a return path of protocol 24, in seconds.
+  int get returnPathMaxLifetimeSeconds =>
+      StandardSuites.returnPathMaxLifetimeSeconds;
+
   // The lookups for what a peer names: null for what this build lacks.
 
   LinkSuite? findLink(SuiteId id) => _link[id];
