@@ -647,7 +647,11 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// Books the end of a connection that was not ours to end. [established]:
   /// it had been connected.
-  void _noteLost(ActivePeer peer, {required bool established}) {
+  void _noteLost(
+    ActivePeer peer, {
+    required bool established,
+    required DateTime dialledAt,
+  }) {
     final address = peer.address;
     // Only of a connection that never came up: what the handshake says about
     // the node, if anything.
@@ -693,11 +697,11 @@ class RedPandaLightClient implements RedPandaClient {
     }
     // a penalty for a policy, held in memory only
     if (peer.penalized) {
-      _noteFailedDial(address);
+      _noteFailedDial(address, since: dialledAt);
       _handleBackoff(address);
       return;
     }
-    if (!established) _noteFailedDial(address);
+    if (!established) _noteFailedDial(address, since: dialledAt);
     if (ruled) {
       _handleBackoff(address);
     } else {
@@ -1067,8 +1071,34 @@ class RedPandaLightClient implements RedPandaClient {
     // subscription only work over the connection to exactly that node.
     final mailboxHosts = _ownMailboxHostAddresses();
 
+    bool dialableHost(String address) =>
+        !_peers.containsKey(address) &&
+        !_dialsInFlight.contains(address) &&
+        _livePeerFor(address)?.isDisconnected != false &&
+        !_notNow(address);
+
+    // While nothing is usable, one dial goes to a node that hosts none of our
+    // mailboxes: unreachable hosts would otherwise take every slot until
+    // their dials time out.
+    final reserved = _sendablePeers.isNotEmpty
+        ? null
+        : pickReservedDial(
+            candidates: [
+              ..._peerRepository.getBestPeers(10).map((p) => p.address),
+              ..._peerRepository.knownAddresses.toList()..shuffle(),
+            ],
+            hosts: mailboxHosts,
+            busy: {..._peers.keys, ..._dialsInFlight},
+            notNow: _notNow,
+          );
+
+    // The reserved dial must not cost a waiting host its slot.
     final limit = connectionLimit(
-      peerAddresses: _peers.keys,
+      peerAddresses: {
+        ..._peers.keys,
+        if (reserved != null) ..._dialsInFlight,
+        if (reserved != null) ...mailboxHosts.where(dialableHost),
+      },
       protected: mailboxHosts,
     );
 
@@ -1136,16 +1166,18 @@ class RedPandaLightClient implements RedPandaClient {
     int connectedCount = _peers.length + _dialsInFlight.length;
 
     final toConnect = <String>[];
+    // (unless another check has claimed it meanwhile)
+    if (reserved != null &&
+        connectedCount < limit &&
+        !_dialsInFlight.contains(reserved)) {
+      toConnect.add(reserved);
+      connectedCount++;
+    }
 
     // Own mailbox hosts first: a slot freed by a redial is theirs (T233).
     for (final address in mailboxHosts) {
       if (connectedCount >= limit) break;
-      if (_peers.containsKey(address) ||
-          _dialsInFlight.contains(address) ||
-          _livePeerFor(address)?.isDisconnected == false ||
-          _notNow(address)) {
-        continue;
-      }
+      if (!dialableHost(address)) continue;
       toConnect.add(address);
       connectedCount++;
     }
@@ -1213,6 +1245,7 @@ class RedPandaLightClient implements RedPandaClient {
 
     try {
       for (final address in toConnect) {
+        final dialledAt = _now();
         try {
           final resolved = await _resolveEndpoint(address);
           if (_disconnected) break; // shut down during the lookup
@@ -1289,7 +1322,7 @@ class RedPandaLightClient implements RedPandaClient {
                 _resumeFetchesOf(peer);
                 _redialSoon();
               } else {
-                _noteLost(peer, established: established);
+                _noteLost(peer, established: established, dialledAt: dialledAt);
                 if (established) _resumeFetchesOf(peer);
               }
             },
@@ -1321,6 +1354,7 @@ class RedPandaLightClient implements RedPandaClient {
                   .take(20)
                   .toList();
             },
+            onDataReceived: () => _failedDials.heard(address),
             onHandshakeComplete: () {
               _peerRepository.updatePeer(address, isSuccess: true);
               // Clear backoff
@@ -1347,7 +1381,7 @@ class RedPandaLightClient implements RedPandaClient {
           // reached _peers, so its onDisconnect will never fire and only the
           // backoff armed here keeps the next check from redialling it on the
           // very next 3 s tick.
-          _noteFailedDial(address);
+          _noteFailedDial(address, since: dialledAt);
           _recordConnectionFailure(address);
         } finally {
           // Released in the same synchronous step that inserted into [_peers]
@@ -1384,6 +1418,21 @@ class RedPandaLightClient implements RedPandaClient {
   }) {
     final hosts = peerAddresses.where(protected.contains).length;
     return hosts >= maxConnections ? maxConnections + 1 : maxConnections;
+  }
+
+  /// The dial kept for a node outside [hosts] while no connection is usable,
+  /// or null: none of [candidates] can be dialled, or [busy] (connected or
+  /// being dialled) already holds such a node. Pure; public for tests only.
+  static String? pickReservedDial({
+    required Iterable<String> candidates,
+    required Set<String> hosts,
+    required Set<String> busy,
+    required bool Function(String address) notNow,
+  }) {
+    if (busy.any((a) => !hosts.contains(a))) return null;
+    return candidates
+        .where((a) => !hosts.contains(a) && !notNow(a))
+        .firstOrNull;
   }
 
   /// The roaming peer the connection check disconnects this cycle, or null.
@@ -1527,12 +1576,10 @@ class RedPandaLightClient implements RedPandaClient {
   bool _notNow(String address) =>
       _waitInBackoff(address) || (protocol24 && !_pins.mayDial(address));
 
-  /// Counts a dial that never connected, but only while another connection is
-  /// usable: otherwise the cause is likely on our side.
-  void _noteFailedDial(String address) {
-    if (_sendablePeers.any((p) => p.address != address)) {
-      _failedDials.failed(address);
-    }
+  /// Books a dial that began at [since] and never connected; whether it
+  /// counts is [FailedDials.dialFailed]'s call.
+  void _noteFailedDial(String address, {required DateTime since}) {
+    if (!_disconnected) _failedDials.dialFailed(address, since: since);
   }
 
   /// The peer built for [address], if any (tests).
@@ -2285,6 +2332,7 @@ class RedPandaLightClient implements RedPandaClient {
     _connectionTimer?.cancel();
     _policyChanges?.cancel();
     _renewal?.close();
+    _failedDials.clear();
     _cryptoState?.close();
     _pollingEnabled = false; // stop the self-rescheduling poll loop (T27)
     _nextPollAt = null;

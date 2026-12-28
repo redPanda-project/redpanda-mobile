@@ -161,6 +161,13 @@ class _World {
     await client.addPeer(_node);
     await settle();
   }
+
+  /// The standing links ping and are answered: data arrives, which is what a
+  /// failed dial needs to count.
+  Future<void> pingLinks() async {
+    await time.fire();
+    await settle();
+  }
 }
 
 typedef SocketFactory24 = Future<Socket> Function(String host, int port);
@@ -464,6 +471,7 @@ void main() {
       await world.settle();
       await world.client.addPeer(_node);
       await world.settle();
+      await world.pingLinks();
       return world;
     }
 
@@ -475,6 +483,7 @@ void main() {
       );
       for (var i = 0; i < 2; i++) {
         await world.nextCheck();
+        await world.pingLinks();
       }
       expect(world.dials.where((d) => d.address == _node), hasLength(3));
       expect(world.repository.of(_node), isEmpty);
@@ -491,6 +500,7 @@ void main() {
       final before = world.repository.of(_node).length;
       for (var i = 0; i < 4; i++) {
         await world.nextCheck();
+        await world.pingLinks();
       }
       expect(world.dials.where((d) => d.address == _node), hasLength(5));
       expect(world.repository.of(_node), hasLength(before));
@@ -791,6 +801,7 @@ void main() {
       await world.settle();
       await world.client.addPeer(_node);
       await world.settle();
+      await world.pingLinks();
       return world;
     }
 
@@ -830,8 +841,10 @@ void main() {
       );
       int said() => lines.where((l) => l.contains('common link suite')).length;
       await world.nextCheck();
+      await world.pingLinks();
       expect(said(), 1);
       await world.nextCheck();
+      await world.pingLinks();
       expect(said(), 2);
       expect(world.client.dialFailingForTesting(_node), isTrue);
       expect(failures(world), isEmpty);
