@@ -24,7 +24,7 @@ typedef HopPath = ({
 /// counts for itself, any other goes with the one node that named it (a
 /// connected node with itself), and a path takes one of each such node while
 /// others are left. Bundles without a known namer, and those of a connected
-/// node that is left out, are taken only when nothing else is left.
+/// node that is left out, are taken only when nothing else usable is left.
 class BundleHopSelector {
   final HopSelector _selector;
   final SuiteRegistry _registry;
