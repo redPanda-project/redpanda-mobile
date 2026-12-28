@@ -145,7 +145,11 @@ void main() {
       final dir = Directory.systemTemp.createTempSync('not_a_jar');
       addTearDown(() => dir.deleteSync(recursive: true));
       final jar = File('${dir.path}/broken.jar')..writeAsStringSync('no jar');
-      final node = RedPandaNodeLauncher(port: 21950, jar: jar.path);
+      final node = RedPandaNodeLauncher(
+        port: 21950,
+        jar: jar.path,
+        protocol24: false,
+      );
       addTearDown(node.stop);
 
       final elapsed = Stopwatch()..start();
