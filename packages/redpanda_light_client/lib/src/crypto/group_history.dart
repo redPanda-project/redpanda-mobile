@@ -21,6 +21,9 @@ class GroupHistory {
   /// How long a node keeps mail, and so how long a competitor may still come.
   static const int maxAgeMs = 7 * 24 * 60 * 60 * 1000;
 
+  /// Lost changes named to one member at most, the latest first.
+  static const int maxNamed = 8;
+
   /// The oldest received records off the path go beyond this number.
   static const int maxOffPath = 256;
 
@@ -272,15 +275,17 @@ class GroupHistory {
 
   List<GroupRecord> _computePath() {
     final path = _treePath();
-    final top = path.last;
-    final notices = _sorted(
-      _records.values.where(
-        (r) => r.lostId == top.id && top.adminIds.contains(r.signerIdHex),
-      ),
-    );
+    final notices = _lostNotices(path.last);
     if (notices.isNotEmpty) path.add(notices.first);
     return path;
   }
+
+  /// The notices, by an admin of [top], that it lost.
+  List<GroupRecord> _lostNotices(GroupRecord top) => _sorted(
+    _records.values.where(
+      (r) => r.lostId == top.id && top.adminIds.contains(r.signerIdHex),
+    ),
+  );
 
   List<GroupRecord> _treePath() {
     final (:children, :roots, rejected: _) = _links;
@@ -294,9 +299,11 @@ class GroupHistory {
     }
     final compared = <String>{};
     while (true) {
-      // A notice has no list: the admins before it still count.
-      final admins = path.lastWhere((r) => !r.isNotice, orElse: () => _base);
-      final adminIds = admins.adminIds;
+      // A notice has no list: the admins before it still count. A head which
+      // lost says nothing about who is one now: all those on the path count.
+      final adminIds = _lostNotices(path.last).isEmpty
+          ? path.lastWhere((r) => !r.isNotice, orElse: () => _base).adminIds
+          : {for (final r in path) ...r.adminIds};
       List<GroupRecord>? tree, among;
       final open = [...groups.values];
       while (open.isNotEmpty) {
@@ -384,6 +391,10 @@ class GroupHistory {
     return removed;
   }
 
+  /// Whether `path[k]` lost and what follows it was not built on it.
+  bool _lostBelowRoot(List<GroupRecord> path, int k) =>
+      path[k + 1].parentId != path[k].id && _lostNotices(path[k]).isNotEmpty;
+
   /// A step of [settle], which is what to call. Drops what is older than
   /// [maxAgeMs] without moving the head.
   List<String> prune(int nowMs) {
@@ -410,6 +421,11 @@ class GroupHistory {
             path.sublist(1, i + 1).any((r) => r.parentId == parent)) {
           i = j;
         }
+      }
+      // A root taken after a lost head hangs on all the lists before it:
+      // the base moves there in one step.
+      for (var k = i; k + 1 < path.length; k++) {
+        if (_lostBelowRoot(path, k)) i = k + 1;
       }
       while (i < path.length && path[i].isNotice) {
         i++;
@@ -440,10 +456,16 @@ class GroupHistory {
     // Rejected records, unused notices and trees apart from the path age by
     // themselves.
     final onPath = {for (final r in path) r.id};
+    // Such a root needs the notice as long as the lost list is kept.
+    final needed = {
+      for (var k = 0; k + 1 < path.length; k++)
+        if (_lostBelowRoot(path, k)) path[k].id,
+    };
     bool old(String id) => _records[id]!.receivedAtMs < limit;
     drop([
       for (final r in _records.values)
         if (!onPath.contains(r.id) &&
+            !needed.contains(r.lostId) &&
             (r.lostId != null || _links.rejected.contains(r.id)) &&
             old(r.id))
           r.id,
@@ -498,8 +520,9 @@ typedef _Links = ({
 });
 
 /// Whom to tell that a lost change does not hold: members listed in one but
-/// not in the head, each with the change to name. Only changes in which the
-/// own member is an admin, and only while it is in the head's group.
+/// not in the head, with each change to name, as nobody knows which of them
+/// they have in force. Only changes in which the own member is an admin, and
+/// only while it is in the head's group.
 List<({GroupMemberInfo member, GroupRecord lost})> strays(
   GroupHistory history,
 ) {
@@ -517,13 +540,15 @@ List<({GroupMemberInfo member, GroupRecord lost})> strays(
           if (c == 0) c = rank(a).compareTo(rank(b));
           return c != 0 ? c : a.id.compareTo(b.id);
         });
-  final found = <String, ({GroupMemberInfo member, GroupRecord lost})>{};
+  final found = <String, List<({GroupMemberInfo member, GroupRecord lost})>>{};
   for (final record in lost) {
     for (final m in record.members) {
-      if (!head.lists(m.memberIdHex)) {
-        found.putIfAbsent(m.memberIdHex, () => (member: m, lost: record));
+      if (head.lists(m.memberIdHex)) continue;
+      final named = found[m.memberIdHex] ??= [];
+      if (named.length < GroupHistory.maxNamed) {
+        named.add((member: m, lost: record));
       }
     }
   }
-  return [for (final id in found.keys.toList()..sort()) found[id]!];
+  return [for (final id in found.keys.toList()..sort()) ...found[id]!];
 }

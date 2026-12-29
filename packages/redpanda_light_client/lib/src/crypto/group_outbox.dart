@@ -66,8 +66,16 @@ class GroupOutbox {
 
   Iterable<GroupBox> get all => _boxes.values;
 
-  void removeRecords(Set<String> ids) =>
-      _boxes.removeWhere((_, b) => ids.contains(b.recordId));
+  /// Before the id of a lost change: the box of a notice about it.
+  static const String lostPrefix = 'out:';
+
+  void removeRecords(Set<String> ids) => _boxes.removeWhere(
+    (_, b) => ids.contains(
+      b.recordId.startsWith(lostPrefix)
+          ? b.recordId.substring(lostPrefix.length)
+          : b.recordId,
+    ),
+  );
 
   void put(GroupBox box) {
     _boxes[(box.recordId, box.memberIdHex)] = box;

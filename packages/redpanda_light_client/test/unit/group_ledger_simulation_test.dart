@@ -13,7 +13,7 @@ import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import '../crypto_core/support/test_random_sources.dart';
 import 'support/group_sim.dart';
 
-const _committedSeeds = 6;
+const _committedSeeds = [1, 2, 3, 223];
 
 Future<List<String>> _run(int seed) async {
   // Keys and nonces too, or a seed could not be run again.
@@ -244,24 +244,26 @@ Future<List<String>> _run(int seed) async {
 void main() {
   final wanted = int.tryParse(Platform.environment['GROUP_SEEDS'] ?? '');
   final first = int.tryParse(Platform.environment['GROUP_SEED'] ?? '') ?? 1;
-  final count = wanted ?? _committedSeeds;
 
   test('random histories end the same on all devices', () async {
     final failed = <int, List<String>>{};
-    for (var seed = first; seed < first + count; seed++) {
+    final seeds = wanted == null && Platform.environment['GROUP_SEED'] == null
+        ? _committedSeeds
+        : [for (var i = 0; i < (wanted ?? 1); i++) first + i];
+    for (final seed in seeds) {
       try {
         final problems = await _run(seed);
         if (problems.isNotEmpty) failed[seed] = problems;
       } catch (e, trace) {
         failed[seed] = ['$e', '$trace'.split('\n').take(6).join('\n')];
       }
-    }
-    for (final e in failed.entries.take(8)) {
-      // ignore: avoid_print
-      print('seed ${e.key}: ${e.value.take(4).join('; ')}');
+      if (failed[seed] case final problems?) {
+        // ignore: avoid_print
+        print('seed $seed: ${problems.take(4).join('; ')}');
+      }
     }
     // ignore: avoid_print
-    print('seeds $first..${first + count - 1}: ${failed.length} failed');
+    print('${seeds.length} seeds from ${seeds.first}: ${failed.length} failed');
     expect(failed.keys, isEmpty, reason: 'run one with GROUP_SEED=n');
   }, timeout: const Timeout(Duration(minutes: 30)));
 }

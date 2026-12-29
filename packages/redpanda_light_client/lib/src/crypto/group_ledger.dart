@@ -15,6 +15,8 @@ import 'package:redpanda_light_client/src/crypto/group_history.dart';
 import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/crypto/group_lines.dart';
 import 'package:redpanda_light_client/src/crypto/group_outbox.dart';
+import 'package:redpanda_light_client/src/crypto/group_view.dart';
+import 'package:redpanda_light_client/src/crypto/group_wire.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 
@@ -40,12 +42,8 @@ class GroupLedger {
   final GroupHistory history;
   final GroupIntents intents;
   final GroupOutbox _outbox = GroupOutbox();
-  List<GroupMemberInfo> _members;
-  String _label;
+  final GroupView _view;
   String _headId;
-
-  /// Record and counter of the last mailbox update applied, by member id.
-  final Map<String, (String, int)> _mailed = {};
 
   /// Records whose keys went, with the time: never to be added again.
   final Map<String, int> _dropped = {};
@@ -71,8 +69,7 @@ class GroupLedger {
     this.session,
     this.history,
     this.intents,
-    this._members,
-    this._label,
+    this._view,
   ) : _headId = history.head.id;
 
   /// From what the app has stored. Without a readable `ledger` part the
@@ -104,8 +101,7 @@ class GroupLedger {
       session,
       history,
       intents,
-      members,
-      label,
+      GroupView(r.myMemberIdHex, members, label),
     );
     if (stored != null) {
       try {
@@ -123,7 +119,7 @@ class GroupLedger {
         }
         for (final e in (stored['mailed'] as Map<String, dynamic>).entries) {
           final [record, counter] = e.value as List;
-          ledger._mailed[e.key] = (record as String, counter as int);
+          ledger._view.mailed[e.key] = (record as String, counter as int);
         }
         ledger._dropped.addAll((stored['dropped'] as Map).cast<String, int>());
         ledger._told.addAll((stored['told'] as List).cast<String>());
@@ -172,12 +168,12 @@ class GroupLedger {
     'ledger': {
       'history': history.toJson(),
       'intents': intents.toJson(),
-      'members': _members.map(groupMemberToJson).toList(),
-      'label': _label,
+      'members': _view.members.map(groupMemberToJson).toList(),
+      'label': _view.label,
       'head': _headId,
       'boxes': [for (final b in _outbox.all) b.toJson()],
       'mailed': {
-        for (final e in _mailed.entries) e.key: [e.value.$1, e.value.$2],
+        for (final e in _view.mailed.entries) e.key: [e.value.$1, e.value.$2],
       },
       'dropped': _dropped,
       'told': _told.toList(),
@@ -188,8 +184,8 @@ class GroupLedger {
 
   // ---------------------------------------------------------------- view
 
-  List<GroupMemberInfo> get members => List.unmodifiable(_members);
-  String get label => _label;
+  List<GroupMemberInfo> get members => List.unmodifiable(_view.members);
+  String get label => _view.label;
   int get epoch => history.head.epoch;
   String get headId => history.head.id;
 
@@ -293,7 +289,7 @@ class GroupLedger {
     bool done = false,
   }) async {
     final parent = history.head;
-    var members = [for (final m in list) _forRotation(m)];
+    var members = [for (final m in list) _view.forRotation(m)];
     final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
     final epoch = history.highestEpoch + 1;
     final named =
@@ -323,7 +319,7 @@ class GroupLedger {
       final full = wire;
       wire = [
         for (final m in members)
-          m.memberIdHex == myMemberIdHex ? m : _mailbox(m, m.ohId, null),
+          m.memberIdHex == myMemberIdHex ? m : GroupView.withoutEndpoint(m),
       ];
       final shorter = await seal();
       if (fits(shorter.$3, budgets.acked) || !fits(sealed.$3, budgets.plain)) {
@@ -342,7 +338,7 @@ class GroupLedger {
       for (final m in parent.members)
         if (m.memberIdHex != myMemberIdHex &&
             !wire.any((w) => w.memberIdHex == m.memberIdHex))
-          _known(m),
+          _view.known(m),
     ];
     final notices = <String, Uint8List>{};
     if (removed.isNotEmpty) {
@@ -395,33 +391,13 @@ class GroupLedger {
     return id;
   }
 
-  Future<Uint8List> _sign(Uint8List control) async {
-    final signer = crypto.signatures.signer;
-    final signature = await signer.sign(signer.privateKeyFromBytes(_signSeed), [
-      ...utf8.encode(groupId),
-      ...control,
-    ]);
-    final length = ByteData(4)..setUint32(0, control.length);
-    return (BytesBuilder()
-          ..add(length.buffer.asUint8List())
-          ..add(control)
-          ..add(signature))
-        .toBytes();
-  }
+  Future<Uint8List> _sign(Uint8List control) =>
+      signGroupControl(control, signSeed: _signSeed, groupId: groupId);
 
-  /// [signed] sealed for every other one in [to], member id → box.
   Future<Map<String, Uint8List>> _sealFor(
     Uint8List signed,
-    List<GroupMemberInfo> to,
-  ) async => {
-    for (final m in to)
-      if (m.memberIdHex != myMemberIdHex)
-        m.memberIdHex: await GroupCryptoSession.seal(
-          signed,
-          memberX25519Pub: HEX.decode(m.x25519PubHex),
-          groupId: groupId,
-        ),
-  };
+    Iterable<GroupMemberInfo> to,
+  ) => sealGroupControl(signed, to, me: myMemberIdHex, groupId: groupId);
 
   /// Boxes of what nobody here has asked for: a member whose key is unusable
   /// is left out instead of stopping the rest.
@@ -438,7 +414,7 @@ class GroupLedger {
         _outbox.put(
           GroupBox(
             recordId: recordId,
-            recipient: _known(m),
+            recipient: _view.known(m),
             box: box,
             epoch: epoch,
           ),
@@ -477,27 +453,18 @@ class GroupLedger {
   }
 
   Future<GroupReceipt> _receive(List<int> payload, int nowMs) async {
-    final signed = await GroupCryptoSession.unseal(
+    final opened = await openGroupControl(
       payload,
-      myX25519Priv: _x25519Priv,
+      x25519Priv: _x25519Priv,
       groupId: groupId,
     );
-    final sigLength = crypto.signatures.signatureLength;
-    if (signed.length < 4 + sigLength ||
-        4 + ByteData.sublistView(signed, 0, 4).getUint32(0) + sigLength !=
-            signed.length) {
-      throw const FormatException('sealed control: bad framing');
-    }
-    final control = Uint8List.sublistView(signed, 4, signed.length - sigLength);
-    final signature = Uint8List.sublistView(signed, signed.length - sigLength);
-    final decoded = GroupControl.decode(control);
-    final rotation = decoded.keyRotation;
-    final notice = decoded.removalNotice;
+    final rotation = opened.decoded.keyRotation;
+    final notice = opened.decoded.removalNotice;
     if (rotation == null && notice == null) return GroupReceipt.dropped;
     if (rotation != null && rotation.members.length > maxGroupMembers) {
       return GroupReceipt.dropped;
     }
-    final signerId = await _signerOf(control, signature, rotation, notice);
+    final signerId = await signerOf(opened, history);
     if (signerId == null) {
       // A notice carries no list: it may have overtaken the change that
       // brought its signer.
@@ -511,7 +478,7 @@ class GroupLedger {
     final GroupRecord record;
     if (rotation != null) {
       record = GroupRecord(
-        id: GroupRecord.idOf(groupId, control),
+        id: GroupRecord.idOf(groupId, opened.control),
         parentId: rotation.parentId,
         signerIdHex: signerId,
         epoch: rotation.keyEpoch,
@@ -560,7 +527,7 @@ class GroupLedger {
         history.isValid(record.id) &&
         (record.parentId != null || record.adminIds.length > 1)) {
       await _queue(
-        signed,
+        opened.signed,
         record.members.where((m) => m.memberIdHex != signerId),
         record.id,
         record.epoch,
@@ -568,43 +535,6 @@ class GroupLedger {
     }
     await _settle(nowMs);
     return GroupReceipt.applied;
-  }
-
-  /// Whoever of those who come into question signed [control].
-  Future<String?> _signerOf(
-    Uint8List control,
-    Uint8List signature,
-    KeyRotation? rotation,
-    RemovalNotice? notice,
-  ) async {
-    final named = rotation?.signerIdHex;
-    final candidates = named != null
-        ? {named}
-        : <String>{
-            ...?history
-                .record(rotation?.parentId ?? notice?.parentId ?? '')
-                ?.adminIds,
-            for (final r in history.path) ...r.adminIds,
-            for (final m in rotation?.members ?? const <GroupMemberInfo>[])
-              if (m.isAdmin) m.memberIdHex,
-            if (notice != null)
-              for (final r in history.records)
-                for (final m in r.members) m.memberIdHex,
-          };
-    final verifier = crypto.signatures.verifier;
-    for (final id in candidates) {
-      try {
-        if (await verifier.verify(verifier.publicKeyFromBytes(HEX.decode(id)), [
-          ...utf8.encode(groupId),
-          ...control,
-        ], signature)) {
-          return id;
-        }
-      } catch (_) {
-        // Not a key at all.
-      }
-    }
-    return null;
   }
 
   // -------------------------------------------------------------- settle
@@ -641,13 +571,13 @@ class GroupLedger {
       _headId = head.id;
       if (!head.isNotice) {
         // A mailbox update may have arrived while sealing an own change.
-        _members = made != null && made.$1 == head.id
+        _view.members = made != null && made.$1 == head.id
             ? [
                 for (final m in made.$2)
-                  m.memberIdHex == myMemberIdHex ? m : _forRotation(m),
+                  m.memberIdHex == myMemberIdHex ? m : _view.forRotation(m),
               ]
-            : [for (final m in head.members) _withKnownEndpoint(m)];
-        if (head.name.isNotEmpty) _label = head.name;
+            : [for (final m in head.members) _view.withKnownEndpoint(m)];
+        if (head.name.isNotEmpty) _view.label = head.name;
       }
     }
 
@@ -658,7 +588,13 @@ class GroupLedger {
           RemovalNotice(keyEpoch: lost.epoch, changeId: lost.id),
         ).encode(),
       );
-      await _queue(signed, [member], lost.id, lost.epoch);
+      // Beside the change itself, whose box may still have to go out.
+      await _queue(
+        signed,
+        [member],
+        '${GroupOutbox.lostPrefix}${lost.id}',
+        lost.epoch,
+      );
     }
   }
 
@@ -676,7 +612,7 @@ class GroupLedger {
                 (onPath.contains(b.recordId) || _used.contains(b.recordId)))
           GroupBox(
             recordId: b.recordId,
-            recipient: _known(b.recipient),
+            recipient: _view.known(b.recipient),
             box: b.box,
             epoch: b.epoch,
             own: b.own,
@@ -719,91 +655,26 @@ class GroupLedger {
       session.decrypt(payload, siblingPossible: _siblingPossible);
 
   /// A mailbox update of the authenticated sender; true if it changed
-  /// something. Of two under one record the later counter wins.
-  bool applyMailbox(GroupDecryptResult from, List<int> ohId, String endpoint) {
-    final sender = from.senderMemberIdHex;
-    final i = _members.indexWhere((m) => m.memberIdHex == sender);
-    if (i < 0 || sender == myMemberIdHex) return false;
-    final last = _mailed[sender];
-    if (last != null && last.$1 == from.recordId && from.counter < last.$2) {
-      return false;
-    }
-    _mailed[sender] = (from.recordId, from.counter);
-    final replaced = _mailbox(_members[i], ohId, endpoint);
-    if (replaced == _members[i]) return false;
-    _members = List.of(_members)..[i] = replaced;
-    return true;
-  }
+  /// something.
+  bool applyMailbox(GroupDecryptResult from, List<int> ohId, String endpoint) =>
+      _view.applyMailbox(
+        from.senderMemberIdHex,
+        from.recordId,
+        from.counter,
+        ohId,
+        endpoint,
+      );
 
-  void setOwnMailbox(List<int> ohId, String endpoint) {
-    _members = [
-      for (final m in _members)
-        m.memberIdHex == myMemberIdHex ? _mailbox(m, ohId, endpoint) : m,
-    ];
-  }
+  void setOwnMailbox(List<int> ohId, String endpoint) =>
+      _view.setOwnMailbox(ohId, endpoint);
 
   /// A rename sent as a message, which only a sole admin does.
   bool applyRename(String senderMemberIdHex, String name) {
     final admins = history.head.adminIds;
     if (admins.length != 1 || !admins.contains(senderMemberIdHex)) return false;
-    _label = name;
+    _view.label = name;
     return true;
   }
-
-  // ------------------------------------------------------------ internal
-
-  GroupMemberInfo? _live(String id) =>
-      _members.where((m) => m.memberIdHex == id).firstOrNull;
-
-  GroupMemberInfo _known(GroupMemberInfo m) {
-    final live = _live(m.memberIdHex);
-    return live?.ohId == null
-        ? m
-        : _mailbox(m, live!.ohId, live.ohEndpoint ?? m.ohEndpoint);
-  }
-
-  /// With the mailbox known here; an endpoint out of bounds is left out.
-  GroupMemberInfo _forRotation(GroupMemberInfo member) {
-    final live = _live(member.memberIdHex);
-    final newest = live?.ohId == null ? member : live!;
-    final endpoint = newest.ohEndpoint;
-    return _mailbox(
-      member,
-      newest.ohId,
-      endpoint != null && GroupControl.isValidEndpoint(endpoint)
-          ? endpoint
-          : null,
-    );
-  }
-
-  /// A list may leave endpoints out: another member keeps the known one of the
-  /// same mailbox.
-  GroupMemberInfo _withKnownEndpoint(GroupMemberInfo m) {
-    final ohId = m.ohId;
-    if (m.ohEndpoint != null ||
-        ohId == null ||
-        m.memberIdHex == myMemberIdHex) {
-      return m;
-    }
-    final known = _live(m.memberIdHex);
-    if (known?.ohId == null || HEX.encode(known!.ohId!) != HEX.encode(ohId)) {
-      return m;
-    }
-    return _mailbox(m, ohId, known.ohEndpoint);
-  }
-
-  static GroupMemberInfo _mailbox(
-    GroupMemberInfo m,
-    List<int>? ohId,
-    String? endpoint,
-  ) => GroupMemberInfo(
-    memberIdHex: m.memberIdHex,
-    displayName: m.displayName,
-    ohId: ohId,
-    ohEndpoint: endpoint,
-    x25519PubHex: m.x25519PubHex,
-    role: m.role,
-  );
 
   Future<T> _synchronized<T>(Future<T> Function() action) {
     final result = _pending.then((_) => action());

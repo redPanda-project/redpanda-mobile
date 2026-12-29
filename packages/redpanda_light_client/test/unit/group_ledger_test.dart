@@ -215,6 +215,106 @@ void main() {
     expect(c.group.lostIds(), isNotEmpty);
   });
 
+  test(
+    'the newcomer of the lost change reads what was sent under it',
+    () async {
+      final sim = Sim();
+      await sim.existingGroup(['A', 'B']);
+      final [a, b] = sim.devices;
+      await sim.change(a, GroupIntent.setAdmin(b.id, true));
+      await sim.drain();
+      final newcomers = {
+        a: await Device.create('X'),
+        b: await Device.create('Y'),
+      };
+      for (final MapEntry(key: by, value: newcomer) in newcomers.entries) {
+        sim.devices.add(newcomer);
+        sim.invite(newcomer, by);
+        by.group.request(GroupIntent.add(newcomer.info(1)));
+        await sim.work(by);
+        sim.store(by);
+      }
+      GroupBox boxFor(Device from, Device to) => from.group
+          .sendable(storedEpoch: from.storedEpoch)
+          .singleWhere((m) => m.memberIdHex == to.id);
+      // Tried out and forgotten again, to see whose change holds.
+      final head = b.group.headId;
+      await b.group.receive(boxFor(a, b).box, nowMs: sim.now);
+      final (winner, loser) = b.group.headId == head ? (b, a) : (a, b);
+      sim.restart(b);
+      final number = (await sim.send(loser))!;
+      // The winner never hears of the lost change, so nobody passes it on.
+      final lost = boxFor(loser, winner);
+      loser.group.confirmed(lost.recordId, winner.id);
+      await loser.group.receive(boxFor(winner, loser).box, nowMs: sim.now);
+      sim.store(loser);
+      expect(await sim.drain(), isTrue);
+      expect(newcomers[loser]!.read, contains(number));
+    },
+  );
+
+  test('the newcomer of a lost change learns that it is out', () async {
+    final (sim, a, b, c, d) = await _twoAdmins();
+    final x = await Device.create('X');
+    final y = await Device.create('Y');
+    sim.devices.addAll([x, y]);
+    sim.invite(x, a);
+    sim.invite(y, b);
+    // Each takes the other one's admin and brings somebody: nothing is
+    // repeated, one of the two lists holds.
+    for (final (by, other, newcomer) in [(a, b, x), (b, a, y)]) {
+      await by.group.change(
+        [
+          for (final m in by.group.members)
+            m.memberIdHex == other.id ? other.info(1) : m,
+          newcomer.info(1),
+        ],
+        'group',
+        budgets: simBudgets,
+        nowMs: sim.now,
+      );
+      sim.store(by);
+    }
+    expect(await sim.drain(), isTrue);
+    final (winner, loser, in_, out) = a.group.isAdmin
+        ? (a, b, x, y)
+        : (b, a, y, x);
+    await _agree(sim, [winner, loser, c, d, in_], [out]);
+  });
+
+  test('a change goes above every epoch seen, also of a lost one', () async {
+    final (sim, a, b, c, _) = await _twoAdmins();
+    Future<void> rename(Device by, String name) async {
+      await by.group.change(
+        by.group.members,
+        name,
+        budgets: simBudgets,
+        nowMs: sim.now,
+      );
+      sim.store(by);
+    }
+
+    Future<void> hand(Device from, Device to) async {
+      for (final m in from.group.sendable(storedEpoch: from.storedEpoch)) {
+        if (m.memberIdHex == to.id) {
+          await to.group.receive(m.box, nowMs: sim.now);
+        }
+      }
+    }
+
+    await rename(a, 'of A');
+    await rename(b, 'of B');
+    // C sees which of the two holds; the other one goes on unaware.
+    await hand(a, c);
+    await hand(b, c);
+    final (winner, loser) = c.group.label == 'of A' ? (a, b) : (b, a);
+    await rename(loser, 'again');
+    final seen = loser.group.epoch;
+    await hand(loser, winner);
+    await rename(winner, 'next');
+    expect(winner.group.epoch, seen + 1);
+  });
+
   test('a notice which overtakes its signer is kept', () async {
     final sim = Sim();
     await sim.existingGroup(['A', 'B', 'C']);
