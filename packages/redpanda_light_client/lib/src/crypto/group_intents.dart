@@ -2,7 +2,7 @@
 /// it is in force.
 library;
 
-import 'package:redpanda_light_client/src/crypto/group_history.dart';
+import 'package:redpanda_light_client/src/crypto/group_record.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 
 /// What an admin wants to change, independent of the list it is applied to.
@@ -33,16 +33,18 @@ sealed class GroupIntent {
     LeaveIntent() => {'kind': 'leave'},
   };
 
-  factory GroupIntent.fromJson(Map<String, dynamic> j) => switch (j['kind']) {
-    'add' => GroupIntent.add(
-      groupMemberFromJson(j['member'] as Map<String, dynamic>),
-    ),
-    'remove' => GroupIntent.remove(j['id'] as String),
-    'admin' => GroupIntent.setAdmin(j['id'] as String, j['admin'] as bool),
-    'rename' => GroupIntent.rename(j['name'] as String),
-    'leave' => const GroupIntent.leave(),
-    _ => throw const FormatException('GroupIntent: unknown kind'),
-  };
+  factory GroupIntent.fromJson(Map<String, dynamic> j) => readingJson(
+    () => switch (j['kind']) {
+      'add' => GroupIntent.add(
+        groupMemberFromJson(j['member'] as Map<String, dynamic>),
+      ),
+      'remove' => GroupIntent.remove(j['id'] as String),
+      'admin' => GroupIntent.setAdmin(j['id'] as String, j['admin'] as bool),
+      'rename' => GroupIntent.rename(j['name'] as String),
+      'leave' => const GroupIntent.leave(),
+      _ => throw const FormatException('GroupIntent: unknown kind'),
+    },
+  );
 }
 
 final class AddMemberIntent extends GroupIntent {
@@ -125,7 +127,7 @@ class GroupIntents {
   /// The first queued intent has nothing to do.
   void drop() => _queue.removeAt(0);
 
-  /// Queues again, in their original order, the intents whose record is not
+  /// A step of `GroupHistory.settle`, which is what to call. Queues again, in their original order, the intents whose record is not
   /// on [path], and returns them.
   List<GroupIntent> requeueLost(List<GroupRecord> path) {
     final onPath = {for (final r in path) r.id};
@@ -139,8 +141,8 @@ class GroupIntents {
     return [for (final (_, intent) in lost) intent];
   }
 
-  /// Forgets the intents of records that aged out. Call it after
-  /// [requeueLost].
+  /// A step of `GroupHistory.settle`: forgets the intents of records that
+  /// aged out.
   void forget(Iterable<String> recordIds) => recordIds.forEach(_done.remove);
 
   static List<Object?> _entry((int, GroupIntent) e) => [e.$1, e.$2.toJson()];
@@ -156,12 +158,12 @@ class GroupIntents {
     'done': {for (final e in _done.entries) e.key: _entry(e.value)},
   };
 
-  factory GroupIntents.fromJson(Map<String, dynamic> j) {
+  factory GroupIntents.fromJson(Map<String, dynamic> j) => readingJson(() {
     final intents = GroupIntents().._next = j['next'] as int;
     intents._queue.addAll((j['queue'] as List).map(_entryFrom));
     for (final e in (j['done'] as Map<String, dynamic>).entries) {
       intents._done[e.key] = _entryFrom(e.value);
     }
     return intents;
-  }
+  });
 }
