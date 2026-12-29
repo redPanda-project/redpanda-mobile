@@ -37,6 +37,9 @@ class BundleHopSelector {
   final Set<Fingerprint> Function() _connectedNodes;
   final Set<Fingerprint> Function(Fingerprint) _namedBy;
 
+  /// False in tests that rule out relays; the closing node and [hopFor] stay.
+  final bool _relays;
+
   /// Hop keys (hex) that cannot be used; a node with such a key is left out for
   /// the rest of the run. By key, so that a wrong key named by somebody else
   /// does not take the node with it.
@@ -49,6 +52,7 @@ class BundleHopSelector {
     required this._bundles,
     required this._connectedNodes,
     required this._namedBy,
+    this._relays = true,
   });
 
   static String nodeIdOf(Fingerprint fingerprint) =>
@@ -97,7 +101,10 @@ class BundleHopSelector {
       final relays = _selector.choose(
         [
           for (final MapEntry(:key, :value) in bundles.entries)
-            if (!excluded.contains(key) && _keyOf(value, suite) != null) key,
+            if (_relays &&
+                !excluded.contains(key) &&
+                _keyOf(value, suite) != null)
+              key,
         ],
         count: count,
         voucherOf: voucherOf,
