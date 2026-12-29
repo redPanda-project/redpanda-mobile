@@ -259,11 +259,10 @@ Future<(String, String)> _judge(
   } on MalformedCryptoMessageException {
     return ('INVALID_SIGNATURE', 'block order');
   }
-  if (block.entries.length != 1 ||
-      block.entries.single.alg != identity.keys.single.alg ||
-      block.entries.single.signature.length != 64) {
-    return ('INVALID_SIGNATURE', 'block shape');
-  }
+  final shaped =
+      block.entries.length == 1 &&
+      block.entries.single.alg == identity.keys.single.alg &&
+      block.entries.single.signature.length == 64;
   final valid = await identity.verify(
     latin1Bytes('mailbox $request'),
     MailboxRequestSigner.signedMessage(
@@ -276,6 +275,10 @@ Future<(String, String)> _judge(
     ),
     block,
   );
+  if (!shaped) {
+    expect(valid, isFalse);
+    return ('INVALID_SIGNATURE', 'block shape');
+  }
   return valid ? ('OK', 'nothing') : ('INVALID_SIGNATURE', 'signature');
 }
 

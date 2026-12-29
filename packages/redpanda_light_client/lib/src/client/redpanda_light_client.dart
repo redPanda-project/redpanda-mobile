@@ -14,6 +14,7 @@ import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
+import 'package:redpanda_light_client/src/crypto/rendezvous_record_format.dart';
 import 'package:redpanda_light_client/src/client/crypto_state.dart';
 import 'package:redpanda_light_client/src/client/failed_dials.dart';
 import 'package:redpanda_light_client/src/client/mailbox_requests.dart';
@@ -342,13 +343,17 @@ class RedPandaLightClient implements RedPandaClient {
   final AckTagStore _ackTagStore = AckTagStore();
 
   /// T44: channel-rendezvous state (publish/refresh + recovery merge logic).
-  final RendezvousManager _rendezvous = RendezvousManager();
+  late final RendezvousManager _rendezvous = RendezvousManager(
+    protocol24
+        ? const RendezvousRecordFormat24()
+        : const RendezvousRecordFormat23(),
+  );
 
   /// T44: outstanding `record_lookup` answers, ack session-tag hex → the
   /// channel that issued the lookup. The reverse-garlic answer arrives as a
   /// tagged mail item in our own OH mailbox and is correlated here, ahead of
   /// the R-ACK / channel-reply tag checks.
-  final Map<String, String> _recordLookupTags = {};
+  final Map<String, ({String channelId, int askedAtMs})> _recordLookupTags = {};
 
   /// T44: how long a record-lookup ack tag stays outstanding before it is
   /// evicted (an answer is always sent, so this only bounds a lost packet).
@@ -5803,7 +5808,7 @@ class RedPandaLightClient implements RedPandaClient {
         );
         return false;
       }
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final now = _now().millisecondsSinceEpoch;
       final store = await _rendezvous.buildSignedStore(channelId, now);
       if (store == null) return false;
       final packet = await _onion.recordStore(path: path, kademliaStore: store);
@@ -6015,21 +6020,26 @@ class RedPandaLightClient implements RedPandaClient {
       exit: exit,
       depositor: exit,
     );
-    final now = nowThrottle.millisecondsSinceEpoch;
-    final keys = await _rendezvous.lookupKeys(channelId, now);
+    final now = _now().millisecondsSinceEpoch;
+    final addresses = await _rendezvous.lookupAddresses(channelId, now);
+    final askedAtMs = now - day * Duration.millisecondsPerDay;
     var sent = 0;
-    for (final recordKey in [keys[day]]) {
+    for (final address in [addresses[day]]) {
       String? tag;
       try {
         final ackTag = crypto.random.bytes(GarlicBuilder.sessionTagLength);
         final ackTagHex = _hexEncode(ackTag);
         tag = ackTagHex;
-        _recordLookupTags[ackTagHex] = channelId;
+        _recordLookupTags[ackTagHex] = (
+          channelId: channelId,
+          askedAtMs: askedAtMs,
+        );
         hold?.track(ackTagHex, decisive: day == 0);
         _recordLookupTagCreatedAt[ackTagHex] = DateTime.now();
         final packet = await _onion.recordLookup(
           path: path,
-          recordKey: recordKey,
+          recordKey: address.recordKey,
+          signerId: address.signerId,
           returnPath: _onion.returnPath(
             ackOhId: ownOh.ohId,
             ackSessionTag: ackTag,
@@ -6133,6 +6143,7 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> _handleRecordLookupAnswer(
     String channelId,
     List<int> payload, {
+    required int askedAtMs,
     String? tagHex,
   }) async {
     try {
@@ -6158,13 +6169,13 @@ class RedPandaLightClient implements RedPandaClient {
         _prePublishHolds[channelId]?.answered(tagHex, found: false);
         return;
       }
-      final record = RendezvousManager.recordFromStoreBytes(payload.sublist(1));
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final now = _now().millisecondsSinceEpoch;
       final mergeStateBefore = _rendezvous.exportMergeState(channelId);
-      final resolved = await _rendezvous.applyResolvedRecordDetailed(
+      final resolved = await _rendezvous.applyStore(
         channelId,
-        record,
-        now,
+        payload.sublist(1),
+        askedAtMs: askedAtMs,
+        nowMs: now,
       );
       final counterpartOhs = resolved?.counterpartOhs;
       // T160: a held publish waits for exactly this — the merge state now
@@ -7579,13 +7590,14 @@ class RedPandaLightClient implements RedPandaClient {
           // rendezvous `record_lookup` answer (`[1 status][KademliaStore]`),
           // delivered via reverse garlic into our own OH mailbox — never
           // channel-encrypted. Checked ahead of the R-ACK/channel-reply tags.
-          final recordLookupChannel = _recordLookupTags.remove(tagHex);
-          if (recordLookupChannel != null) {
+          final recordLookup = _recordLookupTags.remove(tagHex);
+          if (recordLookup != null) {
             _recordLookupTagCreatedAt.remove(tagHex);
             diag.kind = 'lookup-answer';
             await _handleRecordLookupAnswer(
-              recordLookupChannel,
+              recordLookup.channelId,
               item.payload,
+              askedAtMs: recordLookup.askedAtMs,
               tagHex: tagHex,
             );
             diag.accept();

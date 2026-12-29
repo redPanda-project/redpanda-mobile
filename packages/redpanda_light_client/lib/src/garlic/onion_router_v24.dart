@@ -204,6 +204,7 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
   Future<Uint8List> recordLookup({
     required OnionPath path,
     required List<int> recordKey,
+    List<int> signerId = const [],
     required OnionReturnPath returnPath,
   }) {
     final back = _valid(returnPath);
@@ -215,6 +216,7 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
         suite: suite,
         hops: path.hops,
         recordKey: recordKey,
+        signerId: signerId,
         returnPath: back,
       ),
     );

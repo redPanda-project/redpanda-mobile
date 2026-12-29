@@ -1,12 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:fixnum/fixnum.dart';
-
 import 'package:redpanda_light_client/src/crypto/channel_rendezvous.dart';
-import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/rendezvous_record_format.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
-import 'package:redpanda_light_client/src/generated/commands.pb.dart';
 
 /// T44 client-side rendezvous state and record builder — the pure business
 /// logic behind publish/refresh and recovery, decoupled from the garlic
@@ -20,6 +17,11 @@ import 'package:redpanda_light_client/src/generated/commands.pb.dart';
 /// merges it in and surfaces the counterpart's current OH list.
 class RendezvousManager {
   final Map<String, _ChannelRendezvousState> _states = {};
+
+  /// The record of the protocol the client runs.
+  final RendezvousRecordFormat format;
+
+  RendezvousManager([this.format = const RendezvousRecordFormat23()]);
 
   /// How far ahead of the own clock a record timestamp may be pushed to stay
   /// monotonic (T160/P5): the node's limit (`ChannelDht.MAX_FUTURE_SKEW_MS`,
@@ -88,16 +90,21 @@ class RendezvousManager {
 
   /// The `[today, yesterday]` Kademlia record keys to look a channel's record
   /// up under (records rotate under the UTC-day key, TTL 48 h).
-  Future<List<Uint8List>> lookupKeys(String channelId, int nowMs) async {
+  Future<List<Uint8List>> lookupKeys(String channelId, int nowMs) async => [
+    for (final address in await lookupAddresses(channelId, nowMs))
+      address.recordKey,
+  ];
+
+  /// [lookupKeys] with what else the protocol needs to name each record.
+  Future<List<RendezvousAddress>> lookupAddresses(
+    String channelId,
+    int nowMs,
+  ) async {
     final state = _states[channelId];
     if (state == null) return const [];
-    const dayMs = 1000 * 60 * 60 * 24;
     return [
-      await ChannelRendezvous.rendezvousKademliaId(state.channelSecret, nowMs),
-      await ChannelRendezvous.rendezvousKademliaId(
-        state.channelSecret,
-        nowMs - dayMs,
-      ),
+      await format.address(state.channelSecret, nowMs),
+      await format.address(state.channelSecret, nowMs - _dayMs),
     ];
   }
 
@@ -105,7 +112,7 @@ class RendezvousManager {
   Future<Uint8List?> publishKey(String channelId, int nowMs) async {
     final state = _states[channelId];
     if (state == null) return null;
-    return ChannelRendezvous.rendezvousKademliaId(state.channelSecret, nowMs);
+    return (await format.address(state.channelSecret, nowMs)).recordKey;
   }
 
   /// Records our own current OH set for [channelId] and returns whether it
@@ -171,35 +178,19 @@ class RendezvousManager {
     ]);
     state.absorb(merged);
 
-    final signed = await ChannelRendezvous.buildSignedRecord(
-      state.channelSecret,
-      merged,
-      recordTs,
-    );
-    state.lastBuiltRecordTs = signed.timestampMs;
-    state.noteSeenRecordTs(signed.timestampMs, nowMs);
+    final store = await format.store(state.channelSecret, merged, recordTs);
+    state.lastBuiltRecordTs = recordTs;
+    state.noteSeenRecordTs(recordTs, nowMs);
     state.lastBuiltEntryTs = {
       for (final e in merged) _hex(e.participantId): e.entryTs,
     };
-    return KademliaStore(
-      timestamp: Int64(signed.timestampMs),
-      publicKey: signed.publicKey,
-      content: signed.content,
-      signature: signed.signature,
-    ).writeToBuffer();
+    return store;
   }
 
   /// Reconstructs a [SignedRendezvousRecord] from a `record_lookup` answer's
-  /// `KademliaStore` proto bytes.
-  static SignedRendezvousRecord recordFromStoreBytes(List<int> storeBytes) {
-    final store = KademliaStore.fromBuffer(storeBytes);
-    return SignedRendezvousRecord(
-      timestampMs: store.timestamp.toInt(),
-      publicKey: store.publicKey,
-      content: store.content,
-      signature: store.signature,
-    );
-  }
+  /// `KademliaStore` proto bytes (protocol 23).
+  static SignedRendezvousRecord recordFromStoreBytes(List<int> storeBytes) =>
+      RendezvousRecordFormat23.record(storeBytes);
 
   /// Applies a resolved record to [channelId]: verifies the self-certifying
   /// signature and TTL, decrypts, merges the entries per participant
@@ -232,32 +223,40 @@ class RendezvousManager {
   ) async {
     final state = _states[channelId];
     if (state == null) return null;
-    if (!await ChannelRendezvous.verifyRecord(record)) return null;
-    if (nowMs - record.timestampMs > ChannelRendezvous.maxRecordAgeMs) {
-      return null; // stale (TTL)
-    }
-    // Pin the record key: only the keypair derived from THIS channel's secret
-    // may sign our rendezvous record. verifyRecord is self-certifying (checks
-    // against the record's own embedded key), so without the pin a node could
-    // re-sign a captured legitimate ciphertext under a throwaway key with a
-    // rolled-forward timestamp and defeat the newest-wins ordering. Runs after
-    // the cheaper signature/TTL checks so junk answers fail before the key
-    // derivation this pin needs.
-    final expectedPub = await ChannelRendezvous.recordPublicExport(
+    final opened = await const RendezvousRecordFormat23().openSigned(
       state.channelSecret,
+      record,
+      nowMs,
     );
-    if (!constantTimeEquals(record.publicKey, expectedPub)) {
-      return null;
-    }
-    final List<RendezvousEntry> entries;
-    try {
-      entries = await ChannelRendezvous.decryptRecordContent(
-        state.channelSecret,
-        record.content,
-      );
-    } catch (_) {
-      return null; // wrong key / tampered / malformed
-    }
+    return opened == null ? null : _apply(state, opened, nowMs);
+  }
+
+  /// [applyResolvedRecordDetailed] for the `KademliaStore` of a lookup answer
+  /// in the format of the running protocol; [askedAtMs] is the time whose key
+  /// the lookup asked for.
+  Future<ResolvedRecord?> applyStore(
+    String channelId,
+    List<int> store, {
+    required int askedAtMs,
+    required int nowMs,
+  }) async {
+    final state = _states[channelId];
+    if (state == null) return null;
+    final opened = await format.open(
+      state.channelSecret,
+      store,
+      askedAtMs: askedAtMs,
+      nowMs: nowMs,
+    );
+    return opened == null ? null : _apply(state, opened, nowMs);
+  }
+
+  ResolvedRecord _apply(
+    _ChannelRendezvousState state,
+    OpenedRendezvousRecord record,
+    int nowMs,
+  ) {
+    final entries = record.entries;
 
     final ownIdHex = _hex(
       ChannelRendezvous.participantId(

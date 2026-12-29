@@ -269,6 +269,80 @@ void main() {
     }
   });
 
+  test('a message with one unfit part is no record', () async {
+    final registry = crypto.registry;
+    final record = await DhtRecordV24.create(
+      registry,
+      kind: DhtRecordKind.channel,
+      secret: List.filled(32, 1),
+      content: Uint8List(1024),
+      timestampMs: 1,
+    );
+    final good = WireDhtRecord.parse(record.encoded);
+    Uint8List message({
+      int? kind,
+      List<int>? location,
+      int? timestampMs,
+      List<WireTypedKey>? keys,
+      List<WireSignature>? signature,
+    }) => WireDhtRecord(
+      kind: kind ?? good.kind,
+      location: Uint8List.fromList(location ?? good.location),
+      timestampMs: timestampMs ?? good.timestampMs,
+      keys: keys ?? good.keys,
+      content: good.content,
+      signature: signature ?? good.signature,
+    ).encode();
+    expect(await DhtRecordV24.read(registry, message()), isNotNull);
+
+    // signed as they stand, so that only the check of the field refuses them
+    final signer = await DhtRecordV24.signer(
+      registry,
+      DhtRecordKind.channel,
+      List.filled(32, 1),
+      0,
+    );
+    Future<Uint8List> signed({
+      int kind = 1,
+      List<int>? location,
+      int timestampMs = 1,
+    }) async {
+      final bytes = DhtRecordV24.signedMessage(
+        signer.identity,
+        DhtRecordKind.channel,
+        location ?? good.location,
+        timestampMs,
+        good.content,
+      )..[2 + signer.identity.tlv.length] = kind;
+      final block = await signer.sign(latin1Bytes('dht record'), bytes);
+      return message(
+        kind: kind,
+        location: location,
+        timestampMs: timestampMs,
+        signature: wireSignatures(block),
+      );
+    }
+
+    expect(await DhtRecordV24.read(registry, await signed()), isNotNull);
+    final unfit = {
+      'no key': message(keys: []),
+      'a short key': message(
+        keys: [WireTypedKey(good.keys.single.algId, Uint8List(31))],
+      ),
+      'no block': message(signature: []),
+      'an entry twice': message(
+        signature: [...good.signature, ...good.signature],
+      ),
+      'a short location': await signed(location: Uint8List(19)),
+      'a long location': await signed(location: Uint8List(21)),
+      'a negative time': await signed(timestampMs: -1),
+      'an unknown kind': await signed(kind: 3),
+    };
+    for (final MapEntry(:key, :value) in unfit.entries) {
+      expect(await DhtRecordV24.read(registry, value), isNull, reason: key);
+    }
+  });
+
   test('what is no message is no record', () async {
     expect(await DhtRecordV24.read(crypto.registry, [0xff]), isNull);
   });
