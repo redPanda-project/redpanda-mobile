@@ -66,6 +66,15 @@ const GroupControl$json = {
       '9': 0,
       '10': 'memberMailboxUpdate'
     },
+    {
+      '1': 'removal_notice',
+      '3': 4,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.client.v1.RemovalNotice',
+      '9': 0,
+      '10': 'removalNotice'
+    },
   ],
   '8': [
     {'1': 'action'},
@@ -78,7 +87,9 @@ final $typed_data.Uint8List groupControlDescriptor = $convert.base64Decode(
     '50LnYxLktleVJvdGF0aW9uSABSC2tleVJvdGF0aW9uEkkKC2luZm9fdXBkYXRlGAIgASgLMiYu'
     'aW0ucmVkcGFuZGEuY2xpZW50LnYxLkdyb3VwSW5mb1VwZGF0ZUgAUgppbmZvVXBkYXRlEmAKFW'
     '1lbWJlcl9tYWlsYm94X3VwZGF0ZRgDIAEoCzIqLmltLnJlZHBhbmRhLmNsaWVudC52MS5NZW1i'
-    'ZXJNYWlsYm94VXBkYXRlSABSE21lbWJlck1haWxib3hVcGRhdGVCCAoGYWN0aW9u');
+    'ZXJNYWlsYm94VXBkYXRlSABSE21lbWJlck1haWxib3hVcGRhdGUSTQoOcmVtb3ZhbF9ub3RpY2'
+    'UYBCABKAsyJC5pbS5yZWRwYW5kYS5jbGllbnQudjEuUmVtb3ZhbE5vdGljZUgAUg1yZW1vdmFs'
+    'Tm90aWNlQggKBmFjdGlvbg==');
 
 @$core.Deprecated('Use keyRotationDescriptor instead')
 const KeyRotation$json = {
@@ -95,6 +106,8 @@ const KeyRotation$json = {
       '10': 'members'
     },
     {'1': 'group_name', '3': 4, '4': 1, '5': 9, '10': 'groupName'},
+    {'1': 'parent_id', '3': 5, '4': 1, '5': 12, '10': 'parentId'},
+    {'1': 'signer_id', '3': 6, '4': 1, '5': 12, '10': 'signerId'},
   ],
 };
 
@@ -103,7 +116,23 @@ final $typed_data.Uint8List keyRotationDescriptor = $convert.base64Decode(
     'CgtLZXlSb3RhdGlvbhIhCgxncm91cF9zZWNyZXQYASABKAxSC2dyb3VwU2VjcmV0EhsKCWtleV'
     '9lcG9jaBgCIAEoDVIIa2V5RXBvY2gSPAoHbWVtYmVycxgDIAMoCzIiLmltLnJlZHBhbmRhLmNs'
     'aWVudC52MS5Hcm91cE1lbWJlclIHbWVtYmVycxIdCgpncm91cF9uYW1lGAQgASgJUglncm91cE'
-    '5hbWU=');
+    '5hbWUSGwoJcGFyZW50X2lkGAUgASgMUghwYXJlbnRJZBIbCglzaWduZXJfaWQYBiABKAxSCHNp'
+    'Z25lcklk');
+
+@$core.Deprecated('Use removalNoticeDescriptor instead')
+const RemovalNotice$json = {
+  '1': 'RemovalNotice',
+  '2': [
+    {'1': 'key_epoch', '3': 1, '4': 1, '5': 13, '10': 'keyEpoch'},
+    {'1': 'parent_id', '3': 2, '4': 1, '5': 12, '10': 'parentId'},
+    {'1': 'change_id', '3': 3, '4': 1, '5': 12, '10': 'changeId'},
+  ],
+};
+
+/// Descriptor for `RemovalNotice`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List removalNoticeDescriptor = $convert.base64Decode(
+    'Cg1SZW1vdmFsTm90aWNlEhsKCWtleV9lcG9jaBgBIAEoDVIIa2V5RXBvY2gSGwoJcGFyZW50X2'
+    'lkGAIgASgMUghwYXJlbnRJZBIbCgljaGFuZ2VfaWQYAyABKAxSCGNoYW5nZUlk');
 
 @$core.Deprecated('Use memberMailboxUpdateDescriptor instead')
 const MemberMailboxUpdate$json = {
