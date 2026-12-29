@@ -235,6 +235,8 @@ Future<List<String>> _run(int seed) async {
           );
         }
       } else if (!d.group.isOut && d.group.session.hasEpoch && !sim.fooled(d)) {
+        // Who is out hears of no later change, and so may believe a list which
+        // a former admin sends. Nobody in the group is touched by that.
         problems.add(
           '$when: ${d.name} is out and does not know it: ${sim.view(d)} '
           'against ${sim.view(newest)}',

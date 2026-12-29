@@ -429,6 +429,42 @@ Future<bool> _sentWhileBeingRemoved(Duration after) async {
 }
 
 void main() {
+  test('who two admins brought in at once stays in whoever wins', () async {
+    final wonBy = <String>{};
+    for (var seed = 1; seed <= 3; seed++) {
+      overrideCryptoForTesting(
+        CryptoRoot.standard(random: SeededRandomSource(seed)),
+      );
+      addTearDown(resetCryptoForTesting);
+      final sim = Sim();
+      await sim.existingGroup(['A', 'B', 'C']);
+      final [a, b, c] = sim.devices.toList();
+      await sim.change(a, GroupIntent.setAdmin(b.id, true));
+      await sim.drain();
+      await sim.change(a, GroupIntent.setAdmin(c.id, true));
+      await sim.drain();
+      final w = await Device.create('W'), z = await Device.create('Z');
+      sim.devices.addAll([w, z]);
+      sim.invite(w, c);
+      sim.invite(z, c);
+      await sim.change(c, GroupIntent.add(z.info(1)));
+      await sim.change(c, GroupIntent.add(w.info(1)));
+      await sim.change(a, GroupIntent.add(w.info(1)));
+      await sim.change(a, GroupIntent.add(z.info(1)));
+      final byA = a.group.headId;
+      sim.flush(c);
+      sim.flush(a);
+      await sim.drain();
+      wonBy.add(b.group.headId == byA ? 'A' : 'C');
+      expect(w.group.isOut, isFalse, reason: 'seed $seed');
+      final fromB = await sim.send(b), fromW = await sim.send(w);
+      await sim.drain();
+      expect(w.read, contains(fromB), reason: 'seed $seed');
+      expect(b.read, contains(fromW), reason: 'seed $seed');
+    }
+    expect(wonBy, {'A', 'C'});
+  });
+
   _declaredLostTests();
 
   test('who an admin brought in and then left by changes which lost learns it '

@@ -640,7 +640,11 @@ List<({GroupMemberInfo member, GroupRecord lost})> strays(
     final fork = removed ? null : history.forkOf(record);
     for (final m in record.members) {
       final id = m.memberIdHex;
-      if (id == me || kept.lists(id) && (fork == null || fork.lists(id))) {
+      // Listed again: it needs the word only if the list in force is newer than
+      // the lost one, else it would be out without taking that list.
+      if (id == me ||
+          kept.lists(id) &&
+              (fork == null || fork.lists(id) || record.epoch >= kept.epoch)) {
         continue;
       }
       final named = found[id] ??= [];

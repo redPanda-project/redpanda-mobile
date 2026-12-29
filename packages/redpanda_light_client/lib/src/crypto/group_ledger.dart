@@ -396,11 +396,19 @@ class GroupLedger {
           intents.drop();
           outcome = GroupIntentOutcome.tooLarge;
         } on FormatException {
-          if (intents.firstRequest != request) rethrow;
+          if (intents.firstRequest != request) {
+            // Made, but not finished: the answers so far still go out.
+            if (results.isEmpty) rethrow;
+            break;
+          }
           intents.drop();
           outcome = GroupIntentOutcome.nothingToDo;
         } on ArgumentError {
-          if (intents.firstRequest != request) rethrow;
+          if (intents.firstRequest != request) {
+            // Made, but not finished: the answers so far still go out.
+            if (results.isEmpty) rethrow;
+            break;
+          }
           intents.drop();
           outcome = GroupIntentOutcome.nothingToDo;
         } catch (e) {
