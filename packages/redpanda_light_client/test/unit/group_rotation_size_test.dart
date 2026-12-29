@@ -301,27 +301,41 @@ List<GroupMemberInfo> withoutEndpoints(List<GroupMemberInfo> members) => [
 /// A group name with which the box of a rotation carrying [wire] takes
 /// exactly [length] bytes.
 Future<String> nameFor(List<GroupMemberInfo> wire, int length) async {
+  final sealing = await sealingLength();
+  for (var n = 0; n < length; n++) {
+    final name = 'x' * n;
+    if (sealing + signedLength(wire, name) == length) return name;
+  }
+  throw StateError('no group name gives a box of $length bytes');
+}
+
+/// The bytes of the signed rotation inside a box.
+int signedLength(
+  List<GroupMemberInfo> wire,
+  String name, {
+  String? parentId,
+  int keyEpoch = 2,
+}) {
+  final control = GroupControl.rotation(
+    KeyRotation(
+      groupSecret: Uint8List(32),
+      keyEpoch: keyEpoch,
+      members: wire,
+      groupName: name,
+      parentId: parentId,
+    ),
+  ).encode();
+  return 4 + control.length + crypto.signatures.signatureLength;
+}
+
+/// The bytes sealing adds to a box.
+Future<int> sealingLength() async {
   final x25519 = await crypto.e2e.dh.generateKeyPair();
-  final sealing = (await GroupCryptoSession.seal(
+  return (await GroupCryptoSession.seal(
     Uint8List(0),
     memberX25519Pub: x25519.publicKey.bytes,
     groupId: groupId,
   )).length;
-  for (var n = 0; n < length; n++) {
-    final name = 'x' * n;
-    final control = GroupControl.rotation(
-      KeyRotation(
-        groupSecret: Uint8List(32),
-        keyEpoch: 2,
-        members: wire,
-        groupName: name,
-      ),
-    ).encode();
-    final box =
-        sealing + 4 + control.length + crypto.signatures.signatureLength;
-    if (box == length) return name;
-  }
-  throw StateError('no group name gives a box of $length bytes');
 }
 
 /// The member list in the box sealed for member [i].
@@ -941,6 +955,81 @@ void main() {
           'rotation box of $boxLength bytes for $maxNewGroupMembers members, '
           'acked budget $ackedBudget bytes',
     );
+  });
+
+  test('it still does with the id of the change it was made on', () async {
+    // The usual lengths of [rotationBoxLength].
+    final members = [
+      for (var i = 0; i < maxNewGroupMembers; i++)
+        GroupMemberInfo(
+          memberIdHex: HEX.encode(List.filled(32, i + 1)),
+          displayName: i == 0 ? 'Me' : displayNameOf(i),
+          ohId: List.filled(20, i),
+          ohEndpoint: longestIpv4Endpoint,
+          x25519PubHex: '22' * 32,
+          role: i == 0
+              ? GroupMemberInfo.roleAdmin
+              : GroupMemberInfo.roleFurtherAdmin,
+        ),
+    ];
+    final sealing = await sealingLength();
+    int length({String? parentId}) =>
+        sealing +
+        signedLength(
+          members,
+          groupName,
+          parentId: parentId,
+          keyEpoch: restoredEpoch + 1,
+        );
+    expect(length(), await rotationBoxLength(maxNewGroupMembers));
+    expect(length(parentId: '77' * 16), length() + 18);
+    expect(
+      length(parentId: '77' * 16),
+      lessThanOrEqualTo(
+        GarlicBuilder.maxAckedPayloadLength(
+          hops,
+          tagged: false,
+          returnHopCount: hops + 1,
+        ),
+      ),
+    );
+  });
+
+  test('the largest list without endpoints, with and without the id of the '
+      'change', () async {
+    final sealing = await sealingLength();
+    final short = (await Roster.create(maxGroupMembers)).members;
+    // Names of 10 characters, and of 16 as in [rotationBoxLength].
+    final long = [
+      for (var i = 0; i < short.length; i++)
+        GroupMemberInfo(
+          memberIdHex: short[i].memberIdHex,
+          displayName: i == 0 ? 'Me' : displayNameOf(i),
+          ohId: short[i].ohId,
+          ohEndpoint: short[i].ohEndpoint,
+          x25519PubHex: short[i].x25519PubHex,
+          role: short[i].role,
+        ),
+    ];
+    int largest(List<GroupMemberInfo> all, {String? parentId}) {
+      var count = 1;
+      while (count < all.length &&
+          sealing +
+                  signedLength(
+                    withoutEndpoints(all.sublist(0, count + 1)),
+                    groupName,
+                    parentId: parentId,
+                  ) <=
+              GarlicBuilder.maxPayloadLength(hops)) {
+        count++;
+      }
+      return count;
+    }
+
+    expect(largest(short), 14);
+    expect(largest(short, parentId: '77' * 16), 14);
+    expect(largest(long), 14);
+    expect(largest(long, parentId: '77' * 16), 13);
   });
 
   test('with three endpoints of the longest length it still does', () async {

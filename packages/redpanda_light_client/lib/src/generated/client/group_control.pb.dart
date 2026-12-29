@@ -141,6 +141,7 @@ enum GroupControl_Action {
   keyRotation,
   infoUpdate,
   memberMailboxUpdate,
+  removalNotice,
   notSet
 }
 
@@ -149,12 +150,14 @@ class GroupControl extends $pb.GeneratedMessage {
     KeyRotation? keyRotation,
     GroupInfoUpdate? infoUpdate,
     MemberMailboxUpdate? memberMailboxUpdate,
+    RemovalNotice? removalNotice,
   }) {
     final result = GroupControl._();
     if (keyRotation != null) result.keyRotation = keyRotation;
     if (infoUpdate != null) result.infoUpdate = infoUpdate;
     if (memberMailboxUpdate != null)
       result.memberMailboxUpdate = memberMailboxUpdate;
+    if (removalNotice != null) result.removalNotice = removalNotice;
     return result;
   }
 
@@ -172,6 +175,7 @@ class GroupControl extends $pb.GeneratedMessage {
     1: GroupControl_Action.keyRotation,
     2: GroupControl_Action.infoUpdate,
     3: GroupControl_Action.memberMailboxUpdate,
+    4: GroupControl_Action.removalNotice,
     0: GroupControl_Action.notSet
   };
   static final $pb.BuilderInfo _i = $pb.BuilderInfo(
@@ -179,13 +183,15 @@ class GroupControl extends $pb.GeneratedMessage {
       package: const $pb.PackageName(
           _omitMessageNames ? '' : 'im.redpanda.client.v1'),
       createEmptyInstance: GroupControl.$_createMessage)
-    ..oo(0, [1, 2, 3])
+    ..oo(0, [1, 2, 3, 4])
     ..aOM<KeyRotation>(1, _omitFieldNames ? '' : 'keyRotation',
         subBuilder: KeyRotation.$_createMessage)
     ..aOM<GroupInfoUpdate>(2, _omitFieldNames ? '' : 'infoUpdate',
         subBuilder: GroupInfoUpdate.$_createMessage)
     ..aOM<MemberMailboxUpdate>(3, _omitFieldNames ? '' : 'memberMailboxUpdate',
         subBuilder: MemberMailboxUpdate.$_createMessage)
+    ..aOM<RemovalNotice>(4, _omitFieldNames ? '' : 'removalNotice',
+        subBuilder: RemovalNotice.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -213,11 +219,13 @@ class GroupControl extends $pb.GeneratedMessage {
   @$pb.TagNumber(1)
   @$pb.TagNumber(2)
   @$pb.TagNumber(3)
+  @$pb.TagNumber(4)
   GroupControl_Action whichAction() =>
       _GroupControl_ActionByTag[$_whichOneof(0)]!;
   @$pb.TagNumber(1)
   @$pb.TagNumber(2)
   @$pb.TagNumber(3)
+  @$pb.TagNumber(4)
   void clearAction() => $_clearField($_whichOneof(0));
 
   @$pb.TagNumber(1)
@@ -253,6 +261,17 @@ class GroupControl extends $pb.GeneratedMessage {
   void clearMemberMailboxUpdate() => $_clearField(3);
   @$pb.TagNumber(3)
   MemberMailboxUpdate ensureMemberMailboxUpdate() => $_ensure(2);
+
+  @$pb.TagNumber(4)
+  RemovalNotice get removalNotice => $_getN(3);
+  @$pb.TagNumber(4)
+  set removalNotice(RemovalNotice value) => $_setField(4, value);
+  @$pb.TagNumber(4)
+  $core.bool hasRemovalNotice() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearRemovalNotice() => $_clearField(4);
+  @$pb.TagNumber(4)
+  RemovalNotice ensureRemovalNotice() => $_ensure(3);
 }
 
 /// Distributes a new epoch secret plus the authoritative member list
@@ -263,12 +282,16 @@ class KeyRotation extends $pb.GeneratedMessage {
     $core.int? keyEpoch,
     $core.Iterable<GroupMember>? members,
     $core.String? groupName,
+    $core.List<$core.int>? parentId,
+    $core.List<$core.int>? signerId,
   }) {
     final result = KeyRotation._();
     if (groupSecret != null) result.groupSecret = groupSecret;
     if (keyEpoch != null) result.keyEpoch = keyEpoch;
     if (members != null) result.members.addAll(members);
     if (groupName != null) result.groupName = groupName;
+    if (parentId != null) result.parentId = parentId;
+    if (signerId != null) result.signerId = signerId;
     return result;
   }
 
@@ -292,6 +315,10 @@ class KeyRotation extends $pb.GeneratedMessage {
     ..pPM<GroupMember>(3, _omitFieldNames ? '' : 'members',
         subBuilder: GroupMember.$_createMessage)
     ..aOS(4, _omitFieldNames ? '' : 'groupName')
+    ..a<$core.List<$core.int>>(
+        5, _omitFieldNames ? '' : 'parentId', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        6, _omitFieldNames ? '' : 'signerId', $pb.PbFieldType.OY)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -345,6 +372,113 @@ class KeyRotation extends $pb.GeneratedMessage {
   $core.bool hasGroupName() => $_has(3);
   @$pb.TagNumber(4)
   void clearGroupName() => $_clearField(4);
+
+  /// 16 B id of the change this one was made on. Absent while the group has
+  /// only ever had one admin.
+  @$pb.TagNumber(5)
+  $core.List<$core.int> get parentId => $_getN(4);
+  @$pb.TagNumber(5)
+  set parentId($core.List<$core.int> value) => $_setBytes(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasParentId() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearParentId() => $_clearField(5);
+
+  /// 32 B member id of the signer, only if it is not in the list (it leaves).
+  @$pb.TagNumber(6)
+  $core.List<$core.int> get signerId => $_getN(5);
+  @$pb.TagNumber(6)
+  set signerId($core.List<$core.int> value) => $_setBytes(5, value);
+  @$pb.TagNumber(6)
+  $core.bool hasSignerId() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearSignerId() => $_clearField(6);
+}
+
+/// Tells a member that a change has removed it. Signed like a KeyRotation, but
+/// without its secret and list.
+class RemovalNotice extends $pb.GeneratedMessage {
+  factory RemovalNotice({
+    $core.int? keyEpoch,
+    $core.List<$core.int>? parentId,
+    $core.List<$core.int>? changeId,
+  }) {
+    final result = RemovalNotice._();
+    if (keyEpoch != null) result.keyEpoch = keyEpoch;
+    if (parentId != null) result.parentId = parentId;
+    if (changeId != null) result.changeId = changeId;
+    return result;
+  }
+
+  RemovalNotice._();
+
+  factory RemovalNotice.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      RemovalNotice()..mergeFromBuffer(data, registry);
+  factory RemovalNotice.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      RemovalNotice()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'RemovalNotice',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.client.v1'),
+      createEmptyInstance: RemovalNotice.$_createMessage)
+    ..aI(1, _omitFieldNames ? '' : 'keyEpoch', fieldType: $pb.PbFieldType.OU3)
+    ..a<$core.List<$core.int>>(
+        2, _omitFieldNames ? '' : 'parentId', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        3, _omitFieldNames ? '' : 'changeId', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  RemovalNotice clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  RemovalNotice copyWith(void Function(RemovalNotice) updates) =>
+      super.copyWith((message) => updates(message as RemovalNotice))
+          as RemovalNotice;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use RemovalNotice() / RemovalNotice.new instead')
+  static RemovalNotice create() => RemovalNotice._();
+  static $pb.GeneratedMessage $_createMessage() => RemovalNotice._();
+  @$core.override
+  RemovalNotice createEmptyInstance() => RemovalNotice._();
+  @$core.pragma('dart2js:noInline')
+  static RemovalNotice getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<RemovalNotice>(
+          RemovalNotice.$_createMessage);
+  static RemovalNotice? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.int get keyEpoch => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set keyEpoch($core.int value) => $_setUnsignedInt32(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasKeyEpoch() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearKeyEpoch() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.List<$core.int> get parentId => $_getN(1);
+  @$pb.TagNumber(2)
+  set parentId($core.List<$core.int> value) => $_setBytes(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasParentId() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearParentId() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.List<$core.int> get changeId => $_getN(2);
+  @$pb.TagNumber(3)
+  set changeId($core.List<$core.int> value) => $_setBytes(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasChangeId() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearChangeId() => $_clearField(3);
 }
 
 /// The sender's group mailbox has changed (T234). Applies to the entry of the

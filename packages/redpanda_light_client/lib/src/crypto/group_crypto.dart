@@ -41,6 +41,9 @@ class GroupDecryptResult {
   /// The key epoch the message was encrypted under.
   final int epoch;
 
+  /// The record whose keys opened the message.
+  final String recordId;
+
   /// The sender's message counter within [epoch].
   final int counter;
 
@@ -48,6 +51,7 @@ class GroupDecryptResult {
     required this.plaintext,
     required this.senderMemberIdHex,
     required this.epoch,
+    required this.recordId,
     required this.counter,
   });
 }
@@ -95,9 +99,13 @@ class GroupDecryptResult {
 /// Envelope v6 (sealed control, Decision 6) is stateless and lives in the
 /// static [seal]/[unseal] pair.
 ///
+/// Keys belong to a record (one change of the group). One record is current;
+/// the others are kept for reading, and several of them may carry the same
+/// epoch. A record installed by [installEpoch] is named `base:<epoch>`.
+///
 /// Out-of-order delivery uses a bounded skipped-key store per sender chain
-/// (bounds mirror the 1:1 ratchet, Decision 11); superseded epochs stay in
-/// a bounded archive for late arrivals and expire after [epochLifetime].
+/// (bounds mirror the 1:1 ratchet, Decision 11); kept keys serve late
+/// arrivals and expire after [epochLifetime].
 class GroupCryptoSession {
   /// Version bytes, continuing the v3/v4 envelope numbering.
   static const int versionGroupMessage = 0x05;
@@ -148,12 +156,15 @@ class GroupCryptoSession {
   int _epoch;
   Uint8List? _outerKey;
 
+  /// Record of the current keys; null while there are none.
+  String? _recordId;
+
   /// Live sender chains by member id (hex). Only members present at the
   /// epoch install have a chain — the implicit membership check.
   final Map<String, _SenderChain> _chains;
 
-  /// Superseded epochs kept for late arrivals, by epoch number.
-  final Map<int, _ArchivedEpoch> _archive;
+  /// Keys of records that are not current, by record id.
+  final Map<String, _KeptKeys> _kept;
 
   /// Serializes encrypt/decrypt so concurrent calls cannot interleave
   /// their chain steps (mirrors `RatchetSession`).
@@ -163,8 +174,9 @@ class GroupCryptoSession {
     required this.groupId,
     required this._epoch,
     required this._outerKey,
+    required this._recordId,
     required this._chains,
-    required this._archive,
+    required this._kept,
   });
 
   /// A fresh session with no epoch installed yet (epoch 0) — the state of a
@@ -174,8 +186,9 @@ class GroupCryptoSession {
       groupId: groupId,
       epoch: 0,
       outerKey: null,
+      recordId: null,
       chains: {},
-      archive: {},
+      kept: {},
     );
   }
 
@@ -186,8 +199,8 @@ class GroupCryptoSession {
   bool get hasEpoch => _epoch > 0 && _outerKey != null;
 
   /// Installs epoch [newEpoch] from its 32-byte [secret]: derives the outer
-  /// key and one chain seed per member in [memberIdsHex], archives the
-  /// previous epoch and lets the secret go out of scope (Decision 3).
+  /// key and one chain seed per member in [memberIdsHex], keeps the previous
+  /// keys and lets the secret go out of scope (Decision 3).
   ///
   /// Rotations may arrive out of order; an epoch at or below the current one
   /// is ignored (returns false). Returns true when the epoch was installed.
@@ -197,49 +210,124 @@ class GroupCryptoSession {
     List<String> memberIdsHex,
   ) {
     return _synchronized(() async {
-      if (secret.length != secretLength) {
-        throw ArgumentError.value(
-          secret.length,
-          'secret',
-          'group secret must be $secretLength bytes',
-        );
-      }
-      if (newEpoch <= _epoch) return false;
-
-      final suite = crypto.e2e;
-      final outerKey = await suite.kdf.derive(
-        ikm: secret,
-        salt: const [],
-        info: latin1Bytes(_infoOuter),
-        length: suite.aead.keyLength,
-      );
-      final chains = <String, _SenderChain>{};
-      for (final memberIdHex in memberIdsHex) {
-        final memberId = HEX.decode(memberIdHex);
-        final seed = await suite.kdf.derive(
-          ikm: secret,
-          salt: memberId,
-          info: latin1Bytes(_infoChain),
-          length: _chainKeyLength,
-        );
-        chains[memberIdHex] = _SenderChain(chainKey: seed, next: 0);
-      }
-
-      if (hasEpoch) {
-        _archive[_epoch] = _ArchivedEpoch(
-          outerKey: _outerKey!,
-          chains: Map.of(_chains),
-          archivedAtMs: DateTime.now().millisecondsSinceEpoch,
-        );
-      }
-      _epoch = newEpoch;
-      _outerKey = outerKey;
-      _chains
-        ..clear()
-        ..addAll(chains);
-      _pruneArchive();
+      _checkSecret(secret);
+      final recordId = _baseId(newEpoch);
+      // Never derive anew over keys whose chains may have advanced.
+      if (newEpoch <= _epoch || _kept.containsKey(recordId)) return false;
+      final keys = await _derive(newEpoch, secret, memberIdsHex);
+      _makeCurrent(recordId, keys);
       return true;
     });
+  }
+
+  /// Derives and keeps the keys of the record [recordId] without making it
+  /// current. Returns the id under which they are held: another one if a record
+  /// has the same keys already (a change delivered again after an update from
+  /// `base:<epoch>`), since a second set would start its counters anew. Known
+  /// keys stay as they are; dropped ones must never be added again.
+  Future<String> addKeys(
+    String recordId,
+    int epoch,
+    List<int> secret,
+    List<String> memberIdsHex,
+  ) {
+    return _synchronized(() async {
+      _checkSecret(secret);
+      if (recordId == _recordId || _kept.containsKey(recordId)) return recordId;
+      final keys = await _derive(epoch, secret, memberIdsHex);
+      final outer = HEX.encode(keys.outerKey);
+      bool same(int otherEpoch, Uint8List? other) =>
+          otherEpoch == epoch && other != null && HEX.encode(other) == outer;
+      if (same(_epoch, _outerKey)) return _recordId!;
+      for (final MapEntry(key: id, value: held) in _kept.entries) {
+        if (same(held.epoch, held.outerKey)) return id;
+      }
+      _kept[recordId] = keys;
+      _pruneKept();
+      return recordId;
+    });
+  }
+
+  /// Makes the keys of [recordId] current; the current ones are kept, with
+  /// their chains. Returns false if the record has no keys here.
+  Future<bool> switchTo(String recordId) {
+    return _synchronized(() async {
+      if (recordId == _recordId) return true;
+      final keys = _kept.remove(recordId);
+      if (keys == null) return false;
+      _makeCurrent(recordId, keys);
+      return true;
+    });
+  }
+
+  /// Forgets the keys of the records [recordIds]. The current keys stay, so
+  /// switch first.
+  Future<void> dropKeys(Iterable<String> recordIds) {
+    return _synchronized(() async {
+      recordIds.forEach(_kept.remove);
+    });
+  }
+
+  static String _baseId(int epoch) => 'base:$epoch';
+
+  static void _checkSecret(List<int> secret) {
+    if (secret.length != secretLength) {
+      throw ArgumentError.value(
+        secret.length,
+        'secret',
+        'group secret must be $secretLength bytes',
+      );
+    }
+  }
+
+  Future<_KeptKeys> _derive(
+    int epoch,
+    List<int> secret,
+    List<String> memberIdsHex,
+  ) async {
+    final suite = crypto.e2e;
+    final outerKey = await suite.kdf.derive(
+      ikm: secret,
+      salt: const [],
+      info: latin1Bytes(_infoOuter),
+      length: suite.aead.keyLength,
+    );
+    final chains = <String, _SenderChain>{};
+    for (final memberIdHex in memberIdsHex) {
+      final memberId = HEX.decode(memberIdHex);
+      final seed = await suite.kdf.derive(
+        ikm: secret,
+        salt: memberId,
+        info: latin1Bytes(_infoChain),
+        length: _chainKeyLength,
+      );
+      chains[memberIdHex] = _SenderChain(chainKey: seed, next: 0);
+    }
+    return _KeptKeys(
+      epoch: epoch,
+      outerKey: outerKey,
+      chains: chains,
+      keptAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  /// [keys] must not be in [_kept] any more.
+  void _makeCurrent(String recordId, _KeptKeys keys) {
+    if (hasEpoch) {
+      _kept[_recordId!] = _KeptKeys(
+        epoch: _epoch,
+        outerKey: _outerKey!,
+        chains: Map.of(_chains),
+        keptAtMs: DateTime.now().millisecondsSinceEpoch,
+      );
+    }
+    _recordId = recordId;
+    _epoch = keys.epoch;
+    _outerKey = keys.outerKey;
+    _chains
+      ..clear()
+      ..addAll(keys.chains);
+    _pruneKept();
   }
 
   /// Encrypts [plaintext] into a v5 group envelope, advancing the own
@@ -304,14 +392,21 @@ class GroupCryptoSession {
   /// chain (out-of-order messages are served from / recorded into the
   /// bounded skipped-key store).
   ///
-  /// Throws [GroupUnknownEpochException] when the epoch has no keys here
-  /// (buffer the item), [GroupCryptoException] for unknown senders, bad
+  /// Every record of the message's epoch is tried, the current one first.
+  ///
+  /// Throws [GroupUnknownEpochException] when the epoch has no keys here, or
+  /// when none of them opens the message and another record of that epoch may
+  /// exist: there are several here, or the caller says so with
+  /// [siblingPossible] (buffer the item). Throws [GroupCryptoException] for unknown senders, bad
   /// signatures, replays or oversized gaps, [AeadAuthenticationException]
   /// for tampered ciphertexts and [FormatException] for malformed input.
   /// Every throw leaves the session unchanged; a returned result has already
   /// advanced the chain (or dropped the used skipped key), whether or not
   /// its plaintext decodes afterwards.
-  Future<GroupDecryptResult> decrypt(List<int> payload) {
+  Future<GroupDecryptResult> decrypt(
+    List<int> payload, {
+    bool siblingPossible = false,
+  }) {
     return _synchronized(() async {
       final aead = crypto.e2e.aead;
       final verifier = crypto.signatures.verifier;
@@ -327,24 +422,38 @@ class GroupCryptoSession {
       final outerNonce = Uint8List.sublistView(data, 5, 5 + aead.nonceLength);
       final outerCt = Uint8List.sublistView(data, 5 + aead.nonceLength);
 
-      final Uint8List outerKey;
-      final Map<String, _SenderChain> chains;
-      if (epoch == _epoch && _outerKey != null) {
-        outerKey = _outerKey!;
-        chains = _chains;
-      } else {
-        final archived = _archive[epoch];
-        if (archived == null) throw GroupUnknownEpochException(epoch);
-        outerKey = archived.outerKey;
-        chains = archived.chains;
-      }
+      final candidates = [
+        if (epoch == _epoch && _outerKey != null)
+          (_recordId!, _outerKey!, _chains),
+        for (final entry in _kept.entries)
+          if (entry.value.epoch == epoch)
+            (entry.key, entry.value.outerKey, entry.value.chains),
+      ];
+      if (candidates.isEmpty) throw GroupUnknownEpochException(epoch);
 
-      final inner = await aead.open(
-        outerKey,
-        outerNonce,
-        outerCt,
-        utf8.encode(groupId),
-      );
+      late final Uint8List inner;
+      late final String recordId;
+      late final Map<String, _SenderChain> chains;
+      for (var i = 0; ; i++) {
+        final (id, outerKey, candidate) = candidates[i];
+        try {
+          inner = await aead.open(
+            outerKey,
+            outerNonce,
+            outerCt,
+            utf8.encode(groupId),
+          );
+          recordId = id;
+          chains = candidate;
+          break;
+        } on AeadAuthenticationException {
+          if (i + 1 < candidates.length) continue;
+          if (siblingPossible || candidates.length > 1) {
+            throw GroupUnknownEpochException(epoch);
+          }
+          rethrow;
+        }
+      }
 
       // inner: [member_id 32][N 4][nonce 12][ct+tag >= 16][sig 64]
       final idLength = _memberIdLength;
@@ -409,6 +518,7 @@ class GroupCryptoSession {
           plaintext: plaintext,
           senderMemberIdHex: memberIdHex,
           epoch: epoch,
+          recordId: recordId,
           counter: counter,
         );
       }
@@ -451,6 +561,7 @@ class GroupCryptoSession {
         plaintext: plaintext,
         senderMemberIdHex: memberIdHex,
         epoch: epoch,
+        recordId: recordId,
         counter: counter,
       );
     });
@@ -541,8 +652,13 @@ class GroupCryptoSession {
   // Persistence
   // -----------------------------------------------------------------------
 
-  /// Serializes the session (chains, skipped keys, epoch archive) to JSON
+  /// Serializes the session (chains, skipped keys, kept records) to JSON
   /// for on-device persistence. Treat the result as key material.
+  ///
+  /// A record named `base:<epoch>` is stored by its epoch alone, so a state
+  /// of [installEpoch] only reads as it always did; any other record carries
+  /// its id (`id` for the current one, the `archive` key plus `e` for a kept
+  /// one).
   String toJson() {
     Map<String, dynamic> encodeChains(Map<String, _SenderChain> chains) => {
       for (final entry in chains.entries)
@@ -562,14 +678,16 @@ class GroupCryptoSession {
     return jsonEncode(<String, dynamic>{
       'v': 1,
       'epoch': _epoch,
+      if (_recordId != null && _recordId != _baseId(_epoch)) 'id': _recordId,
       'ko': _outerKey != null ? HEX.encode(_outerKey!) : null,
       'chains': encodeChains(_chains),
       'archive': {
-        for (final entry in _archive.entries)
-          entry.key.toString(): {
-            'ko': HEX.encode(entry.value.outerKey),
-            'chains': encodeChains(entry.value.chains),
-            'ts': entry.value.archivedAtMs,
+        for (final MapEntry(key: id, value: keys) in _kept.entries)
+          (id == _baseId(keys.epoch) ? '${keys.epoch}' : id): {
+            if (id != _baseId(keys.epoch)) 'e': keys.epoch,
+            'ko': HEX.encode(keys.outerKey),
+            'chains': encodeChains(keys.chains),
+            'ts': keys.keptAtMs,
           },
       },
     });
@@ -600,28 +718,32 @@ class GroupCryptoSession {
             ],
           ),
       };
+      final epoch = decoded['epoch'] as int;
+      final outerKey = decoded['ko'] != null
+          ? Uint8List.fromList(HEX.decode(decoded['ko'] as String))
+          : null;
+      final kept = <String, _KeptKeys>{};
+      for (final entry
+          in (decoded['archive'] as Map<String, dynamic>).entries) {
+        final raw = entry.value as Map<String, dynamic>;
+        final named = raw['e'] as int?;
+        final keptEpoch = named ?? int.parse(entry.key);
+        kept[named != null ? entry.key : _baseId(keptEpoch)] = _KeptKeys(
+          epoch: keptEpoch,
+          outerKey: Uint8List.fromList(HEX.decode(raw['ko'] as String)),
+          chains: decodeChains(raw['chains'] as Map<String, dynamic>),
+          keptAtMs: raw['ts'] as int,
+        );
+      }
       return GroupCryptoSession._(
         groupId: groupId,
-        epoch: decoded['epoch'] as int,
-        outerKey: decoded['ko'] != null
-            ? Uint8List.fromList(HEX.decode(decoded['ko'] as String))
-            : null,
+        epoch: epoch,
+        outerKey: outerKey,
+        recordId: outerKey == null
+            ? null
+            : decoded['id'] as String? ?? _baseId(epoch),
         chains: decodeChains(decoded['chains'] as Map<String, dynamic>),
-        archive: {
-          for (final entry
-              in (decoded['archive'] as Map<String, dynamic>).entries)
-            int.parse(entry.key): _ArchivedEpoch(
-              outerKey: Uint8List.fromList(
-                HEX.decode(
-                  (entry.value as Map<String, dynamic>)['ko'] as String,
-                ),
-              ),
-              chains: decodeChains(
-                entry.value['chains'] as Map<String, dynamic>,
-              ),
-              archivedAtMs: entry.value['ts'] as int,
-            ),
-        },
+        kept: kept,
       );
     } on FormatException {
       rethrow;
@@ -687,10 +809,10 @@ class GroupCryptoSession {
     }
   }
 
-  void _pruneArchive() {
+  void _pruneKept() {
     final cutoff =
         DateTime.now().millisecondsSinceEpoch - epochLifetime.inMilliseconds;
-    _archive.removeWhere((_, epoch) => epoch.archivedAtMs < cutoff);
+    _kept.removeWhere((_, keys) => keys.keptAtMs < cutoff);
   }
 
   static Uint8List _uint32be(int value) {
@@ -725,15 +847,19 @@ class _SkippedKey {
   });
 }
 
-/// A superseded epoch kept for late arrivals (Decision 11).
-class _ArchivedEpoch {
+/// The keys of a record that is not current.
+class _KeptKeys {
+  final int epoch;
   final Uint8List outerKey;
   final Map<String, _SenderChain> chains;
-  final int archivedAtMs;
 
-  const _ArchivedEpoch({
+  /// When they were derived or last stopped being current.
+  final int keptAtMs;
+
+  const _KeptKeys({
+    required this.epoch,
     required this.outerKey,
     required this.chains,
-    required this.archivedAtMs,
+    required this.keptAtMs,
   });
 }

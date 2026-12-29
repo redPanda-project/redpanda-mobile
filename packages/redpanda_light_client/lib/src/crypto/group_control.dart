@@ -43,15 +43,25 @@ class GroupControl {
   /// Set when a member's group mailbox changed (regular group message, v5).
   final MemberMailboxUpdate? mailboxUpdate;
 
+  /// Set for the notice to a removed member (sealed control, envelope v6).
+  final RemovalNotice? removalNotice;
+
   const GroupControl.rotation(KeyRotation this.keyRotation)
     : infoUpdate = null,
-      mailboxUpdate = null;
+      mailboxUpdate = null,
+      removalNotice = null;
   const GroupControl.info(GroupInfoUpdate this.infoUpdate)
     : keyRotation = null,
-      mailboxUpdate = null;
+      mailboxUpdate = null,
+      removalNotice = null;
   const GroupControl.mailbox(MemberMailboxUpdate this.mailboxUpdate)
     : keyRotation = null,
-      infoUpdate = null;
+      infoUpdate = null,
+      removalNotice = null;
+  const GroupControl.notice(RemovalNotice this.removalNotice)
+    : keyRotation = null,
+      infoUpdate = null,
+      mailboxUpdate = null;
 
   /// The length of the longest `[IPv6]:port`.
   static const int maxEndpointLength = 47;
@@ -86,6 +96,8 @@ class GroupControl {
     if (info != null && info.name.isNotEmpty) pb.infoUpdate = info._toProto();
     final mailbox = mailboxUpdate;
     if (mailbox != null) pb.memberMailboxUpdate = mailbox._toProto();
+    final notice = removalNotice;
+    if (notice != null) pb.removalNotice = notice._toProto();
     return pb.writeToBuffer();
   }
 
@@ -104,6 +116,8 @@ class GroupControl {
         return GroupControl.mailbox(
           MemberMailboxUpdate._fromProto(pb.memberMailboxUpdate),
         );
+      case client_pb.GroupControl_Action.removalNotice:
+        return GroupControl.notice(RemovalNotice._fromProto(pb.removalNotice));
       case client_pb.GroupControl_Action.notSet:
         throw const FormatException('GroupControl: no action set');
     }
@@ -119,11 +133,20 @@ class KeyRotation {
   final List<GroupMemberInfo> members;
   final String groupName;
 
+  /// Id of the change this one was made on (16 bytes, hex); absent while the
+  /// group has only ever had one admin.
+  final String? parentId;
+
+  /// The signer's member id (hex), only if [members] does not list it.
+  final String? signerIdHex;
+
   const KeyRotation({
     required this.groupSecret,
     required this.keyEpoch,
     required this.members,
     required this.groupName,
+    this.parentId,
+    this.signerIdHex,
   });
 
   /// Encodes the bare rotation (without the GroupControl wrapper).
@@ -134,6 +157,10 @@ class KeyRotation {
     if (groupSecret.isNotEmpty) pb.groupSecret = groupSecret;
     if (keyEpoch != 0) pb.keyEpoch = keyEpoch;
     if (groupName.isNotEmpty) pb.groupName = groupName;
+    final parent = parentId;
+    if (parent != null) pb.parentId = HEX.decode(parent);
+    final signer = signerIdHex;
+    if (signer != null) pb.signerId = HEX.decode(signer);
     return pb;
   }
 
@@ -153,6 +180,12 @@ class KeyRotation {
       keyEpoch: pb.keyEpoch,
       members: [for (final m in pb.members) _memberFromProto(m)],
       groupName: pb.groupName,
+      parentId: pb.hasParentId()
+          ? _idHex(pb.parentId, 16, 'KeyRotation: parent_id')
+          : null,
+      signerIdHex: pb.hasSignerId()
+          ? _idHex(pb.signerId, 32, 'KeyRotation: signer_id')
+          : null,
     );
   }
 
@@ -190,6 +223,53 @@ class KeyRotation {
       ohEndpoint: pb.hasOhEndpoint() ? pb.ohEndpoint : null,
       x25519PubHex: HEX.encode(pb.x25519Pub),
       role: pb.role,
+    );
+  }
+}
+
+String _idHex(List<int> bytes, int length, String what) {
+  if (bytes.length != length) throw FormatException('$what is malformed');
+  return HEX.encode(bytes);
+}
+
+/// Tells a member that a change has removed it; sealed and signed like a
+/// [KeyRotation], without its secret and list.
+class RemovalNotice {
+  /// Epoch of the change.
+  final int keyEpoch;
+
+  /// Hex; absent: the receiver is not in the group.
+  final String? parentId;
+
+  /// Id of the change (hex).
+  final String changeId;
+
+  const RemovalNotice({
+    required this.keyEpoch,
+    this.parentId,
+    required this.changeId,
+  });
+
+  client_pb.RemovalNotice _toProto() {
+    final pb = client_pb.RemovalNotice(
+      keyEpoch: keyEpoch,
+      changeId: HEX.decode(changeId),
+    );
+    final parent = parentId;
+    if (parent != null) pb.parentId = HEX.decode(parent);
+    return pb;
+  }
+
+  factory RemovalNotice._fromProto(client_pb.RemovalNotice pb) {
+    if (pb.keyEpoch < 1) {
+      throw const FormatException('RemovalNotice: epoch must be >= 1');
+    }
+    return RemovalNotice(
+      keyEpoch: pb.keyEpoch,
+      parentId: pb.hasParentId()
+          ? _idHex(pb.parentId, 16, 'RemovalNotice: parent_id')
+          : null,
+      changeId: _idHex(pb.changeId, 16, 'RemovalNotice: change_id'),
     );
   }
 }
