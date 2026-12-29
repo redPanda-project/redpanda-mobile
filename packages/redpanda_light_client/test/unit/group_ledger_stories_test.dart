@@ -276,7 +276,10 @@ void _takeBackTests() {
 /// B removes A, others go on, and [after] that a list of A's arrives which was
 /// built where A still was an admin. Returns who of [senders] B shows a
 /// message of.
-Future<List<String>> _shownUnderLosing(Duration after) async {
+Future<List<String>> _shownUnderLosing(
+  Duration after, {
+  bool thenReadd = false,
+}) async {
   final sim = await _fourAdmins();
   final [a, b, c, d] = sim.devices;
   final parent = a.group.headId, epoch = a.group.epoch;
@@ -309,6 +312,7 @@ Future<List<String>> _shownUnderLosing(Duration after) async {
   final session = GroupCryptoSession.empty(simGroupId);
   await session.installEpoch(epoch + 1, secret, [stranger.id, a.id, c.id]);
   final shown = <String>[];
+  final held = <Uint8List>[];
   for (final sender in [stranger, a, c]) {
     final message = await session.encrypt(
       [1],
@@ -318,8 +322,19 @@ Future<List<String>> _shownUnderLosing(Duration after) async {
     try {
       await b.group.decrypt(message);
       shown.add(sender.name);
-    } on GroupCryptoException {
-      // Not shown.
+    } on GroupUnknownEpochException {
+      held.add(message);
+    }
+  }
+  if (thenReadd) {
+    await sim.change(b, GroupIntent.add(a.info(1)));
+    for (final message in held) {
+      try {
+        final read = await b.group.decrypt(message);
+        shown.add(sim.device(read.senderMemberIdHex).name);
+      } on GroupUnknownEpochException {
+        // Still waits.
+      }
     }
   }
   return shown;
@@ -330,6 +345,13 @@ void main() {
 
   test('under a losing change which came late only members are read', () async {
     expect(await _shownUnderLosing(const Duration(days: 5)), ['C']);
+  });
+
+  test('what waits is read once its sender is a member again', () async {
+    expect(await _shownUnderLosing(const Duration(days: 5), thenReadd: true), [
+      'C',
+      'A',
+    ]);
   });
 
   test('under a losing change which came within the hour all listed are '

@@ -30,24 +30,25 @@ Future<void> cheatingLeaver(Sim sim, Random random) async {
       final path = d.group.history.path;
       final at = path.indexWhere((r) => r.id == leave.id);
       if (at < 1) return false;
-      final before = {for (final m in path[at - 1].members) m.memberIdHex};
       var from = at;
       while (from > 1 && path[from - 1].signerIdHex == leaver.id) {
         from--;
       }
-      return from == at &&
-          path
-              .skip(at + 1)
-              .any(
-                (r) =>
-                    r.signerIdHex != leaver.id &&
-                    before.contains(r.signerIdHex),
-              );
+      // A newcomer's first list does not say who was there before.
+      if (path[from - 1].epoch == 0) return false;
+      final before = {for (final m in path[from - 1].members) m.memberIdHex};
+      return path
+          .skip(at + 1)
+          .any(
+            (r) => r.signerIdHex != leaver.id && before.contains(r.signerIdHex),
+          );
     });
     if (!answered) continue;
+    // Not who knows the group only from an invitation by the leaver: such a
+    // device cannot tell who was there before the leaver's last changes.
     final told = [
       for (final d in inside)
-        if (random.nextBool()) d,
+        if (random.nextBool() && !_invitedBy(d, leaver)) d,
     ];
     if (told.isEmpty) continue;
     final list = GroupControl.rotation(
@@ -83,6 +84,11 @@ Future<void> cheatingLeaver(Sim sim, Random random) async {
     sim.cheats++;
     return;
   }
+}
+
+bool _invitedBy(Device d, Device admin) {
+  final first = d.group.history.path.first;
+  return first.epoch == 0 && first.lists(admin.id);
 }
 
 class Rogue {

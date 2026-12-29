@@ -71,7 +71,7 @@ class GroupLedger {
   static const int behindAfterMs = 10 * 60 * 1000;
 
   /// A losing change which came this long after the winning one is read only
-  /// from who is in the list in force.
+  /// from who is in the list in force; what others wrote under it waits.
   static const int lateAfterMs = 60 * 60 * 1000;
 
   final Set<String> _behind = {};
@@ -961,13 +961,10 @@ class GroupLedger {
     final result = await session.decrypt(
       payload,
       siblingPossible: _siblingPossible,
+      held: (recordId, sender) =>
+          history.cameLate(recordId, lateAfterMs) &&
+          !_view.members.any((m) => m.memberIdHex == sender),
     );
-    if (history.cameLate(result.recordId, lateAfterMs) &&
-        !_view.members.any((m) => m.memberIdHex == result.senderMemberIdHex)) {
-      throw GroupCryptoException(
-        'sender of a message under a late change is not a member',
-      );
-    }
     if (nowMs != null) {
       final sender = result.senderMemberIdHex;
       if (severalAdmins &&
