@@ -8352,6 +8352,7 @@ class RedPandaLightClient implements RedPandaClient {
         },
         isAdmin: ledger.isAdmin,
         isOut: ledger.isOut,
+        leaving: ledger.leaving,
         hasQueued: ledger.intents.queued.isNotEmpty,
         lines: ledger.changes(),
         lostIds: ledger.lostIds(),
@@ -8848,11 +8849,16 @@ class RedPandaLightClient implements RedPandaClient {
       throw StateError('group $groupId has no key epoch yet');
     }
 
-    group.ledger.applyRename(group.myMemberIdHex, label);
+    final messageId = crypto.random.bytes(16);
+    group.ledger.applyRename(
+      group.myMemberIdHex,
+      label,
+      messageId: _hexEncode(messageId),
+    );
     group.tooLargeToRotate = false; // a shorter name may make it fit
     final control = GroupControl.info(GroupInfoUpdate(name: label)).encode();
     final message = ChannelMessage(
-      messageId: crypto.random.bytes(16),
+      messageId: messageId,
       timestampMs: DateTime.now().millisecondsSinceEpoch,
       content: '',
       groupControl: control,
@@ -8916,7 +8922,7 @@ class RedPandaLightClient implements RedPandaClient {
         return;
       }
       if (channelMessage.isGroupControl) {
-        _applyGroupControlMessage(group, result, channelMessage.groupControl!);
+        _applyGroupControlMessage(group, result, channelMessage);
         _emitGroupState(group);
         return;
       }
@@ -8961,12 +8967,12 @@ class RedPandaLightClient implements RedPandaClient {
   void _applyGroupControlMessage(
     _GroupState group,
     GroupDecryptResult envelope,
-    Uint8List controlBytes,
+    ChannelMessage message,
   ) {
     final senderMemberIdHex = envelope.senderMemberIdHex;
     final GroupControl control;
     try {
-      control = GroupControl.decode(controlBytes);
+      control = GroupControl.decode(message.groupControl!);
     } on FormatException catch (e) {
       RpLog.info('RedPandaLightClient: dropping malformed group control: $e');
       return;
@@ -8987,7 +8993,12 @@ class RedPandaLightClient implements RedPandaClient {
       );
       return;
     }
-    if (!group.ledger.applyRename(senderMemberIdHex, info.name)) {
+    final renamed = group.ledger.applyRename(
+      senderMemberIdHex,
+      info.name,
+      messageId: _hexEncode(message.messageId),
+    );
+    if (!renamed) {
       RpLog.info(
         'RedPandaLightClient: rejecting group rename from '
         '$senderMemberIdHex',
@@ -9075,11 +9086,7 @@ class RedPandaLightClient implements RedPandaClient {
           continue;
         }
         if (channelMessage.isGroupControl) {
-          _applyGroupControlMessage(
-            group,
-            result,
-            channelMessage.groupControl!,
-          );
+          _applyGroupControlMessage(group, result, channelMessage);
           continue;
         }
         if (!_incomingMessageController.isClosed && !_isGone(group)) {
@@ -9155,6 +9162,8 @@ class RedPandaLightClient implements RedPandaClient {
           adminMemberIdHex: handshake.proposalAdminMemberIdHex,
         ),
       );
+    } else if (!usableX25519Pub(handshake.acceptX25519PubHex!)) {
+      RpLog.info('RedPandaLightClient: dropping a join with an unusable key');
     } else {
       _emitState(
         GroupHandshakeEvent(

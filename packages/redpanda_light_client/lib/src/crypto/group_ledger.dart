@@ -4,6 +4,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:hex/hex.dart';
@@ -33,6 +34,9 @@ enum GroupIntentOutcome { made, nothingToDo, lastAdmin, tooLarge }
 class GroupLedger {
   static const int maxWaiting = 32;
   static const int maxDropped = 1024;
+
+  /// Boxes held for the changes of one admin of somebody else.
+  static const int maxBoxesPerSigner = 2 * maxGroupMembers;
 
   final String groupId;
   final String myMemberIdHex;
@@ -69,6 +73,11 @@ class GroupLedger {
   final Set<String> _behind = {};
   bool _leaveConfirmed = false;
   bool _leftDone = false;
+
+  /// Lines of renames which came as messages, the latest last. Not stored:
+  /// the app keeps the lines it was given.
+  final List<GroupChangeLine> _renames = [];
+  static const int maxRenames = 16;
 
   Future<void> _pending = Future.value();
 
@@ -129,8 +138,12 @@ class GroupLedger {
           ledger._outbox.put(GroupBox.fromJson(b as Map<String, dynamic>));
         }
         for (final e in (stored['mailed'] as Map<String, dynamic>).entries) {
-          final [record, counter] = e.value as List;
-          ledger._view.mailed[e.key] = (record as String, counter as int);
+          final [epoch, record, counter] = e.value as List;
+          ledger._view.mailed[e.key] = (
+            epoch as int,
+            record as String,
+            counter as int,
+          );
         }
         ledger._dropped.addAll((stored['dropped'] as Map).cast<String, int>());
         ledger._told.addAll((stored['told'] as List).cast<String>());
@@ -160,6 +173,9 @@ class GroupLedger {
       List.of(r.members),
       r.label,
     );
+    // A message may have gone out under it: a later change must not take the
+    // boxes along.
+    if (r.pendingRotations.isNotEmpty) ledger._used.add(base.id);
     for (final MapEntry(key: id, value: box) in r.pendingRotations.entries) {
       final member = r.members.where((m) => m.memberIdHex == id).firstOrNull;
       if (member == null) continue;
@@ -192,6 +208,7 @@ class GroupLedger {
   bool get _plain =>
       intents.queued.isEmpty &&
       _early.isEmpty &&
+      history.waiting.isEmpty &&
       !_leftDone &&
       !_leaveConfirmed &&
       history.records.every(
@@ -216,7 +233,7 @@ class GroupLedger {
             'boxes': [for (final b in _outbox.all) b.toJson()],
             'mailed': {
               for (final e in _view.mailed.entries)
-                e.key: [e.value.$1, e.value.$2],
+                e.key: [e.value.$1, e.value.$2, e.value.$3],
             },
             'dropped': _dropped,
             'told': _told.toList(),
@@ -251,6 +268,14 @@ class GroupLedger {
   /// there was nobody to tell.
   bool get leftDone => _leftDone && (isOut || history.head.members.length <= 1);
 
+  /// The own leave was asked for and is not through.
+  bool get leaving {
+    if (leftDone) return false;
+    final head = history.head;
+    return intents.queued.any((i) => i is LeaveIntent) ||
+        head.signerIdHex == myMemberIdHex && !head.lists(myMemberIdHex);
+  }
+
   /// After a successful fetch of the own group mailbox. True if [leftDone]
   /// came of it.
   bool fetched() {
@@ -267,8 +292,9 @@ class GroupLedger {
 
   /// With several admins, now or in a change still held, an epoch can have
   /// two sets of keys.
-  bool get _siblingPossible =>
-      history.records.any((r) => r.adminIds.length > 1);
+  bool get _siblingPossible => history.records.any(
+    (r) => history.isValid(r.id) && r.adminIds.length > 1,
+  );
 
   // ------------------------------------------------------------- changes
 
@@ -296,6 +322,9 @@ class GroupLedger {
       if (!members.any((m) => m.isAdmin)) {
         throw ArgumentError.value(members, 'members', 'no admin would remain');
       }
+      if (_namesTwice(members)) {
+        throw ArgumentError.value(members, 'members', 'a member twice');
+      }
       await _make(members, name, budgets, nowMs, sealed0: sealedForTesting);
     });
   }
@@ -319,7 +348,10 @@ class GroupLedger {
         results.add((intent, GroupIntentOutcome.made));
         continue;
       }
-      final next = isOut ? null : applyIntent(head, intent, myMemberIdHex);
+      // On the name in force here, which a message may have changed.
+      final next = isOut
+          ? null
+          : applyIntent(_live(head), intent, myMemberIdHex);
       var outcome = GroupIntentOutcome.made;
       if (next == null) {
         intents.drop();
@@ -351,6 +383,21 @@ class GroupLedger {
     return results;
   });
 
+  static bool _namesTwice(List<GroupMemberInfo> members) =>
+      {for (final m in members) m.memberIdHex}.length != members.length;
+
+  GroupRecord _live(GroupRecord head) => head.isNotice
+      ? head
+      : GroupRecord(
+          id: head.id,
+          parentId: head.parentId,
+          signerIdHex: head.signerIdHex,
+          epoch: head.epoch,
+          members: head.members,
+          name: _view.label,
+          receivedAtMs: head.receivedAtMs,
+        );
+
   bool _wouldOrphan(GroupIntent intent) {
     final admins = history.head.adminIds;
     bool only(String id) => admins.length == 1 && admins.contains(id);
@@ -373,7 +420,11 @@ class GroupLedger {
     Future<void> Function()? sealed0,
   }) async {
     final parent = history.head;
-    var members = [for (final m in list) _view.forRotation(m)];
+    // Who cannot be sealed to is left out, or no change would ever go out.
+    var members = [
+      for (final m in list)
+        if (usableX25519Pub(m.x25519PubHex)) _view.forRotation(m),
+    ];
     final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
     final epoch = history.highestEpoch + 1;
     final named =
@@ -423,6 +474,7 @@ class GroupLedger {
     final removed = [
       for (final m in parent.members)
         if (m.memberIdHex != myMemberIdHex &&
+            usableX25519Pub(m.x25519PubHex) &&
             !wire.any((w) => w.memberIdHex == m.memberIdHex))
           _view.known(m),
     ];
@@ -524,9 +576,11 @@ class GroupLedger {
   /// A sealed control out of the own group mailbox.
   Future<GroupReceipt> receive(List<int> payload, {required int nowMs}) =>
       _synchronized(() async {
+        final admins = history.knownAdmins;
         final result = await _tryReceive(payload, nowMs);
-        if (result == GroupReceipt.applied) {
-          // It may have brought who signed one of these.
+        if (result == GroupReceipt.applied &&
+            !admins.containsAll(history.knownAdmins)) {
+          // It has brought who may have signed one of these.
           final early = List.of(_early);
           _early.clear();
           for (final held in early) {
@@ -555,7 +609,11 @@ class GroupLedger {
     final rotation = opened.decoded.keyRotation;
     final notice = opened.decoded.removalNotice;
     if (rotation == null && notice == null) return GroupReceipt.dropped;
-    if (rotation != null && rotation.members.length > maxGroupMembers) {
+    if (rotation != null &&
+        (rotation.members.length > maxGroupMembers ||
+            _namesTwice(rotation.members) ||
+            !rotation.members.every((m) => usableX25519Pub(m.x25519PubHex)) ||
+            !rotation.members.any((m) => m.isAdmin))) {
       return GroupReceipt.dropped;
     }
     final signerId = await signerOf(opened, history);
@@ -596,39 +654,76 @@ class GroupLedger {
         receivedAtMs: nowMs,
       );
     }
-    if (history.record(record.id) != null ||
-        _dropped.containsKey(record.id) ||
-        session.holds(record.id)) {
+    if (history.record(record.id) != null || _dropped.containsKey(record.id)) {
       return GroupReceipt.known;
     }
-    if (rotation != null) {
-      final held = await session.addKeys(
+    // Keys may be here without their record, if the stored ledger was not
+    // readable: their counters go on.
+    final held = session.holds(record.id);
+    if (!history.add(record)) return GroupReceipt.dropped;
+    if (rotation != null && !held) {
+      final id = await session.addKeys(
         record.id,
         record.epoch,
         rotation.groupSecret,
         [for (final m in rotation.members) m.memberIdHex],
+        waiting: !history.isValid(record.id),
       );
-      if (held != record.id) return GroupReceipt.known;
-    }
-    if (!history.add(record)) {
-      await session.dropKeys([record.id]);
-      return GroupReceipt.dropped;
+      if (id != record.id) {
+        history.remove(record.id);
+        return GroupReceipt.known;
+      }
     }
     history.limitWaiting(maxWaiting);
+    await _settle(nowMs);
 
     // Passed on at once, the plain bytes are not kept.
     if (rotation != null &&
-        history.isValid(record.id) &&
         (record.parentId != null || record.adminIds.length > 1)) {
-      await _queue(
-        opened.signed,
-        record.members.where((m) => m.memberIdHex != signerId),
-        record.id,
-        record.epoch,
-      );
+      await _passOn(opened.signed, record);
     }
-    await _settle(nowMs);
     return GroupReceipt.applied;
+  }
+
+  /// To the others listed, if the change is valid or by an admin of the list
+  /// in force, and only to who is in that list or the one before.
+  Future<void> _passOn(Uint8List signed, GroupRecord record) async {
+    if (history.record(record.id) == null) return;
+    final path = [
+      for (final r in history.path)
+        if (!r.isNotice) r,
+    ];
+    final head = path.last;
+    if (!history.isValid(record.id) &&
+        !head.adminIds.contains(record.signerIdHex)) {
+      return;
+    }
+    final around = path.reversed.take(2);
+    await _queue(
+      signed,
+      record.members.where(
+        (m) =>
+            m.memberIdHex != record.signerIdHex &&
+            around.any((r) => r.lists(m.memberIdHex)),
+      ),
+      record.id,
+      record.epoch,
+    );
+    _capBoxes(record.signerIdHex!);
+  }
+
+  /// Keeps the newest of the boxes sent for changes of [signerIdHex].
+  void _capBoxes(String signerIdHex) {
+    String id(GroupBox b) => b.recordId.startsWith(GroupOutbox.lostPrefix)
+        ? b.recordId.substring(GroupOutbox.lostPrefix.length)
+        : b.recordId;
+    final of = [
+      for (final b in _outbox.all)
+        if (!b.own && history.record(id(b))?.signerIdHex == signerIdHex) b,
+    ];
+    for (final b in of.take(max(0, of.length - maxBoxesPerSigner))) {
+      _outbox.confirmed(b.recordId, b.memberIdHex);
+    }
   }
 
   // -------------------------------------------------------------- settle
@@ -643,13 +738,25 @@ class GroupLedger {
     (String, List<GroupMemberInfo>)? made,
   }) async {
     final before = {for (final r in history.path) r.id};
+    final evicted = history.evicted;
     final removed = history.settle(intents, nowMs);
+    while (true) {
+      final twins = await session.setWaiting({
+        for (final r in history.waiting) r.id,
+      });
+      if (twins.isEmpty) break;
+      twins.forEach(history.remove);
+      await session.dropKeys(twins);
+      removed.addAll(history.settle(intents, nowMs));
+    }
     // Never a notice: it has no keys.
     await session.switchTo(history.path.lastWhere((r) => !r.isNotice).id);
     // Superseded keys on the path stay as long as the session keeps them.
     await session.dropKeys(removed.where((id) => !before.contains(id)));
+    // What a limit threw out may come again, unless a message went out under
+    // it: its counters must not start anew.
     for (final id in removed) {
-      _dropped[id] = nowMs;
+      if (!evicted.contains(id) || _used.contains(id)) _dropped[id] = nowMs;
     }
     _dropped.removeWhere((_, at) => at < nowMs - 2 * GroupHistory.maxAgeMs);
     while (_dropped.length > maxDropped) {
@@ -690,6 +797,7 @@ class GroupLedger {
         '${GroupOutbox.lostPrefix}${lost.id}',
         lost.epoch,
       );
+      _capBoxes(lost.signerIdHex!);
     }
   }
 
@@ -737,6 +845,12 @@ class GroupLedger {
 
   /// True if there was such a box.
   bool confirmed(String recordId, String memberIdHex) {
+    _noteLeft(recordId, memberIdHex);
+    return _outbox.confirmed(recordId, memberIdHex);
+  }
+
+  /// Another admin has the own leave.
+  void _noteLeft(String recordId, String memberIdHex) {
     final head = history.head;
     if (recordId == head.id &&
         head.signerIdHex == myMemberIdHex &&
@@ -744,17 +858,65 @@ class GroupLedger {
         head.adminIds.contains(memberIdHex)) {
       _leaveConfirmed = true;
     }
-    return _outbox.confirmed(recordId, memberIdHex);
   }
 
   /// One submission; [acked]: it asked for a confirmation. True if the box
   /// is given up.
-  bool attempted(String recordId, String memberIdHex, {required bool acked}) =>
-      _outbox.attempted(recordId, memberIdHex, acked: acked);
+  bool attempted(String recordId, String memberIdHex, {required bool acked}) {
+    final givenUp = _outbox.attempted(recordId, memberIdHex, acked: acked);
+    // There is no confirmation to wait for.
+    if (givenUp && !acked) _noteLeft(recordId, memberIdHex);
+    return givenUp;
+  }
 
   // --------------------------------------------------------------- lines
 
-  List<GroupChangeLine> changes() => changeLines(history.path);
+  List<GroupChangeLine> changes() {
+    final path = history.path;
+    // The next list repeats the name a message has already told.
+    final told = {for (final line in _renames) line.renamedTo};
+    final own = _removalLine();
+    return [
+      for (final line in changeLines(path))
+        (
+          id: line.id,
+          signerIdHex: line.signerIdHex,
+          signerName: line.signerName,
+          added: line.added,
+          removed: line.removed,
+          madeAdmin: line.madeAdmin,
+          adminTaken: line.adminTaken,
+          renamedTo: told.contains(line.renamedTo) ? null : line.renamedTo,
+          left: line.left,
+        ),
+      ..._renames,
+      ?own,
+    ];
+  }
+
+  /// Of a removal which came as a notice; a list without the own entry has
+  /// its line already.
+  GroupChangeLine? _removalLine() {
+    final head = history.head;
+    if (!head.isNotice) return null;
+    final me = _view.members
+        .where((m) => m.memberIdHex == myMemberIdHex)
+        .firstOrNull;
+    if (me == null) return null;
+    final signer = head.signerIdHex!;
+    return (
+      // The id the others have for the same change.
+      id: head.lostId == null ? head.id.split(':')[1] : head.id,
+      signerIdHex: signer,
+      signerName: nameIn(history.path.reversed, signer),
+      added: const [],
+      removed: [me],
+      madeAdmin: const [],
+      adminTaken: const [],
+      renamedTo: null,
+      left: false,
+    );
+  }
 
   /// Changes held which are not in force: their lines are to be taken back.
   Set<String> lostIds() => {
@@ -798,6 +960,7 @@ class GroupLedger {
   bool applyMailbox(GroupDecryptResult from, List<int> ohId, String endpoint) =>
       _view.applyMailbox(
         from.senderMemberIdHex,
+        from.epoch,
         from.recordId,
         from.counter,
         ohId,
@@ -807,10 +970,26 @@ class GroupLedger {
   void setOwnMailbox(List<int> ohId, String endpoint) =>
       _view.setOwnMailbox(ohId, endpoint);
 
-  /// A rename sent as a message, which only a sole admin does.
-  bool applyRename(String senderMemberIdHex, String name) {
+  /// A rename sent as a message, which only a sole admin does. With the id of
+  /// that message it gets a line.
+  bool applyRename(String senderMemberIdHex, String name, {String? messageId}) {
     final admins = history.head.adminIds;
     if (admins.length != 1 || !admins.contains(senderMemberIdHex)) return false;
+    if (messageId != null && name != _view.label) {
+      _renames.removeWhere((l) => l.id == messageId);
+      _renames.add((
+        id: messageId,
+        signerIdHex: senderMemberIdHex,
+        signerName: nameIn([history.head], senderMemberIdHex),
+        added: const [],
+        removed: const [],
+        madeAdmin: const [],
+        adminTaken: const [],
+        renamedTo: name,
+        left: false,
+      ));
+      if (_renames.length > maxRenames) _renames.removeAt(0);
+    }
     _view.label = name;
     return true;
   }

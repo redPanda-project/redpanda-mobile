@@ -509,10 +509,18 @@ void main() {
     final far = _rec(p, 'B', 'A* B+', epoch: p.epoch + most + 1);
     expect(h.add(far), isFalse);
     expect(h.highestEpoch, p.epoch);
-    // One which does not take over does not push the own change out of reach.
+    // One which is not valid counts for nothing.
     expect(h.add(_rec(p, 'D', 'D*', epoch: p.epoch + most)), isTrue);
-    expect(h.highestEpoch, p.epoch + GroupHistory.maxRaise);
-    final own = _rec(p, 'A', 'A* B+', epoch: h.highestEpoch + 1);
+    expect(h.highestEpoch, p.epoch);
+    // One which does not take over does not push the own change out of reach.
+    final first = _rec(p, 'A', 'A* B+', epoch: p.epoch + 1);
+    final second = _rec(first, 'B', 'A* B+', epoch: p.epoch + 2);
+    expect(h.add(first), isTrue);
+    expect(h.add(second), isTrue);
+    expect(h.add(_rec(p, 'B', 'A* B+ C', epoch: p.epoch + most)), isTrue);
+    expect(h.head.id, second.id);
+    expect(h.highestEpoch, second.epoch + GroupHistory.maxRaise);
+    final own = _rec(second, 'A', 'A* B+', epoch: h.highestEpoch + 1);
     expect(h.add(own), isTrue);
     expect(h.head.id, own.id);
     // The limit moves with the head.

@@ -101,7 +101,8 @@ class GroupDecryptResult {
 ///
 /// Keys belong to a record (one change of the group). One record is current;
 /// the others are kept for reading, and several of them may carry the same
-/// epoch. A record installed by [installEpoch] is named `base:<epoch>`.
+/// epoch. Keys of a record still waiting to become valid are held apart and
+/// open nothing (see [setWaiting]). A record installed by [installEpoch] is named `base:<epoch>`.
 ///
 /// Out-of-order delivery uses a bounded skipped-key store per sender chain
 /// (bounds mirror the 1:1 ratchet, Decision 11); kept keys serve late
@@ -230,13 +231,15 @@ class GroupCryptoSession {
   /// current. Returns the id under which they are held: another one if a record
   /// has the same keys already (a change delivered again after an update from
   /// `base:<epoch>`), since a second set would start its counters anew. Known
-  /// keys stay as they are; dropped ones must never be added again.
+  /// keys stay as they are; dropped ones must never be added again. Keys of a
+  /// [waiting] record stand in the way of none.
   Future<String> addKeys(
     String recordId,
     int epoch,
     List<int> secret,
-    List<String> memberIdsHex,
-  ) {
+    List<String> memberIdsHex, {
+    bool waiting = false,
+  }) {
     return _synchronized(() async {
       _checkSecret(secret);
       if (recordId == _recordId || _kept.containsKey(recordId)) return recordId;
@@ -246,8 +249,9 @@ class GroupCryptoSession {
           otherEpoch == epoch && other != null && HEX.encode(other) == outer;
       if (same(_epoch, _outerKey)) return _recordId!;
       for (final MapEntry(key: id, value: held) in _kept.entries) {
-        if (same(held.epoch, held.outerKey)) return id;
+        if (!held.waiting && same(held.epoch, held.outerKey)) return id;
       }
+      keys.waiting = waiting;
       _kept[recordId] = keys;
       _pruneKept();
       return recordId;
@@ -263,6 +267,32 @@ class GroupCryptoSession {
       if (keys == null) return false;
       _makeCurrent(recordId, keys);
       return true;
+    });
+  }
+
+  /// Holds the keys of the records [waiting] apart and takes every other one
+  /// into use. Returns those which would be a second set of keys in use: they
+  /// stay apart, and their records are to go.
+  Future<List<String>> setWaiting(Set<String> waiting) {
+    return _synchronized(() async {
+      final same = <String>[];
+      for (final MapEntry(key: id, value: held) in _kept.entries) {
+        if (waiting.contains(id)) {
+          held.waiting = true;
+          continue;
+        }
+        if (!held.waiting) continue;
+        final outer = HEX.encode(held.outerKey);
+        bool twin(int epoch, Uint8List? other) =>
+            epoch == held.epoch && other != null && HEX.encode(other) == outer;
+        if (twin(_epoch, _outerKey) ||
+            _kept.values.any((k) => !k.waiting && twin(k.epoch, k.outerKey))) {
+          same.add(id);
+        } else {
+          held.waiting = false;
+        }
+      }
+      return same;
     });
   }
 
@@ -432,10 +462,11 @@ class GroupCryptoSession {
         if (epoch == _epoch && _outerKey != null)
           (_recordId!, _outerKey!, _chains),
         for (final entry in _kept.entries)
-          if (entry.value.epoch == epoch)
+          if (entry.value.epoch == epoch && !entry.value.waiting)
             (entry.key, entry.value.outerKey, entry.value.chains),
       ];
       if (candidates.isEmpty) throw GroupUnknownEpochException(epoch);
+      final apart = _kept.values.any((k) => k.waiting && k.epoch == epoch);
 
       late final Uint8List inner;
       late final String recordId;
@@ -454,7 +485,7 @@ class GroupCryptoSession {
           break;
         } on AeadAuthenticationException {
           if (i + 1 < candidates.length) continue;
-          if (siblingPossible || candidates.length > 1) {
+          if (siblingPossible || apart || candidates.length > 1) {
             throw GroupUnknownEpochException(epoch);
           }
           rethrow;
@@ -698,6 +729,7 @@ class GroupCryptoSession {
             'ko': HEX.encode(keys.outerKey),
             'chains': encodeChains(keys.chains),
             'ts': keys.keptAtMs,
+            if (keys.waiting) 'w': true,
           },
       },
     });
@@ -743,7 +775,7 @@ class GroupCryptoSession {
           outerKey: Uint8List.fromList(HEX.decode(raw['ko'] as String)),
           chains: decodeChains(raw['chains'] as Map<String, dynamic>),
           keptAtMs: raw['ts'] as int,
-        );
+        )..waiting = raw['w'] == true;
       }
       return GroupCryptoSession._(
         groupId: groupId,
@@ -866,7 +898,10 @@ class _KeptKeys {
   /// When they were derived or last stopped being current.
   final int keptAtMs;
 
-  const _KeptKeys({
+  /// Of a record not valid (yet): not used to read.
+  bool waiting = false;
+
+  _KeptKeys({
     required this.epoch,
     required this.outerKey,
     required this.chains,

@@ -1,0 +1,130 @@
+/// A member who was never an admin and sends what an honest app would not:
+/// lists signed by itself, copies of secrets it was given, many of them, and
+/// notices; also messages of a stranger under its own lists.
+library;
+
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:hex/hex.dart';
+
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
+import 'package:redpanda_light_client/src/crypto/group_control.dart';
+import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
+import 'package:redpanda_light_client/src/crypto/group_wire.dart';
+
+import 'group_sim.dart';
+
+class Rogue {
+  final Sim sim;
+  final Device self;
+  final Device stranger;
+  final Random random;
+
+  /// What it was sent: secret, epoch and parent.
+  final List<(Uint8List, int, String?)> seen = [];
+
+  Rogue._(this.sim, this.self, this.stranger, this.random);
+
+  static Future<Rogue> create(Sim sim, Device self, Random random) async =>
+      Rogue._(sim, self, await Device.create('S'), random);
+
+  bool _chance(double p) => random.nextDouble() < p;
+  T _pick<T>(List<T> from) => from[random.nextInt(from.length)];
+  String _id() => HEX.encode(crypto.random.bytes(16));
+
+  Future<void> _read() async {
+    for (final mail in self.mailbox.where((m) => m.control)) {
+      try {
+        final rotation = (await openGroupControl(
+          mail.bytes,
+          x25519Priv: self.x25519Priv,
+          groupId: simGroupId,
+        )).decoded.keyRotation;
+        if (rotation == null) continue;
+        seen.add((rotation.groupSecret, rotation.keyEpoch, rotation.parentId));
+      } on Exception {
+        // Not for it.
+      }
+    }
+  }
+
+  Future<void> _send(Device to, GroupControl control) async {
+    final signed = await signGroupControl(
+      control.encode(),
+      signSeed: self.seed,
+      groupId: simGroupId,
+    );
+    final box = (await sealGroupControl(
+      signed,
+      [to.info(1)],
+      me: self.id,
+      groupId: simGroupId,
+    ))[to.id]!;
+    to.mailbox.add((control: true, bytes: box, message: -1));
+  }
+
+  Future<void> act() async {
+    await _read();
+    final targets = [
+      for (final d in sim.devices)
+        if (d != self && d.ledger != null) d,
+    ];
+    final to = _pick(targets);
+    final head = to.group.headId;
+    if (_chance(0.1)) {
+      await _send(
+        to,
+        GroupControl.notice(
+          RemovalNotice(
+            keyEpoch: to.group.epoch + 1,
+            changeId: _chance(0.5) && !head.contains(':') ? head : _id(),
+            parentId: _chance(0.5) && !head.contains(':') ? head : null,
+          ),
+        ),
+      );
+      return;
+    }
+    final copy = seen.isNotEmpty && _chance(0.5) ? _pick(seen) : null;
+    for (var left = _chance(0.1) ? 40 : 1; left > 0; left--) {
+      final secret = copy?.$1 ?? crypto.random.bytes(32);
+      final epoch = copy?.$2 ?? to.group.epoch + random.nextInt(3);
+      await _send(
+        to,
+        GroupControl.rotation(
+          KeyRotation(
+            groupSecret: secret,
+            keyEpoch: epoch,
+            members: [
+              self.info(_chance(0.5) ? 0 : 2),
+              to.info(_chance(0.5) ? 1 : 2),
+              stranger.info(1),
+            ],
+            groupName: 'mine',
+            parentId: switch (random.nextInt(4)) {
+              0 => null,
+              1 => _id(),
+              2 => copy?.$3,
+              _ => head.contains(':') ? null : head,
+            },
+          ),
+        ),
+      );
+      if (copy == null && _chance(0.3)) {
+        final session = GroupCryptoSession.empty(simGroupId);
+        if (epoch == 0) continue;
+        await session.installEpoch(epoch, secret, [stranger.id]);
+        to.mailbox.add((
+          control: false,
+          bytes: await session.encrypt(
+            utf8.encode('hello'),
+            myMemberIdHex: stranger.id,
+            mySignSeed: stranger.seed,
+          ),
+          message: strangerMessage,
+        ));
+      }
+    }
+  }
+}
