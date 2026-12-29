@@ -37,6 +37,12 @@ class Device {
   final List<Mail> buffer = [];
   final Set<int> read = {};
 
+  /// Intents asked for and given up, and both as last stored.
+  int requested = 0;
+  int closed = 0;
+  int storedRequested = 0;
+  int storedClosed = 0;
+
   Device(this.name, this.id, this.seed, this.x25519Priv, this.x25519Pub);
 
   GroupMemberInfo info(int role) => GroupMemberInfo(
@@ -128,6 +134,8 @@ class Sim {
   void store(Device d) {
     d.stored = d.group.toJson();
     d.storedEpoch = d.group.epoch;
+    d.storedRequested = d.requested;
+    d.storedClosed = d.closed;
     d.unstored.clear();
   }
 
@@ -148,6 +156,8 @@ class Sim {
       ),
       nowMs: now,
     );
+    d.requested = d.storedRequested;
+    d.closed = d.storedClosed;
     d.mailbox.addAll(d.unstored);
     d.unstored.clear();
   }
@@ -192,12 +202,41 @@ class Sim {
 
   Future<void> work(Device d) async {
     final results = await d.group.workIntents(budgets: simBudgets, nowMs: now);
-    made += results.where((r) => r.$2 == GroupIntentOutcome.made).length;
+    final done = results.where((r) => r.$2 == GroupIntentOutcome.made).length;
+    made += done;
+    d.closed += results.length - done;
   }
+
+  void request(Device d, GroupIntent intent) {
+    d.group.request(intent);
+    d.requested++;
+  }
+
+  /// Every intent is given up, carried out by a change in force, or waits
+  /// because there is nothing it could do.
+  List<String> get unfinished => [
+    for (final d in devices)
+      if (d.ledger case final group?) ...[
+        if (d.requested !=
+            d.closed +
+                group.intents.queued.length +
+                group.intents.doneRecords.length)
+          '${d.name} lost an intent',
+        if (!group.intents.doneRecords.every(
+          {for (final r in group.history.path) r.id}.contains,
+        ))
+          '${d.name} holds an intent of a lost change as done',
+        if (!group.isOut &&
+            group.intents.queued.any(
+              (i) => applyIntent(group.history.head, i, d.id) != null,
+            ))
+          '${d.name} has an intent left to carry out',
+      ],
+  ];
 
   /// Fetch, then carry out [intent], as the app does it.
   Future<void> change(Device d, GroupIntent intent) async {
-    d.group.request(intent);
+    request(d, intent);
     await fetch(d);
     await work(d);
     store(d);

@@ -245,8 +245,11 @@ void main() {
       final number = (await sim.send(loser))!;
       // The winner never hears of the lost change, so nobody passes it on.
       final lost = boxFor(loser, winner);
-      loser.group.confirmed(lost.recordId, winner.id);
       await loser.group.receive(boxFor(winner, loser).box, nowMs: sim.now);
+      expect([
+        for (final b in loser.group.sendable(storedEpoch: 0)) b.recordId,
+      ], contains(lost.recordId));
+      loser.group.confirmed(lost.recordId, winner.id);
       sim.store(loser);
       expect(await sim.drain(), isTrue);
       expect(newcomers[loser]!.read, contains(number));
@@ -274,6 +277,8 @@ void main() {
         nowMs: sim.now,
       );
       sim.store(by);
+      // Out before either hears of the other, so both newcomers get theirs.
+      sim.flush(by);
     }
     expect(await sim.drain(), isTrue);
     final (winner, loser, in_, out) = a.group.isAdmin

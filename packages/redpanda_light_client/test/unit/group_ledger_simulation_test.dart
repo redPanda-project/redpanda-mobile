@@ -99,7 +99,7 @@ Future<List<String>> _run(int seed) async {
       final a = pick(admins);
       final intent = intentOf(a);
       if (intent == null) continue;
-      a.group.request(intent);
+      sim.request(a, intent);
       trace(
         () =>
             '$step ${a.name} wants ${intent.toJson()['kind']} '
@@ -181,6 +181,7 @@ Future<List<String>> _run(int seed) async {
   }
 
   check('at the end');
+  problems.addAll(sim.unfinished);
   for (final d in sim.devices) {
     if (d.ledger != null) {
       trace(

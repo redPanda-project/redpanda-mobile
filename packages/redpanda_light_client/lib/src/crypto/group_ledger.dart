@@ -602,14 +602,16 @@ class GroupLedger {
 
   /// What can go out now, each with the recipient's newest known mailbox.
   /// Own boxes wait until [storedEpoch] reaches theirs, and while their
-  /// change is not on the path.
+  /// change is not on the path. One which lost after a message went out
+  /// under it waits for neither: its epoch may never be stored.
   List<GroupBox> sendable({required int storedEpoch}) {
     final onPath = {for (final r in history.path) r.id};
     return [
       for (final b in _outbox.all)
         if (!b.own ||
-            b.epoch <= storedEpoch &&
-                (onPath.contains(b.recordId) || _used.contains(b.recordId)))
+            (onPath.contains(b.recordId)
+                ? b.epoch <= storedEpoch
+                : _used.contains(b.recordId)))
           GroupBox(
             recordId: b.recordId,
             recipient: _view.known(b.recipient),

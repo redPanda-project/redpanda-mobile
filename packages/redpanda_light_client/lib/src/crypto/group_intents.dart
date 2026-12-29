@@ -119,6 +119,9 @@ class GroupIntents {
 
   List<GroupIntent> get queued => [for (final (_, intent) in _queue) intent];
 
+  /// The records which carried out an intent and can still lose.
+  Set<String> get doneRecords => _done.keys.toSet();
+
   void add(GroupIntent intent) => _queue.add((_next++, intent));
 
   /// The first queued intent was carried out by the record [recordId].
