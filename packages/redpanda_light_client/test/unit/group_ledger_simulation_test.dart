@@ -11,6 +11,7 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 
 import '../crypto_core/support/test_random_sources.dart';
+import 'support/group_rogue.dart';
 import 'support/group_sim.dart';
 
 const _committedSeeds = [1, 2, 3, 223];
@@ -31,6 +32,9 @@ Future<List<String>> _run(int seed) async {
     for (final name in ['X', 'Y', 'Z']) await Device.create(name),
   ];
   sim.devices.addAll(newcomers);
+  // A plain member with a changed app, later perhaps a former one.
+  await sim.addPlainMember('M');
+  final rogue = await Rogue.create(sim, sim.device(sim.plainMember!), random);
   var requested = 0;
 
   String n(String id) => sim.device(id).name;
@@ -52,6 +56,11 @@ Future<List<String>> _run(int seed) async {
       for (final m in admin.group.members)
         if (m.memberIdHex != admin.id) m,
     ];
+    // Never an admin, or it would not have to cheat.
+    final trusted = [
+      for (final m in others)
+        if (m.memberIdHex != rogue.self.id) m,
+    ];
     switch (random.nextInt(10)) {
       case 0 || 1:
         // Only who never joined: to come back, one joins as a new member.
@@ -67,13 +76,11 @@ Future<List<String>> _run(int seed) async {
         if (others.isEmpty) return null;
         return GroupIntent.remove(pick(others).memberIdHex);
       case 4 || 5 || 6:
-        if (others.isEmpty) return null;
-        return GroupIntent.setAdmin(pick(others).memberIdHex, true);
+        if (trusted.isEmpty) return null;
+        return GroupIntent.setAdmin(pick(trusted).memberIdHex, true);
       case 7:
-        return GroupIntent.setAdmin(
-          pick(admin.group.members).memberIdHex,
-          false,
-        );
+        if (trusted.isEmpty) return null;
+        return GroupIntent.setAdmin(pick(trusted).memberIdHex, false);
       case 8:
         return GroupIntent.rename('name${random.nextInt(5)}');
       default:
@@ -88,6 +95,7 @@ Future<List<String>> _run(int seed) async {
       for (final d in sim.devices)
         if (d.ledger != null) d,
     ];
+    if (chance(0.06)) await rogue.act();
     final d = pick(live);
     final roll = random.nextInt(100);
     if (roll < 14) {

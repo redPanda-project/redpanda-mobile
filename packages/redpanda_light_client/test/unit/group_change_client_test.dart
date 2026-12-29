@@ -87,11 +87,7 @@ void _queuingWorker(SendPort mainSendPort) {
   receivePort.listen((message) {
     if (message is CmdRegisterGroup) {
       final r = message.registration;
-      mainSendPort.send(
-        EventLog(
-          'group:${r.isAdmin}:${r.cryptoStateJson}',
-        ),
-      );
+      mainSendPort.send(EventLog('group:${r.isAdmin}:${r.cryptoStateJson}'));
     }
     if (message is CmdChangeGroup) {
       mainSendPort.send(
@@ -281,9 +277,8 @@ void main() {
         deposit.payload,
         nowMs: DateTime.now().millisecondsSinceEpoch,
       );
-      if (got == GroupReceipt.applied && !bob.members.any(
-        (m) => m.memberIdHex == f.me.id,
-      )) {
+      if (got == GroupReceipt.applied &&
+          !bob.members.any((m) => m.memberIdHex == f.me.id)) {
         await f.confirm(deposit);
       }
     }
@@ -348,5 +343,4 @@ void main() {
     await lost;
     await waitFor(() => logs.any((l) => l.contains('group:true:with-intent')));
   });
-
 }

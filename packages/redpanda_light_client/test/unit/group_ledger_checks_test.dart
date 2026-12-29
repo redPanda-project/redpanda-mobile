@@ -377,5 +377,4 @@ void main() {
     expect(a.group.fetched(), isTrue);
     expect(a.group.leftDone, isTrue);
   });
-
 }

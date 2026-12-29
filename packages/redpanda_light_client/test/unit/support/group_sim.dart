@@ -13,6 +13,10 @@ import 'package:redpanda_light_client/src/crypto/group_ledger.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 
 final simGroupId = 'ab' * 32;
+
+/// The number of a message from somebody who was never a member.
+const strangerMessage = -2;
+
 const simBudgets = (plain: 100000, acked: 100000);
 
 /// A control box or a group message in a mailbox.
@@ -128,6 +132,25 @@ class Sim {
     store(d);
   }
 
+  String? plainMember;
+
+  /// One more member of [existingGroup], a plain one.
+  Future<void> addPlainMember(String name) async {
+    final d = await Device.create(name);
+    final old = devices.where((x) => x.ledger != null).toList();
+    final list = [...old.first.registration!.members, d.info(1)];
+    final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
+    for (final x in [...old, d]) {
+      final session = GroupCryptoSession.empty(simGroupId);
+      await session.installEpoch(1, secret, [
+        for (final m in list) m.memberIdHex,
+      ]);
+      _register(x, list, 1, session.toJson(), x == old.first);
+    }
+    devices.add(d);
+    plainMember = d.id;
+  }
+
   /// A newcomer who has accepted the invitation of [admin].
   void invite(Device d, Device admin) {
     if (d.ledger != null) return;
@@ -196,6 +219,9 @@ class Sim {
       final key = '${r.senderMemberIdHex}/${r.recordId}/${r.counter}';
       final other = counters.putIfAbsent(key, () => mail.message);
       if (other != mail.message) problems.add('counter used twice: $key');
+      if (mail.message == strangerMessage) {
+        problems.add('${d.name} shows a message of who was never a member');
+      }
       d.read.add(mail.message);
     } on GroupUnknownEpochException {
       d.buffer.add(mail);
