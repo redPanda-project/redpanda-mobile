@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' as drift;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
@@ -18,7 +19,19 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 class GroupRepository {
   final AppDatabase _db;
 
-  GroupRepository(this._db);
+  /// What a group change may measure, as the network client judges it.
+  final GroupBudgets Function() _budgets;
+
+  GroupRepository(this._db, {GroupBudgets Function()? budgets})
+    : _budgets = budgets ?? _protocolBudgets;
+
+  // The sizes of the protocol in use, see `providers.dart`.
+  static const OnionBudgets _onion = bool.fromEnvironment('RP_PROTOCOL24')
+      ? OnionBudgets24()
+      : OnionBudgets23();
+
+  static GroupBudgets _protocolBudgets() =>
+      RedPandaLightClient.groupBudgets(_onion);
 
   final _stored = StreamController<GroupStateUpdate>.broadcast();
 
@@ -122,6 +135,11 @@ class GroupRepository {
     final applied = await _db.transaction(() async {
       final before = await getGroup(update.groupId);
       if (before == null) return false; // the group was left
+      // Of the membership which a new join replaced.
+      if (update.myMemberIdHex.isNotEmpty &&
+          update.myMemberIdHex != before.myMemberId) {
+        return false;
+      }
       await _storeLines(before, update);
       final own = update.members
           .where((m) => m.memberIdHex == before.myMemberId)
@@ -247,8 +265,33 @@ class GroupRepository {
         );
   }
 
+  Future<GroupLedger> _storedLedger(GroupChannelRow row) async =>
+      GroupLedger.open(
+        await toRegistration(row),
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+
+  /// Whether an own leave is asked for or under way, by the stored state.
+  Future<bool> isLeaving(GroupChannelRow row) async =>
+      (await _storedLedger(row)).leaving;
+
+  /// Whether the own leave was through, by the stored state.
+  Future<bool> isLeftDone(GroupChannelRow row) async =>
+      (await _storedLedger(row)).leftDone;
+
+  /// Whether making another member admin still fits a change. True where the
+  /// stored state cannot tell.
+  Future<bool> handOverFits(GroupChannelRow row) async {
+    try {
+      return await (await _storedLedger(row)).handOverFits(_budgets);
+    } catch (e) {
+      debugPrint('GroupRepository: size of ${row.groupId} not known: $e');
+      return true;
+    }
+  }
+
   /// Whether the second-admin suggestion is due: three or more members, this
-  /// device the only admin, not shown before.
+  /// device the only admin, not shown before, and a change can still be made.
   Future<bool> suggestSecondAdmin(String groupId) async {
     final group = await getGroup(groupId);
     if (group == null ||
@@ -259,7 +302,9 @@ class GroupRepository {
     }
     final members = await getMembers(groupId);
     return members.length >= 3 &&
-        members.where((m) => memberToInfo(m).isAdmin).length == 1;
+        members.where((m) => memberToInfo(m).isAdmin).length == 1 &&
+        !isKeyChangeStuck(group) &&
+        await handOverFits(group);
   }
 
   Future<void> noteSecondAdminSuggested(String groupId) async {
@@ -355,16 +400,9 @@ class GroupRepository {
 
   /// Whether the group is too large for its last key change: the other
   /// members did not get the key and cannot read new messages (T236).
-  static bool isKeyChangeStuck(GroupChannelRow row) =>
-      _pendingRotations(row).values.any(
-        (box) => isOversizeRotationBox(
-          box,
-          // the sizes of the protocol in use, see `providers.dart`
-          const bool.fromEnvironment('RP_PROTOCOL24')
-              ? const OnionBudgets24()
-              : const OnionBudgets23(),
-        ),
-      );
+  static bool isKeyChangeStuck(GroupChannelRow row) => _pendingRotations(
+    row,
+  ).values.any((box) => isOversizeRotationBox(box, _onion));
 
   static GroupMemberInfo memberToInfo(GroupMemberRow row) {
     return GroupMemberInfo(
@@ -605,6 +643,17 @@ final groupLeftProvider = FutureProvider.family<bool, String>((
           ))
           .get();
   return lines.any((l) => isOwnLeaveLine(l.content, group.myMemberId));
+});
+
+/// Whether an own leave of a group is asked for or has not been confirmed.
+final groupLeavingProvider = FutureProvider.family<bool, String>((
+  ref,
+  groupId,
+) async {
+  ref.watch(groupsProvider);
+  final repository = ref.watch(groupRepositoryProvider);
+  final group = await repository.getGroup(groupId);
+  return group != null && await repository.isLeaving(group);
 });
 
 /// All groups this device is a member of, as a live stream.

@@ -19,7 +19,11 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
 
-GroupBudgets _budgets() => (plain: 100000, acked: 100000);
+/// While set, no change of a group fits its box.
+bool _tight = false;
+
+GroupBudgets _budgets() =>
+    _tight ? (plain: 10, acked: 10) : (plain: 100000, acked: 100000);
 
 int _now() => DateTime.now().millisecondsSinceEpoch;
 
@@ -74,7 +78,7 @@ class _Device {
   final String name;
   final AppDatabase db = createTestDatabase();
   late final _LedgerClient client = _LedgerClient(world, this);
-  late final GroupRepository groups = GroupRepository(db);
+  late final GroupRepository groups = GroupRepository(db, budgets: _budgets);
   late final MessageRepository messages = MessageRepository(db);
   late final OutboxService outbox = OutboxService(messages, client, groups);
   late final MessageSyncService sync;
@@ -151,6 +155,7 @@ class _LedgerClient extends FakeRedPandaClient {
     stateController.add(
       GroupStateUpdate(
         groupId: l.groupId,
+        myMemberIdHex: l.myMemberIdHex,
         label: l.label,
         keyEpoch: l.session.epoch,
         members: l.members,
@@ -200,7 +205,10 @@ class _LedgerClient extends FakeRedPandaClient {
     if (answer case final fixed?) return fixed;
     final ledger = ledgers[groupId];
     if (ledger == null) {
-      throw StateError('changeGroup: group $groupId is not registered');
+      throw GroupNotRegisteredException(
+        groupId,
+        'changeGroup: group $groupId is not registered',
+      );
     }
     if (!ledger.isAdmin) return GroupChangeResult.notAdmin;
     ledger.request(intent);
@@ -435,9 +443,6 @@ void main() {
     world.held = true; // offline
     expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
     await world.until(() async => (await alice.group(id))!.isOut);
-    // Asked again while under way: nothing is deleted.
-    expect(await alice.service.leaveGroup(id), GroupChangeResult.queued);
-    expect(await alice.group(id), isNotNull);
     world.held = false;
 
     await world.until(() async => await alice.group(id) == null);
@@ -549,15 +554,98 @@ void main() {
     await world.until(() async => (await carol.group(id))!.keyEpoch > 0);
   });
 
-  test('the only admin of a group too large for a key change leaves on this '
-      'device', () async {
-    alice.client.answer = GroupChangeResult.tooLarge;
+  test('the only admin of a group too large for any change is not asked for '
+      'a successor and leaves on this device', () async {
+    expect(await alice.service.mustNameAdminFirst(id), isTrue);
+    _tight = true;
+    addTearDown(() => _tight = false);
 
+    expect(
+      await alice.service.setAdmin(id, await bob.me(id), true),
+      GroupChangeResult.tooLarge,
+    );
+    expect(await alice.service.mustNameAdminFirst(id), isFalse);
     expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
 
     expect(await alice.group(id), isNull);
     expect(alice.client.ledgers, isNot(contains(id)));
   });
+
+  test(
+    'no second admin is suggested where the change cannot be made',
+    () async {
+      _tight = true;
+      addTearDown(() => _tight = false);
+      expect(await alice.groups.suggestSecondAdmin(id), isFalse);
+      _tight = false;
+      expect(await alice.groups.suggestSecondAdmin(id), isTrue);
+
+      // Stuck: a box of the last change is too large to ever go out.
+      await alice.db
+          .update(alice.db.groupChannels)
+          .write(
+            GroupChannelsCompanion(
+              pendingRotations: Value('{"x":"${'00' * 4000}"}'),
+            ),
+          );
+      expect(await alice.groups.suggestSecondAdmin(id), isFalse);
+    },
+  );
+
+  test('a leave nobody has confirmed does not keep the group from being '
+      'deleted', () async {
+    await makeBobAdmin();
+    world.held = true;
+    expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
+    await world.until(() async => (await alice.group(id))!.isOut);
+    expect(await alice.groups.isLeaving((await alice.group(id))!), isTrue);
+
+    expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
+
+    expect(await alice.group(id), isNull);
+  });
+
+  test('a removal which loses while the new mailbox is registered keeps the '
+      'membership', () async {
+    await alice.service.removeMember(id, await carol.me(id));
+    await world.until(() async => (await carol.group(id))!.isOut);
+    final before = await carol.me(id);
+    await alice.service.sendInvite(id, _chat('alice', 'carol'));
+    await world.until(() async => await carol.groups.getInvite(id) != null);
+    final online = carol.client.ohRegistrationFactory!;
+    carol.client.ohRegistrationFactory = (channelId) async {
+      await carol.db
+          .update(carol.db.groupChannels)
+          .write(const GroupChannelsCompanion(isOut: Value(false)));
+      return online(channelId);
+    };
+
+    await carol.service.acceptInvite(id);
+
+    expect(await carol.me(id), before);
+    expect(await carol.lines(id), isNotEmpty);
+  });
+
+  test(
+    'a state of an earlier membership does not overwrite a new join',
+    () async {
+      final row = (await carol.group(id))!;
+      await carol.groups.applyStateUpdate(
+        GroupStateUpdate(
+          groupId: id,
+          myMemberIdHex: '11' * 32,
+          label: 'Old',
+          keyEpoch: 9,
+          members: const [],
+          cryptoStateJson: '{}',
+          pendingItems: const [],
+          pendingRotations: const {},
+          isOut: true,
+        ),
+      );
+      expect((await carol.group(id))!.toJson(), row.toJson());
+    },
+  );
 
   test('a group the client does not know is left on this device', () async {
     alice.client.ledgers.remove(id);

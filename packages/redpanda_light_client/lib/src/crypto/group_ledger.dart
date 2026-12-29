@@ -70,6 +70,10 @@ class GroupLedger {
   /// counts as behind.
   static const int behindAfterMs = 10 * 60 * 1000;
 
+  /// A losing change which came this long after the winning one is read only
+  /// from who is in the list in force; what others wrote under it waits.
+  static const int lateAfterMs = 60 * 60 * 1000;
+
   final Set<String> _behind = {};
   bool _leaveConfirmed = false;
   bool _leftDone = false;
@@ -298,7 +302,12 @@ class GroupLedger {
 
   // ------------------------------------------------------------- changes
 
-  void request(GroupIntent intent) => intents.add(intent);
+  /// The number of the request, which the answer names. Throws
+  /// [ArgumentError], see [checkIntent].
+  int request(GroupIntent intent) {
+    checkIntent(intent);
+    return intents.add(intent);
+  }
 
   /// A change to [members] and [name] now. Throws like a key rotation.
   Future<void> change(
@@ -329,23 +338,26 @@ class GroupLedger {
     });
   }
 
-  /// Carries out the queued intents, one change each.
-  Future<List<(GroupIntent, GroupIntentOutcome)>> workIntents({
+  /// Carries out the queued intents, one change each. Each answer ends with
+  /// the number of its request. One which cannot be put into a change is
+  /// dropped.
+  Future<List<(GroupIntent, GroupIntentOutcome, int)>> workIntents({
     required GroupBudgets Function() budgets,
     required int nowMs,
   }) => _synchronized(() async {
-    final results = <(GroupIntent, GroupIntentOutcome)>[];
+    final results = <(GroupIntent, GroupIntentOutcome, int)>[];
     // Each at most once per call: what loses at once waits for the next.
     for (var left = intents.queued.length; left > 0; left--) {
       if (intents.queued.isEmpty) break;
       final intent = intents.queued.first;
+      final request = intents.firstRequest!;
       final head = history.head;
       if (intent is LeaveIntent &&
           head.members.length == 1 &&
           head.lists(myMemberIdHex)) {
         intents.drop();
         _leftDone = true;
-        results.add((intent, GroupIntentOutcome.made));
+        results.add((intent, GroupIntentOutcome.made, request));
         continue;
       }
       // On the name in force here, which a message may have changed.
@@ -355,9 +367,12 @@ class GroupLedger {
       var outcome = GroupIntentOutcome.made;
       if (next == null) {
         intents.drop();
-        outcome = isAdmin && _wouldOrphan(intent)
-            ? GroupIntentOutcome.lastAdmin
-            : GroupIntentOutcome.nothingToDo;
+        outcome = !(isAdmin && _wouldOrphan(intent))
+            ? GroupIntentOutcome.nothingToDo
+            // Naming a successor would not help where no change fits.
+            : intent is LeaveIntent && !await _handOverFits(budgets)
+            ? GroupIntentOutcome.tooLarge
+            : GroupIntentOutcome.lastAdmin;
       } else {
         try {
           if (next.members.length > maxGroupMembers) {
@@ -370,18 +385,53 @@ class GroupLedger {
             nowMs,
             done: true,
           );
-          results.add((intent, outcome));
+          results.add((intent, outcome, request));
           if (headId != id) break;
           continue;
         } on GroupTooLargeException {
           intents.drop();
           outcome = GroupIntentOutcome.tooLarge;
+        } on FormatException {
+          if (intents.firstRequest != request) rethrow;
+          intents.drop();
+          outcome = GroupIntentOutcome.nothingToDo;
+        } on ArgumentError {
+          if (intents.firstRequest != request) rethrow;
+          intents.drop();
+          outcome = GroupIntentOutcome.nothingToDo;
         }
       }
-      results.add((intent, outcome));
+      results.add((intent, outcome, request));
     }
     return results;
   });
+
+  /// Whether a change making another member admin still fits, without which a
+  /// sole admin cannot hand the group over.
+  Future<bool> handOverFits(GroupBudgets Function() budgets) =>
+      _synchronized(() => _handOverFits(budgets));
+
+  Future<bool> _handOverFits(GroupBudgets Function() budgets) async {
+    final head = _live(history.head);
+    for (final m in head.members) {
+      if (!usableX25519Pub(m.x25519PubHex)) continue;
+      final next = applyIntent(
+        head,
+        GroupIntent.setAdmin(m.memberIdHex, true),
+        myMemberIdHex,
+      );
+      if (next == null) continue;
+      if (next.members.length > maxGroupMembers) return false;
+      // One is enough: whoever it is, the change has the same size.
+      try {
+        await _seal(next.members, next.name, budgets);
+        return true;
+      } on GroupTooLargeException {
+        return false;
+      }
+    }
+    return false;
+  }
 
   static bool _namesTwice(List<GroupMemberInfo> members) =>
       {for (final m in members) m.memberIdHex}.length != members.length;
@@ -409,16 +459,24 @@ class GroupLedger {
     };
   }
 
-  /// The draws are those of a key rotation so far: the secret, then one box
-  /// per listed member, again without endpoints if too large; notices last.
-  Future<String> _make(
+  /// A change to [list] and [name] in boxes which fit, nothing stored yet.
+  /// Throws [GroupTooLargeException] where none do.
+  Future<
+    ({
+      List<GroupMemberInfo> members,
+      List<GroupMemberInfo> wire,
+      Uint8List secret,
+      int epoch,
+      bool named,
+      Uint8List control,
+      Map<String, Uint8List> boxes,
+    })
+  >
+  _seal(
     List<GroupMemberInfo> list,
     String name,
     GroupBudgets Function() budgets,
-    int nowMs, {
-    bool done = false,
-    Future<void> Function()? sealed0,
-  }) async {
+  ) async {
     final parent = history.head;
     // Who cannot be sealed to is left out, or no change would ever go out.
     var members = [
@@ -467,8 +525,33 @@ class GroupLedger {
         throw GroupTooLargeException(members.length);
       }
     }
-    await sealed0?.call();
     final (control, _, boxes) = sealed;
+    return (
+      members: members,
+      wire: wire,
+      secret: secret,
+      epoch: epoch,
+      named: named,
+      control: control,
+      boxes: boxes,
+    );
+  }
+
+  /// The draws are those of a key rotation so far: the secret, then one box
+  /// per listed member, again without endpoints if too large; notices last.
+  Future<String> _make(
+    List<GroupMemberInfo> list,
+    String name,
+    GroupBudgets Function() budgets,
+    int nowMs, {
+    bool done = false,
+    Future<void> Function()? sealed0,
+  }) async {
+    final parent = history.head;
+    final (:members, :wire, :secret, :epoch, :named, :control, :boxes) =
+        await _seal(list, name, budgets);
+    final (plain: plain, acked: _) = budgets();
+    await sealed0?.call();
     final id = GroupRecord.idOf(groupId, control);
 
     final removed = [
@@ -936,23 +1019,31 @@ class GroupLedger {
     );
   });
 
-  /// With [nowMs] the sender is noted as [behind] or not.
-  Future<GroupDecryptResult> decrypt(List<int> payload, {int? nowMs}) async {
-    final result = await session.decrypt(
-      payload,
-      siblingPossible: _siblingPossible,
-    );
-    if (nowMs != null) {
-      final sender = result.senderMemberIdHex;
-      if (severalAdmins &&
-          result.epoch < epoch &&
-          nowMs - history.head.receivedAtMs > behindAfterMs) {
-        _behind.add(sender);
-      } else {
-        _behind.remove(sender);
-      }
+  Future<GroupDecryptResult> decrypt(List<int> payload) => session.decrypt(
+    payload,
+    siblingPossible: _siblingPossible,
+    held: (recordId, sender) =>
+        history.cameLate(recordId, lateAfterMs) &&
+        !_view.members.any((m) => m.memberIdHex == sender),
+  );
+
+  /// Notes whether the sender of [message] is [behind]. [sentAtMs] is the
+  /// time the message names, by the sender's clock: what was sent before the
+  /// change in force came says nothing, however late it arrives.
+  void noteSender(
+    GroupDecryptResult message, {
+    required int sentAtMs,
+    required int nowMs,
+  }) {
+    final sender = message.senderMemberIdHex;
+    final since = min(sentAtMs, nowMs) - history.head.receivedAtMs;
+    if (!severalAdmins || message.epoch >= epoch) {
+      _behind.remove(sender);
+    } else if (since > behindAfterMs) {
+      _behind.add(sender);
+    } else if (since > 0) {
+      _behind.remove(sender);
     }
-    return result;
   }
 
   /// A mailbox update of the authenticated sender; true if it changed

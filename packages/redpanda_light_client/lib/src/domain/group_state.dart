@@ -120,6 +120,11 @@ class GroupRegistration {
 /// rotation boxes.
 class GroupStateUpdate extends StateUpdate {
   final String groupId;
+
+  /// The own member id of the membership this is about, which a new join
+  /// replaces. Empty where it is not said.
+  final String myMemberIdHex;
+
   final String label;
   final int keyEpoch;
   final List<GroupMemberInfo> members;
@@ -166,6 +171,7 @@ class GroupStateUpdate extends StateUpdate {
     required this.cryptoStateJson,
     required this.pendingItems,
     required this.pendingRotations,
+    this.myMemberIdHex = '',
     this.isAdmin = false,
     this.isOut = false,
     this.leaving = false,

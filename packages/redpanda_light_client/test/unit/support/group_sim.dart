@@ -81,9 +81,15 @@ class Sim {
   int now = 1000000;
   int made = 0;
 
+  /// Times a former admin has declared its leave lost.
+  int cheats = 0;
+
   /// Message number → who was listed by its sender when it was sent.
   final List<Set<String>> sent = [];
   final List<String> senders = [];
+
+  /// Message number → the change under whose key it was sent.
+  final List<String> under = [];
 
   /// `sender/record/counter` → message number.
   final Map<String, int> counters = {};
@@ -314,6 +320,7 @@ class Sim {
     store(d);
     sent.add({for (final m in d.group.members) m.memberIdHex});
     senders.add(d.id);
+    under.add(d.group.session.recordId!);
     for (final m in d.group.members) {
       if (m.memberIdHex == d.id) continue;
       device(

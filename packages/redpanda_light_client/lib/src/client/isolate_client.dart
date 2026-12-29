@@ -500,8 +500,11 @@ class RedPandaIsolateClient implements RedPandaClient {
           final failedMemberIds = event.failedMemberIds;
           final statusCode = event.statusCode;
           final tooLarge = event.tooLargeMemberCount;
+          final unregistered = event.unregisteredGroupId;
           completer.completeError(
-            tooLarge != null
+            unregistered != null
+                ? GroupNotRegisteredException(unregistered, event.error!)
+                : tooLarge != null
                 ? GroupTooLargeException(tooLarge)
                 : failedMemberIds != null
                 ? GroupSendException(failedMemberIds, event.error)
@@ -814,6 +817,10 @@ class RedPandaIsolateClient implements RedPandaClient {
   /// Rebuilds the typed error a failed send carried across the isolate
   /// boundary.
   static Object _rebuildSendError(EventMessageSendFailed event) {
+    final unregistered = event.unregisteredGroupId;
+    if (unregistered != null) {
+      return GroupNotRegisteredException(unregistered, event.error);
+    }
     final failedMemberIds = event.failedMemberIds;
     if (failedMemberIds != null) {
       return GroupSendException(
@@ -1237,6 +1244,14 @@ void runWorker(
             messageId: message.messageId,
           );
           mainSendPort.send(EventMessageSent(message.requestId, messageId));
+        } on GroupNotRegisteredException catch (e) {
+          mainSendPort.send(
+            EventMessageSendFailed(
+              message.requestId,
+              e.message,
+              unregisteredGroupId: e.groupId,
+            ),
+          );
         } on GroupSendException catch (e) {
           mainSendPort.send(
             EventMessageSendFailed(
@@ -1379,6 +1394,14 @@ Future<void> _runGroupOp(
         requestId,
         error: e.toString(),
         statusCode: e.statusName,
+      ),
+    );
+  } on GroupNotRegisteredException catch (e) {
+    mainSendPort.send(
+      EventGroupOpDone(
+        requestId,
+        error: e.message,
+        unregisteredGroupId: e.groupId,
       ),
     );
   } on GroupTooLargeException catch (e) {

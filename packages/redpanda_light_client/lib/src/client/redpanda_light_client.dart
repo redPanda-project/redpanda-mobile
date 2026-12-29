@@ -7423,8 +7423,15 @@ class RedPandaLightClient implements RedPandaClient {
           !_isGone(group) &&
           _isGroupInbox(group, oh)) {
         group.fetched = requests;
-        if (group.ledger.fetched()) _emitGroupState(group);
-        await _workGroupIntents(group);
+        // The batch is off the node: nothing here may take it from the caller.
+        try {
+          if (group.ledger.fetched()) _emitGroupState(group);
+          await _workGroupIntents(group);
+        } catch (e) {
+          RpLog.info(
+            'RedPandaLightClient: group ${group.groupId} not changed: $e',
+          );
+        }
       }
       return messages;
     });
@@ -8341,6 +8348,7 @@ class RedPandaLightClient implements RedPandaClient {
     _emitState(
       GroupStateUpdate(
         groupId: group.groupId,
+        myMemberIdHex: group.myMemberIdHex,
         label: group.label,
         keyEpoch: group.session.epoch,
         members: List.unmodifiable(group.members),
@@ -8371,7 +8379,10 @@ class RedPandaLightClient implements RedPandaClient {
   }) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError('sendGroupMessage: group $groupId is not registered');
+      throw GroupNotRegisteredException(
+        groupId,
+        'sendGroupMessage: group $groupId is not registered',
+      );
     }
     if (!group.session.hasEpoch) {
       throw StateError(
@@ -8539,7 +8550,10 @@ class RedPandaLightClient implements RedPandaClient {
   }) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError('rotateGroupKey: group $groupId is not registered');
+      throw GroupNotRegisteredException(
+        groupId,
+        'rotateGroupKey: group $groupId is not registered',
+      );
     }
     await group.ledger.change(
       members,
@@ -8558,9 +8572,12 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> Function()? rotationSealedForTesting;
 
   /// The budgets [_buildReturnPath] applies, without the closing host.
-  GroupBudgets _groupBudgets() => (
-    plain: _onion.maxPayload(defaultHopCount),
-    acked: _onion.maxAckedPayload(
+  GroupBudgets _groupBudgets() => groupBudgets(_onion);
+
+  /// The largest boxes of a group change under [onion].
+  static GroupBudgets groupBudgets(OnionBudgets onion) => (
+    plain: onion.maxPayload(defaultHopCount),
+    acked: onion.maxAckedPayload(
       defaultHopCount,
       tagged: false,
       returnHopCount: defaultHopCount,
@@ -8581,24 +8598,32 @@ class RedPandaLightClient implements RedPandaClient {
   ) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError('changeGroup: group $groupId is not registered');
+      throw GroupNotRegisteredException(
+        groupId,
+        'changeGroup: group $groupId is not registered',
+      );
     }
     if (!group.ledger.isAdmin) return GroupChangeResult.notAdmin;
+    final request = group.ledger.request(intent);
     group.requests++;
-    group.outcomes.remove(intent);
-    group.ledger.request(intent);
-    _emitGroupState(group);
-    // Another admin may have been first.
-    if (group.ledger.severalAdmins) {
-      final inbox = _registeredOHs
-          .where((oh) => oh.channelId == groupId && _isGroupInbox(group, oh))
-          .toList();
-      for (final oh in inbox) {
-        (await fetchMessages(oh)).forEach(_incomingMessageController.add);
+    group.awaited.add(request);
+    try {
+      _emitGroupState(group);
+      // Another admin may have been first.
+      if (group.ledger.severalAdmins) {
+        final inbox = _registeredOHs
+            .where((oh) => oh.channelId == groupId && _isGroupInbox(group, oh))
+            .toList();
+        for (final oh in inbox) {
+          (await fetchMessages(oh)).forEach(_incomingMessageController.add);
+        }
       }
+      await _workGroupIntents(group);
+      return group.outcomes[request] ?? GroupChangeResult.queued;
+    } finally {
+      group.awaited.remove(request);
+      group.outcomes.remove(request);
     }
-    await _workGroupIntents(group);
-    return group.outcomes.remove(intent) ?? GroupChangeResult.queued;
   }
 
   /// Whether the others deposit into [oh]: the mailbox the own entry names,
@@ -8625,8 +8650,10 @@ class RedPandaLightClient implements RedPandaClient {
       budgets: _groupBudgets,
       nowMs: _now().millisecondsSinceEpoch,
     );
-    for (final (intent, outcome) in results) {
-      group.outcomes[intent] = switch (outcome) {
+    for (final (_, outcome, request) in results) {
+      // Only what a call still waits for.
+      if (!group.awaited.contains(request)) continue;
+      group.outcomes[request] = switch (outcome) {
         GroupIntentOutcome.made => GroupChangeResult.done,
         GroupIntentOutcome.nothingToDo => GroupChangeResult.nothingToDo,
         GroupIntentOutcome.lastAdmin => GroupChangeResult.lastAdmin,
@@ -8653,9 +8680,13 @@ class RedPandaLightClient implements RedPandaClient {
   }) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError(
+      throw GroupNotRegisteredException(
+        groupId,
         'retryPendingRotations: group $groupId is not registered',
       );
+    }
+    if (storedRevision != null && storedRevision > group.storedRevision) {
+      group.storedRevision = storedRevision;
     }
     await _workGroupIntents(group);
     // The app has not stored this epoch yet. Sending now could hand out a
@@ -8718,7 +8749,9 @@ class RedPandaLightClient implements RedPandaClient {
         storedEpoch: storedEpoch,
         storedRevision: storedRevision,
       ))
-        if ((!automatic || !b.own || b.limited && b.revision == 0) &&
+        if ((!automatic ||
+                !b.own ||
+                b.limited && b.revision <= group.storedRevision) &&
             !(group.nextTry[(b.recordId, b.memberIdHex)]?.isAfter(now) ??
                 false))
           b,
@@ -8835,7 +8868,10 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> sendGroupInfoUpdate(String groupId, String label) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError('sendGroupInfoUpdate: group $groupId is not registered');
+      throw GroupNotRegisteredException(
+        groupId,
+        'sendGroupInfoUpdate: group $groupId is not registered',
+      );
     }
     if (!group.ledger.isAdmin) {
       throw StateError('only the group admin can rename the group');
@@ -8895,10 +8931,7 @@ class RedPandaLightClient implements RedPandaClient {
     }
 
     try {
-      final result = await group.ledger.decrypt(
-        payload,
-        nowMs: _now().millisecondsSinceEpoch,
-      );
+      final result = await group.ledger.decrypt(payload);
       final ChannelMessage channelMessage;
       try {
         channelMessage = ChannelMessage.decode(result.plaintext);
@@ -8909,6 +8942,7 @@ class RedPandaLightClient implements RedPandaClient {
         _emitGroupState(group);
         rethrow;
       }
+      _noteSender(group, result, channelMessage);
 
       if (channelMessage.isChannelAck) {
         _emitState(
@@ -8960,6 +8994,16 @@ class RedPandaLightClient implements RedPandaClient {
       RpLog.info('RedPandaLightClient: dropping malformed group item: $e');
     }
   }
+
+  void _noteSender(
+    _GroupState group,
+    GroupDecryptResult result,
+    ChannelMessage message,
+  ) => group.ledger.noteSender(
+    result,
+    sentAtMs: message.timestampMs,
+    nowMs: _now().millisecondsSinceEpoch,
+  );
 
   /// Applies a GroupControl that arrived as a regular group message
   /// (currently only the rename); mutations are only accepted from the
@@ -9070,11 +9114,9 @@ class RedPandaLightClient implements RedPandaClient {
 
     for (final payload in items) {
       try {
-        final result = await group.ledger.decrypt(
-          payload,
-          nowMs: _now().millisecondsSinceEpoch,
-        );
+        final result = await group.ledger.decrypt(payload);
         final channelMessage = ChannelMessage.decode(result.plaintext);
+        _noteSender(group, result, channelMessage);
         if (channelMessage.isChannelAck) {
           _emitState(
             ChannelAckUpdate(
@@ -9730,7 +9772,13 @@ class _GroupState {
   int requests = 0;
   int fetched = -1;
   int fetchOks = 0;
-  final Map<GroupIntent, GroupChangeResult> outcomes = {};
+
+  /// The requests a call waits for, and the answers to them.
+  final Set<int> awaited = {};
+  final Map<int, GroupChangeResult> outcomes = {};
+
+  /// The highest revision of the state the app has named as stored.
+  int storedRevision = 0;
 
   /// When a notice or passed-on box goes out again.
   final Map<(String, String), DateTime> nextTry = {};

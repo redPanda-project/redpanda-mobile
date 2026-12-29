@@ -23,6 +23,7 @@ export 'src/garlic/ack_tag_store.dart';
 export 'src/garlic/garlic_builder.dart';
 export 'src/garlic/hop_selector.dart';
 export 'src/garlic/node_scorer.dart';
+export 'src/garlic/onion_router.dart' show OnionBudgets;
 export 'src/garlic/onion_router_v24.dart' show OnionBudgets24;
 export 'src/garlic/onion_router_v23.dart' show OnionBudgets23;
 export 'src/garlic/return_path.dart';
