@@ -147,7 +147,7 @@ void main() {
 
     await pumpHome(tester);
 
-    expect(find.text('Ben added Nora Ben made you an admin'), findsOneWidget);
+    expect(find.text('Ben added Nora, Ben made you an admin'), findsOneWidget);
     expect(find.textContaining('{'), findsNothing);
     await unmount(tester);
   });

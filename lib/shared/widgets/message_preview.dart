@@ -47,7 +47,9 @@ class LastMessagePreview extends ConsumerWidget {
       final names = ref.watch(groupNamesProvider(groupId)).value;
       line = names == null
           ? ''
-          : singleLine(groupLineText(message.content, names));
+          : singleLine(
+              groupLineText(message.content, names).replaceAll('\n', ', '),
+            );
     } else {
       line = messageLine(
         text: message.content,
