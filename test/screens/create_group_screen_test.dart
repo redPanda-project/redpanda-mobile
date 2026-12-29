@@ -143,6 +143,55 @@ void main() {
     expect(find.text('overview'), findsOneWidget);
   });
 
+  testWidgets('does not replace the overview when passed by two pops', (
+    tester,
+  ) async {
+    final service = _SlowCreate();
+    final router = GoRouter(
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const Text('overview')),
+        GoRoute(
+          path: '/groups/create',
+          builder: (_, _) => const CreateGroupScreen(),
+        ),
+        GoRoute(
+          path: '/chat/:id',
+          builder: (_, s) => Text('chat ${s.pathParameters['id']}'),
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          channelsProvider.overrideWith(
+            (ref) => Stream.value([_contact('Bob', 2)]),
+          ),
+          groupServiceProvider.overrideWithValue(service),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    unawaited(router.push('/groups/create'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Runde');
+    await tester.tap(find.text('Bob'));
+    await tester.tap(find.text('Create group'));
+    await tester.pump();
+    unawaited(router.push('/chat/other'));
+    await tester.pumpAndSettle();
+
+    service.done.complete('group');
+    await tester.pumpAndSettle();
+    expect(find.text('chat other'), findsOneWidget);
+
+    router.pop();
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('overview'), findsOneWidget);
+    expect(find.text('chat group'), findsNothing);
+  });
+
   testWidgets('says that a name takes too many bytes', (tester) async {
     await tester.pumpWidget(
       ProviderScope(

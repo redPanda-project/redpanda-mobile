@@ -85,13 +85,13 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
       context.pushReplacement('/chat/$groupId');
       return;
     }
-    void check() {
-      if (!onTop()) return;
-      _stopWaiting?.call();
-      scheduleMicrotask(() {
-        if (mounted) context.pushReplacement('/chat/$groupId');
-      });
-    }
+    // Looked at only after the current pops are through: several in a row
+    // pass this page without stopping at it.
+    void check() => scheduleMicrotask(() {
+      if (!mounted || _stopWaiting == null || !onTop()) return;
+      _stopWaiting!();
+      context.pushReplacement('/chat/$groupId');
+    });
 
     router.routerDelegate.addListener(check);
     _stopWaiting = () {
