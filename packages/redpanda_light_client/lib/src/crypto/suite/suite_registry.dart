@@ -44,6 +44,7 @@ final class SuiteRegistry {
     BundleLimits? bundleLimits,
     PolicyLimits? policyLimits,
     HandshakeLimits? handshakeLimits,
+    DhtRecordLimits? dhtRecordLimits,
     List<RootProfileRow> rootProfiles = const [],
   }) : this._(
          provider: provider,
@@ -56,6 +57,7 @@ final class SuiteRegistry {
          bundleLimits: bundleLimits,
          policyLimits: policyLimits,
          handshakeLimits: handshakeLimits,
+         dhtRecordLimits: dhtRecordLimits,
          rootProfiles: rootProfiles,
          allowTestSuites: false,
        );
@@ -76,6 +78,7 @@ final class SuiteRegistry {
     BundleLimits? bundleLimits,
     PolicyLimits? policyLimits,
     HandshakeLimits? handshakeLimits,
+    DhtRecordLimits? dhtRecordLimits,
     List<RootProfileRow> rootProfiles = const [],
   }) : this._(
          provider: provider,
@@ -88,6 +91,7 @@ final class SuiteRegistry {
          bundleLimits: bundleLimits,
          policyLimits: policyLimits,
          handshakeLimits: handshakeLimits,
+         dhtRecordLimits: dhtRecordLimits,
          rootProfiles: rootProfiles,
          allowTestSuites: true,
        );
@@ -103,6 +107,7 @@ final class SuiteRegistry {
     required this._bundleLimits,
     required this._policyLimits,
     required this._handshakeLimits,
+    required this._dhtRecordLimits,
     required List<RootProfileRow> rootProfiles,
     required bool allowTestSuites,
   }) : algorithmRows = List.unmodifiable(algorithms),
@@ -289,6 +294,7 @@ final class SuiteRegistry {
     bundleLimits: StandardSuites.bundleLimits,
     policyLimits: StandardSuites.policyLimits,
     handshakeLimits: StandardSuites.handshakeLimits,
+    dhtRecordLimits: StandardSuites.dhtRecordLimits,
     rootProfiles: StandardSuites.rootProfiles,
   );
 
@@ -315,6 +321,7 @@ final class SuiteRegistry {
   final BundleLimits? _bundleLimits;
   final PolicyLimits? _policyLimits;
   final HandshakeLimits? _handshakeLimits;
+  final DhtRecordLimits? _dhtRecordLimits;
 
   /// The key bundle limits. Throws [StateError] if none are registered.
   BundleLimits get bundleLimits =>
@@ -327,6 +334,10 @@ final class SuiteRegistry {
   /// The handshake limits. Throws [StateError] if none are registered.
   HandshakeLimits get handshakeLimits =>
       _handshakeLimits ?? (throw StateError('no handshake limits registered'));
+
+  /// The DHT record sizes. Throws [StateError] if none are registered.
+  DhtRecordLimits get dhtRecordLimits =>
+      _dhtRecordLimits ?? (throw StateError('no DHT record limits registered'));
 
   /// The longest lifetime of a return path of protocol 24, in seconds.
   int get returnPathMaxLifetimeSeconds =>

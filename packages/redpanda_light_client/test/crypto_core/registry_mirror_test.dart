@@ -152,12 +152,9 @@ const _suiteOrder = [
 const List<Map<String, Object?>> _notImplementedSignatureSchemes = [];
 
 /// Entries of `values.limits` and `values.lifetimes` Dart does not use yet:
-/// the room for early frames, which only an accepting node needs, and the
-/// record sizes of protocol 24.
+/// the room for early frames, which only an accepting node needs.
 const Map<String, int> _notImplementedLimits = {
   'handshakeEarlyFramesMaxBytes': 65536,
-  'dhtChannelRecordBytes': 1024,
-  'dhtMailboxRecordBytes': 256,
 };
 const Map<String, int> _notImplementedLifetimes = {};
 
@@ -186,6 +183,8 @@ Map<String, int> _limits() {
     'handshakeAlertMaxBytes': handshake.alertMaxBytes,
     'handshakeMessageMaxBytes': handshake.messageMaxBytes,
     'bundleFetchesPerConnectionAndDay': bundle.fetchesPerConnectionAndDay,
+    'dhtChannelRecordBytes': StandardSuites.dhtRecordLimits.channelRecordBytes,
+    'dhtMailboxRecordBytes': StandardSuites.dhtRecordLimits.mailboxRecordBytes,
   };
 }
 
@@ -1122,6 +1121,7 @@ void main() {
       expect(suites.bundleLimits, same(StandardSuites.bundleLimits));
       expect(suites.policyLimits, same(StandardSuites.policyLimits));
       expect(suites.handshakeLimits, same(StandardSuites.handshakeLimits));
+      expect(suites.dhtRecordLimits, same(StandardSuites.dhtRecordLimits));
       final listed = values['rootProfiles'] as Map<String, dynamic>;
       final ids = <int>{};
       for (final MapEntry(key: name, value: row) in listed.entries) {
