@@ -326,8 +326,17 @@ class HomeScreen extends ConsumerWidget {
                         ),
                         title: Text(group.label),
                         subtitle: Text(
-                          group.keyEpoch == 0
-                              ? 'Waiting for the group key…'
+                          group.isOut
+                              ? (ref
+                                            .watch(
+                                              groupLeftProvider(group.groupId),
+                                            )
+                                            .value ??
+                                        false)
+                                    ? 'You left'
+                                    : 'You were removed'
+                              : group.keyEpoch == 0
+                              ? 'Waiting to join…'
                               : 'Group',
                         ),
                         onTap: () {

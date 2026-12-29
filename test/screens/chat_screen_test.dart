@@ -258,7 +258,7 @@ void main() {
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();
 
-    expect(find.text('Key not sent, see group info'), findsOneWidget);
+    expect(find.text('Last change not sent, see group info'), findsOneWidget);
 
     await unmount(tester);
   });

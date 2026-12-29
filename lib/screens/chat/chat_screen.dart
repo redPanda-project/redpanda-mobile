@@ -9,6 +9,7 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/screens/group/group_actions.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
@@ -95,6 +96,25 @@ class _GlassComposer extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Takes the composer's place once this device is out of the group.
+class _OutNotice extends StatelessWidget {
+  final String text;
+
+  const _OutNotice(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      minimum: const EdgeInsets.only(bottom: 8),
+      child: GlassSurface(
+        borderRadius: BorderRadius.circular(999),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        child: Text(text, textAlign: TextAlign.center),
       ),
     );
   }
@@ -213,9 +233,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// status, attempt count, next automatic retry, and a manual "send again"
   /// action for messages the queue has not confirmed yet.
   void _showDeliveryDetails(Message msg) {
+    final isOut =
+        ref
+            .read(groupsProvider)
+            .value
+            ?.any((g) => g.groupId == widget.conversationId && g.isOut) ??
+        false;
     final canRetry =
-        msg.status == MessageStatus.pending ||
-        msg.status == MessageStatus.failed;
+        !isOut &&
+        (msg.status == MessageStatus.pending ||
+            msg.status == MessageStatus.failed);
     final nextAttempt = msg.status == MessageStatus.pending
         ? OutboxService.nextAttemptAt(msg)
         : null;
@@ -375,6 +402,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           },
         );
 
+    final isOut = group?.isOut ?? false;
+    final suggestSecondAdmin =
+        group != null &&
+        (ref.watch(suggestSecondAdminProvider(group.groupId)).value ?? false);
+    final left =
+        isOut &&
+        (ref.watch(groupLeftProvider(widget.conversationId)).value ?? false);
+
     // Warn when the Full Node evicted messages from our mailbox.
     ref.listen(mailboxOverflowProvider, (_, next) {
       final update = next.value;
@@ -416,19 +451,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  Text(
-                    group.isAdmin && GroupRepository.isKeyChangeStuck(group)
-                        ? 'Key not sent, see group info'
-                        : group.keyEpoch == 0
-                        ? 'Waiting for the group key…'
-                        : '${groupMembers.length} members',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.normal,
+                  if (!isOut)
+                    Text(
+                      group.isAdmin && GroupRepository.isKeyChangeStuck(group)
+                          ? 'Last change not sent, see group info'
+                          : group.keyEpoch == 0
+                          ? 'Waiting to join…'
+                          : groupMembers.length == 1
+                          ? '1 member'
+                          : '${groupMembers.length} members',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.normal,
+                      ),
                     ),
-                  ),
                 ],
               )
             : channelAsync.when(
@@ -500,16 +538,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           children: [
             messagesAsync.when(
               data: (messages) {
-                if (messages.isEmpty) {
+                // The suggestion sits below the newest message.
+                final extra = suggestSecondAdmin ? 1 : 0;
+                if (messages.isEmpty && extra == 0) {
                   return const Center(child: Text("Say hi!"));
                 }
                 return ListView.builder(
                   reverse:
                       true, // Show newest at bottom (requires list to be reversed order)
                   padding: EdgeInsets.fromLTRB(0, topInset + 76, 0, 88),
-                  itemCount: messages.length,
+                  itemCount: messages.length + extra,
                   itemBuilder: (context, index) {
-                    final msg = messages[index];
+                    if (index < extra) {
+                      return SecondAdminCard(groupId: widget.conversationId);
+                    }
+                    final msg = messages[index - extra];
                     if (msg.type == MessageType.groupChange) {
                       return Padding(
                         padding: const EdgeInsets.symmetric(
@@ -519,7 +562,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         child: Text(
                           groupLineText(msg.content, groupNames),
                           textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
                         ),
                       );
                     }
@@ -591,10 +639,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               left: 12,
               right: 12,
               bottom: 0,
-              child: _GlassComposer(
-                controller: _messageController,
-                onSend: _sendMessage,
-              ),
+              child: isOut
+                  ? _OutNotice(groupOutText(left: left))
+                  : _GlassComposer(
+                      controller: _messageController,
+                      onSend: _sendMessage,
+                    ),
             ),
           ],
         ),
