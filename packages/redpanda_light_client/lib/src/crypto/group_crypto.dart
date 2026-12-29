@@ -12,7 +12,12 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 /// (master spec MS08, Decision 10).
 class GroupUnknownEpochException implements Exception {
   final int epoch;
-  GroupUnknownEpochException(this.epoch);
+
+  /// Set when the keys are here and the message is held back: the record
+  /// whose keys they are.
+  final String? heldUnder;
+
+  GroupUnknownEpochException(this.epoch, {this.heldUnder});
 
   @override
   String toString() => 'GroupUnknownEpochException: epoch $epoch';
@@ -541,7 +546,7 @@ class GroupCryptoSession {
       }
       // Not used up: it can be read once [held] no longer says so.
       if (held?.call(recordId, memberIdHex) ?? false) {
-        throw GroupUnknownEpochException(epoch);
+        throw GroupUnknownEpochException(epoch, heldUnder: recordId);
       }
 
       // Serve a skipped counter from the store (single-use).

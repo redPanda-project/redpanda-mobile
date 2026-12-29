@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -26,6 +27,7 @@ void main() {
           dbProvider.overrideWithValue(db),
           redPandaClientProvider.overrideWithValue(client),
           channelsProvider.overrideWith((ref) => Stream.value(const [])),
+          lastMessagesProvider.overrideWith((ref) => Stream.value(const {})),
           groupsProvider.overrideWith(
             (ref) => Stream.value([
               GroupChannelRow(

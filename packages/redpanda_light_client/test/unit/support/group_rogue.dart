@@ -12,43 +12,28 @@ import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
+import 'package:redpanda_light_client/src/crypto/group_record.dart';
 import 'package:redpanda_light_client/src/crypto/group_wire.dart';
 
 import 'group_sim.dart';
 
-/// An admin who has left and afterwards says that the leave lost, with a list
-/// of its own to replace what was done since. Only once an admin who stayed
-/// has acted on the leave: before that, who is not told could not follow.
+/// An admin who has left and then says, at any time and to anybody, that the
+/// leave lost, with a list of its own to replace what was done since.
 Future<void> cheatingLeaver(Sim sim, Random random) async {
-  final inside = sim.inside;
   for (final leaver in sim.devices) {
     final ledger = leaver.ledger;
     if (ledger == null || !ledger.isOut) continue;
     final leave = ledger.history.head;
     if (leave.isNotice || leave.signerIdHex != leaver.id) continue;
-    // Only devices which themselves hold a later change of somebody who was
-    // there before: the others have nothing to refuse the leave with.
-    bool knowsBetter(Device d) {
-      final path = d.group.history.path;
-      final at = path.indexWhere((r) => r.id == leave.id);
-      if (at < 1) return false;
-      var from = at;
-      while (from > 1 && path[from - 1].signerIdHex == leaver.id) {
-        from--;
-      }
-      // A newcomer's first list does not say who was there before.
-      if (path[from - 1].epoch == 0) return false;
-      final before = {for (final m in path[from - 1].members) m.memberIdHex};
-      return path
-          .skip(at + 1)
-          .any(
-            (r) => r.signerIdHex != leaver.id && before.contains(r.signerIdHex),
-          );
+    // Not before the leave is out: a restart can still undo it.
+    if (!sim.devices.any(
+      (d) => d != leaver && d.ledger?.history.record(leave.id) != null,
+    )) {
+      continue;
     }
-
     final told = [
-      for (final d in inside)
-        if (knowsBetter(d) && random.nextBool()) d,
+      for (final d in sim.devices)
+        if (d != leaver && d.ledger != null && random.nextBool()) d,
     ];
     if (told.isEmpty) continue;
     final list = GroupControl.rotation(
@@ -60,6 +45,7 @@ Future<void> cheatingLeaver(Sim sim, Random random) async {
         parentId: HEX.encode(crypto.random.bytes(16)),
       ),
     );
+    sim.declared[GroupRecord.idOf(simGroupId, list.encode())] = leave.id;
     for (final to in told) {
       for (final control in [
         GroupControl.notice(

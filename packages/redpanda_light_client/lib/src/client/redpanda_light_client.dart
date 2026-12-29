@@ -765,7 +765,11 @@ class RedPandaLightClient implements RedPandaClient {
       _handleBackoff(address);
       return;
     }
-    if (!established) _noteFailedDial(address, since: dialledAt);
+    if (!established) {
+      _noteFailedDial(address, since: dialledAt);
+    } else if (!_disconnected) {
+      _failedDials.lost(address, nodeId: peer.discoveredNodeId);
+    }
     if (ruled) {
       _handleBackoff(address);
     } else {
@@ -878,6 +882,8 @@ class RedPandaLightClient implements RedPandaClient {
           : null,
       softExclude: _ownMailboxHosts,
       dialFailing: _failedDials.failing,
+      // on protocol 23 a failed dial alone does not put a node aside
+      downNodes: () => _failedDials.downNodes(failedDialsToo: protocol24),
       connectedNodeIds: () => {
         for (final peer in _sendablePeers) ?peer.discoveredNodeId,
       },
@@ -1363,7 +1369,7 @@ class RedPandaLightClient implements RedPandaClient {
               final wasConnected = _currentStatus == ConnectionStatus.connected;
               if (status == ConnectionStatus.connected) {
                 established = true;
-                _failedDials.connected(address);
+                _failedDials.connected(address, nodeId: peer.discoveredNodeId);
                 _diagConnUp(peer, identityChanged: _noteIdentity(peer));
                 _renewal?.consider(peer);
                 if (peer.identity case final identity?) {
@@ -1394,6 +1400,7 @@ class RedPandaLightClient implements RedPandaClient {
             onDisconnect: () {
               _responses.remove(peer)?.close();
               _hopBundles?.closed(peer);
+              _failedDials.closed(address);
               _diagConnDown(
                 peer,
                 intentional: _intentionalDisconnects.contains(address),
@@ -1687,6 +1694,15 @@ class RedPandaLightClient implements RedPandaClient {
   /// The relay scores, to seed round trips (tests).
   @visibleForTesting
   NodeScorer get nodeScorerForTesting => _nodeScorer;
+
+  /// Ends the connection to [address] as the client does by its own choice
+  /// (tests).
+  @visibleForTesting
+  void replacePeerForTesting(String address) => _replacePeer(_peers[address]!);
+
+  /// The nodes to avoid as relays for having gone down (tests).
+  @visibleForTesting
+  Set<String> get downNodesForTesting => _hopSelector.downNodes!();
 
   /// [FailedDials.failing] of [address] (tests).
   @visibleForTesting
@@ -8577,6 +8593,7 @@ class RedPandaLightClient implements RedPandaClient {
       sealedForTesting: rotationSealedForTesting,
     );
     _emitGroupState(group);
+    await _drainGroupBuffer(group);
 
     if (deliver) await _deliverBoxes(group);
   }
@@ -8674,7 +8691,10 @@ class RedPandaLightClient implements RedPandaClient {
         GroupIntentOutcome.tooLarge => GroupChangeResult.tooLarge,
       };
     }
-    if (results.isNotEmpty) _emitGroupState(group);
+    if (results.isEmpty) return;
+    _emitGroupState(group);
+    // The list may name who wrote what is held.
+    await _drainGroupBuffer(group);
   }
 
   /// The part of a sweep which needs no call of the app: ageing, queued
@@ -8682,6 +8702,12 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> _tendGroup(_GroupState group) async {
     if (_isGone(group)) return;
     await group.ledger.settle(nowMs: _now().millisecondsSinceEpoch);
+    // What was restored is tried once, to learn what it is held under.
+    if (!group.bufferTried) {
+      group.bufferTried = true;
+      await _drainGroupBuffer(group);
+    }
+    if (_dropOrphanedItems(group)) _emitGroupState(group);
     await _workGroupIntents(group);
     await _deliverBoxes(group, automatic: true);
   }
@@ -8988,7 +9014,9 @@ class RedPandaLightClient implements RedPandaClient {
       _emitGroupState(group);
     } on GroupUnknownEpochException catch (e) {
       if (group.pendingItems.length < maxPendingGroupItems) {
-        group.pendingItems.add(Uint8List.fromList(payload));
+        final held = Uint8List.fromList(payload);
+        group.pendingItems.add(held);
+        if (e.heldUnder case final id?) group.heldUnder[held] = id;
         _emitGroupState(group);
         RpLog.info(
           'RedPandaLightClient: buffering group item for unknown '
@@ -9118,17 +9146,36 @@ class RedPandaLightClient implements RedPandaClient {
     );
   }
 
+  /// Forgets the items held under a record whose keys are gone: nothing opens
+  /// them any more. True if there was one.
+  bool _dropOrphanedItems(_GroupState group) {
+    final before = group.pendingItems.length;
+    group.pendingItems.removeWhere((item) {
+      final id = group.heldUnder[item];
+      return id != null && !group.session.holds(id);
+    });
+    group.heldUnder.removeWhere(
+      (item, _) => !group.pendingItems.contains(item),
+    );
+    return group.pendingItems.length != before;
+  }
+
   /// Retries the buffered unknown-epoch items after a rotation installed
   /// new keys (Decision 10). Still-unknown epochs go back into the buffer.
   Future<void> _drainGroupBuffer(_GroupState group) async {
     if (group.pendingItems.isEmpty) return;
-    final items = List.of(group.pendingItems);
-    group.pendingItems.clear();
+    final before = group.pendingItems.length;
     final ackedMessageIds = <Uint8List>[];
+    var opened = false;
 
-    for (final payload in items) {
+    // Each stays in the buffer until it is dealt with, as a state may be
+    // stored meanwhile.
+    for (final payload in List.of(group.pendingItems)) {
+      if (!group.pendingItems.contains(payload)) continue;
       try {
         final result = await group.ledger.decrypt(payload);
+        opened = true;
+        group.pendingItems.remove(payload);
         final channelMessage = ChannelMessage.decode(result.plaintext);
         _noteSender(group, result, channelMessage);
         if (channelMessage.isChannelAck) {
@@ -9159,15 +9206,17 @@ class RedPandaLightClient implements RedPandaClient {
           );
         }
         ackedMessageIds.add(Uint8List.fromList(channelMessage.messageId));
-      } on GroupUnknownEpochException {
-        group.pendingItems.add(payload);
+      } on GroupUnknownEpochException catch (e) {
+        if (e.heldUnder case final id?) group.heldUnder[payload] = id;
       } catch (e) {
+        group.pendingItems.remove(payload);
         RpLog.info(
           'RedPandaLightClient: dropping buffered group item on drain: $e',
         );
       }
     }
-    _emitGroupState(group);
+    _dropOrphanedItems(group);
+    if (opened || group.pendingItems.length != before) _emitGroupState(group);
 
     for (final ackedId in ackedMessageIds) {
       unawaited(
@@ -9776,6 +9825,10 @@ class _GroupState {
 
   /// Buffered unknown-epoch items (Decision 10).
   final List<Uint8List> pendingItems;
+
+  /// Of those held back although their keys are here: the record of the keys.
+  final Map<Uint8List, String> heldUnder = Map.identity();
+  bool bufferTried = false;
 
   String get label => ledger.label;
   List<GroupMemberInfo> get members => ledger.members;

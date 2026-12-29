@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-
+import 'dart:math' show max;
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +12,7 @@ import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda/shared/message_drafts.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/glass_backdrop.dart';
 import 'package:redpanda/shared/widgets/glass_surface.dart';
@@ -58,13 +59,16 @@ class _GlassComposer extends StatelessWidget {
   final TextEditingController controller;
   final VoidCallback onSend;
 
+  /// Gap below the composer on devices without a bottom inset.
+  static const double minBottomGap = 8;
+
   const _GlassComposer({required this.controller, required this.onSend});
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SafeArea(
-      minimum: const EdgeInsets.only(bottom: 8),
+      minimum: const EdgeInsets.only(bottom: minBottomGap),
       child: GlassSurface(
         borderRadius: BorderRadius.circular(999),
         padding: const EdgeInsets.fromLTRB(18, 4, 4, 4),
@@ -123,11 +127,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         .read(outboxServiceProvider)
         .attempts
         .listen(_reportAttempt);
+    _messageController.text =
+        ref.read(messageDraftsProvider)[widget.conversationId] ?? '';
+    _messageController.addListener(_saveDraft);
   }
+
+  void _saveDraft() => ref
+      .read(messageDraftsProvider.notifier)
+      .set(widget.conversationId, _messageController.text);
 
   @override
   void dispose() {
     unawaited(_attemptSubscription.cancel());
+    _messageController.removeListener(_saveDraft);
     _messageController.dispose();
     super.dispose();
   }
@@ -401,7 +413,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // a channel is created/joined), and the worker owns its own mailbox
     // redundancy in its poll cycle.
 
-    final topInset = MediaQuery.paddingOf(context).top;
+    final insets = MediaQuery.paddingOf(context);
+    final topInset = insets.top;
+    // The composer floats over the list and moves up by the bottom inset
+    // (home indicator; gone while the keyboard is open), so the list has to.
+    final bottomInset = max(insets.bottom, _GlassComposer.minBottomGap);
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -506,7 +522,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 return ListView.builder(
                   reverse:
                       true, // Show newest at bottom (requires list to be reversed order)
-                  padding: EdgeInsets.fromLTRB(0, topInset + 76, 0, 88),
+                  padding: EdgeInsets.fromLTRB(
+                    0,
+                    topInset + 76,
+                    0,
+                    bottomInset + 80,
+                  ),
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
                     final msg = messages[index];
