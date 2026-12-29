@@ -21,6 +21,9 @@ class GroupBox {
   final bool limited;
   int attempts;
 
+  /// The state revision which first holds this box; 0 for a restored one.
+  final int revision;
+
   GroupBox({
     required this.recordId,
     required this.recipient,
@@ -29,6 +32,7 @@ class GroupBox {
     this.own = false,
     this.limited = true,
     this.attempts = 0,
+    this.revision = 0,
   });
 
   String get memberIdHex => recipient.memberIdHex;
@@ -89,18 +93,24 @@ class GroupOutbox {
     }
   }
 
-  void confirmed(String recordId, String memberIdHex) =>
-      _boxes.remove((recordId, memberIdHex));
+  /// Own boxes of an earlier change which a newer one replaces.
+  void removeOwnBefore(String recordId) => _boxes.removeWhere(
+    (_, b) => b.own && !b.limited && b.recordId != recordId,
+  );
 
-  /// One submission; [acked]: it asked for a confirmation.
-  void attempted(String recordId, String memberIdHex, {required bool acked}) {
+  bool confirmed(String recordId, String memberIdHex) =>
+      _boxes.remove((recordId, memberIdHex)) != null;
+
+  /// One submission; [acked]: it asked for a confirmation. True if the box
+  /// is given up.
+  bool attempted(String recordId, String memberIdHex, {required bool acked}) {
     final box = _boxes[(recordId, memberIdHex)];
-    if (box == null) return;
+    if (box == null || !box.limited && acked) return false;
     box.attempts++;
-    if (box.limited
-        ? box.attempts >= maxAttempts
-        : !acked && box.attempts >= maxUnackedSends) {
-      _boxes.remove((recordId, memberIdHex));
+    if (box.attempts < (box.limited ? maxAttempts : maxUnackedSends)) {
+      return false;
     }
+    _boxes.remove((recordId, memberIdHex));
+    return true;
   }
 }

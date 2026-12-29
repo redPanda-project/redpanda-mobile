@@ -25,6 +25,8 @@ import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
+import 'package:redpanda_light_client/src/crypto/group_intents.dart';
+import 'package:redpanda_light_client/src/crypto/group_ledger.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v3.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v4.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
@@ -3446,6 +3448,7 @@ class RedPandaLightClient implements RedPandaClient {
     final channelId = oh.channelId;
     if (success && channelId != null) {
       _lastFetchOkAtMs[channelId] = nowMs;
+      _groups[channelId]?.fetchOks++;
     }
     _emitState(
       OhFetchStatus(
@@ -6530,6 +6533,7 @@ class RedPandaLightClient implements RedPandaClient {
       for (final group in _groups.values.toList()) {
         try {
           await _sweepGroupMailbox(group);
+          await _tendGroup(group);
         } catch (e) {
           RpLog.info(
             'RedPandaLightClient: mailbox pass for group ${group.groupId} '
@@ -6568,7 +6572,9 @@ class RedPandaLightClient implements RedPandaClient {
       if (!await _registerGroupMailbox(group)) return;
     }
     _channelsWithoutMailbox.remove(group.groupId);
-    if (group.session.hasEpoch) await _announceGroupMailbox(group);
+    if (group.session.hasEpoch && !group.ledger.isOut) {
+      await _announceGroupMailbox(group);
+    }
   }
 
   /// Registers a mailbox for [group], in the place of a replaceable one if
@@ -6665,19 +6671,6 @@ class RedPandaLightClient implements RedPandaClient {
     return named.firstOrNull ?? own.firstOrNull;
   }
 
-  static GroupMemberInfo _withMailbox(
-    GroupMemberInfo member,
-    List<int>? ohId,
-    String? ohEndpoint,
-  ) => GroupMemberInfo(
-    memberIdHex: member.memberIdHex,
-    displayName: member.displayName,
-    ohId: ohId,
-    ohEndpoint: ohEndpoint,
-    x25519PubHex: member.x25519PubHex,
-    role: member.role,
-  );
-
   /// A new group message naming [mailbox] as the own one.
   Future<Uint8List> _encryptMailboxUpdate(
     _GroupState group,
@@ -6694,11 +6687,7 @@ class RedPandaLightClient implements RedPandaClient {
         ),
       ).encode(),
     );
-    final payload = await group.session.encrypt(
-      message.encode(),
-      myMemberIdHex: group.myMemberIdHex,
-      mySignSeed: group.mySignSeed,
-    );
+    final payload = await group.ledger.encrypt(message.encode());
     _emitGroupState(group);
     return payload;
   }
@@ -6770,7 +6759,7 @@ class RedPandaLightClient implements RedPandaClient {
 
   static const String _mailboxAckPrefix = 'mailbox:';
 
-  /// The R-ACK of a rotation box names the epoch the box was sealed for.
+  /// The R-ACK of a rotation box names the record the box is of.
   static const String _rotationAckPrefix = 'rotation:';
 
   /// Submissions of a rotation box that cannot ask for an R-ACK.
@@ -6781,7 +6770,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// an earlier one may be used up on that side.
   Future<void> _replyGroupMailbox(_GroupState group, String memberIdHex) async {
     final mailbox = _preferredGroupMailbox(group);
-    if (mailbox == null) return;
+    if (mailbox == null || group.ledger.isOut) return;
     final payload = await _encryptMailboxUpdate(group, mailbox);
     final activePeer = _sendablePeers.firstOrNull;
     final member = group.members
@@ -6805,12 +6794,7 @@ class RedPandaLightClient implements RedPandaClient {
           !announcement.confirmedBy.contains(m.memberIdHex),
     );
     if (open) return;
-    group.members = [
-      for (final member in group.members)
-        member.memberIdHex == group.myMemberIdHex
-            ? _withMailbox(member, announcement.ohId, announcement.ohEndpoint)
-            : member,
-    ];
+    group.ledger.setOwnMailbox(announcement.ohId, announcement.ohEndpoint);
     group.announcement = null;
     _emitGroupState(group);
   }
@@ -7429,7 +7413,21 @@ class RedPandaLightClient implements RedPandaClient {
   /// items and sends nothing.
   @override
   Future<List<DecryptedMessage>> fetchMessages(OHRegistration oh) {
-    final result = _fetchTail.then((_) => _fetchMessagesInTurn(oh));
+    final result = _fetchTail.then((_) async {
+      final group = _groups[oh.channelId];
+      final requests = group?.requests ?? 0;
+      final oks = group?.fetchOks;
+      final messages = await _fetchMessagesInTurn(oh);
+      if (group != null &&
+          group.fetchOks != oks &&
+          !_isGone(group) &&
+          _isGroupInbox(group, oh)) {
+        group.fetched = requests;
+        if (group.ledger.fetched()) _emitGroupState(group);
+        await _workGroupIntents(group);
+      }
+      return messages;
+    });
     _fetchTail = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
@@ -8137,9 +8135,11 @@ class RedPandaLightClient implements RedPandaClient {
             announcement.confirmedBy.add(memberIdHex);
             _completeAnnouncement(group);
           }
-        } else if (entry.messageIdHex ==
-                '$_rotationAckPrefix${group.session.epoch}' &&
-            group.pendingRotations.remove(memberIdHex) != null) {
+        } else if (entry.messageIdHex.startsWith(_rotationAckPrefix) &&
+            group.ledger.confirmed(
+              entry.messageIdHex.substring(_rotationAckPrefix.length),
+              memberIdHex,
+            )) {
           _emitGroupState(group);
           RpLog.debug(
             'RedPandaLightClient: rotation box for $memberIdHex confirmed '
@@ -8288,38 +8288,16 @@ class RedPandaLightClient implements RedPandaClient {
       return;
     }
 
-    GroupCryptoSession session;
-    final stateJson = registration.cryptoStateJson;
-    if (stateJson != null) {
-      try {
-        session = GroupCryptoSession.fromJson(registration.groupId, stateJson);
-      } on FormatException catch (e) {
-        RpLog.info(
-          'RedPandaLightClient: discarding unreadable group crypto state for '
-          '${registration.groupId} ($e), starting empty (epoch 0)',
-        );
-        session = GroupCryptoSession.empty(registration.groupId);
-      }
-    } else {
-      session = GroupCryptoSession.empty(registration.groupId);
-    }
-
     _groups[registration.groupId] = _GroupState(
       groupId: registration.groupId,
-      label: registration.label,
-      isAdmin: registration.isAdmin,
       myMemberIdHex: registration.myMemberIdHex,
-      mySignSeed: Uint8List.fromList(registration.mySignSeed),
-      myX25519Priv: Uint8List.fromList(registration.myX25519Priv),
-      members: List.of(registration.members),
-      session: session,
+      ledger: GroupLedger.open(
+        registration,
+        nowMs: _now().millisecondsSinceEpoch,
+      ),
       pendingItems: [
         for (final item in registration.pendingItems) Uint8List.fromList(item),
       ],
-      pendingRotations: {
-        for (final entry in registration.pendingRotations.entries)
-          entry.key: Uint8List.fromList(entry.value),
-      },
     );
     _startPolling();
   }
@@ -8359,18 +8337,27 @@ class RedPandaLightClient implements RedPandaClient {
   void _emitGroupState(_GroupState group) {
     // Nothing about a group that was left is stored again.
     if (_isGone(group)) return;
+    final ledger = group.ledger..revision += 1;
     _emitState(
       GroupStateUpdate(
         groupId: group.groupId,
         label: group.label,
         keyEpoch: group.session.epoch,
         members: List.unmodifiable(group.members),
-        cryptoStateJson: group.session.toJson(),
+        cryptoStateJson: ledger.toJson(),
         pendingItems: [for (final item in group.pendingItems) item.toList()],
         pendingRotations: {
-          for (final entry in group.pendingRotations.entries)
+          for (final entry in ledger.pendingRotations.entries)
             entry.key: entry.value.toList(),
         },
+        isAdmin: ledger.isAdmin,
+        isOut: ledger.isOut,
+        hasQueued: ledger.intents.queued.isNotEmpty,
+        lines: ledger.changes(),
+        lostIds: ledger.lostIds(),
+        leftDone: ledger.leftDone,
+        behind: ledger.behind,
+        revision: ledger.revision,
       ),
     );
   }
@@ -8392,6 +8379,10 @@ class RedPandaLightClient implements RedPandaClient {
       );
     }
 
+    if (group.ledger.isOut) {
+      throw StateError('sendGroupMessage: not a member of group $groupId');
+    }
+
     final Uint8List messageIdBytes;
     if (messageId != null && messageId.isNotEmpty) {
       messageIdBytes = Uint8List.fromList(_hexDecode(messageId));
@@ -8409,11 +8400,7 @@ class RedPandaLightClient implements RedPandaClient {
       timestampMs: DateTime.now().millisecondsSinceEpoch,
       content: content,
     );
-    final payload = await group.session.encrypt(
-      channelMessage.encode(),
-      myMemberIdHex: group.myMemberIdHex,
-      mySignSeed: group.mySignSeed,
-    );
+    final payload = await group.ledger.encrypt(channelMessage.encode());
     // Persist immediately: the sending chain has advanced even if the
     // fan-out below fails partially or completely.
     _emitGroupState(group);
@@ -8553,154 +8540,31 @@ class RedPandaLightClient implements RedPandaClient {
     if (group == null) {
       throw StateError('rotateGroupKey: group $groupId is not registered');
     }
-    if (!group.isAdmin) {
-      throw StateError('only the group admin can rotate the key (Decision 9)');
-    }
-    if (members.length > maxGroupMembers) {
-      throw ArgumentError.value(
-        members.length,
-        'members',
-        'groups support at most $maxGroupMembers members (MS08, Decision 2)',
-      );
-    }
-    if (!members.any((m) => m.memberIdHex == group.myMemberIdHex)) {
-      throw ArgumentError.value(
-        members,
-        'members',
-        'the member list must include the admin itself',
-      );
-    }
-
-    // T236: the app says who is a member, the client knows the newest mailbox
-    // of each. Taken before sealing, so the size check measures what is sent.
-    members = [for (final member in members) _forRotation(group, member)];
-
-    final newLabel = label ?? group.label;
-    final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
-    final newEpoch = group.session.epoch + 1;
-    Future<Map<String, Uint8List>> sealFor(List<GroupMemberInfo> wire) =>
-        _sealRotation(
-          group,
-          KeyRotation(
-            groupSecret: secret,
-            keyEpoch: newEpoch,
-            members: wire,
-            groupName: newLabel,
-          ),
-        );
-    bool fits(Map<String, Uint8List> boxes, int budget) =>
-        boxes.values.every((box) => box.length <= budget);
-    // Seal one box per other member while the secret still exists — after
-    // installEpoch it is gone and undelivered boxes could not be rebuilt.
-    var boxes = await sealFor(members);
-    final plainBudget = _onion.maxPayload(defaultHopCount);
-    // The budget [_buildReturnPath] applies, without the closing host.
-    final ackedBudget = _onion.maxAckedPayload(
-      defaultHopCount,
-      tagged: false,
-      returnHopCount: defaultHopCount,
+    await group.ledger.change(
+      members,
+      label ?? group.label,
+      budgets: _groupBudgets,
+      nowMs: _now().millisecondsSinceEpoch,
+      sealedForTesting: rotationSealedForTesting,
     );
-    if (!fits(boxes, ackedBudget)) {
-      // T236: without the endpoints a larger list fits; members announce
-      // their mailbox again. The admin's stays, nothing would announce it.
-      final shorter = await sealFor([
-        for (final member in members)
-          member.memberIdHex == group.myMemberIdHex
-              ? member
-              : _withMailbox(member, member.ohId, null),
-      ]);
-      // The full list stays if only the plain budget holds either of them.
-      if (fits(shorter, ackedBudget) || !fits(boxes, plainBudget)) {
-        boxes = shorter;
-      }
-      // Nothing has changed yet: the group stays on its epoch.
-      if (!fits(boxes, plainBudget)) {
-        throw GroupTooLargeException(members.length);
-      }
-    }
-
-    if (rotationSealedForTesting case final hook?) await hook();
-
-    final installed = await group.session.installEpoch(newEpoch, secret, [
-      for (final member in members) member.memberIdHex,
-    ]);
-    if (!installed) {
-      // Another rotation took this epoch while this one was sealed.
-      throw StateError('rotateGroupKey: epoch $newEpoch is already installed');
-    }
-    // A mailbox update may have arrived while sealing. The own entry stays as
-    // sent, so that the own mailbox is announced again.
-    group.members = [
-      for (final member in members)
-        member.memberIdHex == group.myMemberIdHex
-            ? member
-            : _forRotation(group, member),
-    ];
-    group.label = newLabel;
-    group.pendingRotations
-      ..clear()
-      ..addAll(boxes);
     _emitGroupState(group);
 
-    if (deliver) await _deliverPendingRotations(group);
+    if (deliver) await _deliverBoxes(group);
   }
 
   /// Runs between sealing the boxes of a rotation and installing its epoch.
   @visibleForTesting
   Future<void> Function()? rotationSealedForTesting;
 
-  /// [member] with the mailbox the client knows for it, if it knows one. An
-  /// endpoint outside the bound of a mailbox update is left out (T234), it
-  /// would be copied into every box.
-  GroupMemberInfo _forRotation(_GroupState group, GroupMemberInfo member) {
-    final known = group.members
-        .where((m) => m.memberIdHex == member.memberIdHex)
-        .firstOrNull;
-    final newest = known?.ohId == null ? member : known!;
-    final endpoint = newest.ohEndpoint;
-    return _withMailbox(
-      member,
-      newest.ohId,
-      endpoint != null && GroupControl.isValidEndpoint(endpoint)
-          ? endpoint
-          : null,
-    );
-  }
-
-  /// The admin-signed [rotation] sealed for every other member it lists,
-  /// member id hex → box.
-  Future<Map<String, Uint8List>> _sealRotation(
-    _GroupState group,
-    KeyRotation rotation,
-  ) async {
-    final control = GroupControl.rotation(rotation).encode();
-    // Rotations are admin-signed: [4 control_len BE][control][sig 64] with
-    // sig = Ed25519(admin) over utf8(group_id) ‖ control. The sealed box
-    // alone does not authenticate the sender — any member knows every
-    // X25519 public key.
-    final signer = crypto.signatures.signer;
-    final signature = await signer.sign(
-      signer.privateKeyFromBytes(group.mySignSeed),
-      [...utf8.encode(group.groupId), ...control],
-    );
-    final signed =
-        (BytesBuilder()
-              ..add(_uint32beBytes(control.length))
-              ..add(control)
-              ..add(signature))
-            .toBytes();
-
-    final boxes = <String, Uint8List>{};
-    for (final member in rotation.members) {
-      if (member.memberIdHex == group.myMemberIdHex) continue;
-      boxes[member.memberIdHex] = await GroupCryptoSession.seal(
-        signed,
-        memberX25519Pub: _hexDecode(member.x25519PubHex),
-        groupId: group.groupId,
-      );
-    }
-    return boxes;
-  }
+  /// The budgets [_buildReturnPath] applies, without the closing host.
+  GroupBudgets _groupBudgets() => (
+    plain: _onion.maxPayload(defaultHopCount),
+    acked: _onion.maxAckedPayload(
+      defaultHopCount,
+      tagged: false,
+      returnHopCount: defaultHopCount,
+    ),
+  );
 
   @override
   Future<void> rotateGroupKeyDeferred(
@@ -8710,33 +8574,111 @@ class RedPandaLightClient implements RedPandaClient {
   }) => rotateGroupKey(groupId, members: members, label: label, deliver: false);
 
   @override
-  Future<void> retryPendingRotations(String groupId, {int? storedEpoch}) async {
+  Future<GroupChangeResult> changeGroup(
+    String groupId,
+    GroupIntent intent,
+  ) async {
+    final group = _groups[groupId];
+    if (group == null) {
+      throw StateError('changeGroup: group $groupId is not registered');
+    }
+    if (!group.ledger.isAdmin) return GroupChangeResult.notAdmin;
+    group.requests++;
+    group.outcomes.remove(intent);
+    group.ledger.request(intent);
+    _emitGroupState(group);
+    // Another admin may have been first.
+    if (group.ledger.severalAdmins) {
+      final inbox = _registeredOHs
+          .where((oh) => oh.channelId == groupId && _isGroupInbox(group, oh))
+          .toList();
+      for (final oh in inbox) {
+        (await fetchMessages(oh)).forEach(_incomingMessageController.add);
+      }
+    }
+    await _workGroupIntents(group);
+    return group.outcomes.remove(intent) ?? GroupChangeResult.queued;
+  }
+
+  /// Whether the others deposit into [oh]: the mailbox the own entry names,
+  /// or any while none of them is that one.
+  bool _isGroupInbox(_GroupState group, OHRegistration oh) {
+    final named = group.members
+        .where((m) => m.memberIdHex == group.myMemberIdHex)
+        .firstOrNull
+        ?.ohId;
+    return named == null ||
+        _sameBytes(oh.ohId, named) ||
+        !_registeredOHs.any(
+          (o) => o.channelId == group.groupId && _sameBytes(o.ohId, named),
+        );
+  }
+
+  /// Makes the queued changes, one call at a time. With several admins only
+  /// after a fetch begun since the last one was asked for.
+  Future<void> _workGroupIntents(_GroupState group) async {
+    final ledger = group.ledger;
+    if (_isGone(group) || ledger.intents.queued.isEmpty) return;
+    if (ledger.severalAdmins && group.fetched < group.requests) return;
+    final results = await ledger.workIntents(
+      budgets: _groupBudgets,
+      nowMs: _now().millisecondsSinceEpoch,
+    );
+    for (final (intent, outcome) in results) {
+      group.outcomes[intent] = switch (outcome) {
+        GroupIntentOutcome.made => GroupChangeResult.done,
+        GroupIntentOutcome.nothingToDo => GroupChangeResult.nothingToDo,
+        GroupIntentOutcome.lastAdmin => GroupChangeResult.lastAdmin,
+        GroupIntentOutcome.tooLarge => GroupChangeResult.tooLarge,
+      };
+    }
+    if (results.isNotEmpty) _emitGroupState(group);
+  }
+
+  /// The part of a sweep which needs no call of the app: ageing, queued
+  /// changes, and boxes whose state is known to be stored.
+  Future<void> _tendGroup(_GroupState group) async {
+    if (_isGone(group)) return;
+    await group.ledger.settle(nowMs: _now().millisecondsSinceEpoch);
+    await _workGroupIntents(group);
+    await _deliverBoxes(group, automatic: true);
+  }
+
+  @override
+  Future<void> retryPendingRotations(
+    String groupId, {
+    int? storedEpoch,
+    int? storedRevision,
+  }) async {
     final group = _groups[groupId];
     if (group == null) {
       throw StateError(
         'retryPendingRotations: group $groupId is not registered',
       );
     }
+    await _workGroupIntents(group);
     // The app has not stored this epoch yet. Sending now could hand out a
     // secret that a restart forgets; a later call delivers. A lower epoch
     // may mean the app lost the update, so it gets the state again.
-    if (storedEpoch != null && storedEpoch != group.session.epoch) {
+    final byEpoch = (storedRevision ?? 0) == 0 && storedEpoch != null;
+    final stale = byEpoch && storedEpoch != group.session.epoch;
+    if (stale) {
       if (storedEpoch < group.session.epoch) _emitGroupState(group);
       return;
     }
-    if (group.pendingRotations.values.any(
+    if (group.ledger.pendingRotations.values.any(
       (box) => isOversizeRotationBox(box, _onion),
     )) {
       // T236: such a box cannot be sent, so rotate anew. In a group too large
       // for that the boxes stay stored as the mark of it.
       if (group.tooLargeToRotate) return;
       try {
-        // With a stored epoch the new one is not stored yet: send it with
+        // With a stored state the new one is not stored yet: send it with
         // the next call.
         await rotateGroupKey(
           groupId,
           members: group.members,
-          deliver: storedEpoch == null,
+          deliver: storedEpoch == null && storedRevision == null,
         );
       } on GroupTooLargeException {
         group.tooLargeToRotate = true;
@@ -8747,72 +8689,82 @@ class RedPandaLightClient implements RedPandaClient {
       }
       return;
     }
-    await _deliverPendingRotations(group);
+    await _deliverBoxes(
+      group,
+      storedEpoch: storedEpoch,
+      storedRevision: storedRevision,
+    );
   }
 
-  /// Delivers the pending sealed rotation boxes of [group] with an R-ACK
-  /// request per box: a box stays pending until its R-ACK confirms the
-  /// deposit (Decision 10 — a member without its rotation is stuck
-  /// buffering, so submission alone must not count as delivered). A box
-  /// submitted without an R-ACK request (no own OH / no return hops / above
-  /// the acked budget) is dropped after [maxUnconfirmedRotationSends]
-  /// submissions, counted in memory. Throws
-  /// [GroupSendException] when boxes could not even be submitted (retry
-  /// via [retryPendingRotations]; the app also retries periodically).
-  Future<void> _deliverPendingRotations(_GroupState group) async {
-    if (group.pendingRotations.isEmpty) return;
+  /// Delivers the sealed boxes of [group] with an R-ACK request per box: a box
+  /// stays until its R-ACK confirms the deposit (Decision 10 — a member
+  /// without its rotation is stuck buffering, so submission alone must not
+  /// count as delivered). An own box submitted without an R-ACK request is
+  /// dropped after a few submissions; a notice or a change passed on after
+  /// some in any case, with growing pauses. [automatic]: nobody said what is
+  /// stored. Throws [GroupSendException] when own boxes could not even be
+  /// submitted.
+  Future<void> _deliverBoxes(
+    _GroupState group, {
+    int? storedEpoch,
+    int? storedRevision,
+    bool automatic = false,
+  }) async {
+    final ledger = group.ledger;
+    final now = _now();
+    final boxes = [
+      for (final b in ledger.sendable(
+        storedEpoch: storedEpoch,
+        storedRevision: storedRevision,
+      ))
+        if ((!automatic || !b.own || b.limited && b.revision == 0) &&
+            !(group.nextTry[(b.recordId, b.memberIdHex)]?.isAfter(now) ??
+                false))
+          b,
+    ];
+    if (boxes.isEmpty) return;
+    final own = [
+      for (final b in boxes)
+        if (!b.limited) b.memberIdHex,
+    ];
     final activePeer = _sendablePeers.firstOrNull;
     if (activePeer == null) {
+      if (own.isEmpty) return;
       throw GroupSendException(
-        group.pendingRotations.keys.toList(),
+        own,
         'no active peer to deliver rotation boxes over',
       );
     }
 
     final failed = <String>[];
     var changed = false;
-    for (final memberIdHex in List.of(group.pendingRotations.keys)) {
-      final member = group.members
-          .where((m) => m.memberIdHex == memberIdHex)
-          .firstOrNull;
-      if (member == null) {
-        // No longer a member — the box is obsolete.
-        group.pendingRotations.remove(memberIdHex);
-        changed = true;
-        continue;
-      }
-      final box = group.pendingRotations[memberIdHex];
-      if (box == null) continue; // confirmed in the meantime
+    for (final box in boxes) {
       try {
         final acked = await _sendToGroupMember(
           group,
-          member,
-          box,
+          box.recipient,
+          box.box,
           activePeer,
-          messageIdHex: '$_rotationAckPrefix${group.session.epoch}',
+          messageIdHex: '$_rotationAckPrefix${box.recordId}',
           isRotation: true,
         );
-        if (!acked) {
-          // No R-ACK to wait for: a limited number of submissions.
-          final sends = (group.unconfirmedSends[box] ?? 0) + 1;
-          group.unconfirmedSends[box] = sends;
-          if (sends >= maxUnconfirmedRotationSends &&
-              identical(group.pendingRotations[memberIdHex], box)) {
-            group.pendingRotations.remove(memberIdHex);
-            changed = true;
-          }
+        if (box.limited) {
+          group.nextTry[(box.recordId, box.memberIdHex)] = now.add(
+            Duration(minutes: min(1 << box.attempts, 30)),
+          );
+        }
+        if (ledger.attempted(box.recordId, box.memberIdHex, acked: acked)) {
+          changed = true;
         }
       } catch (e) {
         RpLog.info(
-          'RedPandaLightClient: rotation box for $memberIdHex '
+          'RedPandaLightClient: rotation box for ${box.memberIdHex} '
           'not delivered: $e',
         );
-        failed.add(memberIdHex);
+        if (!box.limited) failed.add(box.memberIdHex);
       }
     }
-    if (changed) {
-      _emitGroupState(group);
-    }
+    if (changed) _emitGroupState(group);
     if (failed.isNotEmpty) {
       throw GroupSendException(
         failed,
@@ -8884,14 +8836,19 @@ class RedPandaLightClient implements RedPandaClient {
     if (group == null) {
       throw StateError('sendGroupInfoUpdate: group $groupId is not registered');
     }
-    if (!group.isAdmin) {
+    if (!group.ledger.isAdmin) {
       throw StateError('only the group admin can rename the group');
+    }
+    // With several admins a rename is a change like any other.
+    if (group.ledger.severalAdmins) {
+      await changeGroup(groupId, GroupIntent.rename(label));
+      return;
     }
     if (!group.session.hasEpoch) {
       throw StateError('group $groupId has no key epoch yet');
     }
 
-    group.label = label;
+    group.ledger.applyRename(group.myMemberIdHex, label);
     group.tooLargeToRotate = false; // a shorter name may make it fit
     final control = GroupControl.info(GroupInfoUpdate(name: label)).encode();
     final message = ChannelMessage(
@@ -8900,11 +8857,7 @@ class RedPandaLightClient implements RedPandaClient {
       content: '',
       groupControl: control,
     );
-    final payload = await group.session.encrypt(
-      message.encode(),
-      myMemberIdHex: group.myMemberIdHex,
-      mySignSeed: group.mySignSeed,
-    );
+    final payload = await group.ledger.encrypt(message.encode());
     _emitGroupState(group);
     await _fanOutToGroup(group, payload);
   }
@@ -8936,7 +8889,10 @@ class RedPandaLightClient implements RedPandaClient {
     }
 
     try {
-      final result = await group.session.decrypt(payload);
+      final result = await group.ledger.decrypt(
+        payload,
+        nowMs: _now().millisecondsSinceEpoch,
+      );
       final ChannelMessage channelMessage;
       try {
         channelMessage = ChannelMessage.decode(result.plaintext);
@@ -9031,17 +8987,12 @@ class RedPandaLightClient implements RedPandaClient {
       );
       return;
     }
-    final admin = group.members
-        .where((m) => m.role == GroupMemberInfo.roleAdmin)
-        .firstOrNull;
-    if (admin == null || admin.memberIdHex != senderMemberIdHex) {
+    if (!group.ledger.applyRename(senderMemberIdHex, info.name)) {
       RpLog.info(
-        'RedPandaLightClient: rejecting group rename from non-admin '
+        'RedPandaLightClient: rejecting group rename from '
         '$senderMemberIdHex',
       );
-      return;
     }
-    group.label = info.name;
   }
 
   /// Replaces the mailbox of the authenticated sender of [update], and of
@@ -9060,18 +9011,9 @@ class RedPandaLightClient implements RedPandaClient {
       );
       return;
     }
-    // Deposits can overtake each other; the one sent last counts.
-    final last = group.appliedMailboxUpdates[sender];
-    if (last != null &&
-        (envelope.epoch < last.$1 ||
-            envelope.epoch == last.$1 && envelope.counter < last.$2)) {
+    if (!group.ledger.applyMailbox(envelope, update.ohId, update.ohEndpoint)) {
       return;
     }
-    group.appliedMailboxUpdates[sender] = (envelope.epoch, envelope.counter);
-    final member = group.members[index];
-    final replaced = _withMailbox(member, update.ohId, update.ohEndpoint);
-    if (replaced == member) return;
-    group.members = List.of(group.members)..[index] = replaced;
     unawaited(
       _replyGroupMailbox(group, sender).catchError((Object e) {
         RpLog.info(
@@ -9082,121 +9024,29 @@ class RedPandaLightClient implements RedPandaClient {
     );
   }
 
-  /// Verifies and applies a sealed rotation (envelope v6): unseal with the
-  /// own X25519 key, check the admin signature against the pinned admin,
-  /// enforce the single-admin invariant, install the epoch and drain the
-  /// pending-item buffer (Decision 10).
+  /// A sealed control (envelope v6): the ledger checks and applies it; then
+  /// the pending-item buffer is drained (Decision 10).
   Future<void> _handleSealedGroupControl(
     _GroupState group,
     List<int> payload,
   ) async {
-    try {
-      final signed = await GroupCryptoSession.unseal(
-        payload,
-        myX25519Priv: group.myX25519Priv,
-        groupId: group.groupId,
-      );
-      if (signed.length < 4 + crypto.signatures.signatureLength) {
-        throw const FormatException('sealed control: truncated');
-      }
-      final controlLength = ByteData.sublistView(signed, 0, 4).getUint32(0);
-      if (4 + controlLength + crypto.signatures.signatureLength !=
-          signed.length) {
-        throw const FormatException('sealed control: bad framing');
-      }
-      final control = Uint8List.sublistView(signed, 4, 4 + controlLength);
-      final signature = Uint8List.sublistView(signed, 4 + controlLength);
-
-      final admin = group.members
-          .where((m) => m.role == GroupMemberInfo.roleAdmin)
-          .firstOrNull;
-      if (admin == null) {
-        RpLog.info(
-          'RedPandaLightClient: dropping sealed control for '
-          '${group.groupId} — no pinned admin',
-        );
-        return;
-      }
-      final verifier = crypto.signatures.verifier;
-      final signatureValid = await verifier.verify(
-        verifier.publicKeyFromBytes(_hexDecode(admin.memberIdHex)),
-        [...utf8.encode(group.groupId), ...control],
-        signature,
-      );
-      if (!signatureValid) {
-        RpLog.info(
-          'RedPandaLightClient: dropping sealed control with invalid '
-          'admin signature for ${group.groupId}',
-        );
-        return;
-      }
-
-      final rotation = GroupControl.decode(control).keyRotation;
-      if (rotation == null) return;
-      final incomingAdmin = rotation.members
-          .where((m) => m.role == GroupMemberInfo.roleAdmin)
-          .firstOrNull;
-      if (incomingAdmin == null ||
-          incomingAdmin.memberIdHex != admin.memberIdHex) {
-        // Single-admin invariant (Decision 9): a rotation may not move the
-        // admin role.
-        RpLog.info(
-          'RedPandaLightClient: rejecting rotation that changes the admin '
-          'of ${group.groupId}',
-        );
-        return;
-      }
-
-      final installed = await group.session.installEpoch(
-        rotation.keyEpoch,
-        rotation.groupSecret,
-        [for (final member in rotation.members) member.memberIdHex],
-      );
-      if (!installed) {
-        RpLog.info(
-          'RedPandaLightClient: ignoring stale rotation to epoch '
-          '${rotation.keyEpoch} (current: ${group.session.epoch})',
-        );
-        return;
-      }
-      group.members = [
-        for (final member in rotation.members)
-          _withKnownEndpoint(group, member),
-      ];
-      if (rotation.groupName.isNotEmpty) {
-        group.label = rotation.groupName;
-      }
-      RpLog.info(
-        'RedPandaLightClient: installed epoch ${rotation.keyEpoch} for '
-        'group ${group.groupId} (${rotation.members.length} members)',
-      );
-      _emitGroupState(group);
-      await _drainGroupBuffer(group);
-    } on AeadAuthenticationException catch (e) {
-      RpLog.info('RedPandaLightClient: dropping sealed control: $e');
-    } on FormatException catch (e) {
-      RpLog.info('RedPandaLightClient: dropping sealed control: $e');
-    }
-  }
-
-  /// [incoming] from a rotation, which may leave endpoints out to fit (T236):
-  /// another member keeps the known endpoint of the same mailbox. The own
-  /// entry is taken as sent, so that the own mailbox is announced again.
-  GroupMemberInfo _withKnownEndpoint(
-    _GroupState group,
-    GroupMemberInfo incoming,
-  ) {
-    final ohId = incoming.ohId;
-    if (incoming.ohEndpoint != null ||
-        ohId == null ||
-        incoming.memberIdHex == group.myMemberIdHex) {
-      return incoming;
-    }
-    final known = group.members
-        .where((m) => m.memberIdHex == incoming.memberIdHex)
-        .firstOrNull;
-    if (known?.ohId == null || !_sameBytes(known!.ohId!, ohId)) return incoming;
-    return _withMailbox(incoming, ohId, known.ohEndpoint);
+    final result = await group.ledger.receive(
+      payload,
+      nowMs: _now().millisecondsSinceEpoch,
+    );
+    if (result != GroupReceipt.applied) return;
+    RpLog.info(
+      'RedPandaLightClient: group ${group.groupId} is at epoch '
+      '${group.session.epoch} (${group.members.length} members)',
+    );
+    _emitGroupState(group);
+    await _drainGroupBuffer(group);
+    // What is passed on to the others.
+    unawaited(
+      _deliverBoxes(group, automatic: true).catchError((Object e) {
+        RpLog.info('RedPandaLightClient: group boxes not sent: $e');
+      }),
+    );
   }
 
   /// Retries the buffered unknown-epoch items after a rotation installed
@@ -9209,7 +9059,10 @@ class RedPandaLightClient implements RedPandaClient {
 
     for (final payload in items) {
       try {
-        final result = await group.session.decrypt(payload);
+        final result = await group.ledger.decrypt(
+          payload,
+          nowMs: _now().millisecondsSinceEpoch,
+        );
         final channelMessage = ChannelMessage.decode(result.plaintext);
         if (channelMessage.isChannelAck) {
           _emitState(
@@ -9266,18 +9119,14 @@ class RedPandaLightClient implements RedPandaClient {
   /// a regular v5 message carrying only ack_message_id, fire-and-forget
   /// and without an own R-ACK request (acks stay lightweight, as in 1:1).
   Future<void> _sendGroupAck(_GroupState group, Uint8List ackedId) async {
-    if (!group.session.hasEpoch || _isGone(group)) return;
+    if (!group.session.hasEpoch || group.ledger.isOut || _isGone(group)) return;
     final ackMessage = ChannelMessage(
       messageId: crypto.random.bytes(16),
       timestampMs: DateTime.now().millisecondsSinceEpoch,
       content: '',
       ackMessageId: ackedId,
     );
-    final payload = await group.session.encrypt(
-      ackMessage.encode(),
-      myMemberIdHex: group.myMemberIdHex,
-      mySignSeed: group.mySignSeed,
-    );
+    final payload = await group.ledger.encrypt(ackMessage.encode());
     _emitGroupState(group);
     try {
       await _fanOutToGroup(group, payload);
@@ -9319,11 +9168,6 @@ class RedPandaLightClient implements RedPandaClient {
         ),
       );
     }
-  }
-
-  static Uint8List _uint32beBytes(int value) {
-    final data = ByteData(4)..setUint32(0, value);
-    return data.buffer.asUint8List();
   }
 
   /// Reads the answer of [peer]. One that cannot be read is null on protocol
@@ -9860,24 +9704,29 @@ class RedPandaLightClient implements RedPandaClient {
 /// on-device persistence.
 class _GroupState {
   final String groupId;
-  String label;
-  final bool isAdmin;
   final String myMemberIdHex;
-  final Uint8List mySignSeed;
-  final Uint8List myX25519Priv;
-  List<GroupMemberInfo> members;
-  final GroupCryptoSession session;
+
+  /// Keys, list, queued changes and boxes to send.
+  final GroupLedger ledger;
 
   /// Buffered unknown-epoch items (Decision 10).
   final List<Uint8List> pendingItems;
 
-  /// Sealed rotation boxes not yet delivered, member id hex → payload.
-  final Map<String, Uint8List> pendingRotations;
+  String get label => ledger.label;
+  List<GroupMemberInfo> get members => ledger.members;
+  GroupCryptoSession get session => ledger.session;
 
-  /// Submissions without an R-ACK request, per box. In memory.
-  final Expando<int> unconfirmedSends = Expando();
+  /// Changes asked for here, and how many of them the last successful fetch
+  /// of the own mailbox began after. In memory, like what follows.
+  int requests = 0;
+  int fetched = -1;
+  int fetchOks = 0;
+  final Map<GroupIntent, GroupChangeResult> outcomes = {};
 
-  /// A new rotation for oversize boxes was refused as too large. In memory.
+  /// When a notice or passed-on box goes out again.
+  final Map<(String, String), DateTime> nextTry = {};
+
+  /// A new rotation for oversize boxes was refused as too large.
   bool tooLargeToRotate = false;
 
   // T234, in memory.
@@ -9885,20 +9734,11 @@ class _GroupState {
   /// Own mailbox announcement in progress.
   _MailboxAnnouncement? announcement;
 
-  /// Epoch and counter of the last mailbox update applied, by member id hex.
-  final Map<String, (int, int)> appliedMailboxUpdates = {};
-
   _GroupState({
     required this.groupId,
-    required this.label,
-    required this.isAdmin,
     required this.myMemberIdHex,
-    required this.mySignSeed,
-    required this.myX25519Priv,
-    required this.members,
-    required this.session,
+    required this.ledger,
     required this.pendingItems,
-    required this.pendingRotations,
   });
 }
 

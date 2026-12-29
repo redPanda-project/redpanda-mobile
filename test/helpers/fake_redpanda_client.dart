@@ -324,7 +324,17 @@ class FakeRedPandaClient implements RedPandaClient {
   }
 
   @override
-  Future<void> retryPendingRotations(String groupId, {int? storedEpoch}) async {
+  Future<GroupChangeResult> changeGroup(
+    String groupId,
+    GroupIntent intent,
+  ) async => GroupChangeResult.done;
+
+  @override
+  Future<void> retryPendingRotations(
+    String groupId, {
+    int? storedEpoch,
+    int? storedRevision,
+  }) async {
     final error = retryError;
     if (error != null) throw error;
     retriedRotations.add(groupId);

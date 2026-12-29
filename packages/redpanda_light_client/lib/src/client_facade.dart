@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
+import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/loopback_result.dart';
@@ -240,7 +241,19 @@ abstract class RedPandaClient {
   /// the group. If it is lower, the state is emitted again, in case the app
   /// lost the update. A rotation made here is not sent either; the next call
   /// does that.
-  Future<void> retryPendingRotations(String groupId, {int? storedEpoch});
+  ///
+  /// [storedRevision] is the revision inside the stored crypto state; it says
+  /// more exactly which boxes may go out, and [storedEpoch] counts without it.
+  Future<void> retryPendingRotations(
+    String groupId, {
+    int? storedEpoch,
+    int? storedRevision,
+  });
+
+  /// Asks for a change of a group, admins only. It is stored first and made
+  /// at once, or later if the own group mailbox cannot be fetched; the boxes
+  /// go out with [retryPendingRotations] once the state is stored.
+  Future<GroupChangeResult> changeGroup(String groupId, GroupIntent intent);
 
   /// Sends a group handshake (invite proposal / join accept, Decision 8)
   /// over the existing 1:1 channel [channelId], ratchet-encrypted like any

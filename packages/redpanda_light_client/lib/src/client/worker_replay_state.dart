@@ -264,7 +264,8 @@ class WorkerReplayState {
           GroupRegistration(
             groupId: old.groupId,
             label: update.label,
-            isAdmin: old.isAdmin,
+            // The client counts every state it emits.
+            isAdmin: update.revision > 0 ? update.isAdmin : old.isAdmin,
             myMemberIdHex: old.myMemberIdHex,
             mySignSeed: old.mySignSeed,
             myX25519Priv: old.myX25519Priv,

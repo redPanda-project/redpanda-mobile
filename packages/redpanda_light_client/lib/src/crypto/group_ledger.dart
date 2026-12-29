@@ -59,6 +59,17 @@ class GroupLedger {
   final List<String> _early = [];
   static const int maxEarly = 16;
 
+  /// Counted up by the caller for every state it hands out to be stored.
+  int revision = 0;
+
+  /// How long a change is in force before who still writes under an older one
+  /// counts as behind.
+  static const int behindAfterMs = 10 * 60 * 1000;
+
+  final Set<String> _behind = {};
+  bool _leaveConfirmed = false;
+  bool _leftDone = false;
+
   Future<void> _pending = Future.value();
 
   GroupLedger._(
@@ -126,6 +137,10 @@ class GroupLedger {
         ledger._used.addAll((stored['used'] as List).cast<String>());
         ledger._early.addAll((stored['early'] as List).cast<String>());
         ledger._headId = stored['head'] as String;
+        ledger.revision = stored['rev'] as int? ?? 0;
+        ledger._behind.addAll((stored['behind'] as List? ?? []).cast<String>());
+        ledger._leaveConfirmed = stored['leaving'] == true;
+        ledger._leftDone = stored['left'] == true;
         return ledger;
       } catch (_) {
         // Fall through to the base.
@@ -162,25 +177,55 @@ class GroupLedger {
     return ledger;
   }
 
-  /// The session with everything else under `ledger`. Key material.
-  String toJson() => jsonEncode({
-    ...jsonDecode(session.toJson()) as Map<String, dynamic>,
-    'ledger': {
-      'history': history.toJson(),
-      'intents': intents.toJson(),
-      'members': _view.members.map(groupMemberToJson).toList(),
-      'label': _view.label,
-      'head': _headId,
-      'boxes': [for (final b in _outbox.all) b.toJson()],
-      'mailed': {
-        for (final e in _view.mailed.entries) e.key: [e.value.$1, e.value.$2],
-      },
-      'dropped': _dropped,
-      'told': _told.toList(),
-      'used': _used.toList(),
-      'early': _early,
-    },
-  });
+  /// The revision a stored state carries; 0 without one.
+  static int revisionOf(String? json) {
+    try {
+      final ledger = (jsonDecode(json!) as Map<String, dynamic>)['ledger'];
+      return (ledger as Map<String, dynamic>)['rev'] as int;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Nothing beyond what the app stores in its own columns: one admin
+  /// throughout, nothing queued, no notice to send.
+  bool get _plain =>
+      intents.queued.isEmpty &&
+      _early.isEmpty &&
+      !_leftDone &&
+      !_leaveConfirmed &&
+      history.records.every(
+        (r) => !r.isNotice && r.parentId == null && r.adminIds.length <= 1,
+      ) &&
+      _outbox.all.every((b) => b.own && !b.limited);
+
+  /// The session with everything else under `ledger`; the session alone, as
+  /// ever, while [_plain]. Key material.
+  String toJson() => _plain
+      ? session.toJson(byEpoch: true)
+      : jsonEncode({
+          ...jsonDecode(session.toJson()) as Map<String, dynamic>,
+          'ledger': {
+            'history': history.toJson(),
+            'intents': intents.toJson(),
+            'members': _view.members.map(groupMemberToJson).toList(),
+            'label': _view.label,
+            'head': _headId,
+            'boxes': [for (final b in _outbox.all) b.toJson()],
+            'mailed': {
+              for (final e in _view.mailed.entries)
+                e.key: [e.value.$1, e.value.$2],
+            },
+            'dropped': _dropped,
+            'told': _told.toList(),
+            'used': _used.toList(),
+            'early': _early,
+            'rev': revision,
+            'behind': _behind.toList(),
+            'leaving': _leaveConfirmed,
+            'left': _leftDone,
+          },
+        });
 
   // ---------------------------------------------------------------- view
 
@@ -191,10 +236,32 @@ class GroupLedger {
 
   bool get isOut {
     final head = history.head;
-    return head.isNotice || head.epoch > 0 && !head.lists(myMemberIdHex);
+    // The list as registered is not judged.
+    return head.isNotice ||
+        !head.id.startsWith('base:') && !head.lists(myMemberIdHex);
   }
 
   bool get isAdmin => !isOut && history.head.adminIds.contains(myMemberIdHex);
+
+  bool get severalAdmins => history.head.adminIds.length > 1;
+
+  /// The own leave has reached another admin and nothing came against it, or
+  /// there was nobody to tell.
+  bool get leftDone => _leftDone && (isOut || history.head.members.length <= 1);
+
+  /// After a successful fetch of the own group mailbox. True if [leftDone]
+  /// came of it.
+  bool fetched() {
+    if (_leftDone || !_leaveConfirmed || !isOut) return false;
+    return _leftDone = true;
+  }
+
+  /// Members whose last message came under an older change than the one in
+  /// force for a while.
+  Set<String> get behind => {
+    for (final m in _view.members)
+      if (_behind.contains(m.memberIdHex)) m.memberIdHex,
+  };
 
   /// With several admins, now or in a change still held, an epoch can have
   /// two sets of keys.
@@ -209,25 +276,31 @@ class GroupLedger {
   Future<void> change(
     List<GroupMemberInfo> members,
     String name, {
-    required GroupBudgets budgets,
+    required GroupBudgets Function() budgets,
     required int nowMs,
-  }) => _synchronized(() async {
-    if (!isAdmin) throw StateError('only a group admin can rotate the key');
-    if (members.length > maxGroupMembers) {
-      throw ArgumentError.value(members.length, 'members', 'too many');
-    }
-    if (!members.any((m) => m.memberIdHex == myMemberIdHex)) {
-      throw ArgumentError.value(members, 'members', 'must include the admin');
-    }
-    if (!members.any((m) => m.isAdmin)) {
-      throw ArgumentError.value(members, 'members', 'no admin would remain');
-    }
-    await _make(members, name, budgets, nowMs);
-  });
+    Future<void> Function()? sealedForTesting,
+  }) {
+    final at = headId;
+    return _synchronized(() async {
+      // Of two changes asked for at once, the second was meant for an older list.
+      if (headId != at) throw StateError('the group has changed meanwhile');
+      if (!isAdmin) throw StateError('only a group admin can rotate the key');
+      if (members.length > maxGroupMembers) {
+        throw ArgumentError.value(members.length, 'members', 'too many');
+      }
+      if (!members.any((m) => m.memberIdHex == myMemberIdHex)) {
+        throw ArgumentError.value(members, 'members', 'must include the admin');
+      }
+      if (!members.any((m) => m.isAdmin)) {
+        throw ArgumentError.value(members, 'members', 'no admin would remain');
+      }
+      await _make(members, name, budgets, nowMs, sealed0: sealedForTesting);
+    });
+  }
 
   /// Carries out the queued intents, one change each.
   Future<List<(GroupIntent, GroupIntentOutcome)>> workIntents({
-    required GroupBudgets budgets,
+    required GroupBudgets Function() budgets,
     required int nowMs,
   }) => _synchronized(() async {
     final results = <(GroupIntent, GroupIntentOutcome)>[];
@@ -236,6 +309,14 @@ class GroupLedger {
       if (intents.queued.isEmpty) break;
       final intent = intents.queued.first;
       final head = history.head;
+      if (intent is LeaveIntent &&
+          head.members.length == 1 &&
+          head.lists(myMemberIdHex)) {
+        intents.drop();
+        _leftDone = true;
+        results.add((intent, GroupIntentOutcome.made));
+        continue;
+      }
       final next = isOut ? null : applyIntent(head, intent, myMemberIdHex);
       var outcome = GroupIntentOutcome.made;
       if (next == null) {
@@ -284,9 +365,10 @@ class GroupLedger {
   Future<String> _make(
     List<GroupMemberInfo> list,
     String name,
-    GroupBudgets budgets,
+    GroupBudgets Function() budgets,
     int nowMs, {
     bool done = false,
+    Future<void> Function()? sealed0,
   }) async {
     final parent = history.head;
     var members = [for (final m in list) _view.forRotation(m)];
@@ -315,22 +397,24 @@ class GroupLedger {
     bool fits(Map<String, Uint8List> boxes, int budget) =>
         boxes.values.every((b) => b.length <= budget);
     var sealed = await seal();
-    if (!fits(sealed.$3, budgets.acked)) {
+    final (:plain, :acked) = budgets();
+    if (!fits(sealed.$3, acked)) {
       final full = wire;
       wire = [
         for (final m in members)
           m.memberIdHex == myMemberIdHex ? m : GroupView.withoutEndpoint(m),
       ];
       final shorter = await seal();
-      if (fits(shorter.$3, budgets.acked) || !fits(sealed.$3, budgets.plain)) {
+      if (fits(shorter.$3, acked) || !fits(sealed.$3, plain)) {
         sealed = shorter;
       } else {
         wire = full;
       }
-      if (!fits(sealed.$3, budgets.plain)) {
+      if (!fits(sealed.$3, plain)) {
         throw GroupTooLargeException(members.length);
       }
     }
+    await sealed0?.call();
     final (control, _, boxes) = sealed;
     final id = GroupRecord.idOf(groupId, control);
 
@@ -372,6 +456,9 @@ class GroupLedger {
       ),
     );
     if (done) intents.done(id);
+    if (!named && history.record(id)!.adminIds.length <= 1) {
+      _outbox.removeOwnBefore(id);
+    }
     for (final m in [...wire, ...removed]) {
       final box = boxes[m.memberIdHex] ?? notices[m.memberIdHex];
       if (box == null) continue;
@@ -383,6 +470,7 @@ class GroupLedger {
           epoch: epoch,
           own: true,
           limited: notices.containsKey(m.memberIdHex),
+          revision: revision + 1,
         ),
       );
     }
@@ -569,6 +657,7 @@ class GroupLedger {
     final head = history.head;
     if (head.id != _headId) {
       _headId = head.id;
+      _leaveConfirmed = _leftDone = false;
       if (!head.isNotice) {
         // A mailbox update may have arrived while sealing an own change.
         _view.members = made != null && made.$1 == head.id
@@ -601,16 +690,25 @@ class GroupLedger {
   // --------------------------------------------------------------- boxes
 
   /// What can go out now, each with the recipient's newest known mailbox.
-  /// Own boxes wait until [storedEpoch] reaches theirs, and while their
-  /// change is not on the path. One which lost after a message went out
-  /// under it waits for neither: its epoch may never be stored.
-  List<GroupBox> sendable({required int storedEpoch}) {
+  /// Own boxes wait until the state holding them is stored: its revision at
+  /// [storedRevision], or without one its epoch at [storedEpoch]; with
+  /// neither, the caller does not ask for that. While their change is not on
+  /// the path they wait anyway, unless a message went out under it.
+  List<GroupBox> sendable({int? storedEpoch, int? storedRevision}) {
     final onPath = {for (final r in history.path) r.id};
+    bool stored(GroupBox b) {
+      if (b.revision == 0) return true;
+      if (storedRevision != null && storedRevision > 0) {
+        return b.revision <= storedRevision;
+      }
+      return storedEpoch == null || b.epoch <= storedEpoch;
+    }
+
     return [
       for (final b in _outbox.all)
         if (!b.own ||
             (onPath.contains(b.recordId)
-                ? b.epoch <= storedEpoch
+                ? stored(b)
                 : _used.contains(b.recordId)))
           GroupBox(
             recordId: b.recordId,
@@ -620,15 +718,32 @@ class GroupLedger {
             own: b.own,
             limited: b.limited,
             attempts: b.attempts,
+            revision: b.revision,
           ),
     ];
   }
 
-  void confirmed(String recordId, String memberIdHex) =>
-      _outbox.confirmed(recordId, memberIdHex);
+  /// The own boxes of the list in force, by member id.
+  Map<String, Uint8List> get pendingRotations => {
+    for (final b in _outbox.all)
+      if (b.own && !b.limited) b.memberIdHex: b.box,
+  };
 
-  /// One submission; [acked]: it asked for a confirmation.
-  void attempted(String recordId, String memberIdHex, {required bool acked}) =>
+  /// True if there was such a box.
+  bool confirmed(String recordId, String memberIdHex) {
+    final head = history.head;
+    if (recordId == head.id &&
+        head.signerIdHex == myMemberIdHex &&
+        !head.lists(myMemberIdHex) &&
+        head.adminIds.contains(memberIdHex)) {
+      _leaveConfirmed = true;
+    }
+    return _outbox.confirmed(recordId, memberIdHex);
+  }
+
+  /// One submission; [acked]: it asked for a confirmation. True if the box
+  /// is given up.
+  bool attempted(String recordId, String memberIdHex, {required bool acked}) =>
       _outbox.attempted(recordId, memberIdHex, acked: acked);
 
   // --------------------------------------------------------------- lines
@@ -653,8 +768,24 @@ class GroupLedger {
     );
   });
 
-  Future<GroupDecryptResult> decrypt(List<int> payload) =>
-      session.decrypt(payload, siblingPossible: _siblingPossible);
+  /// With [nowMs] the sender is noted as [behind] or not.
+  Future<GroupDecryptResult> decrypt(List<int> payload, {int? nowMs}) async {
+    final result = await session.decrypt(
+      payload,
+      siblingPossible: _siblingPossible,
+    );
+    if (nowMs != null) {
+      final sender = result.senderMemberIdHex;
+      if (severalAdmins &&
+          result.epoch < epoch &&
+          nowMs - history.head.receivedAtMs > behindAfterMs) {
+        _behind.add(sender);
+      } else {
+        _behind.remove(sender);
+      }
+    }
+    return result;
+  }
 
   /// A mailbox update of the authenticated sender; true if it changed
   /// something.

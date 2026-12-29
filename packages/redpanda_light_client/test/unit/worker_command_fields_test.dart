@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
+import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
@@ -81,6 +82,8 @@ class _RecordingClient implements RedPandaLightClient {
           Isolate.exit();
         }
         return Future<void>.value();
+      case 'changeGroup':
+        return Future<GroupChangeResult>.value(GroupChangeResult.done);
       case 'sendMessage':
         return Future<String>.value('sent-direct');
       case 'sendGroupMessage':
@@ -706,16 +709,38 @@ void main() {
       for (final storedEpoch in [41, null]) {
         await answers<CmdRetryPendingRotations>(
           client
-              .retryPendingRotations('group-retry', storedEpoch: storedEpoch)
+              .retryPendingRotations(
+                'group-retry',
+                storedEpoch: storedEpoch,
+                storedRevision: storedEpoch,
+              )
               .then((_) => true),
           true,
         );
         await reaches<CmdRetryPendingRotations>(
           'retryPendingRotations',
-          {'groupId': 'group-retry', 'storedEpoch': storedEpoch},
+          {
+            'groupId': 'group-retry',
+            'storedEpoch': storedEpoch,
+            'storedRevision': storedEpoch,
+          },
           ['groupId'],
         );
       }
+
+      const intent = GroupIntent.rename('new name');
+      await answers<CmdChangeGroup>(
+        client.changeGroup('group-change', intent).then((r) => r.name),
+        GroupChangeResult.done.name,
+      );
+      final changed = await next('changeGroup');
+      check<CmdChangeGroup>(
+        {'groupId': 'group-change', 'intent': intent.toJson()},
+        {
+          'groupId': changed.positional.first,
+          'intent': (changed.positional.last as GroupIntent).toJson(),
+        },
+      );
 
       await answers<CmdSendGroupHandshake>(
         client.sendGroupHandshake('chan-shake', [51]).then((_) => true),

@@ -665,7 +665,11 @@ class GroupCryptoSession {
   /// of [installEpoch] only reads as it always did; any other record carries
   /// its id (`id` for the current one, the `archive` key plus `e` for a kept
   /// one).
-  String toJson() {
+  ///
+  /// With [byEpoch] every record is named so, for a group where an epoch has
+  /// one set of keys only.
+  String toJson({bool byEpoch = false}) {
+    bool plain(String id, int epoch) => byEpoch || id == _baseId(epoch);
     Map<String, dynamic> encodeChains(Map<String, _SenderChain> chains) => {
       for (final entry in chains.entries)
         entry.key: {
@@ -684,13 +688,13 @@ class GroupCryptoSession {
     return jsonEncode(<String, dynamic>{
       'v': 1,
       'epoch': _epoch,
-      if (_recordId != null && _recordId != _baseId(_epoch)) 'id': _recordId,
+      if (_recordId != null && !plain(_recordId!, _epoch)) 'id': _recordId,
       'ko': _outerKey != null ? HEX.encode(_outerKey!) : null,
       'chains': encodeChains(_chains),
       'archive': {
         for (final MapEntry(key: id, value: keys) in _kept.entries)
-          (id == _baseId(keys.epoch) ? '${keys.epoch}' : id): {
-            if (id != _baseId(keys.epoch)) 'e': keys.epoch,
+          (plain(id, keys.epoch) ? '${keys.epoch}' : id): {
+            if (!plain(id, keys.epoch)) 'e': keys.epoch,
             'ko': HEX.encode(keys.outerKey),
             'chains': encodeChains(keys.chains),
             'ts': keys.keptAtMs,

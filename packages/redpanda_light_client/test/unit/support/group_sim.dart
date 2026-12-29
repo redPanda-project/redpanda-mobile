@@ -29,6 +29,9 @@ class Device {
   GroupRegistration? registration;
   String? stored;
   int storedEpoch = 0;
+  List<GroupMemberInfo> storedMembers = const [];
+  String storedLabel = '';
+  Map<String, List<int>> storedBoxes = const {};
   bool online = true;
   final List<Mail> mailbox = [];
 
@@ -134,8 +137,15 @@ class Sim {
   void store(Device d) {
     d.stored = d.group.toJson();
     d.storedEpoch = d.group.epoch;
+    d.storedMembers = d.group.members;
+    d.storedLabel = d.group.label;
+    d.storedBoxes = d.group.pendingRotations;
     d.storedRequested = d.requested;
     d.storedClosed = d.closed;
+    // A state of one admin only no longer holds what was carried out.
+    if (!d.stored!.contains('"ledger"')) {
+      d.storedClosed += d.group.intents.doneRecords.length;
+    }
     d.unstored.clear();
   }
 
@@ -145,14 +155,15 @@ class Sim {
     d.ledger = GroupLedger.open(
       GroupRegistration(
         groupId: r.groupId,
-        label: r.label,
+        label: d.storedLabel,
         isAdmin: r.isAdmin,
         myMemberIdHex: r.myMemberIdHex,
         mySignSeed: r.mySignSeed,
         myX25519Priv: r.myX25519Priv,
         keyEpoch: r.keyEpoch,
-        members: r.members,
+        members: d.storedMembers,
         cryptoStateJson: d.stored,
+        pendingRotations: d.storedBoxes,
       ),
       nowMs: now,
     );
@@ -201,7 +212,10 @@ class Sim {
   }
 
   Future<void> work(Device d) async {
-    final results = await d.group.workIntents(budgets: simBudgets, nowMs: now);
+    final results = await d.group.workIntents(
+      budgets: () => simBudgets,
+      nowMs: now,
+    );
     final done = results.where((r) => r.$2 == GroupIntentOutcome.made).length;
     made += done;
     d.closed += results.length - done;

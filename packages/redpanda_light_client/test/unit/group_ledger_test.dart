@@ -86,7 +86,7 @@ void main() {
     final [a, b, c] = sim.devices;
     a.group.request(const GroupIntent.leave());
     final refused = await a.group.workIntents(
-      budgets: simBudgets,
+      budgets: () => simBudgets,
       nowMs: sim.now,
     );
     expect(refused.single.$2, GroupIntentOutcome.lastAdmin);
@@ -155,7 +155,7 @@ void main() {
     await a.group.change(
       [a.info(0), b.info(1), c.info(1)],
       'group',
-      budgets: simBudgets,
+      budgets: () => simBudgets,
       nowMs: sim.now,
     );
     sim.store(a);
@@ -273,7 +273,7 @@ void main() {
           newcomer.info(1),
         ],
         'group',
-        budgets: simBudgets,
+        budgets: () => simBudgets,
         nowMs: sim.now,
       );
       sim.store(by);
@@ -293,7 +293,7 @@ void main() {
       await by.group.change(
         by.group.members,
         name,
-        budgets: simBudgets,
+        budgets: () => simBudgets,
         nowMs: sim.now,
       );
       sim.store(by);

@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:redpanda_light_client/src/crypto/group_lines.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 
@@ -132,6 +133,28 @@ class GroupStateUpdate extends StateUpdate {
   /// Sealed rotation boxes not yet delivered, member id hex → payload.
   final Map<String, List<int>> pendingRotations;
 
+  /// Whether the own entry is an admin's.
+  final bool isAdmin;
+
+  /// Removed or left: the group is read, nothing is sent.
+  final bool isOut;
+
+  /// Changes asked for which wait to be made.
+  final bool hasQueued;
+
+  /// What the changes in force did, and the ids of those which lost.
+  final List<GroupChangeLine> lines;
+  final Set<String> lostIds;
+
+  /// The own leave is through; the group can be deleted.
+  final bool leftDone;
+
+  /// Member ids still writing under an older change.
+  final Set<String> behind;
+
+  /// Also inside [cryptoStateJson]; see `retryPendingRotations`.
+  final int revision;
+
   const GroupStateUpdate({
     required this.groupId,
     required this.label,
@@ -140,7 +163,27 @@ class GroupStateUpdate extends StateUpdate {
     required this.cryptoStateJson,
     required this.pendingItems,
     required this.pendingRotations,
+    this.isAdmin = false,
+    this.isOut = false,
+    this.hasQueued = false,
+    this.lines = const [],
+    this.lostIds = const {},
+    this.leftDone = false,
+    this.behind = const {},
+    this.revision = 0,
   });
+}
+
+/// What became of a change asked for with `changeGroup`.
+enum GroupChangeResult {
+  done,
+
+  /// Stored; made once the own group mailbox has been fetched.
+  queued,
+  nothingToDo,
+  lastAdmin,
+  tooLarge,
+  notAdmin,
 }
 
 /// A group handshake received over an existing 1:1 channel (Decision 8):
