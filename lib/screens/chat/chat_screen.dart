@@ -11,6 +11,7 @@ import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda/shared/message_drafts.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/glass_backdrop.dart';
 import 'package:redpanda/shared/widgets/glass_surface.dart';
@@ -125,11 +126,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         .read(outboxServiceProvider)
         .attempts
         .listen(_reportAttempt);
+    _messageController.text =
+        ref.read(messageDraftsProvider)[widget.conversationId] ?? '';
+    _messageController.addListener(_saveDraft);
   }
+
+  void _saveDraft() => ref
+      .read(messageDraftsProvider.notifier)
+      .set(widget.conversationId, _messageController.text);
 
   @override
   void dispose() {
     unawaited(_attemptSubscription.cancel());
+    _messageController.removeListener(_saveDraft);
     _messageController.dispose();
     super.dispose();
   }
@@ -603,6 +612,10 @@ final messagesStreamProvider = StreamProvider.family<List<Message>, String>((
         ..orderBy([
           (t) => drift.OrderingTerm(
             expression: t.timestamp,
+            mode: drift.OrderingMode.desc,
+          ),
+          (t) => drift.OrderingTerm(
+            expression: t.id,
             mode: drift.OrderingMode.desc,
           ),
         ]))
