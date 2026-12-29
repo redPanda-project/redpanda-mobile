@@ -407,7 +407,11 @@ class GroupLedger {
     Future<void> Function()? sealed0,
   }) async {
     final parent = history.head;
-    var members = [for (final m in list) _view.forRotation(m)];
+    // Who cannot be sealed to is left out, or no change would ever go out.
+    var members = [
+      for (final m in list)
+        if (usableX25519Pub(m.x25519PubHex)) _view.forRotation(m),
+    ];
     final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
     final epoch = history.highestEpoch + 1;
     final named =
@@ -457,6 +461,7 @@ class GroupLedger {
     final removed = [
       for (final m in parent.members)
         if (m.memberIdHex != myMemberIdHex &&
+            usableX25519Pub(m.x25519PubHex) &&
             !wire.any((w) => w.memberIdHex == m.memberIdHex))
           _view.known(m),
     ];
@@ -594,6 +599,7 @@ class GroupLedger {
     if (rotation != null &&
         (rotation.members.length > maxGroupMembers ||
             _namesTwice(rotation.members) ||
+            !rotation.members.every((m) => usableX25519Pub(m.x25519PubHex)) ||
             !rotation.members.any((m) => m.isAdmin))) {
       return GroupReceipt.dropped;
     }

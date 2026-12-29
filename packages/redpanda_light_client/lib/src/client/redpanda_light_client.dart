@@ -9155,6 +9155,8 @@ class RedPandaLightClient implements RedPandaClient {
           adminMemberIdHex: handshake.proposalAdminMemberIdHex,
         ),
       );
+    } else if (!usableX25519Pub(handshake.acceptX25519PubHex!)) {
+      RpLog.info('RedPandaLightClient: dropping a join with an unusable key');
     } else {
       _emitState(
         GroupHandshakeEvent(

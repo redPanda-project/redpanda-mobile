@@ -72,6 +72,27 @@ final class LeaveIntent extends GroupIntent {
   const LeaveIntent();
 }
 
+/// Points of small order, with which anybody could open what is sealed for
+/// them. The top bit does not count.
+const _smallOrder = {
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  'e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800',
+  '5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+};
+
+/// Whether a box can be sealed for this key.
+bool usableX25519Pub(String hex) {
+  if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hex)) return false;
+  final last = int.parse(hex.substring(62), radix: 16) & 0x7f;
+  return !_smallOrder.contains(
+    hex.substring(0, 62).toLowerCase() + last.toRadixString(16).padLeft(2, '0'),
+  );
+}
+
 /// The list and name that [intent] makes of [head], or null if there is
 /// nothing to do: already so, the target is gone, [myId] is no admin of
 /// [head], or no admin would remain. A list without the own entry is a leave.
@@ -86,7 +107,10 @@ final class LeaveIntent extends GroupIntent {
   int at(String id) => members.indexWhere((m) => m.memberIdHex == id);
   switch (intent) {
     case AddMemberIntent(:final member):
-      if (head.lists(member.memberIdHex)) return null;
+      if (head.lists(member.memberIdHex) ||
+          !usableX25519Pub(member.x25519PubHex)) {
+        return null;
+      }
       members.add(groupMemberWithRole(member, GroupMemberInfo.roleMember));
     case RemoveMemberIntent(:final memberIdHex):
       if (!head.lists(memberIdHex)) return null;

@@ -170,6 +170,72 @@ void main() {
     );
   });
 
+  group('a key anybody can seal for', () {
+    final unusable = ['00' * 32, '01${'00' * 31}', '${'00' * 31}80', 'zz'];
+
+    test('is not added, and what was asked for next is done', () async {
+      final sim = Sim();
+      await sim.existingGroup(['A', 'B']);
+      final a = sim.devices.first;
+      final x = await Device.create('X');
+      for (final key in unusable) {
+        final member = GroupMemberInfo(
+          memberIdHex: x.id,
+          displayName: 'X',
+          x25519PubHex: key,
+          role: 1,
+        );
+        sim.request(a, GroupIntent.add(member));
+        sim.request(a, GroupIntent.rename('after $key'));
+        final results = await a.group.workIntents(
+          budgets: () => simBudgets,
+          nowMs: sim.now,
+        );
+        expect(results.map((r) => r.$2), [
+          GroupIntentOutcome.nothingToDo,
+          GroupIntentOutcome.made,
+        ], reason: key);
+        expect(a.group.label, 'after $key');
+      }
+    });
+
+    test('in a received list: the list is refused', () async {
+      final sim = Sim();
+      await sim.existingGroup(['A', 'B']);
+      final [a, b] = sim.devices;
+      final bad = GroupMemberInfo(
+        memberIdHex: HEX.encode(crypto.random.bytes(32)),
+        displayName: '',
+        x25519PubHex: '00' * 32,
+        role: 1,
+      );
+      final box = await _box(a, b, _list([a.info(0), b.info(1), bad], 2));
+      expect(await b.group.receive(box, nowMs: sim.now), GroupReceipt.dropped);
+    });
+
+    test('already in the list: the next change leaves it out', () async {
+      final sim = Sim();
+      await sim.existingGroup(['A', 'B']);
+      final [a, b] = sim.devices;
+      final bad = GroupMemberInfo(
+        memberIdHex: HEX.encode(crypto.random.bytes(32)),
+        displayName: '',
+        x25519PubHex: 'zz',
+        role: 1,
+      );
+      await a.group.change(
+        [a.info(0), b.info(1), bad],
+        'with',
+        budgets: () => simBudgets,
+        nowMs: sim.now,
+      );
+      expect(a.group.members.map((m) => m.memberIdHex), [a.id, b.id]);
+      sim.store(a);
+      expect(await sim.drain(), isTrue);
+      expect(sim.view(b), sim.view(a));
+    });
+  });
+
   test('nothing is sent for a list of a former admin which hangs on nothing '
       'known, whoever it names', () {
     final group = 'ab' * 32;
