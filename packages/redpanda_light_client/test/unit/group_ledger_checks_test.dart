@@ -362,4 +362,20 @@ void main() {
     await a.group.decrypt(first);
     expect((await a.group.decrypt(second)).counter, 1);
   });
+
+  test('a leave whose boxes cannot ask for a confirmation is done after the '
+      'allowed submissions', () async {
+    final sim = await _group(['A', 'B', 'C'], two: true);
+    final a = sim.devices[0];
+    await sim.change(a, const GroupIntent.leave());
+    for (var i = 0; i < GroupOutbox.maxUnackedSends; i++) {
+      expect(a.group.fetched(), isFalse);
+      for (final box in a.group.sendable(storedEpoch: a.storedEpoch)) {
+        a.group.attempted(box.recordId, box.memberIdHex, acked: false);
+      }
+    }
+    expect(a.group.fetched(), isTrue);
+    expect(a.group.leftDone, isTrue);
+  });
+
 }

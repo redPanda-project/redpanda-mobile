@@ -823,6 +823,12 @@ class GroupLedger {
 
   /// True if there was such a box.
   bool confirmed(String recordId, String memberIdHex) {
+    _noteLeft(recordId, memberIdHex);
+    return _outbox.confirmed(recordId, memberIdHex);
+  }
+
+  /// Another admin has the own leave.
+  void _noteLeft(String recordId, String memberIdHex) {
     final head = history.head;
     if (recordId == head.id &&
         head.signerIdHex == myMemberIdHex &&
@@ -830,13 +836,16 @@ class GroupLedger {
         head.adminIds.contains(memberIdHex)) {
       _leaveConfirmed = true;
     }
-    return _outbox.confirmed(recordId, memberIdHex);
   }
 
   /// One submission; [acked]: it asked for a confirmation. True if the box
   /// is given up.
-  bool attempted(String recordId, String memberIdHex, {required bool acked}) =>
-      _outbox.attempted(recordId, memberIdHex, acked: acked);
+  bool attempted(String recordId, String memberIdHex, {required bool acked}) {
+    final givenUp = _outbox.attempted(recordId, memberIdHex, acked: acked);
+    // There is no confirmation to wait for.
+    if (givenUp && !acked) _noteLeft(recordId, memberIdHex);
+    return givenUp;
+  }
 
   // --------------------------------------------------------------- lines
 
