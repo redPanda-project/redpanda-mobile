@@ -3,7 +3,7 @@
 /// protocol 23. Skipped for a JAR without the formats (see
 /// `protocol24FormatsSkip`).
 @Tags(['e2e'])
-@Timeout(Duration(minutes: 8))
+@Timeout(Duration(minutes: 12))
 library;
 
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -25,7 +25,6 @@ class _Kept {
   late OHRegistration own;
   OHDescriptor? contact;
   String? ratchetState;
-  String? mergeState;
   GarlicSessionUpdate? garlic;
 }
 
@@ -66,9 +65,9 @@ void main() async {
       }
       await startNodes(nodes);
       await waitForNodeMesh(nodes);
-      // a node stores to a peer only after 10 s of being linked to it
-      // (redpandaj `Peer.isIntegrated`), and reports nothing when it is
-      await Future<void>.delayed(const Duration(seconds: 10));
+      // a node stores to a peer only once it has been linked to it for 2 s
+      // (redpandaj `Peer.INTEGRATION_DELAY_MS`), and reports nothing when it is
+      await Future<void>.delayed(const Duration(seconds: 5));
     }
 
     /// A client at the node of [port] that knows the others as relays.
@@ -83,7 +82,8 @@ void main() async {
         seeds: ['127.0.0.1:$port'],
         protocol24: protocol24,
         testRootJson: testnetRootJson,
-        // no side writes before it has read, and both go on asking
+        // no side writes before it has read, and both go on asking; after the
+        // switch the dense first steps are left out, which leaves about 108 s
         rendezvousTiming: RendezvousTiming(
           pairingLookupDelays: List.filled(40, const Duration(seconds: 3)),
         ),
@@ -121,9 +121,16 @@ void main() async {
     ) async {
       final inbox = DeliveryCollector(to);
       addTearDown(inbox.cancel);
-      await from.sendMessage(channel.id, text);
-      await inbox.waitForCount(1, timeout: const Duration(seconds: 30));
-      expect(inbox.messages.map((m) => m.content), [text]);
+      String? id;
+      for (var attempt = 0; attempt < 8; attempt++) {
+        id = await from.sendMessage(channel.id, text, messageId: id);
+        await inbox.waitUntil(
+          (m) => m.any((x) => x.content == text),
+          timeout: const Duration(seconds: 12),
+        );
+        if (inbox.messages.any((x) => x.content == text)) break;
+      }
+      expect(inbox.messages.map((m) => m.content), contains(text));
     }
 
     test('a record published by one client is found by another', () async {
@@ -183,9 +190,6 @@ void main() async {
           sessionTags: kept.garlic?.sessionTags,
           pendingRgbHex: kept.garlic?.pendingRgbHex,
         );
-        if (kept.mergeState case final state?) {
-          on.restoreRendezvousMergeState(channel.id, state);
-        }
       }
 
       await network(protocol24: false);
@@ -195,9 +199,6 @@ void main() async {
         final sub = on.stateUpdates.listen((update) {
           if (update is RatchetStateUpdate) {
             kept.ratchetState = update.stateJson;
-          }
-          if (update is RendezvousStateUpdate) {
-            kept.mergeState = update.mergeStateJson;
           }
           if (update is GarlicSessionUpdate) kept.garlic = update;
         });

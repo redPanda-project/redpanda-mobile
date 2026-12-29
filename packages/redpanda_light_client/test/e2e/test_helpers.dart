@@ -44,7 +44,9 @@ Future<bool> waitForEncryption(
 }
 
 /// [protocol24Skip], and also a skip for a node that has the switch but takes
-/// no mailbox registration signed in `auth_signature`: one is asked for.
+/// no mailbox registration signed in `auth_signature`: one is asked for, and
+/// only `INVALID_SIGNATURE` means that. In CI such a node is an error, unless
+/// [kAllowOldJarEnv] says it is meant to be one.
 Future<String?> protocol24FormatsSkip({
   required int port,
   required String testRootJson,
@@ -68,16 +70,29 @@ Future<String?> protocol24FormatsSkip({
     await node.start();
     await useMemoryCryptoStore(client);
     await client.connect();
-    if (!await waitForEncryption(client)) {
-      throw StateError('no link to the node of the probe');
+    // a node just started may close the first connection: one more try
+    for (var retried = false; ; retried = true) {
+      if (!await waitForEncryption(client)) {
+        throw StateError('no link to the node of the probe');
+      }
+      try {
+        // with `takeOverIf` a lost link after sending is a refusal too
+        final oh = await client.registerOutboundHandle(takeOverIf: () => true);
+        if (oh.serverEndpoint != null) return null;
+        if (retried) throw StateError('no node was asked');
+      } on RegistrationRejectedException catch (e) {
+        if (e.statusName == 'INVALID_SIGNATURE') {
+          final old =
+              'the node of ${RedPandaNodeLauncher.locateJar()} takes no '
+              'mailbox registration with auth_signature ($e)';
+          if (oldJarMayBeSkipped) return old;
+          throw StateError(
+            '$old: an older JAR; set $kAllowOldJarEnv=true to skip',
+          );
+        }
+        if (retried || e.statusName != 'no response') rethrow;
+      }
     }
-    // with `takeOverIf` a node that does not answer is a refusal too
-    final oh = await client.registerOutboundHandle(takeOverIf: () => true);
-    if (oh.serverEndpoint == null) throw StateError('no node was asked');
-    return null;
-  } on RegistrationRejectedException catch (e) {
-    if (!oldJarMayBeSkipped) rethrow;
-    return 'the node takes no mailbox registration with auth_signature: $e';
   } finally {
     await client.disconnect();
     await node.stop();

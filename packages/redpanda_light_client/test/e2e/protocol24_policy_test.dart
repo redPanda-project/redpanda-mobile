@@ -1,7 +1,8 @@
 /// A crypto policy spreading between the client and a real node with the
 /// protocol-24 switch on, whatever `RP_PROTOCOL24` says about the run.
-/// Skipped for a JAR without the switch (see `protocol24Skip`); a node with
-/// the switch has to spread policies over standing connections.
+/// Skipped for a JAR without the switch or the mailbox formats (see
+/// `protocol24FormatsSkip`); a node with both has to spread policies over
+/// standing connections.
 @Tags(['e2e'])
 @Timeout(Duration(minutes: 5))
 library;

@@ -60,7 +60,7 @@ RP_PROTOCOL24=true RP_TEST_ROOT=test/crypto_core/vectors/redpandaj/policy-root-t
 ## Conversation lab
 
 Two light clients talk over a local network of nodes, and a JSON report says how long it took. It needs Java and the
-node's jar (above), with protocol 24 a jar that knows the switch. Run it in `packages/redpanda_light_client`:
+node's jar (above), with protocol 24 a jar that knows the switch and the mailbox and DHT formats. Run it in `packages/redpanda_light_client`:
 
 ```bash
 RP_LAB=1 RP_LAB_REPORT=/tmp/lab.json flutter test test/lab/conversation_lab_test.dart --tags lab

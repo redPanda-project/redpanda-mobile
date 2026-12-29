@@ -1,7 +1,7 @@
 /// The mailbox and peer-list commands of the client against a real node with
 /// the protocol-24 switch on, whatever `RP_PROTOCOL24` says about the run.
-/// Skipped for a JAR without the switch (see `protocol24Skip`); a node with
-/// the switch has to take these commands.
+/// Skipped for a JAR without the switch or the mailbox formats (see
+/// `protocol24FormatsSkip`); a node with both has to take these commands.
 @Tags(['e2e'])
 @Timeout(Duration(minutes: 5))
 library;
