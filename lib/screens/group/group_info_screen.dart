@@ -274,7 +274,10 @@ class GroupInfoScreen extends ConsumerWidget {
                   ),
                 ),
               const Divider(),
-              for (final member in members)
+              // Out of the group, the own entry may still be listed.
+              for (final member in members.where(
+                (m) => !isOut || m.memberId != group?.myMemberId,
+              ))
                 ListTile(
                   leading: CircleAvatar(
                     child: Text(

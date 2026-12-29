@@ -258,6 +258,7 @@ void main() {
     await seedGroup(db, isOut: true);
     await pumpScreen(tester);
     expect(find.text('You were removed from this group'), findsOneWidget);
+    expect(find.text('Me (you)'), findsNothing);
     expect(find.byType(PopupMenuButton<VoidCallback>), findsNothing);
     expect(find.byIcon(Icons.edit), findsNothing);
     expect(find.text('Leave group'), findsNothing);
