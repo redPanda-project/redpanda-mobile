@@ -407,4 +407,20 @@ void main() {
     expect(a.group.fetched(), isTrue);
     expect(a.group.leftDone, isTrue);
   });
+
+  test('an error while a later change is made loses no answer of the earlier '
+      'ones', () async {
+    final sim = await _group(['A', 'B', 'C']);
+    final a = sim.devices[0];
+    sim.request(a, const GroupIntent.rename('one'));
+    sim.request(a, const GroupIntent.rename('two'));
+    var calls = 0;
+    final results = await a.group.workIntents(
+      budgets: () => ++calls > 1 ? throw StateError('no route') : simBudgets,
+      nowMs: sim.now,
+    );
+    expect(results.map((r) => r.$2), [GroupIntentOutcome.made]);
+    expect(a.group.label, 'one');
+    expect(a.group.intents.queued, hasLength(1));
+  });
 }

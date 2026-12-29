@@ -1,0 +1,165 @@
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/repositories/conversation_preview_repository.dart';
+
+import '../helpers/test_database.dart';
+
+void main() {
+  late AppDatabase db;
+  late ConversationPreviewRepository repository;
+
+  setUp(() async {
+    db = createTestDatabase();
+    repository = ConversationPreviewRepository(db);
+    for (final id in ['chan-a', 'chan-b']) {
+      await db
+          .into(db.channels)
+          .insert(
+            ChannelsCompanion.insert(
+              conversationId: id,
+              label: id,
+              encryptionKey: '00' * 32,
+              authPublicKey: '00' * 32,
+            ),
+          );
+    }
+    await db
+        .into(db.groupChannels)
+        .insert(
+          GroupChannelsCompanion.insert(
+            groupId: 'group-1',
+            label: 'Hikers',
+            myMemberId: 'me',
+            mySignSeed: '00' * 32,
+            myX25519Priv: '00' * 32,
+          ),
+        );
+    await db
+        .into(db.groupMembers)
+        .insert(
+          GroupMembersCompanion.insert(
+            groupId: 'group-1',
+            memberId: 'ben',
+            displayName: 'Ben',
+            x25519Pub: '00' * 32,
+            role: 1,
+          ),
+        );
+  });
+
+  tearDown(() => db.close());
+
+  Future<void> add(
+    String conversation,
+    String content,
+    int minute, {
+    bool mine = false,
+    String? from,
+  }) => db
+      .into(db.messages)
+      .insert(
+        MessagesCompanion.insert(
+          conversationId: conversation,
+          content: content,
+          timestamp: DateTime(2026, 1, 1, 12, minute),
+          status: mine ? MessageStatus.sent : MessageStatus.received,
+          type: 0,
+          senderMemberId: Value(from),
+          direction: Value(
+            mine ? MessageDirection.outgoing : MessageDirection.incoming,
+          ),
+        ),
+      );
+
+  test('gives the newest message of every conversation in one go', () async {
+    await add('chan-a', 'old', 1);
+    await add('chan-a', 'newest by time', 9);
+    // Inserted last but older: the chat sorts by time, so does the preview.
+    await add('chan-a', 'inserted late, older', 5);
+    await add('chan-b', 'mine', 3, mine: true);
+    await add('group-1', 'towel', 4, from: 'ben');
+
+    final last = await repository.watchLastMessages().first;
+
+    expect(last.keys, {'chan-a', 'chan-b', 'group-1'});
+    expect(last['chan-a']!.content, 'newest by time');
+    expect(last['chan-a']!.outgoing, isFalse);
+    expect(last['chan-a']!.fromGroupMember, isFalse);
+    expect(last['chan-b']!.outgoing, isTrue);
+    expect(last['group-1']!.senderName, 'Ben');
+    expect(last['group-1']!.fromGroupMember, isTrue);
+  });
+
+  test('the row id breaks a tie in time', () async {
+    await add('chan-a', 'first', 1);
+    await add('chan-a', 'second', 1);
+
+    final last = await repository.watchLastMessages().first;
+
+    expect(last['chan-a']!.content, 'second');
+  });
+
+  test('a sender who is no member has no name', () async {
+    await add('group-1', 'hello', 1, from: 'stranger');
+
+    final last = await repository.watchLastMessages().first;
+
+    expect(last['group-1']!.fromGroupMember, isTrue);
+    expect(last['group-1']!.senderName, isNull);
+  });
+
+  test('a conversation without messages is missing', () async {
+    final last = await repository.watchLastMessages().first;
+
+    expect(last, isEmpty);
+  });
+
+  test('updates when a message arrives', () async {
+    await add('chan-a', 'one', 1);
+    final seen = repository.watchLastMessages().map(
+      (m) => m['chan-a']?.content,
+    );
+    final expectation = expectLater(seen, emitsInOrder(['one', 'two']));
+
+    await add('chan-a', 'two', 2);
+    await expectation;
+  });
+
+  test('names a channel, a group and a member', () async {
+    expect((await repository.labelOf('chan-a'))!.title, 'chan-a');
+    expect((await repository.labelOf('chan-a'))!.isGroup, isFalse);
+    expect((await repository.labelOf('group-1'))!.title, 'Hikers');
+    expect((await repository.labelOf('group-1'))!.isGroup, isTrue);
+    expect(await repository.labelOf('gone'), isNull);
+    expect(await repository.memberName('group-1', 'ben'), 'Ben');
+    expect(await repository.memberName('group-1', 'x'), isNull);
+  });
+
+  test('stays fast with long chats', () async {
+    await db.batch((batch) {
+      for (final id in ['chan-a', 'chan-b', 'group-1']) {
+        batch.insertAll(db.messages, [
+          for (var i = 0; i < 5000; i++)
+            MessagesCompanion.insert(
+              conversationId: id,
+              content: 'm$i',
+              timestamp: DateTime(2026, 1, 1).add(Duration(seconds: i)),
+              status: MessageStatus.received,
+              type: 0,
+              direction: const Value(MessageDirection.incoming),
+            ),
+        ]);
+      }
+    });
+
+    final clock = Stopwatch()..start();
+    final last = await repository.watchLastMessages().first;
+    clock.stop();
+
+    expect(last['chan-a']!.content, 'm4999');
+    expect(clock.elapsedMilliseconds, lessThan(500));
+  });
+}

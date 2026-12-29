@@ -50,6 +50,12 @@ class Device {
   int storedRequested = 0;
   int storedClosed = 0;
 
+  /// Every record it has ever held.
+  final Set<String> held = {};
+
+  /// When each record it holds came, by the clock of the simulation.
+  final Map<String, int> arrived = {};
+
   Device(this.name, this.id, this.seed, this.x25519Priv, this.x25519Pub);
 
   GroupMemberInfo info(int role) => GroupMemberInfo(
@@ -83,6 +89,22 @@ class Sim {
 
   /// Times a former admin has declared its leave lost.
   int cheats = 0;
+
+  /// The lists a former admin has sent along with that, each with his leave.
+  final Map<String, String> declared = {};
+
+  /// Whether [d] has one of them in force. Who was removed, or left, before
+  /// that admin did never hears of its leave and takes it for an admin still.
+  bool fooled(Device d) => declared.containsKey(d.group.headId);
+
+  /// A known limit: [d] has such a list in force and never got the record of
+  /// that leave. It cannot tell the list from an admin's, and the later lists
+  /// of the admins, built on what it does not know, no longer count for it.
+  bool unaware(Device d) =>
+      fooled(d) && !d.held.contains(declared[d.group.headId]);
+
+  /// Changes made only to bring back a stranded device.
+  int extraChanges = 0;
 
   /// Message number → who was listed by its sender when it was sent.
   final List<Set<String>> sent = [];
@@ -163,7 +185,41 @@ class Sim {
     _register(d, [admin.info(0), d.info(1)], 0, null, false);
   }
 
+  /// The parent of every change any device has held.
+  final Map<String, String?> parents = {};
+
+  void _note(Device d) {
+    for (final r in d.group.history.records) {
+      parents[r.id] = r.parentId;
+      d.held.add(r.id);
+      d.arrived.putIfAbsent(r.id, () => now);
+    }
+  }
+
+  /// Whether [d] got the losing change [id] more than [graceMs] after the one
+  /// in force in its place: next to it or to what it was built on, or else the
+  /// head.
+  bool late(Device d, String id, int graceMs) {
+    final path = d.group.history.path;
+    final came = d.arrived[id];
+    if (came == null || path.any((r) => r.id == id)) return false;
+    String? winner;
+    final seen = <String>{};
+    for (String? at = id; at != null && winner == null; at = parents[at]) {
+      if (!seen.add(at)) break;
+      final parent = parents[at];
+      if (parent == null || d.group.history.record(at) == null) break;
+      winner = path
+          .skip(1)
+          .where((r) => !r.isNotice && r.parentId == parent)
+          .firstOrNull
+          ?.id;
+    }
+    return came - d.arrived[winner ?? path.last.id]! > graceMs;
+  }
+
   void store(Device d) {
+    _note(d);
     d.stored = d.group.toJson();
     d.storedEpoch = d.group.epoch;
     d.storedMembers = d.group.members;
@@ -196,6 +252,8 @@ class Sim {
       ),
       nowMs: now,
     );
+    final held = {for (final r in d.group.history.records) r.id};
+    d.arrived.removeWhere((id, _) => !held.contains(id));
     d.requested = d.storedRequested;
     d.closed = d.storedClosed;
     d.mailbox.addAll(d.unstored);
@@ -210,6 +268,7 @@ class Sim {
     }
     if (mail.control) {
       await d.group.receive(mail.bytes, nowMs: now);
+      _note(d);
       for (final held in List.of(d.buffer)) {
         d.buffer.remove(held);
         await _read(d, held);
@@ -251,6 +310,7 @@ class Sim {
       budgets: () => simBudgets,
       nowMs: now,
     );
+    _note(d);
     made += results.where((r) => r.$2 == GroupIntentOutcome.made).length;
     d.closed += before - held();
   }

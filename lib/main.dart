@@ -12,6 +12,7 @@ import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda/shared/widgets/new_message_host.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 Future<void> main() async {
@@ -211,6 +212,8 @@ class _MyAppState extends ConsumerState<MyApp> {
       theme: _buildTheme(Brightness.light),
       darkTheme: _buildTheme(Brightness.dark),
       routerConfig: router,
+      builder: (context, child) =>
+          NewMessageHost(child: child ?? const SizedBox.shrink()),
     );
   }
 }

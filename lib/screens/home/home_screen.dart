@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/crash_reports.dart';
@@ -15,6 +16,7 @@ import 'package:redpanda/shared/widgets/crash_report_card.dart';
 import 'package:redpanda/shared/widgets/field_diagnostics_indicator.dart';
 import 'package:redpanda/shared/widgets/glass_backdrop.dart';
 import 'package:redpanda/shared/widgets/glass_surface.dart';
+import 'package:redpanda/shared/widgets/message_preview.dart';
 
 /// Traffic-light health indicator for one channel tile. Green: everything
 /// runs; amber: working with limitations (queued sends, stale mailbox
@@ -195,7 +197,12 @@ class HomeScreen extends ConsumerWidget {
       for (final group in ref.watch(groupsProvider).value ?? const [])
         if (group.keyEpoch > 0 || !openIds.contains(group.groupId)) group,
     ];
-    final topInset = MediaQuery.paddingOf(context).top;
+    final lastMessages = ref.watch(lastMessagesProvider).value ?? const {};
+    final insets = MediaQuery.paddingOf(context);
+    final topInset = insets.top;
+    // The action capsule floats over the list and moves up by the bottom
+    // inset (home indicator), so the list has to.
+    final listBottom = 96 + insets.bottom;
     final askCrashReports = ref.watch(
       crashReportProvider.select((s) => s.askNeeded),
     );
@@ -228,7 +235,7 @@ class HomeScreen extends ConsumerWidget {
               // screens or with large text it does not fit at once.
               if (askCrashReports) {
                 return ListView(
-                  padding: EdgeInsets.fromLTRB(0, topInset + 76, 0, 96),
+                  padding: EdgeInsets.fromLTRB(0, topInset + 76, 0, listBottom),
                   children: [
                     _updateNotice(context, ref),
                     const CrashReportCard(),
@@ -248,7 +255,7 @@ class HomeScreen extends ConsumerWidget {
               );
             }
             return ListView(
-              padding: EdgeInsets.fromLTRB(0, topInset + 76, 0, 96),
+              padding: EdgeInsets.fromLTRB(0, topInset + 76, 0, listBottom),
               children: [
                 _updateNotice(context, ref),
                 _platformNotice(context),
@@ -326,20 +333,22 @@ class HomeScreen extends ConsumerWidget {
                           child: const Icon(Icons.group),
                         ),
                         title: Text(group.label),
-                        subtitle: Text(
-                          group.isOut
-                              ? (ref
+                        subtitle: group.isOut
+                            ? Text(
+                                (ref
                                             .watch(
                                               groupLeftProvider(group.groupId),
                                             )
                                             .value ??
                                         false)
                                     ? 'You left'
-                                    : 'You were removed'
-                              : group.keyEpoch == 0
-                              ? 'Waiting to join…'
-                              : 'Group',
-                        ),
+                                    : 'You were removed',
+                              )
+                            : group.keyEpoch == 0
+                            ? const Text('Waiting to join…')
+                            : LastMessagePreview(
+                                message: lastMessages[group.groupId],
+                              ),
                         onTap: () {
                           context.push('/chat/${group.groupId}');
                         },
@@ -364,7 +373,9 @@ class HomeScreen extends ConsumerWidget {
                           child: Text(channel.label[0].toUpperCase()),
                         ),
                         title: Text(channel.label),
-                        subtitle: const Text('Private Channel'),
+                        subtitle: LastMessagePreview(
+                          message: lastMessages[channel.id],
+                        ),
                         trailing: _ChannelHealthDot(conversationId: channel.id),
                         onTap: () {
                           context.push('/chat/${channel.id}');

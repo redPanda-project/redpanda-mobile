@@ -7,6 +7,7 @@ import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda/shared/widgets/glass_surface.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
@@ -272,8 +273,10 @@ void main() {
 
   testWidgets('the home list says "You were removed"', (tester) async {
     await seedGroup(db, isOut: true);
+    await seedLine(db, '1', '{"by":"bob","removed":[["me","Me"]]}');
     await pumpHome(tester);
     expect(find.text('You were removed'), findsOneWidget);
+    expect(find.textContaining('removed you'), findsNothing);
     await unmount(tester);
   });
 
@@ -282,6 +285,48 @@ void main() {
     await seedLine(db, '1', '{"by":"me","left":true}');
     await pumpHome(tester);
     expect(find.text('You left'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  /// A narrow phone with a home indicator.
+  void phone(WidgetTester tester, {double textScale = 1}) {
+    tester.view
+      ..physicalSize = const Size(320, 640)
+      ..devicePixelRatio = 1
+      ..padding = const FakeViewPadding(bottom: 34);
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+  }
+
+  testWidgets('removed, large text: the notice covers no line', (tester) async {
+    phone(tester, textScale: 2);
+    await seedGroup(db, isOut: true);
+    await seedLine(db, '1', '{"by":"bob","removed":[["me","Me"]]}');
+    await pump(tester, chat);
+    final notice = find.ancestor(
+      of: find.text('You were removed from this group'),
+      matching: find.byType(GlassSurface),
+    );
+    expect(
+      tester.getRect(find.text('Bob removed you')).bottom,
+      lessThanOrEqualTo(tester.getRect(notice).top),
+    );
+    await unmount(tester);
+  });
+
+  testWidgets('the suggestion stays above the composer', (tester) async {
+    phone(tester);
+    await seedGroup(db);
+    await pump(tester, chat);
+    final composer = find.ancestor(
+      of: find.byType(TextField),
+      matching: find.byType(GlassSurface),
+    );
+    expect(
+      tester.getRect(find.byType(Card)).bottom,
+      lessThanOrEqualTo(tester.getRect(composer).top),
+    );
     await unmount(tester);
   });
 }

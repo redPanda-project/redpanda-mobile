@@ -1,0 +1,124 @@
+import 'package:drift/drift.dart' show BooleanExpressionOperators;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/shared/providers.dart';
+
+/// The newest message of one conversation, as the overview shows it.
+class LastMessage {
+  final String content;
+  final bool outgoing;
+
+  /// Display name of the group member who wrote it; null in 1:1 chats, for
+  /// own messages and when the sender is not (or no longer) a member.
+  final String? senderName;
+
+  /// True for an incoming group message (it has a sender id).
+  final bool fromGroupMember;
+
+  /// The group whose change line this is; [content] is then the data of the
+  /// line, not a text. Null for a message.
+  final String? changeOfGroup;
+
+  const LastMessage({
+    required this.content,
+    required this.outgoing,
+    this.senderName,
+    this.fromGroupMember = false,
+    this.changeOfGroup,
+  });
+}
+
+/// Where a new message came from, for the pop-up strip.
+class ConversationLabel {
+  final String title;
+  final bool isGroup;
+
+  const ConversationLabel(this.title, {this.isGroup = false});
+}
+
+/// Read side for the chat overview and the new-message strip.
+class ConversationPreviewRepository {
+  final AppDatabase _db;
+
+  ConversationPreviewRepository(this._db);
+
+  /// The newest message of every channel and group, one query for all rows.
+  /// Each conversation looks its newest row up once (by its index prefix),
+  /// so the cost does not grow with the square of a chat's length.
+  ///
+  /// "Newest" is the chat's own order: highest timestamp first, the row id
+  /// breaking ties.
+  Stream<Map<String, LastMessage>> watchLastMessages() {
+    return _db
+        .customSelect(
+          'SELECT m.conversation_id AS conversation_id, m.content AS content, '
+          'm.direction AS direction, m.sender_member_id AS sender_member_id, '
+          'm.type AS type, '
+          'gm.display_name AS sender_name '
+          'FROM (SELECT uuid AS cid FROM channels '
+          'UNION SELECT group_id FROM group_channels) c '
+          'JOIN messages m ON m.id = (SELECT m2.id FROM messages m2 '
+          'WHERE m2.conversation_id = c.cid '
+          'ORDER BY m2.timestamp DESC, m2.id DESC LIMIT 1) '
+          'LEFT JOIN group_members gm ON gm.group_id = m.conversation_id '
+          'AND gm.member_id = m.sender_member_id',
+          readsFrom: {
+            _db.messages,
+            _db.groupMembers,
+            _db.channels,
+            _db.groupChannels,
+          },
+        )
+        .watch()
+        .map(
+          (rows) => {
+            for (final row in rows)
+              row.read<String>('conversation_id'): LastMessage(
+                content: row.read<String>('content'),
+                outgoing:
+                    row.read<int>('direction') == MessageDirection.outgoing,
+                senderName: row.readNullable<String>('sender_name'),
+                fromGroupMember:
+                    row.readNullable<String>('sender_member_id') != null,
+                changeOfGroup: row.read<int>('type') == MessageType.groupChange
+                    ? row.read<String>('conversation_id')
+                    : null,
+              ),
+          },
+        );
+  }
+
+  /// Name of the conversation, or null when it is gone.
+  Future<ConversationLabel?> labelOf(String conversationId) async {
+    final group = await (_db.select(
+      _db.groupChannels,
+    )..where((t) => t.groupId.equals(conversationId))).getSingleOrNull();
+    if (group != null) return ConversationLabel(group.label, isGroup: true);
+    final channel = await (_db.select(
+      _db.channels,
+    )..where((t) => t.conversationId.equals(conversationId))).getSingleOrNull();
+    return channel == null ? null : ConversationLabel(channel.label);
+  }
+
+  /// Display name of group member [memberId], or null.
+  Future<String?> memberName(String groupId, String memberId) async {
+    final row =
+        await (_db.select(_db.groupMembers)..where(
+              (t) => t.groupId.equals(groupId) & t.memberId.equals(memberId),
+            ))
+            .getSingleOrNull();
+    return row?.displayName;
+  }
+}
+
+final conversationPreviewRepositoryProvider =
+    Provider<ConversationPreviewRepository>(
+      (ref) => ConversationPreviewRepository(ref.watch(dbProvider)),
+    );
+
+/// Newest message per conversation id.
+final lastMessagesProvider = StreamProvider<Map<String, LastMessage>>(
+  (ref) => ref.watch(conversationPreviewRepositoryProvider).watchLastMessages(),
+);

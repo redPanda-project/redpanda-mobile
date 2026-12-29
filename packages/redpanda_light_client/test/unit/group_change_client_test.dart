@@ -9,6 +9,10 @@ import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
+import 'package:redpanda_light_client/src/crypto/group_control.dart';
+import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
+import 'package:redpanda_light_client/src/crypto/group_wire.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/crypto/group_ledger.dart';
@@ -82,6 +86,60 @@ Future<(Fixture, GroupLedger)> _twoAdmins() async {
   await _toPeer(f, bob);
   expect(bob.isAdmin, isTrue);
   return (f, bob);
+}
+
+/// Bob removes nobody: the client removes Carol and Bob renames on that. Two
+/// hours later comes a list of Bob's from before, which loses, with a message
+/// of Carol's under it. The message, which is held back.
+Future<Uint8List> _heldMessage(Fixture f, GroupLedger bob) async {
+  final parent = bob.headId;
+  await f.client.changeGroup(groupId, GroupIntent.remove(f.carol.id));
+  await pumpEventQueue();
+  await _toPeer(f, bob);
+  bob.request(const GroupIntent.rename('by Bob'));
+  await _work(bob);
+  await _toClient(f, bob);
+  await f.client.fetchMessages(f.own);
+  await waitFor(() => f.states.last.label == 'by Bob');
+
+  f.net.clockOffset += const Duration(hours: 2);
+  final secret = crypto.random.bytes(32);
+  final epoch = f.states.last.keyEpoch;
+  final signed = await signGroupControl(
+    GroupControl.rotation(
+      KeyRotation(
+        groupSecret: secret,
+        keyEpoch: epoch,
+        members: [f.admin.info(0), f.bob.info(2), f.carol.info(1)],
+        groupName: 'late',
+        parentId: parent,
+      ),
+    ).encode(),
+    signSeed: f.bob.sign.privateKey.bytes,
+    groupId: groupId,
+  );
+  await f.deliver(
+    (await sealGroupControl(
+      signed,
+      [f.me.info(0)],
+      me: f.bob.id,
+      groupId: groupId,
+    ))[f.me.id]!,
+  );
+  final session = GroupCryptoSession.empty(groupId);
+  await session.installEpoch(epoch, secret, [f.bob.id, f.carol.id]);
+  final message = await session.encrypt(
+    ChannelMessage(
+      messageId: Uint8List.fromList(List.filled(16, 7)),
+      timestampMs: 1,
+      content: 'held',
+    ).encode(),
+    myMemberIdHex: f.carol.id,
+    mySignSeed: f.carol.sign.privateKey.bytes,
+  );
+  await f.deliver(message);
+  await waitFor(() => f.states.last.pendingItems.isNotEmpty);
+  return message;
 }
 
 /// Reports a queued change and then stays silent; crashes on disconnect.
@@ -387,6 +445,46 @@ void main() {
     expect(got, ['kept']);
     await waitFor(() => f.states.any((s) => s.label == 'next'));
     expect(f.states.last.hasQueued, isFalse);
+  });
+
+  test('what is held is read after an own change which lists its sender '
+      'again', () async {
+    final (f, bob) = await _twoAdmins();
+    await _heldMessage(f, bob);
+    // Past the first pass, which tries what was restored.
+    await f.sweep();
+    final got = <String>[];
+    f.client.incomingMessages.listen((m) => got.add(m.content));
+    await f.client.changeGroup(groupId, GroupIntent.add(f.carol.info(1)));
+    await waitFor(() => got.contains('held'));
+    expect(f.states.last.pendingItems, isEmpty);
+  });
+
+  test('what is held goes when the change it is held under does', () async {
+    final (f, bob) = await _twoAdmins();
+    await _heldMessage(f, bob);
+    await f.sweep(after: const Duration(days: 8));
+    await waitFor(() => f.states.last.pendingItems.isEmpty);
+  });
+
+  test('an empty mailbox id means none', () async {
+    final f = await Fixture.start(asAdmin: true);
+    final x = GroupMemberInfo(
+      memberIdHex: '12' * 32,
+      displayName: 'X',
+      x25519PubHex: f.bob.info(1).x25519PubHex,
+      ohId: const [],
+      role: 1,
+    );
+    expect(
+      await f.client.changeGroup(groupId, GroupIntent.add(x)),
+      GroupChangeResult.done,
+    );
+    await pumpEventQueue();
+    final added = f.states.last.members.where(
+      (m) => m.memberIdHex == x.memberIdHex,
+    );
+    expect(added.single.ohId, isNull);
   });
 
   test('a change with a field of the wrong length is not queued', () async {
