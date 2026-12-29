@@ -524,6 +524,7 @@ class GroupLedger {
       bool named,
       Uint8List control,
       Map<String, Uint8List> boxes,
+      int plain,
     })
   >
   _seal(
@@ -568,6 +569,7 @@ class GroupLedger {
       named: named,
       control: control,
       boxes: boxes,
+      plain: plain,
     );
   }
 
@@ -582,9 +584,8 @@ class GroupLedger {
     Future<void> Function()? sealed0,
   }) async {
     final parent = history.head;
-    final (:members, :wire, :secret, :epoch, :named, :control, :boxes) =
+    final (:members, :wire, :secret, :epoch, :named, :control, :boxes, :plain) =
         await _seal(list, name, budgets);
-    final (plain: plain, acked: _) = budgets();
     await sealed0?.call();
     final id = GroupRecord.idOf(groupId, control);
 
