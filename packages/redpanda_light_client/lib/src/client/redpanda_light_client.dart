@@ -3027,7 +3027,7 @@ class RedPandaLightClient implements RedPandaClient {
   final Set<String> _contactLost = {};
 
   /// After the flag day all channels look for their contact at once, so only
-  /// so many of them run a lookup sequence at a time.
+  /// so many of them make their first read and publish at a time.
   static const int maxContactSearches = 3;
   final Set<String> _searching = {};
   final List<String> _searchQueue = [];
@@ -3534,7 +3534,7 @@ class RedPandaLightClient implements RedPandaClient {
         'RedPandaLightClient: sendMessage() channel $channelId has no known '
         'counterpart OH — message stays pending for retry',
       );
-      // a chat that is written to searches next
+      // of the chats waiting for their search, one that is written to is next
       if (_searchQueue.remove(channelId)) _searchQueue.insert(0, channelId);
       unawaited(_recoverViaRendezvous(channelId));
       throw UnknownCounterpartException(channelId);
@@ -5869,8 +5869,8 @@ class RedPandaLightClient implements RedPandaClient {
       _prePublishHolds.remove(channelId);
     }
     if (_disconnected) return;
-    if (!_pairingSequenceStarted.contains(channelId)) _endSearch(channelId);
     if (sent == 0) {
+      _endSearch(channelId);
       // Nothing was read, so nothing may be written. The stamp stays as it
       // was: a never-published or changed set retries on the next sweep
       // (30 s), a periodic refresh on the one after.
@@ -5882,6 +5882,8 @@ class RedPandaLightClient implements RedPandaClient {
     }
     _lastRendezvousPublish.remove(channelId);
     await _publishRendezvousNow(channelId);
+    // read and published: the slow steps that follow need no place
+    _endSearch(channelId);
   }
 
   /// T160: the creator's first publish at channel creation — the only one
