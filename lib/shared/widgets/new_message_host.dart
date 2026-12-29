@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/services/message_sync_service.dart';
@@ -13,14 +14,15 @@ import 'package:redpanda/shared/widgets/new_message_strip.dart';
 /// A message counts when [MessageSyncService.newMessages] reports it (stored
 /// for the first time: no re-delivery, no own message, no ack) and its chat
 /// is not the page on top. Messages that arrive close together become one
-/// strip.
+/// strip; while a strip is up, further messages are added to it. Messages
+/// that arrive while the app is in the background wait for the return.
 class NewMessageHost extends ConsumerStatefulWidget {
   final Widget child;
 
   /// How long arrivals are collected before the strip appears.
   final Duration collect;
 
-  /// How long the strip stays.
+  /// How long the strip stays after its last change.
   final Duration visible;
 
   const NewMessageHost({
@@ -36,41 +38,63 @@ class NewMessageHost extends ConsumerStatefulWidget {
 
 class _Strip {
   final int id;
-
-  /// The chat to open on tap; null when the strip stands for several chats.
-  final String? conversationId;
+  final Set<String> chats;
+  final int count;
   final String title;
   final String body;
 
-  const _Strip(this.id, this.conversationId, this.title, this.body);
+  const _Strip(this.id, this.chats, this.count, this.title, this.body);
+
+  /// The chat to open on tap; null when the strip stands for several chats.
+  String? get conversationId => chats.length == 1 ? chats.single : null;
 }
 
-class _NewMessageHostState extends ConsumerState<NewMessageHost> {
+class _NewMessageHostState extends ConsumerState<NewMessageHost>
+    with WidgetsBindingObserver {
   StreamSubscription<NewMessage>? _subscription;
+  late final GoRouter _router;
   final _pending = <NewMessage>[];
   Timer? _collectTimer;
   Timer? _hideTimer;
   _Strip? _strip;
   int _nextId = 0;
+  bool _background = false;
 
   @override
   void initState() {
     super.initState();
+    _router = ref.read(routerProvider);
     _subscription = ref.read(newMessagesProvider).listen(_onMessage);
+    _background = _isBackground(WidgetsBinding.instance.lifecycleState);
+    WidgetsBinding.instance.addObserver(this);
+    _router.routerDelegate.addListener(_onRoute);
   }
 
   @override
   void dispose() {
+    _router.routerDelegate.removeListener(_onRoute);
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_subscription?.cancel());
     _collectTimer?.cancel();
     _hideTimer?.cancel();
     super.dispose();
   }
 
+  static bool _isBackground(AppLifecycleState? state) =>
+      state == AppLifecycleState.paused ||
+      state == AppLifecycleState.hidden ||
+      state == AppLifecycleState.detached;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasBackground = _background;
+    _background = _isBackground(state);
+    if (wasBackground && !_background) _scheduleFlush();
+  }
+
   /// Locations of the pages in the stack, bottom first.
   List<String> _stack() => [
-    for (final match
-        in ref.read(routerProvider).routerDelegate.currentConfiguration.matches)
+    for (final match in _router.routerDelegate.currentConfiguration.matches)
       match.matchedLocation,
   ];
 
@@ -80,14 +104,38 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost> {
     return stack.isNotEmpty && stack.last == '/chat/$conversationId';
   }
 
+  /// The strip goes when the chat it stands for comes into view otherwise.
+  void _onRoute() {
+    scheduleMicrotask(() {
+      final id = _strip?.conversationId;
+      if (mounted && id != null && _isOnTop(id)) _hide();
+    });
+  }
+
   void _onMessage(NewMessage message) {
-    if (_isOnTop(message.conversationId)) return;
+    if (!_background && _isOnTop(message.conversationId)) return;
     _pending.add(message);
-    _collectTimer ??= Timer(widget.collect, _flush);
+    _scheduleFlush();
+  }
+
+  void _scheduleFlush() {
+    if (_background || _pending.isEmpty) return;
+    _collectTimer ??= Timer(widget.collect, () {
+      _collectTimer = null;
+      unawaited(_flush());
+    });
   }
 
   Future<void> _flush() async {
-    _collectTimer = null;
+    try {
+      await _flushBatch();
+    } catch (e) {
+      // Never the text of a message.
+      debugPrint('NewMessageHost: could not show the strip (${e.runtimeType})');
+    }
+  }
+
+  Future<void> _flushBatch() async {
     final batch = [
       for (final message in _pending)
         if (!_isOnTop(message.conversationId)) message,
@@ -95,35 +143,49 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost> {
     _pending.clear();
     if (batch.isEmpty) return;
     final repository = ref.read(conversationPreviewRepositoryProvider);
-    final chats = {for (final message in batch) message.conversationId};
-    final title = chats.length == 1
-        ? await repository.labelOf(chats.single)
-        : null;
-    String body;
-    if (batch.length == 1) {
-      final message = batch.single;
-      if (title == null) return;
+    final labels = <String, ConversationLabel>{};
+    for (final id in {for (final message in batch) message.conversationId}) {
+      final label = await repository.labelOf(id);
+      if (label != null) labels[id] = label;
+    }
+    final known = [
+      for (final message in batch)
+        if (labels.containsKey(message.conversationId)) message,
+    ];
+    if (known.isEmpty) return;
+    String? detail;
+    if (known.length == 1) {
+      final message = known.single;
       final sender = message.senderMemberId == null
           ? null
           : await repository.memberName(
               message.conversationId,
               message.senderMemberId!,
             );
-      body = messageLine(
+      detail = messageLine(
         text: message.content,
         fromGroupMember: message.senderMemberId != null,
         senderName: sender,
       );
-    } else {
-      body = '${batch.length} new messages';
     }
     if (!mounted) return;
+
+    final previous = _strip;
+    final chats = {
+      ...?previous?.chats,
+      for (final message in known) message.conversationId,
+    };
+    final count = (previous?.count ?? 0) + known.length;
+    final title = chats.length > 1
+        ? 'RedPanda'
+        : labels[chats.single]?.title ?? previous?.title ?? 'RedPanda';
     _show(
       _Strip(
-        _nextId++,
-        chats.length == 1 ? chats.single : null,
-        title?.title ?? 'RedPanda',
-        body,
+        previous?.id ?? _nextId++,
+        chats,
+        count,
+        title,
+        count == 1 ? detail! : '$count new messages',
       ),
     );
   }
@@ -143,46 +205,36 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost> {
     _hide();
     final conversationId = strip.conversationId;
     if (conversationId == null) {
-      unawaited(_goHome());
+      if (_stack().first == '/') _popTo(0);
     } else {
-      unawaited(_openChat(conversationId));
+      _openChat(conversationId);
     }
   }
 
-  Future<void> _goHome() async {
-    if (_stack().length > 1) ref.read(routerProvider).go('/');
+  void _popTo(int index) {
+    final pops = _stack().length - 1 - index;
+    for (var i = 0; i < pops; i++) {
+      _router.pop();
+    }
   }
 
-  /// Opens the chat with at most one chat page in the stack: from the
-  /// overview it is pushed, from anywhere else the stack is reset to the
-  /// overview first.
-  Future<void> _openChat(String conversationId) async {
-    final router = ref.read(routerProvider);
-    if (_stack().length != 1 || _stack().single != '/') {
-      final atHome = Completer<void>();
-      void check() {
-        final stack = _stack();
-        if (stack.length == 1 && stack.single == '/' && !atHome.isCompleted) {
-          atHome.complete();
-        }
-      }
-
-      router.routerDelegate.addListener(check);
-      router.go('/');
-      try {
-        await atHome.future.timeout(const Duration(seconds: 2));
-      } on TimeoutException {
-        return;
-      } finally {
-        router.routerDelegate.removeListener(check);
-      }
+  /// Opens the chat. Pages already open stay, so nothing typed is lost; only
+  /// a chat that is open further down is not opened a second time but
+  /// returned to.
+  void _openChat(String conversationId) {
+    final target = '/chat/$conversationId';
+    final index = _stack().lastIndexOf(target);
+    if (index >= 0) {
+      _popTo(index);
+    } else {
+      unawaited(_router.push(target));
     }
-    unawaited(router.push('/chat/$conversationId'));
   }
 
   @override
   Widget build(BuildContext context) {
     final strip = _strip;
+    final still = MediaQuery.disableAnimationsOf(context);
     return Stack(
       children: [
         widget.child,
@@ -191,14 +243,16 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost> {
           left: 0,
           right: 0,
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            transitionBuilder: (child, animation) => SlideTransition(
-              position: Tween(
-                begin: const Offset(0, -1),
-                end: Offset.zero,
-              ).animate(animation),
-              child: child,
-            ),
+            duration: still ? Duration.zero : const Duration(milliseconds: 250),
+            transitionBuilder: (child, animation) => still
+                ? child
+                : SlideTransition(
+                    position: Tween(
+                      begin: const Offset(0, -1),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
             child: strip == null
                 ? const SizedBox.shrink(key: ValueKey('none'))
                 : Material(
@@ -212,6 +266,7 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost> {
                         title: strip.title,
                         body: strip.body,
                         onTap: () => _open(strip),
+                        onDismiss: _hide,
                       ),
                     ),
                   ),

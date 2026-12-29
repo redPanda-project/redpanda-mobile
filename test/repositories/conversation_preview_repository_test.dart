@@ -137,4 +137,29 @@ void main() {
     expect(await repository.memberName('group-1', 'ben'), 'Ben');
     expect(await repository.memberName('group-1', 'x'), isNull);
   });
+
+  test('stays fast with long chats', () async {
+    await db.batch((batch) {
+      for (final id in ['chan-a', 'chan-b', 'group-1']) {
+        batch.insertAll(db.messages, [
+          for (var i = 0; i < 5000; i++)
+            MessagesCompanion.insert(
+              conversationId: id,
+              content: 'm$i',
+              timestamp: DateTime(2026, 1, 1).add(Duration(seconds: i)),
+              status: MessageStatus.received,
+              type: 0,
+              direction: const Value(MessageDirection.incoming),
+            ),
+        ]);
+      }
+    });
+
+    final clock = Stopwatch()..start();
+    final last = await repository.watchLastMessages().first;
+    clock.stop();
+
+    expect(last['chan-a']!.content, 'm4999');
+    expect(clock.elapsedMilliseconds, lessThan(500));
+  });
 }

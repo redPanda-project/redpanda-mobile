@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -61,7 +62,14 @@ void main() {
         GoRoute(path: '/', builder: (_, _) => const Text('overview page')),
         GoRoute(
           path: '/chat/:id',
-          builder: (_, state) => Text('chat ${state.pathParameters['id']}'),
+          builder: (_, state) => Scaffold(
+            body: Column(
+              children: [
+                Text('chat ${state.pathParameters['id']}'),
+                TextField(key: ValueKey('draft ${state.pathParameters['id']}')),
+              ],
+            ),
+          ),
         ),
         GoRoute(
           path: '/channels/:id/status',
@@ -220,9 +228,33 @@ void main() {
     await unmount(tester);
   });
 
-  testWidgets('tapping from another chat leaves one chat page', (tester) async {
+  testWidgets('tapping from another chat opens on top and keeps its draft', (
+    tester,
+  ) async {
     await pumpApp(tester);
     unawaited(router.push('/chat/$groupId'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('draft group-1')), 'abc');
+    await arrive(tester, [hello]);
+
+    await tester.tap(find.byType(NewMessageStrip));
+    await tester.pumpAndSettle();
+
+    expect(stack(), ['/', '/chat/$groupId', '/chat/chan-mia']);
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('abc'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('tapping returns to the chat below another page, draft intact', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    unawaited(router.push('/chat/chan-mia'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'half a sentence');
+    unawaited(router.push('/channels/chan-mia/status'));
     await tester.pumpAndSettle();
     await arrive(tester, [hello]);
 
@@ -230,6 +262,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(stack(), ['/', '/chat/chan-mia']);
+    expect(find.text('half a sentence'), findsOneWidget);
     await unmount(tester);
   });
 
@@ -295,6 +328,131 @@ void main() {
 
     expect(find.byType(NewMessageStrip), findsNothing);
     expect(stack(), ['/']);
+    await unmount(tester);
+  });
+
+  testWidgets('messages that arrive in the background show one strip on '
+      'return', (tester) async {
+    await pumpApp(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await arrive(tester, [hello, hello]);
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.byType(NewMessageStrip), findsNothing);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('2 new messages'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('background messages for the chat on screen show nothing on '
+      'return', (tester) async {
+    await pumpApp(tester);
+    unawaited(router.push('/chat/chan-mia'));
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await arrive(tester, [hello]);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(NewMessageStrip), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('a later message is added to the strip that is up', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await arrive(tester, [hello, hello, hello]);
+    expect(find.text('3 new messages'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 3));
+    await arrive(tester, [hello]);
+
+    expect(find.text('4 new messages'), findsOneWidget);
+    // The time starts over: still there 3 s after the last one.
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('4 new messages'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(NewMessageStrip), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('the strip goes when its chat comes into view', (tester) async {
+    await pumpApp(tester);
+    await arrive(tester, [hello]);
+    expect(find.byType(NewMessageStrip), findsOneWidget);
+
+    unawaited(router.push('/chat/chan-mia'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NewMessageStrip), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('messages of an unknown chat are dropped, also in a burst', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await arrive(tester, [
+      hello,
+      const NewMessage(conversationId: 'gone', content: 'ghost'),
+    ]);
+
+    expect(find.text('See you soon'), findsOneWidget);
+    expect(find.text('2 new messages'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('screen readers get a button that can be dismissed', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pumpApp(tester);
+    await arrive(tester, [hello]);
+
+    final data = tester
+        .getSemantics(find.bySemanticsLabel('New message, Mia, See you soon'))
+        .getSemanticsData();
+
+    expect(data.hasAction(SemanticsAction.dismiss), isTrue);
+    expect(data.hasAction(SemanticsAction.tap), isTrue);
+    expect(data.flagsCollection.isButton, isTrue);
+    semantics.dispose();
+    await unmount(tester);
+  });
+
+  testWidgets('does not slide when the system asks for less motion', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpApp(tester);
+    await arrive(tester, [hello]);
+
+    expect(
+      find.ancestor(
+        of: find.byType(Dismissible),
+        matching: find.byType(SlideTransition),
+      ),
+      findsNothing,
+    );
     await unmount(tester);
   });
 

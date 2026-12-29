@@ -502,11 +502,12 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
   return service;
 });
 
-/// Mailbox overflow warnings for the UI.
+/// Messages stored for the first time, for the in-app strip.
 final newMessagesProvider = Provider<Stream<NewMessage>>((ref) {
   return ref.watch(messageSyncServiceProvider).newMessages;
 });
 
+/// Mailbox overflow warnings for the UI.
 final mailboxOverflowProvider = StreamProvider<OhMailboxUpdate>((ref) {
   return ref.watch(messageSyncServiceProvider).overflowEvents;
 });

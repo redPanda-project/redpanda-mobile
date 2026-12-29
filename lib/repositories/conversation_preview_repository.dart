@@ -38,7 +38,9 @@ class ConversationPreviewRepository {
 
   ConversationPreviewRepository(this._db);
 
-  /// The newest message of every conversation, one query for all rows.
+  /// The newest message of every channel and group, one query for all rows.
+  /// Each conversation looks its newest row up once (by its index prefix),
+  /// so the cost does not grow with the square of a chat's length.
   ///
   /// "Newest" is the chat's own order: highest timestamp first, the row id
   /// breaking ties.
@@ -48,13 +50,19 @@ class ConversationPreviewRepository {
           'SELECT m.conversation_id AS conversation_id, m.content AS content, '
           'm.direction AS direction, m.sender_member_id AS sender_member_id, '
           'gm.display_name AS sender_name '
-          'FROM messages m '
+          'FROM (SELECT uuid AS cid FROM channels '
+          'UNION SELECT group_id FROM group_channels) c '
+          'JOIN messages m ON m.id = (SELECT m2.id FROM messages m2 '
+          'WHERE m2.conversation_id = c.cid '
+          'ORDER BY m2.timestamp DESC, m2.id DESC LIMIT 1) '
           'LEFT JOIN group_members gm ON gm.group_id = m.conversation_id '
-          'AND gm.member_id = m.sender_member_id '
-          'WHERE m.id = (SELECT m2.id FROM messages m2 '
-          'WHERE m2.conversation_id = m.conversation_id '
-          'ORDER BY m2.timestamp DESC, m2.id DESC LIMIT 1)',
-          readsFrom: {_db.messages, _db.groupMembers},
+          'AND gm.member_id = m.sender_member_id',
+          readsFrom: {
+            _db.messages,
+            _db.groupMembers,
+            _db.channels,
+            _db.groupChannels,
+          },
         )
         .watch()
         .map(

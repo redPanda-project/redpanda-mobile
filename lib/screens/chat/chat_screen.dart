@@ -605,6 +605,10 @@ final messagesStreamProvider = StreamProvider.family<List<Message>, String>((
             expression: t.timestamp,
             mode: drift.OrderingMode.desc,
           ),
+          (t) => drift.OrderingTerm(
+            expression: t.id,
+            mode: drift.OrderingMode.desc,
+          ),
         ]))
       .watch();
 });
