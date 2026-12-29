@@ -204,9 +204,12 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
   Future<Uint8List> recordLookup({
     required OnionPath path,
     required List<int> recordKey,
-    List<int> signerId = const [],
+    required List<int> signerId,
     required OnionReturnPath returnPath,
-  }) {
+  }) async {
+    if (signerId.length != OnionPacketV24.signerIdLength) {
+      throw ArgumentError.value(signerId.length, 'signerId');
+    }
     final back = _valid(returnPath);
     return _build(
       path,

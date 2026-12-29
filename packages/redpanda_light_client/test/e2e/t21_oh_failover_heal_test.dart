@@ -121,6 +121,7 @@ void main() async {
         channel.id,
         channel.encryptionKey,
         counterpartOhId: bobOH.ohId,
+        counterpartOhSet: contactSet(bobOH),
         counterpartOhEndpoint: nodeA,
         isChannelCreator: true,
       );
@@ -128,6 +129,7 @@ void main() async {
         channel.id,
         channel.encryptionKey,
         counterpartOhId: aliceOH.ohId,
+        counterpartOhSet: contactSet(aliceOH),
         counterpartOhEndpoint: nodeB,
         isChannelCreator: false,
       );

@@ -113,7 +113,7 @@ abstract interface class OnionRouter implements OnionBudgets {
   Future<Uint8List> recordLookup({
     required OnionPath path,
     required List<int> recordKey,
-    List<int> signerId,
+    required List<int> signerId,
     required OnionReturnPath returnPath,
   });
 }

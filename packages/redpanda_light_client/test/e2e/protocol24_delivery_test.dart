@@ -1,6 +1,6 @@
 /// Two clients talking over several real nodes with the protocol-24 switch on,
 /// whatever `RP_PROTOCOL24` says about the run. Skipped for a JAR without the
-/// switch (see `protocol24Skip`).
+/// switch or the mailbox formats (see `protocol24FormatsSkip`).
 @Tags(['e2e'])
 @Timeout(Duration(minutes: 8))
 library;
@@ -58,7 +58,7 @@ void main() async {
   const nodePorts = [20280, 20281, 20282, 20283, 20284];
   final entries = nodePorts.take(2).map((p) => '127.0.0.1:$p').toList();
   final skip = e2eJarAvailable()
-      ? await protocol24Skip(port: 20285, testRootJson: testnetRootJson)
+      ? await protocol24FormatsSkip(port: 20285, testRootJson: testnetRootJson)
       : 'no backend JAR';
 
   group('protocol 24 delivery over several nodes', () {
@@ -132,6 +132,7 @@ void main() async {
         channel.encryptionKey,
         counterpartOhId: bobOh.ohId,
         counterpartOhEndpoint: bobOh.serverEndpoint,
+        counterpartOhSet: contactSet(bobOh),
         isChannelCreator: true,
       );
       bob.addChannelKeys(
@@ -139,6 +140,7 @@ void main() async {
         channel.encryptionKey,
         counterpartOhId: aliceOh.ohId,
         counterpartOhEndpoint: aliceOh.serverEndpoint,
+        counterpartOhSet: contactSet(aliceOh),
         isChannelCreator: false,
       );
       await waitForOhAnnounce(sinceRegistration);

@@ -153,6 +153,7 @@ void main() async {
           channel.encryptionKey,
           channelSecret: channel.channelSecret,
           counterpartOhId: bobOH.ohId,
+          counterpartOhSet: contactSet(bobOH),
           counterpartOhEndpoint: bobDescriptor.serverEndpoint,
           isChannelCreator: true,
         );
@@ -194,6 +195,7 @@ void main() async {
         aliceChannel.encryptionKey,
         channelSecret: aliceChannel.channelSecret,
         counterpartOhId: bobDescriptor.handleId,
+        counterpartOhSet: [bobDescriptor],
         counterpartOhEndpoint: bobDescriptor.serverEndpoint,
         isChannelCreator: false,
       );

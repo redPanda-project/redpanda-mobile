@@ -129,6 +129,7 @@ void main() async {
           channel.encryptionKey,
           channelSecret: channel.channelSecret,
           counterpartOhId: oh.ohId,
+          counterpartOhSet: contactSet(oh),
           counterpartOhEndpoint: descriptor.serverEndpoint,
           isChannelCreator: true,
         );

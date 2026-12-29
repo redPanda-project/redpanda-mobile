@@ -50,7 +50,7 @@ The emulator tests with two phones are described in
 [`tool/emu_duo_e2e/README.md`](../tool/emu_duo_e2e/README.md).
 
 To run the end-to-end tests with protocol 24, the nodes and clients need a test root for the crypto policy. The jar
-has to know the switch. In `packages/redpanda_light_client`:
+has to know the switch and the mailbox and DHT formats of protocol 24. In `packages/redpanda_light_client`:
 
 ```bash
 RP_PROTOCOL24=true RP_TEST_ROOT=test/crypto_core/vectors/redpandaj/policy-root-testnet.json \
@@ -60,7 +60,7 @@ RP_PROTOCOL24=true RP_TEST_ROOT=test/crypto_core/vectors/redpandaj/policy-root-t
 ## Conversation lab
 
 Two light clients talk over a local network of nodes, and a JSON report says how long it took. It needs Java and the
-node's jar (above), with protocol 24 a jar that knows the switch. Run it in `packages/redpanda_light_client`:
+node's jar (above), with protocol 24 a jar that knows the switch and the mailbox and DHT formats. Run it in `packages/redpanda_light_client`:
 
 ```bash
 RP_LAB=1 RP_LAB_REPORT=/tmp/lab.json flutter test test/lab/conversation_lab_test.dart --tags lab

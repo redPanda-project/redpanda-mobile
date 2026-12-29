@@ -1,15 +1,19 @@
 import 'dart:async';
 
 import 'package:hex/hex.dart';
+import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
+import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
+import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:test/test.dart';
 
+import '../helpers/memory_crypto_store.dart';
 import '../helpers/wait_for.dart';
 import 'redpanda_node_launcher.dart';
 
@@ -37,6 +41,62 @@ Future<bool> waitForEncryption(
     await Future.delayed(Duration(milliseconds: intervalMs));
   }
   return true;
+}
+
+/// [protocol24Skip], and also a skip for a node that has the switch but takes
+/// no mailbox registration signed in `auth_signature`: one is asked for, and
+/// only `INVALID_SIGNATURE` means that. In CI such a node is an error, unless
+/// [kAllowOldJarEnv] says it is meant to be one.
+Future<String?> protocol24FormatsSkip({
+  required int port,
+  required String testRootJson,
+}) async {
+  final skip = await protocol24Skip(port: port, testRootJson: testRootJson);
+  if (skip != null) return skip;
+  final node = RedPandaNodeLauncher(
+    port: port,
+    protocol24: true,
+    testRootJson: testRootJson,
+  );
+  final keys = await KeyPair.generate();
+  final client = RedPandaLightClient(
+    selfNodeId: NodeId.fromPublicKey(keys),
+    selfKeys: keys,
+    seeds: ['127.0.0.1:$port'],
+    protocol24: true,
+    testRootJson: testRootJson,
+  );
+  try {
+    await node.start();
+    await useMemoryCryptoStore(client);
+    await client.connect();
+    // a node just started may close the first connection: one more try
+    for (var retried = false; ; retried = true) {
+      if (!await waitForEncryption(client)) {
+        throw StateError('no link to the node of the probe');
+      }
+      try {
+        // with `takeOverIf` a lost link after sending is a refusal too
+        final oh = await client.registerOutboundHandle(takeOverIf: () => true);
+        if (oh.serverEndpoint != null) return null;
+        if (retried) throw StateError('no node was asked');
+      } on RegistrationRejectedException catch (e) {
+        if (e.statusName == 'INVALID_SIGNATURE') {
+          final old =
+              'the node of ${RedPandaNodeLauncher.locateJar()} takes no '
+              'mailbox registration with auth_signature ($e)';
+          if (oldJarMayBeSkipped) return old;
+          throw StateError(
+            '$old: an older JAR; set $kAllowOldJarEnv=true to skip',
+          );
+        }
+        if (retried || e.statusName != 'no response') rethrow;
+      }
+    }
+  } finally {
+    await client.disconnect();
+    await node.stop();
+  }
 }
 
 /// Polls until [client] knows every relay in [relayAddresses] incl. its
@@ -213,6 +273,16 @@ Future<void> waitForOhAnnounce(Stopwatch sinceRegistration) async {
   final rest = ohAnnounceBound - sinceRegistration.elapsed;
   if (rest > Duration.zero) await Future.delayed(rest);
 }
+
+/// The mailbox of a contact as the app stores it, with its key: on protocol 24
+/// a bare id does not count as a known contact.
+List<OHDescriptor> contactSet(OHRegistration oh) => [
+  OHDescriptor(
+    serverEndpoint: oh.serverEndpoint!,
+    handleId: oh.ohId,
+    authPublicKey: oh.keypair.publicKeyBytes,
+  ),
+];
 
 /// Registers a mailbox and fails unless the node confirmed it.
 ///
