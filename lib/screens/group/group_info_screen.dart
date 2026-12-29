@@ -95,6 +95,31 @@ class GroupInfoScreen extends ConsumerWidget {
     }
   }
 
+  /// Whether to leave although the others cannot be told.
+  Future<bool> _askToLeaveUntold(BuildContext context) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Leave without telling the others?'),
+          content: const Text(
+            'This group is too large to tell them that you left, so they will '
+            'still see you as a member. The group and its messages are '
+            'deleted from this device. This cannot be undone.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Leave anyway'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
   Future<void> _leave(BuildContext context, WidgetRef ref) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -117,9 +142,14 @@ class GroupInfoScreen extends ConsumerWidget {
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    final GroupChangeResult result;
+    final service = ref.read(groupServiceProvider);
+    GroupChangeResult result;
     try {
-      result = await ref.read(groupServiceProvider).leaveGroup(groupId);
+      result = await service.leaveGroup(groupId);
+      if (result == GroupChangeResult.tooLarge) {
+        if (!context.mounted || !await _askToLeaveUntold(context)) return;
+        result = await service.leaveGroup(groupId, untold: true);
+      }
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(

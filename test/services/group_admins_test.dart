@@ -541,15 +541,28 @@ void main() {
     expect(await alice.service.leaveGroup(id), GroupChangeResult.queued);
     expect(await alice.group(id), isNotNull);
 
-    await alice.service.deleteGroup(id);
+    expect(await alice.service.deleteGroup(id), isTrue);
     expect(await alice.group(id), isNull);
   });
 
   test('deleting leaves a group this device is in', () async {
-    await alice.service.deleteGroup(id);
+    expect(await alice.service.deleteGroup(id), isFalse);
     expect(await alice.group(id), isNotNull);
     expect(alice.client.ledgers, contains(id));
   });
+
+  test(
+    'a delete which keeps the group keeps the note of an own leave',
+    () async {
+      await makeBobAdmin();
+      alice.client.answer = GroupChangeResult.queued;
+      expect(await alice.service.leaveGroup(id), GroupChangeResult.queued);
+      await alice.service.deleteGroup(id);
+      // Not asked a second time.
+      alice.client.answer = GroupChangeResult.tooLarge;
+      expect(await alice.service.leaveGroup(id), GroupChangeResult.queued);
+    },
+  );
 
   test('the size of a change is measured once per change of the members or '
       'the name', () async {
@@ -563,6 +576,19 @@ void main() {
     await alice.service.renameGroup(id, 'Neu');
     await world.until(() async => (await alice.group(id))!.label == 'Neu');
     await alice.service.mustNameAdminFirst(id);
+    await alice.service.mustNameAdminFirst(id);
+    expect(alice.groups.handOverMeasured, measured + 1);
+  });
+
+  test('a changed member mailbox is measured anew', () async {
+    await alice.service.mustNameAdminFirst(id);
+    final measured = alice.groups.handOverMeasured;
+    await alice.groups.updateMemberMailbox(
+      id,
+      await bob.me(id),
+      ohId: List.filled(20, 7),
+      ohEndpoint: 'localhost:59558',
+    );
     await alice.service.mustNameAdminFirst(id);
     expect(alice.groups.handOverMeasured, measured + 1);
   });
@@ -606,7 +632,14 @@ void main() {
     );
     expect(await alice.service.mustNameAdminFirst(id), isFalse);
     expect(await alice.service.leavesNoAdmin(id), isTrue);
-    expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
+    // Nobody can be told: nothing happens without the user's consent.
+    expect(await alice.service.leaveGroup(id), GroupChangeResult.tooLarge);
+    expect(await alice.group(id), isNotNull);
+    expect(alice.client.ledgers, contains(id));
+    expect(
+      await alice.service.leaveGroup(id, untold: true),
+      GroupChangeResult.done,
+    );
 
     expect(await alice.group(id), isNull);
     expect(alice.client.ledgers, isNot(contains(id)));
@@ -654,6 +687,27 @@ void main() {
     expect(await carol.me(id), before);
     expect(await carol.lines(id), isNotEmpty);
     expect(await carol.groups.getInvite(id), isNull);
+    expect(carol.client.releasedHandles, [fresh]);
+  });
+
+  test('a new mailbox is given back where the join cannot be stored', () async {
+    await alice.service.removeMember(id, await carol.me(id));
+    await world.until(() async => (await carol.group(id))!.isOut);
+    final before = await carol.me(id);
+    await alice.service.sendInvite(id, _chat('alice', 'carol'));
+    await world.until(() async => await carol.groups.getInvite(id) != null);
+    final online = carol.client.ohRegistrationFactory!;
+    OHRegistration? fresh;
+    carol.client.ohRegistrationFactory = (channelId) async =>
+        fresh = await online(channelId);
+    await carol.db.customStatement(
+      'CREATE TRIGGER stop BEFORE DELETE ON group_channels '
+      "BEGIN SELECT RAISE(ABORT, 'stop'); END",
+    );
+
+    await expectLater(carol.service.acceptInvite(id), throwsA(anything));
+
+    expect(await carol.me(id), before);
     expect(carol.client.releasedHandles, [fresh]);
   });
 

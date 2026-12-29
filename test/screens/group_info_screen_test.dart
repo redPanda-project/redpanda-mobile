@@ -11,10 +11,16 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 class _RefusingGroupService implements GroupService {
   final List<String> left = [];
 
+  /// The answer to a leave without consent to tell nobody.
+  GroupChangeResult leave = GroupChangeResult.done;
+
   @override
-  Future<GroupChangeResult> leaveGroup(String groupId) async {
-    left.add(groupId);
-    return GroupChangeResult.done;
+  Future<GroupChangeResult> leaveGroup(
+    String groupId, {
+    bool untold = false,
+  }) async {
+    left.add(untold ? '$groupId untold' : groupId);
+    return untold ? GroupChangeResult.done : leave;
   }
 
   @override
@@ -144,5 +150,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.left, isEmpty);
     expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('leaving a group too large to tell the others is asked again', (
+    tester,
+  ) async {
+    final service = _RefusingGroupService()..leave = GroupChangeResult.tooLarge;
+    await pumpScreen(tester, service: service);
+
+    Future<void> leave() async {
+      await tester.scrollUntilVisible(find.text('Leave group'), 300);
+      await tester.tap(find.text('Leave group'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Leave'));
+      await tester.pumpAndSettle();
+    }
+
+    await leave();
+    expect(find.textContaining('too large to tell them'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(service.left, ['g']);
   });
 }

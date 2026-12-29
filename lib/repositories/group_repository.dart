@@ -283,27 +283,35 @@ class GroupRepository {
   /// stored state cannot tell.
   Future<bool> handOverFits(GroupChannelRow row) async {
     try {
-      // Measured anew only when the members, the name or the budgets change,
-      // not with every state stored.
+      // Row and members of one moment, for the key and the measurement.
+      final state = await _db.transaction(
+        () async => toRegistration(await getGroup(row.groupId) ?? row),
+      );
+      // Measured anew only when the members, the name, the key or the budgets
+      // change, not with every state stored.
       final of = jsonEncode([
         _budgets().plain,
-        row.myMemberId,
-        row.label,
-        for (final m in await getMembers(row.groupId))
+        state.myMemberIdHex,
+        state.label,
+        state.keyEpoch,
+        for (final m in state.members)
           [
-            m.memberId,
+            m.memberIdHex,
             m.displayName,
             m.ohId,
             m.ohEndpoint,
-            m.x25519Pub,
+            m.x25519PubHex,
             m.role,
           ],
       ]);
       final known = _handOver[row.groupId];
       if (known != null && known.$1 == of) return await known.$2;
       handOverMeasured++;
-      final answer = _storedLedger(
-        row,
+      final answer = Future(
+        () => GroupLedger.open(
+          state,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        ),
       ).then((ledger) => ledger.handOverFits(_budgets));
       _handOver[row.groupId] = (of, answer);
       try {
