@@ -50,6 +50,9 @@ class Device {
   int storedRequested = 0;
   int storedClosed = 0;
 
+  /// Every record it has ever held.
+  final Set<String> held = {};
+
   /// When each record it holds came, by the clock of the simulation.
   final Map<String, int> arrived = {};
 
@@ -87,12 +90,18 @@ class Sim {
   /// Times a former admin has declared its leave lost.
   int cheats = 0;
 
-  /// The lists a former admin has sent along with that.
-  final Set<String> declared = {};
+  /// The lists a former admin has sent along with that, each with his leave.
+  final Map<String, String> declared = {};
 
   /// Whether [d] has one of them in force. Who was removed, or left, before
   /// that admin did never hears of its leave and takes it for an admin still.
-  bool fooled(Device d) => declared.contains(d.group.headId);
+  bool fooled(Device d) => declared.containsKey(d.group.headId);
+
+  /// A known limit: [d] has such a list in force and never got the record of
+  /// that leave. It cannot tell the list from an admin's, and the later lists
+  /// of the admins, built on what it does not know, no longer count for it.
+  bool unaware(Device d) =>
+      fooled(d) && !d.held.contains(declared[d.group.headId]);
 
   /// Changes made only to bring back a stranded device.
   int extraChanges = 0;
@@ -182,6 +191,7 @@ class Sim {
   void _note(Device d) {
     for (final r in d.group.history.records) {
       parents[r.id] = r.parentId;
+      d.held.add(r.id);
       d.arrived.putIfAbsent(r.id, () => now);
     }
   }

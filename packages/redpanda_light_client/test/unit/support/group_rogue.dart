@@ -45,7 +45,7 @@ Future<void> cheatingLeaver(Sim sim, Random random) async {
         parentId: HEX.encode(crypto.random.bytes(16)),
       ),
     );
-    sim.declared.add(GroupRecord.idOf(simGroupId, list.encode()));
+    sim.declared[GroupRecord.idOf(simGroupId, list.encode())] = leave.id;
     for (final to in told) {
       for (final control in [
         GroupControl.notice(

@@ -56,7 +56,7 @@ const _committedSeeds = [1, 2, 3, 28, 137, 223];
   return null;
 }
 
-var _extraSeeds = 0, _cheatedSeeds = 0;
+var _extraSeeds = 0, _cheatedSeeds = 0, _unawareSeeds = 0;
 
 Future<List<String>> _run(int seed) async {
   // Keys and nonces too, or a seed could not be run again.
@@ -208,6 +208,9 @@ Future<List<String>> _run(int seed) async {
       if (!sim.fooled(d)) d,
   ];
 
+  // Differ and are let off, see [Sim.unaware].
+  final unaware = <String>{};
+
   void check(String when) {
     final inside = members();
     if (inside.isEmpty) {
@@ -222,7 +225,10 @@ Future<List<String>> _run(int seed) async {
     for (final d in sim.devices) {
       if (d.ledger == null) continue;
       if (listed.contains(d.id)) {
-        if (sim.view(d) != sim.view(newest) || d.group.isOut) {
+        if (sim.view(d) == sim.view(newest) && !d.group.isOut) continue;
+        if (sim.unaware(d)) {
+          unaware.add(d.name);
+        } else {
           problems.add(
             '$when: ${d.name} has ${sim.view(d)}, ${newest.name} has '
             '${sim.view(newest)}',
@@ -267,7 +273,7 @@ Future<List<String>> _run(int seed) async {
       !d.group.members.any((m) => m.memberIdHex == sim.senders[i]);
   for (var i = 0; i < sim.sent.length; i++) {
     // Written under a list which only the fooled take for one.
-    if (sim.declared.contains(sim.under[i])) continue;
+    if (sim.declared.containsKey(sim.under[i])) continue;
     for (final d in inside) {
       final sender = sim.senders[i];
       if (d.id != sender &&
@@ -307,6 +313,11 @@ Future<List<String>> _run(int seed) async {
   }
   await sim.drain();
   check('eight days later');
+  if (unaware.isNotEmpty) {
+    _unawareSeeds++;
+    // ignore: avoid_print
+    print('seed $seed: $unaware differs, never heard of the leave');
+  }
   if (Platform.environment['GROUP_SEED'] != null) {
     // ignore: avoid_print
     print(
@@ -344,7 +355,8 @@ void main() {
     print(
       '${seeds.length} seeds from ${seeds.first}: ${failed.length} failed, '
       '$_cheatedSeeds with a former admin cheating, '
-      '$_extraSeeds needed one more change',
+      '$_extraSeeds needed one more change, '
+      '$_unawareSeeds with a device differing as it never heard of a leave',
     );
     expect(failed.keys, isEmpty, reason: 'run one with GROUP_SEED=n');
   }, timeout: const Timeout(Duration(minutes: 30)));
