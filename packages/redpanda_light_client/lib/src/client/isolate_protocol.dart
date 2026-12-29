@@ -519,9 +519,13 @@ class EventMessageSendFailed extends IsolateEvent {
   /// MS08: the message id (hex) a partially delivered group fan-out used —
   /// travels with the failure so the retry reuses it.
   final String? messageIdHex;
+
+  /// Set when the group was not registered ([GroupNotRegisteredException]).
+  final String? unregisteredGroupId;
   EventMessageSendFailed(
     this.requestId,
     this.error, {
+    this.unregisteredGroupId,
     this.statusCode,
     this.failedMemberIds,
     this.messageIdHex,
@@ -617,6 +621,9 @@ class EventGroupOpDone extends IsolateEvent {
   /// The answer to [CmdChangeGroup].
   final GroupChangeResult? change;
 
+  /// Set when the group was not registered ([GroupNotRegisteredException]).
+  final String? unregisteredGroupId;
+
   EventGroupOpDone(
     this.requestId, {
     this.error,
@@ -624,6 +631,7 @@ class EventGroupOpDone extends IsolateEvent {
     this.statusCode,
     this.tooLargeMemberCount,
     this.change,
+    this.unregisteredGroupId,
   });
 }
 

@@ -442,6 +442,7 @@ class GroupCryptoSession {
   Future<GroupDecryptResult> decrypt(
     List<int> payload, {
     bool siblingPossible = false,
+    bool Function(String recordId, String senderMemberIdHex)? held,
   }) {
     return _synchronized(() async {
       final aead = crypto.e2e.aead;
@@ -537,6 +538,10 @@ class GroupCryptoSession {
       );
       if (!signatureValid) {
         throw GroupCryptoException('invalid sender signature');
+      }
+      // Not used up: it can be read once [held] no longer says so.
+      if (held?.call(recordId, memberIdHex) ?? false) {
+        throw GroupUnknownEpochException(epoch);
       }
 
       // Serve a skipped counter from the store (single-use).

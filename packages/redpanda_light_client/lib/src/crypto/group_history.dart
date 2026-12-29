@@ -189,6 +189,29 @@ class GroupHistory {
     );
   }
 
+  /// Whether the losing record [id] arrived more than [graceMs] after the one
+  /// in force in its place: the sibling on the path of it or of what it was
+  /// built on, or else the head.
+  bool cameLate(String id, int graceMs) {
+    final record = _records[id];
+    final path = this.path;
+    if (record == null || path.any((r) => r.id == id)) return false;
+    GroupRecord? at = record;
+    GroupRecord? winner;
+    while (at != null && winner == null) {
+      final parentId = at.parentId;
+      if (parentId != null) {
+        winner = path
+            .skip(1)
+            .where((r) => !r.isNotice && r.parentId == parentId)
+            .firstOrNull;
+      }
+      final up = _records[parentId];
+      at = up != null && up.epoch < at.epoch ? up : null;
+    }
+    return record.receivedAtMs - (winner ?? head).receivedAtMs > graceMs;
+  }
+
   /// Records that nothing makes valid yet.
   List<GroupRecord> get waiting =>
       _sorted(_records.values.where((r) => !_valid.contains(r.id)));
@@ -331,6 +354,37 @@ class GroupHistory {
     return false;
   }
 
+  /// Whether somebody has acted since the leave `path[i]` who was a member
+  /// before the leaver's own changes which end with it.
+  bool _answered(List<GroupRecord> path, int i) {
+    final leaver = path[i].signerIdHex;
+    var from = i;
+    while (from > 1 && path[from - 1].signerIdHex == leaver) {
+      from--;
+    }
+    // Who joined by an invitation starts from a list which names the inviter
+    // and itself: it was not there before, and can tell of nobody else.
+    final start = path[from - 1];
+    final before = {
+      for (final m in start.members)
+        if (start.epoch != 0 || m.memberIdHex != myMemberId) m.memberIdHex,
+    };
+    // Also on a branch which lost since.
+    final children = _links.children;
+    final since = [...?children[path[i].id]];
+    for (var k = 0; k < since.length; k++) {
+      final r = since[k];
+      if (r.signerIdHex != leaver && before.contains(r.signerIdHex)) {
+        return true;
+      }
+      since.addAll(children[r.id] ?? const []);
+    }
+    // And what hangs on nothing known.
+    return path
+        .skip(i + 1)
+        .any((r) => r.signerIdHex != leaver && before.contains(r.signerIdHex));
+  }
+
   List<GroupRecord> _treePath() {
     final (:children, :roots, rejected: _) = _links;
     final path = _descend(_base, children);
@@ -343,15 +397,17 @@ class GroupHistory {
     }
     final compared = <String>{};
     while (true) {
-      // The first leave on the path which its signer has taken back. What
-      // others built on it since gives way to what the signer builds instead.
+      // The first leave on the path which its signer has taken back, unless
+      // somebody who was there before has acted since. What others built on it
+      // gives way to what the signer builds instead.
       var back = -1;
       for (var i = 1; i < path.length && back < 0; i++) {
         final r = path[i];
         if (_isLeave(r) &&
             (i + 1 == path.length ||
                 path[i + 1].signerIdHex != r.signerIdHex) &&
-            _lostNotices(r).isNotEmpty) {
+            _lostNotices(r).isNotEmpty &&
+            !_answered(path, i)) {
           back = i;
         }
       }

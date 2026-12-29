@@ -138,7 +138,293 @@ GroupControl _list(
   ),
 );
 
+/// A, B, C and D, all admins.
+Future<Sim> _fourAdmins() async {
+  final sim = Sim();
+  await sim.existingGroup(['A', 'B', 'C', 'D']);
+  final a = sim.devices.first;
+  for (final d in sim.devices.skip(1)) {
+    await sim.change(a, GroupIntent.setAdmin(d.id, true));
+  }
+  expect(await sim.drain(), isTrue);
+  return sim;
+}
+
+/// [leaver] says that [leave] lost and sends a list without what others have
+/// done since, with itself in it as [role].
+Future<void> _declareLost(
+  Sim sim,
+  Device leaver,
+  String leave,
+  int epoch,
+  List<Device> listed,
+  List<Device> told, {
+  int role = 0,
+}) async {
+  final list = _list(
+    [
+      leaver.info(role),
+      // Somebody has to be an admin.
+      for (final (i, d) in listed.indexed) d.info(i == 0 && role != 0 ? 2 : 1),
+    ],
+    epoch + 1,
+    parent: HEX.encode(crypto.random.bytes(16)),
+  );
+  for (final d in told) {
+    for (final control in [
+      GroupControl.notice(RemovalNotice(keyEpoch: epoch, changeId: leave)),
+      list,
+    ]) {
+      d.mailbox.add((
+        control: true,
+        bytes: await _box(leaver, d, control),
+        message: -1,
+      ));
+    }
+  }
+}
+
+void _takeBackTests() {
+  for (final acted in [0, 1, 2]) {
+    for (final onlyOneTold in [false, true]) {
+      // With nobody having acted, who is not told cannot follow.
+      if (acted == 0 && onlyOneTold) continue;
+      test('a leave taken back after $acted others have acted'
+          '${onlyOneTold ? ', one device told' : ''}', () async {
+        final sim = await _fourAdmins();
+        final [a, b, c, d] = sim.devices;
+        await sim.change(a, const GroupIntent.leave());
+        final leave = a.group.headId, epoch = a.group.epoch;
+        expect(await sim.drain(), isTrue);
+        for (final x in [b, c].take(acted)) {
+          await sim.change(x, GroupIntent.rename('by ${x.name}'));
+          expect(await sim.drain(), isTrue);
+        }
+        final before = sim.view(b);
+        await _declareLost(
+          sim,
+          a,
+          leave,
+          epoch,
+          [b, c, d],
+          [
+            b,
+            if (!onlyOneTold) ...[c, d],
+          ],
+        );
+        expect(await sim.drain(), isTrue);
+        if (acted == 0) {
+          expect(b.group.isAdmin, isFalse, reason: 'the take back counts');
+        } else {
+          expect(sim.view(b), before);
+          expect(b.group.isAdmin, isTrue);
+          final number = await sim.send(c);
+          await sim.drain();
+          expect(b.read, contains(number));
+        }
+        expect(sim.view(c), sim.view(b));
+        expect(sim.view(d), sim.view(b));
+      });
+    }
+  }
+
+  test('a leaver who is back as a plain member takes nothing back', () async {
+    final sim = await _fourAdmins();
+    final [a, b, c, d] = sim.devices;
+    await sim.change(a, const GroupIntent.leave());
+    final leave = a.group.headId, epoch = a.group.epoch;
+    expect(await sim.drain(), isTrue);
+    await sim.change(b, GroupIntent.add(a.info(1)));
+    expect(await sim.drain(), isTrue);
+    await sim.change(c, const GroupIntent.rename('c'));
+    expect(await sim.drain(), isTrue);
+    final before = sim.view(b);
+    await _declareLost(sim, a, leave, epoch, [b], [b, c, d], role: 1);
+    expect(await sim.drain(), isTrue);
+    for (final x in [b, c, d]) {
+      expect(sim.view(x), before, reason: x.name);
+    }
+  });
+
+  test('what somebody who was there has done since counts also on a branch '
+      'which lost', () async {
+    for (var seed = 1; seed <= 8; seed++) {
+      overrideCryptoForTesting(
+        CryptoRoot.standard(random: SeededRandomSource(seed)),
+      );
+      addTearDown(resetCryptoForTesting);
+      final sim = Sim();
+      await sim.existingGroup(['A', 'B']);
+      final [a, b] = sim.devices;
+      await sim.change(a, GroupIntent.setAdmin(b.id, true));
+      final x = await Device.create('X');
+      sim.devices.add(x);
+      sim.invite(x, a);
+      await sim.change(a, GroupIntent.add(x.info(1)));
+      await sim.change(a, GroupIntent.setAdmin(x.id, true));
+      expect(await sim.drain(), isTrue);
+      await sim.change(a, const GroupIntent.leave());
+      final leave = a.group.headId, epoch = a.group.epoch;
+      expect(await sim.drain(), isTrue);
+      // Both rename alike at once: B has nothing to repeat if its own loses.
+      await sim.change(b, const GroupIntent.rename('same'));
+      await sim.change(x, const GroupIntent.rename('same'));
+      expect(await sim.drain(), isTrue);
+      final before = sim.view(b);
+      await _declareLost(sim, a, leave, epoch, [b], [b]);
+      expect(await sim.drain(), isTrue);
+      expect(sim.view(b), before, reason: 'seed $seed');
+    }
+  });
+
+  test('who was added in the run which ends with the leave counts for nobody, '
+      'also on the device of another one added by it', () async {
+    final sim = await _fourAdmins();
+    final [a, b, c, d] = sim.devices;
+    final x = await Device.create('X'), y = await Device.create('Y');
+    sim.devices.addAll([x, y]);
+    sim.invite(x, a);
+    await sim.change(a, GroupIntent.add(x.info(1)));
+    expect(await sim.drain(), isTrue);
+    await sim.change(a, GroupIntent.setAdmin(x.id, true));
+    expect(await sim.drain(), isTrue);
+    sim.invite(y, a);
+    await sim.change(a, GroupIntent.add(y.info(1)));
+    expect(await sim.drain(), isTrue);
+    await sim.change(a, const GroupIntent.leave());
+    final leave = a.group.headId, epoch = a.group.epoch;
+    expect(await sim.drain(), isTrue);
+    await sim.change(x, const GroupIntent.rename('by X'));
+    expect(await sim.drain(), isTrue);
+    await _declareLost(sim, a, leave, epoch, [b, c, d, x, y], [b, c, d, x, y]);
+    expect(await sim.drain(), isTrue);
+    for (final other in [c, d, x, y]) {
+      expect(sim.view(other), sim.view(b), reason: other.name);
+    }
+  });
+}
+
+/// B removes A, others go on, and [after] that a list of A's arrives which was
+/// built where A still was an admin. Returns who of [senders] B shows a
+/// message of.
+Future<List<String>> _shownUnderLosing(
+  Duration after, {
+  bool thenReadd = false,
+}) async {
+  final sim = await _fourAdmins();
+  final [a, b, c, d] = sim.devices;
+  final parent = a.group.headId, epoch = a.group.epoch;
+  await sim.change(b, GroupIntent.remove(a.id));
+  expect(await sim.drain(), isTrue);
+  // Two more, so that the list of A's cannot win.
+  for (final x in [c, d]) {
+    await sim.change(x, GroupIntent.rename('by ${x.name}'));
+    expect(await sim.drain(), isTrue);
+  }
+  sim.now += after.inMilliseconds;
+  final stranger = await Device.create('S');
+  final secret = crypto.random.bytes(32);
+  b.mailbox.add((
+    control: true,
+    bytes: await _box(
+      a,
+      b,
+      _list(
+        [a.info(0), b.info(2), c.info(2), stranger.info(1)],
+        epoch + 1,
+        secret: secret,
+        parent: parent,
+      ),
+    ),
+    message: -1,
+  ));
+  await sim.fetch(b);
+  expect(b.group.members.map((m) => m.memberIdHex), isNot(contains(a.id)));
+  final session = GroupCryptoSession.empty(simGroupId);
+  await session.installEpoch(epoch + 1, secret, [stranger.id, a.id, c.id]);
+  final shown = <String>[];
+  final held = <Uint8List>[];
+  for (final sender in [stranger, a, c]) {
+    final message = await session.encrypt(
+      [1],
+      myMemberIdHex: sender.id,
+      mySignSeed: sender.seed,
+    );
+    try {
+      await b.group.decrypt(message);
+      shown.add(sender.name);
+    } on GroupUnknownEpochException {
+      held.add(message);
+    }
+  }
+  if (thenReadd) {
+    await sim.change(b, GroupIntent.add(a.info(1)));
+    for (final message in held) {
+      try {
+        final read = await b.group.decrypt(message);
+        shown.add(sim.device(read.senderMemberIdHex).name);
+      } on GroupUnknownEpochException {
+        // Still waits.
+      }
+    }
+  }
+  return shown;
+}
+
+/// D renames and writes while it is removed, without either having seen the
+/// other's change. [after] that, B gets both of D's. Whether B reads it.
+Future<bool> _sentWhileBeingRemoved(Duration after) async {
+  final sim = await _fourAdmins();
+  final [a, b, c, d] = sim.devices;
+  await sim.change(d, const GroupIntent.rename('by D'));
+  final number = (await sim.send(d))!;
+  sim.flush(d);
+  final late = List.of(b.mailbox);
+  for (final x in [a, c]) {
+    x.mailbox.clear();
+  }
+  b.mailbox.clear();
+  await sim.change(a, GroupIntent.remove(d.id));
+  sim.flush(a);
+  await sim.fetch(b);
+  // A second admin on top, so that the removal wins.
+  await sim.change(b, const GroupIntent.rename('by B'));
+  sim.now += after.inMilliseconds;
+  b.mailbox.addAll(late);
+  await sim.fetch(b);
+  expect(b.group.members.map((m) => m.memberIdHex), isNot(contains(d.id)));
+  return b.read.contains(number);
+}
+
 void main() {
+  _takeBackTests();
+
+  test('what an honest member wrote under a losing change is not read after '
+      'its removal, if the change comes more than an hour late', () async {
+    expect(await _sentWhileBeingRemoved(const Duration(days: 1)), isFalse);
+    expect(await _sentWhileBeingRemoved(const Duration(minutes: 30)), isTrue);
+  });
+
+  test('under a losing change which came late only members are read', () async {
+    expect(await _shownUnderLosing(const Duration(days: 5)), ['C']);
+  });
+
+  test('what waits is read once its sender is a member again', () async {
+    expect(await _shownUnderLosing(const Duration(days: 5), thenReadd: true), [
+      'C',
+      'A',
+    ]);
+  });
+
+  test('under a losing change which came within the hour all listed are '
+      'read', () async {
+    expect(await _shownUnderLosing(const Duration(minutes: 30)), [
+      'S',
+      'A',
+      'C',
+    ]);
+  });
+
   test(
     'a leave which lost is taken back, also from who was added by it',
     () async {

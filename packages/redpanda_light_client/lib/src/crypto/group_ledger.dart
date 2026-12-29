@@ -70,6 +70,10 @@ class GroupLedger {
   /// counts as behind.
   static const int behindAfterMs = 10 * 60 * 1000;
 
+  /// A losing change which came this long after the winning one is read only
+  /// from who is in the list in force; what others wrote under it waits.
+  static const int lateAfterMs = 60 * 60 * 1000;
+
   final Set<String> _behind = {};
   bool _leaveConfirmed = false;
   bool _leftDone = false;
@@ -298,7 +302,12 @@ class GroupLedger {
 
   // ------------------------------------------------------------- changes
 
-  void request(GroupIntent intent) => intents.add(intent);
+  /// The number of the request, which the answer names. Throws
+  /// [ArgumentError], see [checkIntent].
+  int request(GroupIntent intent) {
+    checkIntent(intent);
+    return intents.add(intent);
+  }
 
   /// A change to [members] and [name] now. Throws like a key rotation.
   Future<void> change(
@@ -329,23 +338,26 @@ class GroupLedger {
     });
   }
 
-  /// Carries out the queued intents, one change each.
-  Future<List<(GroupIntent, GroupIntentOutcome)>> workIntents({
+  /// Carries out the queued intents, one change each. Each answer ends with
+  /// the number of its request. One which cannot be put into a change is
+  /// dropped.
+  Future<List<(GroupIntent, GroupIntentOutcome, int)>> workIntents({
     required GroupBudgets Function() budgets,
     required int nowMs,
   }) => _synchronized(() async {
-    final results = <(GroupIntent, GroupIntentOutcome)>[];
+    final results = <(GroupIntent, GroupIntentOutcome, int)>[];
     // Each at most once per call: what loses at once waits for the next.
     for (var left = intents.queued.length; left > 0; left--) {
       if (intents.queued.isEmpty) break;
       final intent = intents.queued.first;
+      final request = intents.firstRequest!;
       final head = history.head;
       if (intent is LeaveIntent &&
           head.members.length == 1 &&
           head.lists(myMemberIdHex)) {
         intents.drop();
         _leftDone = true;
-        results.add((intent, GroupIntentOutcome.made));
+        results.add((intent, GroupIntentOutcome.made, request));
         continue;
       }
       // On the name in force here, which a message may have changed.
@@ -370,15 +382,23 @@ class GroupLedger {
             nowMs,
             done: true,
           );
-          results.add((intent, outcome));
+          results.add((intent, outcome, request));
           if (headId != id) break;
           continue;
         } on GroupTooLargeException {
           intents.drop();
           outcome = GroupIntentOutcome.tooLarge;
+        } on FormatException {
+          if (intents.firstRequest != request) rethrow;
+          intents.drop();
+          outcome = GroupIntentOutcome.nothingToDo;
+        } on ArgumentError {
+          if (intents.firstRequest != request) rethrow;
+          intents.drop();
+          outcome = GroupIntentOutcome.nothingToDo;
         }
       }
-      results.add((intent, outcome));
+      results.add((intent, outcome, request));
     }
     return results;
   });
@@ -936,23 +956,31 @@ class GroupLedger {
     );
   });
 
-  /// With [nowMs] the sender is noted as [behind] or not.
-  Future<GroupDecryptResult> decrypt(List<int> payload, {int? nowMs}) async {
-    final result = await session.decrypt(
-      payload,
-      siblingPossible: _siblingPossible,
-    );
-    if (nowMs != null) {
-      final sender = result.senderMemberIdHex;
-      if (severalAdmins &&
-          result.epoch < epoch &&
-          nowMs - history.head.receivedAtMs > behindAfterMs) {
-        _behind.add(sender);
-      } else {
-        _behind.remove(sender);
-      }
+  Future<GroupDecryptResult> decrypt(List<int> payload) => session.decrypt(
+    payload,
+    siblingPossible: _siblingPossible,
+    held: (recordId, sender) =>
+        history.cameLate(recordId, lateAfterMs) &&
+        !_view.members.any((m) => m.memberIdHex == sender),
+  );
+
+  /// Notes whether the sender of [message] is [behind]. [sentAtMs] is the
+  /// time the message names, by the sender's clock: what was sent before the
+  /// change in force came says nothing, however late it arrives.
+  void noteSender(
+    GroupDecryptResult message, {
+    required int sentAtMs,
+    required int nowMs,
+  }) {
+    final sender = message.senderMemberIdHex;
+    final since = min(sentAtMs, nowMs) - history.head.receivedAtMs;
+    if (!severalAdmins || message.epoch >= epoch) {
+      _behind.remove(sender);
+    } else if (since > behindAfterMs) {
+      _behind.add(sender);
+    } else if (since > 0) {
+      _behind.remove(sender);
     }
-    return result;
   }
 
   /// A mailbox update of the authenticated sender; true if it changed
