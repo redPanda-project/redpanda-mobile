@@ -28,6 +28,9 @@ import 'package:redpanda_light_client/src/peer_repository.dart';
 /// ([dialFailing]) are skipped while enough other candidates remain that can
 /// be dialled and are not avoided by the scorer.
 ///
+/// Nodes that went down since the client was connected to them ([downNodes])
+/// are left out while the others fill a path.
+///
 /// [softExclude] names nodes (the own mailbox hosts) that are left out only
 /// while a full path can be built from other nodes known to work now: part of
 /// a recent R-ACK round trip, or connected ([connectedNodeIds]) with no failed
@@ -53,6 +56,9 @@ class HopSelector {
   /// failing, null if it cannot dial that address at all.
   final bool? Function(String address)? dialFailing;
 
+  /// The nodes whose connection broke and has not come back.
+  final Set<String> Function()? downNodes;
+
   /// Node ids of the connections that can be used right now.
   final Set<String> Function()? connectedNodeIds;
 
@@ -67,6 +73,7 @@ class HopSelector {
     this.nodeScorer,
     this.softExclude,
     this.dialFailing,
+    this.downNodes,
     this.connectedNodeIds,
   });
 
@@ -152,6 +159,19 @@ class HopSelector {
     bool enough(List<String> narrowed) =>
         narrowed.length >= count &&
         room(narrowed) >= min(count, room(candidates));
+
+    final down = downNodes?.call() ?? const <String>{};
+    if (candidates.any(down.contains)) {
+      final up = [
+        for (final id in candidates)
+          if (!down.contains(id) && !unreachable.contains(id)) id,
+      ];
+      if (enough(up)) {
+        candidates
+          ..clear()
+          ..addAll(up);
+      }
+    }
 
     final reachable = [
       for (final id in candidates)

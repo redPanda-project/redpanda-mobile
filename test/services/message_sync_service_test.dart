@@ -149,6 +149,50 @@ void main() {
       expect(await db.select(db.messages).get(), hasLength(1));
     });
 
+    test('reports a message once, not its re-delivery', () async {
+      await insertChannel('channel-1');
+      final seen = <NewMessage>[];
+      final sub = service.newMessages.listen(seen.add);
+      addTearDown(sub.cancel);
+      const msg = DecryptedMessage(
+        id: 'msg-1',
+        content: 'Hello',
+        receivedAtMs: 1700000000000,
+        channelId: 'channel-1',
+      );
+
+      await service.handleIncomingMessage(msg);
+      await service.handleIncomingMessage(msg);
+      await pumpEventQueue();
+
+      expect(seen, hasLength(1));
+      expect(seen.single.conversationId, 'channel-1');
+      expect(seen.single.content, 'Hello');
+      expect(seen.single.senderMemberId, isNull);
+    });
+
+    test(
+      'reports nothing for a group message of a group that is gone',
+      () async {
+        final seen = <NewMessage>[];
+        final sub = service.newMessages.listen(seen.add);
+        addTearDown(sub.cancel);
+
+        await service.handleIncomingMessage(
+          const DecryptedMessage(
+            id: 'msg-1',
+            content: 'Hello',
+            receivedAtMs: 1700000000000,
+            channelId: 'group-1',
+            senderMemberIdHex: 'aa',
+          ),
+        );
+        await pumpEventQueue();
+
+        expect(seen, isEmpty);
+      },
+    );
+
     test('drops messages without channel association', () async {
       await service.handleIncomingMessage(
         const DecryptedMessage(
