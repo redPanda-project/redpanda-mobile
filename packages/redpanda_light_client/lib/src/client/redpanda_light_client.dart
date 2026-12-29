@@ -8348,6 +8348,7 @@ class RedPandaLightClient implements RedPandaClient {
     _emitState(
       GroupStateUpdate(
         groupId: group.groupId,
+        myMemberIdHex: group.myMemberIdHex,
         label: group.label,
         keyEpoch: group.session.epoch,
         members: List.unmodifiable(group.members),
@@ -8571,9 +8572,12 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> Function()? rotationSealedForTesting;
 
   /// The budgets [_buildReturnPath] applies, without the closing host.
-  GroupBudgets _groupBudgets() => (
-    plain: _onion.maxPayload(defaultHopCount),
-    acked: _onion.maxAckedPayload(
+  GroupBudgets _groupBudgets() => groupBudgets(_onion);
+
+  /// The largest boxes of a group change under [onion].
+  static GroupBudgets groupBudgets(OnionBudgets onion) => (
+    plain: onion.maxPayload(defaultHopCount),
+    acked: onion.maxAckedPayload(
       defaultHopCount,
       tagged: false,
       returnHopCount: defaultHopCount,

@@ -367,9 +367,12 @@ class GroupLedger {
       var outcome = GroupIntentOutcome.made;
       if (next == null) {
         intents.drop();
-        outcome = isAdmin && _wouldOrphan(intent)
-            ? GroupIntentOutcome.lastAdmin
-            : GroupIntentOutcome.nothingToDo;
+        outcome = !(isAdmin && _wouldOrphan(intent))
+            ? GroupIntentOutcome.nothingToDo
+            // Naming a successor would not help where no change fits.
+            : intent is LeaveIntent && !await _handOverFits(budgets)
+            ? GroupIntentOutcome.tooLarge
+            : GroupIntentOutcome.lastAdmin;
       } else {
         try {
           if (next.members.length > maxGroupMembers) {
@@ -403,6 +406,33 @@ class GroupLedger {
     return results;
   });
 
+  /// Whether a change making another member admin still fits, without which a
+  /// sole admin cannot hand the group over.
+  Future<bool> handOverFits(GroupBudgets Function() budgets) =>
+      _synchronized(() => _handOverFits(budgets));
+
+  Future<bool> _handOverFits(GroupBudgets Function() budgets) async {
+    final head = _live(history.head);
+    for (final m in head.members) {
+      if (!usableX25519Pub(m.x25519PubHex)) continue;
+      final next = applyIntent(
+        head,
+        GroupIntent.setAdmin(m.memberIdHex, true),
+        myMemberIdHex,
+      );
+      if (next == null) continue;
+      if (next.members.length > maxGroupMembers) return false;
+      // One is enough: whoever it is, the change has the same size.
+      try {
+        await _seal(next.members, next.name, budgets);
+        return true;
+      } on GroupTooLargeException {
+        return false;
+      }
+    }
+    return false;
+  }
+
   static bool _namesTwice(List<GroupMemberInfo> members) =>
       {for (final m in members) m.memberIdHex}.length != members.length;
 
@@ -429,16 +459,24 @@ class GroupLedger {
     };
   }
 
-  /// The draws are those of a key rotation so far: the secret, then one box
-  /// per listed member, again without endpoints if too large; notices last.
-  Future<String> _make(
+  /// A change to [list] and [name] in boxes which fit, nothing stored yet.
+  /// Throws [GroupTooLargeException] where none do.
+  Future<
+    ({
+      List<GroupMemberInfo> members,
+      List<GroupMemberInfo> wire,
+      Uint8List secret,
+      int epoch,
+      bool named,
+      Uint8List control,
+      Map<String, Uint8List> boxes,
+    })
+  >
+  _seal(
     List<GroupMemberInfo> list,
     String name,
     GroupBudgets Function() budgets,
-    int nowMs, {
-    bool done = false,
-    Future<void> Function()? sealed0,
-  }) async {
+  ) async {
     final parent = history.head;
     // Who cannot be sealed to is left out, or no change would ever go out.
     var members = [
@@ -487,8 +525,33 @@ class GroupLedger {
         throw GroupTooLargeException(members.length);
       }
     }
-    await sealed0?.call();
     final (control, _, boxes) = sealed;
+    return (
+      members: members,
+      wire: wire,
+      secret: secret,
+      epoch: epoch,
+      named: named,
+      control: control,
+      boxes: boxes,
+    );
+  }
+
+  /// The draws are those of a key rotation so far: the secret, then one box
+  /// per listed member, again without endpoints if too large; notices last.
+  Future<String> _make(
+    List<GroupMemberInfo> list,
+    String name,
+    GroupBudgets Function() budgets,
+    int nowMs, {
+    bool done = false,
+    Future<void> Function()? sealed0,
+  }) async {
+    final parent = history.head;
+    final (:members, :wire, :secret, :epoch, :named, :control, :boxes) =
+        await _seal(list, name, budgets);
+    final (plain: plain, acked: _) = budgets();
+    await sealed0?.call();
     final id = GroupRecord.idOf(groupId, control);
 
     final removed = [

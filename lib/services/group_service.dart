@@ -391,15 +391,18 @@ class GroupService {
     }
 
     // Out of the group, an invite is a fresh join.
-    final rejoin = (await _groups.getGroup(groupId))?.isOut ?? false;
+    final before = await _groups.getGroup(groupId);
+    final outAs = before != null && before.isOut ? before.myMemberId : null;
 
     // The group is already there if an earlier attempt could not send the
     // answer: send it again with the same identity, the one the network
     // client has registered.
-    final stored = rejoin ? null : await _ownMember(groupId);
+    final stored = outAs != null ? null : await _ownMember(groupId);
     final me = stored == null
-        ? await _joinLocally(invite, rejoin: rejoin)
+        ? await _joinLocally(invite, outAs: outAs)
         : await _withCurrentMailbox(groupId, stored);
+    // Back in meanwhile: the membership stays.
+    if (me == null) return;
 
     final accept = GroupHandshake.accept(
       groupIdHex: groupId,
@@ -455,14 +458,16 @@ class GroupService {
   }
 
   /// Creates the own identity and group mailbox for [invite], stores the
-  /// group and registers it with the network client. With [rejoin] the group
-  /// this device is out of gives way to it, keeping the chat, only once both
-  /// are there.
-  Future<GroupMemberInfo> _joinLocally(
+  /// group and registers it with the network client. With [outAs], the own
+  /// member id of a group this device is out of, that group gives way to it,
+  /// keeping the chat, only once both are there. Null if by then it no longer
+  /// is that, and nothing was replaced.
+  Future<GroupMemberInfo?> _joinLocally(
     GroupInviteRow invite, {
-    required bool rejoin,
+    required String? outAs,
   }) async {
     final groupId = invite.groupId;
+    final rejoin = outAs != null;
     final signKeys = await crypto.signatures.signer.generateKeyPair();
     final x25519Keys = await crypto.e2e.dh.generateKeyPair();
     final myMemberId = HEX.encode(signKeys.publicKey.bytes);
@@ -514,7 +519,10 @@ class GroupService {
     if (fresh == null) {
       await store();
     } else {
-      await _groups.database.transaction(() async {
+      final replaced = await _groups.database.transaction(() async {
+        // A removal may have lost since the invite was accepted.
+        final now = await _groups.getGroup(groupId);
+        if (now == null || !now.isOut || now.myMemberId != outAs) return false;
         // What still waited was written for the membership which ended.
         await _groups.failWaitingMessages(groupId);
         await _groups.deleteGroup(groupId, keepMessages: true);
@@ -526,7 +534,9 @@ class GroupService {
           conversationId: invite.conversationId,
         );
         await _outboundHandles.replaceAllForConversation(groupId, [fresh]);
+        return true;
       });
+      if (!replaced) return null;
       // Takes the old mailboxes from the client, and the new one with them.
       _client.unregisterGroup(groupId);
       _deposited.remove(groupId);
@@ -622,9 +632,11 @@ class GroupService {
   /// see [_onStored]. [GroupChangeResult.lastAdmin]: nothing was done.
   Future<GroupChangeResult> leaveGroup(String groupId) async {
     final group = await _groups.getGroup(groupId);
-    // Asked again: nothing to add, and nothing to delete yet.
+    // Asked again: nothing to add, and nothing to delete yet. Once the leave
+    // is made, asking to delete the group does so.
     if (group != null &&
-        (_leaveAsked.contains(groupId) || await _isLeaving(group))) {
+        !group.isOut &&
+        (_leaveAsked.contains(groupId) || await _groups.isLeaving(group))) {
       return GroupChangeResult.queued;
     }
     if (group != null &&
@@ -640,7 +652,7 @@ class GroupService {
           return result!;
         case GroupChangeResult.nothingToDo || GroupChangeResult.notAdmin:
           final now = await _groups.getGroup(groupId);
-          if (now != null && await _isLeaving(now)) {
+          if (now != null && await _groups.isLeaving(now)) {
             return GroupChangeResult.queued;
           }
         // The others cannot be told: leave on this device only.
@@ -665,24 +677,28 @@ class GroupService {
           result == GroupChangeResult.done ||
           result == GroupChangeResult.queued;
       return result;
-    } catch (e) {
-      // The worker only passes the text of its error on.
-      if (!'$e'.contains('is not registered')) rethrow;
+    } on GroupNotRegisteredException {
       return null;
     } finally {
       if (!underWay) _leaveAsked.remove(groupId);
     }
   }
 
-  Future<GroupLedger> _storedLedger(GroupChannelRow row) async =>
-      GroupLedger.open(
-        await _groups.toRegistration(row),
-        nowMs: DateTime.now().millisecondsSinceEpoch,
-      );
-
-  /// Whether an own leave is asked for or under way, by the stored state.
-  Future<bool> _isLeaving(GroupChannelRow row) async =>
-      (await _storedLedger(row)).leaving;
+  /// Whether leaving is refused until another member is made admin. Not so
+  /// where that change cannot fit: then [leaveGroup] leaves on this device.
+  Future<bool> mustNameAdminFirst(String groupId) async {
+    final group = await _groups.getGroup(groupId);
+    if (group == null || !group.isAdmin || group.isOut || group.keyEpoch == 0) {
+      return false;
+    }
+    final members = await _groups.getMembers(groupId);
+    final admins = members.where(
+      (m) => GroupRepository.memberToInfo(m).isAdmin,
+    );
+    return members.length > 1 &&
+        admins.length == 1 &&
+        await _groups.handOverFits(group);
+  }
 
   /// Removes the group from the database, then from the network client: what
   /// registers it after reading its row has done so by then.
@@ -716,7 +732,7 @@ class GroupService {
     final groups = await _groups.getAllGroups();
     for (final row in groups) {
       // The own leave was through before the app ended.
-      if (row.isOut && (await _storedLedger(row)).leftDone) {
+      if (row.isOut && await _groups.isLeftDone(row)) {
         await _discardGroup(row.groupId);
         continue;
       }
@@ -734,7 +750,9 @@ class GroupService {
       // Ignore proposals for groups we are already in (re-sent invites). Out
       // of one, an admin may invite again.
       final group = await _groups.getGroup(event.groupIdHex);
-      if (group != null && (!group.isOut || await _isLeaving(group))) return;
+      if (group != null && (!group.isOut || await _groups.isLeaving(group))) {
+        return;
+      }
       // A group id is never the id of a 1:1 channel.
       if (await _channelLabel(event.groupIdHex) != null) return;
       await _groups.insertInvite(
