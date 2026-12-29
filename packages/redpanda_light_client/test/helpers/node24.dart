@@ -136,6 +136,9 @@ final class Node24 {
 
   final List<Node24Received> received = [];
 
+  /// Answers a traffic frame of the client at once, unless it returns null.
+  Future<Node24Received?> Function(int type, Uint8List body)? responder;
+
   /// Takes bytes of the client and returns the node's answer.
   Future<Uint8List> receive(List<int> bytes) async {
     _reader.feed(bytes);
@@ -194,6 +197,8 @@ final class Node24 {
       if (frame.type == Command24.ping.byte && !holdPong) {
         _out.addAll(await send(Command24.pong.byte));
       }
+      final answer = await responder?.call(frame.type, body);
+      if (answer != null) _out.addAll(await send(answer.type, answer.body));
     }
   }
 

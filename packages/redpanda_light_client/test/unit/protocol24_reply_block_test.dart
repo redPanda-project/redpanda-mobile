@@ -156,6 +156,7 @@ class _World {
     await waitFor(() => client.peerForTesting(_node)?.canSendCommands == true);
     if (stored == null) world.register(null);
     world.oh = await derivedRegistration(
+      protocol24: true,
       channelId: _channel,
       serverEndpoint: _node,
     );
@@ -248,7 +249,11 @@ Future<String> _group(_World world) async {
       ),
   ];
   await world.client.restoreOutboundHandle(
-    await derivedRegistration(channelId: id, serverEndpoint: _node),
+    await derivedRegistration(
+      protocol24: true,
+      channelId: id,
+      serverEndpoint: _node,
+    ),
   );
   final session = GroupCryptoSession.empty(id);
   await session.installEpoch(1, crypto.random.bytes(32), [

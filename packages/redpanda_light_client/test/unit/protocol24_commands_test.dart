@@ -84,6 +84,7 @@ class _World {
       );
     }
     final oh = await derivedRegistration(
+      protocol24: true,
       channelId: 'channel',
       serverEndpoint: _node,
     );

@@ -426,7 +426,11 @@ void main() {
     await world.nextCheck();
 
     await world.client.restoreOutboundHandle(
-      await derivedRegistration(channelId: 'the-routes', serverEndpoint: _node),
+      await derivedRegistration(
+        protocol24: true,
+        channelId: 'the-routes',
+        serverEndpoint: _node,
+      ),
     );
     world.client.addChannelKeys(
       'the-routes',

@@ -163,4 +163,44 @@ void main() {
       expect(descriptor, isNull);
     });
   });
+
+  test('hands out only a mailbox of the running protocol, as the worker '
+      'sees it', () async {
+    final keypair = await OHKeypair.generate();
+    for (final old in [false, true]) {
+      final stored = OHRegistration(
+        ohId: OHRegistration.idFor(keypair.publicKeyBytes, protocol24: old),
+        keypair: keypair,
+        expiresAtMs: DateTime.now()
+            .add(const Duration(days: 7))
+            .millisecondsSinceEpoch,
+        channelId: 'chan-$old',
+        serverEndpoint: 'node-0:59558',
+      );
+      await repo.save(stored);
+      final row = (await repo.getAllByConversationId('chan-$old')).single;
+      expect(
+        (await repo.toRegistration(row)).form,
+        old ? MailboxForm.v24 : MailboxForm.v23,
+      );
+
+      final same = OutboundHandleRepository(db, protocol24: old);
+      expect(
+        (await same.ensureOwnDescriptor(
+          _RegisteringFakeClient(),
+          'chan-$old',
+        ))!.handleId,
+        stored.ohId,
+      );
+      final switched = OutboundHandleRepository(db, protocol24: !old);
+      expect(
+        (await switched.ensureOwnDescriptor(
+          _RegisteringFakeClient(),
+          'chan-$old',
+        ))!.handleId,
+        isNot(stored.ohId),
+      );
+      expect(await repo.getAllByConversationId('chan-$old'), hasLength(2));
+    }
+  });
 }

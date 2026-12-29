@@ -13,7 +13,13 @@ import 'package:redpanda/shared/providers.dart';
 class OutboundHandleRepository {
   final db.AppDatabase _db;
 
-  OutboundHandleRepository(this._db);
+  OutboundHandleRepository(
+    this._db, {
+    // the protocol in use, see `providers.dart`
+    this.protocol24 = const bool.fromEnvironment('RP_PROTOCOL24'),
+  });
+
+  final bool protocol24;
 
   /// Conversations given up by [forgetConversation], until a mailbox is asked
   /// for again: an update still on its way must not store one.
@@ -225,7 +231,8 @@ class OutboundHandleRepository {
 
   /// Returns our own OH descriptor for [conversationId], registering a new OH via
   /// [client] if no valid one is persisted yet. A mailbox of an earlier app
-  /// version ([OHRegistration.isDerived] false) is never handed out.
+  /// version or of the other protocol ([OHRegistration.isOf]) is never handed
+  /// out.
   ///
   /// Returns null when registration is currently not possible (e.g. no
   /// connected Full Node) — callers should then fall back to a v1 QR code
@@ -241,7 +248,7 @@ class OutboundHandleRepository {
       ..sort((a, b) => b.expiresAt.compareTo(a.expiresAt));
     for (final row in valid) {
       final existing = await toRegistration(row);
-      if (!existing.isDerived) continue;
+      if (!existing.isOf(protocol24: protocol24)) continue;
       return OHDescriptor(
         serverEndpoint: row.serverEndpoint,
         handleId: existing.ohId,
