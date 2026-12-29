@@ -11,7 +11,7 @@ import 'package:test/test.dart';
 ///
 /// `test/fixtures/wire-registry.md` is a verbatim copy of redpandaj
 /// `src/main/resources/wire-registry.md` at commit
-/// 29dc16faeff120f47484bcc49efd6dac2b8a9a3c (pinned by [_fixtureSha256] so a
+/// 6eb51145a13112d8f26b6047ba789c72044fcdfd (pinned by [_fixtureSha256] so a
 /// hand-edit of the fixture cannot quietly agree with a wrong Dart value).
 /// When redpandaj adds or changes a command, copy the file again, update the
 /// SHA-256 and the commit above, then mirror the byte in Dart.
@@ -24,7 +24,7 @@ import 'package:test/test.dart';
 /// garlic table (`cmdForward` <-> `CMD_FORWARD`), everything else in the
 /// top-level table.
 const String _fixtureSha256 =
-    '93197b57d8474e4b115084a4249162636d2880e2dbd5ccd1eeaf5cb9af24bde4';
+    '46bd86374f3190b02d7d4251744a91be7d71bb3ce8dc4c57fc9f3777caab63a4';
 
 /// A Dart command-byte declaration, e.g. `static const int _cmdPing = 5;`.
 final RegExp _cmdDeclaration = RegExp(
