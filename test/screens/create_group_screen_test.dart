@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,21 @@ import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/screens/group/create_group_screen.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+/// A service whose group appears only when the test says so.
+class _SlowCreate implements GroupService {
+  final done = Completer<String>();
+
+  @override
+  Future<String> createGroup(
+    String name,
+    List<Channel> inviteChannels, {
+    void Function(Channel channel, {required bool retried})? onInviteNotSent,
+  }) => done.future;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 /// A service whose invites all stay unsent.
 class _UnsentInvites implements GroupService {
@@ -73,6 +90,57 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('does not replace a chat that was opened meanwhile', (
+    tester,
+  ) async {
+    final service = _SlowCreate();
+    final router = GoRouter(
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const Text('overview')),
+        GoRoute(
+          path: '/groups/create',
+          builder: (_, _) => const CreateGroupScreen(),
+        ),
+        GoRoute(
+          path: '/chat/:id',
+          builder: (_, s) => Text('chat ${s.pathParameters['id']}'),
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          channelsProvider.overrideWith(
+            (ref) => Stream.value([_contact('Bob', 2)]),
+          ),
+          groupServiceProvider.overrideWithValue(service),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    unawaited(router.push('/groups/create'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Runde');
+    await tester.tap(find.text('Bob'));
+    await tester.tap(find.text('Create group'));
+    await tester.pump();
+    unawaited(router.push('/chat/other'));
+    await tester.pumpAndSettle();
+
+    service.done.complete('group');
+    await tester.pumpAndSettle();
+    expect(find.text('chat other'), findsOneWidget);
+
+    router.pop();
+    await tester.pumpAndSettle();
+
+    expect(find.text('chat group'), findsOneWidget);
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('overview'), findsOneWidget);
   });
 
   testWidgets('says that a name takes too many bytes', (tester) async {

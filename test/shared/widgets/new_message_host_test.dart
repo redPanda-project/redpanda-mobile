@@ -456,6 +456,94 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('tapping closes a dialog on the page above the chat', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    unawaited(router.push('/chat/chan-mia'));
+    await tester.pumpAndSettle();
+    unawaited(router.push('/channels/chan-mia/status'));
+    await tester.pumpAndSettle();
+    unawaited(
+      showDialog<void>(
+        context: tester.element(find.text('status chan-mia')),
+        builder: (_) => const AlertDialog(title: Text('Really?')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await arrive(tester, [hello]);
+
+    await tester.tap(find.byType(NewMessageStrip));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Really?'), findsNothing);
+    expect(stack(), ['/', '/chat/chan-mia']);
+    await unmount(tester);
+  });
+
+  void background(WidgetTester tester) {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+  }
+
+  Future<void> foreground(WidgetTester tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  testWidgets('a pause inside the collect window keeps the messages for the '
+      'return', (tester) async {
+    await pumpApp(tester);
+    incoming.add(hello);
+    await tester.pump(const Duration(milliseconds: 100));
+    background(tester);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byType(NewMessageStrip), findsNothing);
+
+    await foreground(tester);
+
+    expect(find.text('See you soon'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('a strip that is up when the app is paused comes back on '
+      'return', (tester) async {
+    await pumpApp(tester);
+    await arrive(tester, [hello, hello]);
+    expect(find.text('2 new messages'), findsOneWidget);
+
+    background(tester);
+    // No frames are drawn while paused, so only the return can tell.
+    await tester.pump(const Duration(seconds: 10));
+    await foreground(tester);
+
+    expect(find.text('2 new messages'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('steady traffic keeps the strip up for 10 s at most', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await arrive(tester, [hello]);
+    await tester.pump(const Duration(seconds: 3));
+    await arrive(tester, [hello]);
+    await tester.pump(const Duration(seconds: 3));
+    await arrive(tester, [hello]);
+    expect(find.text('3 new messages'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(NewMessageStrip), findsNothing);
+    await unmount(tester);
+  });
+
   testWidgets('keeps clear of the notch', (tester) async {
     await pumpApp(tester);
     tester.view.padding = const FakeViewPadding(top: 47);

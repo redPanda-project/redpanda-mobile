@@ -25,11 +25,15 @@ class NewMessageHost extends ConsumerStatefulWidget {
   /// How long the strip stays after its last change.
   final Duration visible;
 
+  /// How long the strip stays at most in one go, however many messages come.
+  final Duration maxVisible;
+
   const NewMessageHost({
     super.key,
     required this.child,
     this.collect = const Duration(milliseconds: 500),
     this.visible = const Duration(seconds: 4),
+    this.maxVisible = const Duration(seconds: 10),
   });
 
   @override
@@ -56,7 +60,12 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
   final _pending = <NewMessage>[];
   Timer? _collectTimer;
   Timer? _hideTimer;
+  Timer? _maxTimer;
   _Strip? _strip;
+
+  /// The messages the visible strip stands for, to show it again after a
+  /// stay in the background.
+  final _shown = <NewMessage>[];
   int _nextId = 0;
   bool _background = false;
 
@@ -77,6 +86,7 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
     unawaited(_subscription?.cancel());
     _collectTimer?.cancel();
     _hideTimer?.cancel();
+    _maxTimer?.cancel();
     super.dispose();
   }
 
@@ -89,6 +99,11 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final wasBackground = _background;
     _background = _isBackground(state);
+    if (!wasBackground && _background && _strip != null) {
+      // Nobody sees the strip: show it again on return.
+      _pending.insertAll(0, _shown);
+      _hide();
+    }
     if (wasBackground && !_background) _scheduleFlush();
   }
 
@@ -122,7 +137,8 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
     if (_background || _pending.isEmpty) return;
     _collectTimer ??= Timer(widget.collect, () {
       _collectTimer = null;
-      unawaited(_flush());
+      // Paused meanwhile: keep them for the return.
+      if (!_background) unawaited(_flush());
     });
   }
 
@@ -171,6 +187,7 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
     if (!mounted) return;
 
     final previous = _strip;
+    _shown.addAll(known);
     final chats = {
       ...?previous?.chats,
       for (final message in known) message.conversationId,
@@ -193,11 +210,15 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
   void _show(_Strip strip) {
     _hideTimer?.cancel();
     _hideTimer = Timer(widget.visible, _hide);
+    // Steady traffic keeps the strip up only so long.
+    if (_strip == null) _maxTimer = Timer(widget.maxVisible, _hide);
     setState(() => _strip = strip);
   }
 
   void _hide() {
     _hideTimer?.cancel();
+    _maxTimer?.cancel();
+    _shown.clear();
     if (_strip != null) setState(() => _strip = null);
   }
 
@@ -212,15 +233,20 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
   }
 
   void _popTo(int index) {
+    // A dialog or sheet on top would swallow a pop: close those first.
+    _router.routerDelegate.navigatorKey.currentState?.popUntil(
+      (route) => route is! PopupRoute,
+    );
     final pops = _stack().length - 1 - index;
     for (var i = 0; i < pops; i++) {
       _router.pop();
     }
   }
 
-  /// Opens the chat. Pages already open stay, so nothing typed is lost; only
-  /// a chat that is open further down is not opened a second time but
-  /// returned to.
+  /// Opens the chat on top of the open pages, so they stay as they are; a chat
+  /// that is already open further down is returned to, never opened twice.
+  /// What was typed in a chat page that is left is kept by
+  /// [messageDraftsProvider].
   void _openChat(String conversationId) {
     final target = '/chat/$conversationId';
     final index = _stack().lastIndexOf(target);

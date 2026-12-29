@@ -9,6 +9,7 @@ import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda/shared/message_drafts.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/glass_surface.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -131,6 +132,58 @@ void main() {
       await unmount(tester);
     });
   }
+
+  group('drafts', () {
+    Future<void> reopen(WidgetTester tester) async {
+      await tester.pumpWidget(app(chatOpen: false));
+      await tester.pump();
+      await tester.pumpWidget(app());
+      await tester.pump();
+    }
+
+    testWidgets('the typed text is back when the chat is opened again', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'half a sentence');
+
+      await reopen(tester);
+
+      expect(find.text('half a sentence'), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('sending clears the draft', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'sent text');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+
+      await reopen(tester);
+
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
+      await unmount(tester);
+    });
+
+    testWidgets('another chat has its own draft', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'for channel-1');
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ChatScreen)),
+      );
+
+      expect(container.read(messageDraftsProvider), {
+        conversationUuid: 'for channel-1',
+      });
+      await unmount(tester);
+    });
+  });
 
   group('ChatScreen message status icons (MS06 lifecycle)', () {
     testWidgets('pending message shows a clock icon', (tester) async {

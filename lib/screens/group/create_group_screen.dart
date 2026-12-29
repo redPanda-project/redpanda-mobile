@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -20,8 +22,11 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
   final Set<String> _selectedChannelIds = {};
   bool _creating = false;
 
+  VoidCallback? _stopWaiting;
+
   @override
   void dispose() {
+    _stopWaiting?.call();
     _nameController.dispose();
     super.dispose();
   }
@@ -52,7 +57,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
           context,
         ).showSnackBar(SnackBar(content: Text(_inviteNotice(later, never))));
       }
-      context.pushReplacement('/chat/$groupId');
+      _openGroup(groupId);
     } catch (e) {
       if (!mounted) return;
       setState(() => _creating = false);
@@ -60,6 +65,39 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
         context,
       ).showSnackBar(SnackBar(content: Text('Could not create group: $e')));
     }
+  }
+
+  /// Replaces this page by the new group, but only while it is the page on
+  /// top: a chat opened meanwhile (new-message strip) must stay. Otherwise
+  /// the page waits until it is reached again and is replaced then.
+  void _openGroup(String groupId) {
+    final router = GoRouter.of(context);
+    final here = GoRouterState.of(context).matchedLocation;
+    bool onTop() =>
+        router
+            .routerDelegate
+            .currentConfiguration
+            .matches
+            .last
+            .matchedLocation ==
+        here;
+    if (onTop()) {
+      context.pushReplacement('/chat/$groupId');
+      return;
+    }
+    void check() {
+      if (!onTop()) return;
+      _stopWaiting?.call();
+      scheduleMicrotask(() {
+        if (mounted) context.pushReplacement('/chat/$groupId');
+      });
+    }
+
+    router.routerDelegate.addListener(check);
+    _stopWaiting = () {
+      router.routerDelegate.removeListener(check);
+      _stopWaiting = null;
+    };
   }
 
   String _inviteNotice(List<String> later, List<String> never) {
