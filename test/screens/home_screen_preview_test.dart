@@ -187,6 +187,30 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('the creator of a group, listed as "Me", is not called so', (
+    tester,
+  ) async {
+    await group('group-1', 'Hikers');
+    await db
+        .into(db.groupMembers)
+        .insert(
+          GroupMembersCompanion.insert(
+            groupId: 'group-1',
+            memberId: 'first-id',
+            displayName: 'Me',
+            x25519Pub: '00' * 32,
+            role: 0,
+          ),
+        );
+    await message('group-1', 'hello', 1, from: 'first-id');
+
+    await pumpHome(tester);
+
+    expect(find.text('Admin: hello'), findsOneWidget);
+    expect(find.textContaining('Me:'), findsNothing);
+    await unmount(tester);
+  });
+
   testWidgets('a long message is cut to one line', (tester) async {
     final mia = await channel(tester, 'Mia', 1);
     await message(mia, 'word ' * 100, 1);

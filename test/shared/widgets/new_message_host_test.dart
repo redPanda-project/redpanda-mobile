@@ -162,6 +162,33 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('the creator of a group, listed as "Me", is not called so', (
+    tester,
+  ) async {
+    await db
+        .into(db.groupMembers)
+        .insert(
+          GroupMembersCompanion.insert(
+            groupId: groupId,
+            memberId: 'member-first',
+            displayName: 'Me',
+            x25519Pub: '00' * 32,
+            role: 0,
+          ),
+        );
+    await pumpApp(tester);
+    await arrive(tester, [
+      const NewMessage(
+        conversationId: groupId,
+        content: 'hello',
+        senderMemberId: 'member-first',
+      ),
+    ]);
+
+    expect(find.text('Admin: hello'), findsOneWidget);
+    await unmount(tester);
+  });
+
   testWidgets('shows on other pages as well', (tester) async {
     await pumpApp(tester);
     unawaited(router.push('/settings'));

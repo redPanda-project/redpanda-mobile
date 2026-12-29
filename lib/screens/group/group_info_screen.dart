@@ -136,26 +136,62 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     if (!context.mounted) return;
     if (refused) return _refuseLeave(context);
     final noAdmin = await service.leavesNoAdmin(groupId);
+    final tellsFirst = await service.tellsOthersFirst(groupId);
     if (!context.mounted) return;
-    await _leave(context, ref, isOut: false, noAdmin: noAdmin);
+    await _leave(
+      context,
+      ref,
+      isOut: false,
+      noAdmin: noAdmin,
+      tellsFirst: tellsFirst,
+    );
   }
+
+  /// Whether to leave although the others cannot be told.
+  Future<bool> _askToLeaveUntold(BuildContext context) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Leave without telling the others?'),
+          content: const Text(
+            'This group is too large to tell them that you left, so they will '
+            'still see you as a member. The group and its messages are '
+            'deleted from this device. This cannot be undone.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Leave anyway'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 
   /// Leaves the group, or deletes it once [isOut]. [unconfirmed]: the others
   /// may not have the own leave. [noAdmin]: the group is left without one.
+  /// [tellsFirst]: the group stays until the others are told of the leave.
   Future<void> _leave(
     BuildContext context,
     WidgetRef ref, {
     required bool isOut,
     bool unconfirmed = false,
     bool noAdmin = false,
+    bool tellsFirst = false,
   }) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(isOut ? 'Delete group?' : 'Leave group?'),
         content: Text(
-          'The group and its messages are deleted from this device. This '
-          'cannot be undone. Other members keep their copies.'
+          '${tellsFirst ? 'You leave the group. Afterwards you can delete it '
+                    'here.' : 'The group and its messages are deleted from this '
+                    'device. This cannot be undone. Other members keep their '
+                    'copies.'}'
           '${unconfirmed ? ' The others may not know yet that you left.' : ''}'
           '${noAdmin ? ' Nobody will be able to manage it afterwards.' : ''}',
         ),
@@ -176,9 +212,21 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     try {
       final service = ref.read(groupServiceProvider);
       if (isOut) {
-        await service.deleteGroup(groupId);
+        final messenger = ScaffoldMessenger.of(context);
+        if (!await service.deleteGroup(groupId)) {
+          if (messenger.mounted) {
+            messenger.showSnackBar(
+              const SnackBar(content: Text('You are back in this group')),
+            );
+          }
+          return;
+        }
       } else {
         result = await service.leaveGroup(groupId);
+        if (result == GroupChangeResult.tooLarge) {
+          if (!context.mounted || !await _askToLeaveUntold(context)) return;
+          result = await service.leaveGroup(groupId, untold: true);
+        }
       }
     } catch (e) {
       debugPrint('Leaving the group failed: $e');

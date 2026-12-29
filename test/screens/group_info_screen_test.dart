@@ -20,6 +20,10 @@ class _FakeGroupService implements GroupService {
   Object? error;
   bool successorNeeded = false;
   bool noAdmin = false;
+  bool tellsFirst = false;
+
+  /// What [deleteGroup] answers.
+  bool deletes = true;
 
   /// Holds [mustNameAdminFirst] back.
   Completer<void>? preparing;
@@ -43,10 +47,24 @@ class _FakeGroupService implements GroupService {
   Future<bool> leavesNoAdmin(String groupId) async => noAdmin;
 
   @override
-  Future<void> deleteGroup(String groupId) => _answer('delete');
+  Future<bool> tellsOthersFirst(String groupId) async => tellsFirst;
 
   @override
-  Future<GroupChangeResult> leaveGroup(String groupId) => _answer('leave');
+  Future<bool> deleteGroup(String groupId) async {
+    await _answer('delete');
+    return deletes;
+  }
+
+  /// [result] is the answer without consent to tell nobody.
+  @override
+  Future<GroupChangeResult> leaveGroup(
+    String groupId, {
+    bool untold = false,
+  }) async {
+    if (!untold) return _answer('leave');
+    asked.add('leave untold');
+    return GroupChangeResult.done;
+  }
 
   @override
   Future<GroupChangeResult> removeMember(String groupId, String memberId) =>
@@ -378,6 +396,50 @@ void main() {
     'deleting after a removal deletes',
     (tester) => delete(tester, leaving: false),
   );
+
+  testWidgets('a delete which keeps the group stays and says why', (
+    tester,
+  ) async {
+    service.deletes = false;
+    await seedGroup(db, isOut: true);
+    await pumpRouted(tester, leaving: false);
+    await tap(tester, find.text('Delete group'));
+    await tap(tester, find.text('Delete'));
+    expect(find.text('You are back in this group'), findsOneWidget);
+    expect(find.text('home'), findsNothing);
+    await unmount(tester);
+  });
+
+  const toldFirst = 'You leave the group. Afterwards you can delete it here.';
+
+  testWidgets('a leave the others are told of first does not say that it '
+      'deletes', (tester) async {
+    service.tellsFirst = true;
+    await seedGroup(db);
+    await pumpScreen(tester);
+    await tap(tester, find.text('Leave group'));
+    expect(find.text(toldFirst), findsOneWidget);
+    expect(find.textContaining('deleted from this device'), findsNothing);
+    await unmount(tester);
+  });
+
+  for (final consent in [true, false]) {
+    testWidgets('leaving without telling the others needs consent: $consent', (
+      tester,
+    ) async {
+      service.tellsFirst = true;
+      service.result = GroupChangeResult.tooLarge;
+      await seedGroup(db);
+      await pumpRouted(tester, leaving: false);
+      await tap(tester, find.text('Leave group'));
+      await tap(tester, find.text('Leave'));
+      expect(find.textContaining('too large to tell them'), findsOneWidget);
+      await tap(tester, find.text(consent ? 'Leave anyway' : 'Cancel'));
+      expect(service.asked, ['leave', if (consent) 'leave untold']);
+      expect(find.text('home'), consent ? findsOneWidget : findsNothing);
+      await unmount(tester);
+    });
+  }
 
   testWidgets('one of two admins is asked as before', (tester) async {
     await seedGroup(

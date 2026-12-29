@@ -14,8 +14,10 @@ class LastMessage {
   /// own messages and when the sender is not (or no longer) a member.
   final String? senderName;
 
-  /// True for an incoming group message (it has a sender id).
-  final bool fromGroupMember;
+  /// The group and member who wrote an incoming group message.
+  final ({String groupId, String memberId})? sender;
+
+  bool get fromGroupMember => sender != null;
 
   /// The group whose change line this is; [content] is then the data of the
   /// line, not a text. Null for a message.
@@ -25,7 +27,7 @@ class LastMessage {
     required this.content,
     required this.outgoing,
     this.senderName,
-    this.fromGroupMember = false,
+    this.sender,
     this.changeOfGroup,
   });
 }
@@ -80,8 +82,13 @@ class ConversationPreviewRepository {
                 outgoing:
                     row.read<int>('direction') == MessageDirection.outgoing,
                 senderName: row.readNullable<String>('sender_name'),
-                fromGroupMember:
-                    row.readNullable<String>('sender_member_id') != null,
+                sender: switch (row.readNullable<String>('sender_member_id')) {
+                  null => null,
+                  final id => (
+                    groupId: row.read<String>('conversation_id'),
+                    memberId: id,
+                  ),
+                },
                 changeOfGroup: row.read<int>('type') == MessageType.groupChange
                     ? row.read<String>('conversation_id')
                     : null,
@@ -102,14 +109,27 @@ class ConversationPreviewRepository {
     return channel == null ? null : ConversationLabel(channel.label);
   }
 
-  /// Display name of group member [memberId], or null.
-  Future<String?> memberName(String groupId, String memberId) async {
+  /// The name to show for group member [memberId], as the chat has it.
+  Future<String> memberName(String groupId, String memberId) async {
     final row =
         await (_db.select(_db.groupMembers)..where(
               (t) => t.groupId.equals(groupId) & t.memberId.equals(memberId),
             ))
             .getSingleOrNull();
-    return row?.displayName;
+    final group = await (_db.select(
+      _db.groupChannels,
+    )..where((t) => t.groupId.equals(groupId))).getSingleOrNull();
+    final channel = group?.inviterChannel;
+    final inviter = channel == null
+        ? null
+        : await (_db.select(
+            _db.channels,
+          )..where((t) => t.conversationId.equals(channel))).getSingleOrNull();
+    return GroupNames(
+      myMemberId: group?.myMemberId ?? '',
+      inviterId: group?.inviterId,
+      inviterLabel: inviter?.label,
+    ).of(memberId, row?.displayName);
   }
 }
 
