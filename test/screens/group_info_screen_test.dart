@@ -2,102 +2,191 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
-import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/screens/group/group_info_screen.dart';
 import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
-/// Refuses every removal as too large and notes the groups that are left.
-class _RefusingGroupService implements GroupService {
-  final List<String> left = [];
+import '../helpers/group_seed.dart';
+import '../helpers/test_database.dart';
 
-  @override
-  Future<GroupChangeResult> leaveGroup(String groupId) async {
-    left.add(groupId);
-    return GroupChangeResult.done;
+/// Notes what is asked for and answers every change with [result].
+class _FakeGroupService implements GroupService {
+  GroupChangeResult result = GroupChangeResult.done;
+  Object? error;
+  final List<String> asked = [];
+
+  Future<GroupChangeResult> _answer(String what) async {
+    asked.add(what);
+    if (error case final e?) throw e;
+    return result;
   }
 
   @override
-  Future<GroupChangeResult> removeMember(
+  Future<GroupChangeResult> leaveGroup(String groupId) => _answer('leave');
+
+  @override
+  Future<GroupChangeResult> removeMember(String groupId, String memberId) =>
+      _answer('remove $memberId');
+
+  @override
+  Future<GroupChangeResult> setAdmin(
     String groupId,
     String memberId,
-  ) async => GroupChangeResult.tooLarge;
+    bool admin,
+  ) => _answer('admin $memberId $admin');
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
-  Future<void> pumpScreen(
-    WidgetTester tester, {
-    String? pending,
-    GroupService? service,
-  }) async {
-    GroupMemberRow member(String id, String name, int role) => GroupMemberRow(
-      groupId: 'g',
-      memberId: id,
-      displayName: name,
-      x25519Pub: '',
-      role: role,
-    );
-    final members = [
-      member('me', 'Me', GroupMemberInfo.roleAdmin),
-      member('bob', 'Bob', GroupMemberInfo.roleMember),
-      for (var i = 0; i < 14; i++)
-        member('m$i', 'Member $i', GroupMemberInfo.roleMember),
-    ];
-    final group = GroupChannelRow(
-      groupId: 'g',
-      label: 'Runde',
-      isAdmin: true,
-      myMemberId: 'me',
-      mySignSeed: '',
-      myX25519Priv: '',
-      keyEpoch: 1,
-      pendingRotations: pending,
-      createdAt: DateTime(2026),
-      secondAdminSuggested: false,
-      isOut: false,
-      hasQueued: false,
-    );
+  late AppDatabase db;
+  late _FakeGroupService service;
+
+  setUp(() {
+    db = createTestDatabase();
+    service = _FakeGroupService();
+  });
+  tearDown(() => db.close());
+
+  Future<void> pumpScreen(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          groupsProvider.overrideWith((ref) => Stream.value([group])),
-          groupMembersProvider.overrideWith(
-            (ref, groupId) => Stream.value(members),
-          ),
-          groupServiceProvider.overrideWithValue(
-            service ?? _RefusingGroupService(),
-          ),
+          dbProvider.overrideWithValue(db),
+          groupServiceProvider.overrideWithValue(service),
         ],
         child: const MaterialApp(home: GroupInfoScreen(groupId: 'g')),
       ),
     );
-    await tester.pumpAndSettle();
+    await settle(tester);
+  }
+
+  Finder menuOf(String name) => find.descendant(
+    of: find.widgetWithText(ListTile, name),
+    matching: find.byType(PopupMenuButton<VoidCallback>),
+  );
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.tap(finder);
+    await settle(tester);
   }
 
   Future<void> removeBob(WidgetTester tester) async {
-    await tester.tap(find.byIcon(Icons.person_remove).first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove'));
-    await tester.pumpAndSettle();
+    await tap(tester, menuOf('Bob'));
+    await tap(tester, find.text('Remove from group'));
+    await tap(tester, find.text('Remove'));
   }
 
+  testWidgets('the number of members, and waiting before the first change', (
+    tester,
+  ) async {
+    await seedGroup(db);
+    await pumpScreen(tester);
+    expect(find.text('3 members'), findsOneWidget);
+    expect(find.textContaining('epoch'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('a group without its first change is waiting', (tester) async {
+    await seedGroup(db, keyEpoch: 0, members: {'me': ('Me', plain)});
+    await pumpScreen(tester);
+    expect(find.text('Waiting to join…'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('an admin makes a member an admin without being asked again', (
+    tester,
+  ) async {
+    await seedGroup(db);
+    await pumpScreen(tester);
+    await tap(tester, menuOf('Bob'));
+    await tap(tester, find.text('Make admin'));
+    expect(service.asked, ['admin bob true']);
+    expect(find.byType(AlertDialog), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('another admin, also the first, can lose the role or be '
+      'removed, the removal after a question', (tester) async {
+    await seedGroup(
+      db,
+      members: {'me': ('Me', otherAdmin), 'first': ('Ann', admin)},
+    );
+    await pumpScreen(tester);
+    await tap(tester, menuOf('Ann'));
+    await tap(tester, find.text('Remove as admin'));
+    expect(service.asked, ['admin first false']);
+
+    await tap(tester, menuOf('Ann'));
+    await tap(tester, find.text('Remove from group'));
+    expect(
+      find.text('They can no longer read new messages or write to the group.'),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Cancel'));
+    expect(service.asked, hasLength(1));
+    await unmount(tester);
+  });
+
+  testWidgets('the own entry offers only giving up the role, and only with '
+      'another admin', (tester) async {
+    await seedGroup(
+      db,
+      members: {'me': ('Me', admin), 'bob': ('Bob', otherAdmin)},
+    );
+    await pumpScreen(tester);
+    await tap(tester, menuOf('Me (you)'));
+    expect(find.text('Remove from group'), findsNothing);
+    await tap(tester, find.text('Remove as admin'));
+    expect(service.asked, ['admin me false']);
+    await unmount(tester);
+  });
+
+  testWidgets('the last admin has no menu of its own', (tester) async {
+    await seedGroup(db);
+    await pumpScreen(tester);
+    expect(menuOf('Me (you)'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('a member has no menus', (tester) async {
+    await seedGroup(db, members: {'me': ('Me', plain), 'a': ('Ann', admin)});
+    await pumpScreen(tester);
+    expect(find.byType(PopupMenuButton<VoidCallback>), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('a failure is told without the exception', (tester) async {
+    service.error = StateError('internal');
+    await seedGroup(db);
+    await pumpScreen(tester);
+    await removeBob(tester);
+    expect(
+      find.text('Could not remove Bob. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('internal'), findsNothing);
+    await unmount(tester);
+  });
+
   const notice =
-      'This group is too large for its last key change. Messages no longer '
+      'This group is too large for the last change. New messages no longer '
       'reach the other members. Removing a member may help; otherwise create '
       'a new group with up to 9 members.';
 
   testWidgets('a removal in a group that is too large says so and keeps the '
       'member', (tester) async {
+    service.result = GroupChangeResult.tooLarge;
+    await seedGroup(db);
     await pumpScreen(tester);
     expect(find.text(notice), findsNothing);
     await removeBob(tester);
 
     expect(
       find.text(
-        'Could not remove Bob: this group is too large (16 members). '
+        'Could not remove Bob: this group is too large (3 members). '
         'Nothing was changed; the group keeps working, and Bob stays a '
         'member and can still read new messages. To continue without them, '
         'create a new group with up to 9 members.',
@@ -105,33 +194,29 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Bob'), findsOneWidget);
+    await unmount(tester);
   });
 
   testWidgets('a group with an oversize pending box shows a notice to its '
       'admin', (tester) async {
-    await pumpScreen(tester, pending: '{"bob":"${'00' * 4000}"}');
+    service.result = GroupChangeResult.tooLarge;
+    await seedGroup(db, pending: '{"bob":"${'00' * 4000}"}');
+    await pumpScreen(tester);
     expect(find.text(notice), findsOneWidget);
     await removeBob(tester);
-
     expect(
-      find.text(
-        'Could not remove Bob: this group is too large (16 members). '
-        'Nothing was changed, and Bob stays a member. To continue without '
-        'them, create a new group with up to 9 members.',
-      ),
+      find.textContaining('Nothing was changed, and Bob stays a member.'),
       findsOneWidget,
     );
+    await unmount(tester);
   });
 
   testWidgets('leaving says what is deleted, and cancelling keeps the group', (
     tester,
   ) async {
-    final service = _RefusingGroupService();
-    await pumpScreen(tester, service: service);
-
-    await tester.scrollUntilVisible(find.text('Leave group'), 300);
-    await tester.tap(find.text('Leave group'));
-    await tester.pumpAndSettle();
+    await seedGroup(db, members: {'me': ('Me', plain), 'a': ('Ann', admin)});
+    await pumpScreen(tester);
+    await tap(tester, find.text('Leave group'));
     expect(
       find.text(
         'The group and its messages are deleted from this device. This '
@@ -139,10 +224,67 @@ void main() {
       ),
       findsOneWidget,
     );
-
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(service.left, isEmpty);
+    await tap(tester, find.text('Cancel'));
+    expect(service.asked, isEmpty);
     expect(find.byType(AlertDialog), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('the last admin is told to name another before anything '
+      'happens', (tester) async {
+    await seedGroup(db);
+    await pumpScreen(tester);
+    await tap(tester, find.text('Leave group'));
+    expect(find.text('Make someone else admin first'), findsOneWidget);
+    await tap(tester, find.text('OK'));
+    expect(service.asked, isEmpty);
+    await unmount(tester);
+  });
+
+  testWidgets('one of two admins is asked as before', (tester) async {
+    await seedGroup(
+      db,
+      members: {'me': ('Me', admin), 'bob': ('Bob', otherAdmin)},
+    );
+    await pumpScreen(tester);
+    await tap(tester, find.text('Leave group'));
+    expect(find.text('Leave group?'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('a removed member sees it and can delete the group', (
+    tester,
+  ) async {
+    await seedGroup(db, isOut: true);
+    await pumpScreen(tester);
+    expect(find.text('You were removed from this group'), findsOneWidget);
+    expect(find.byType(PopupMenuButton<VoidCallback>), findsNothing);
+    expect(find.byIcon(Icons.edit), findsNothing);
+    expect(find.text('Leave group'), findsNothing);
+    await tap(tester, find.text('Delete group'));
+    expect(find.text('Delete group?'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('a waiting change is said in one line', (tester) async {
+    await seedGroup(db, hasQueued: true);
+    await pumpScreen(tester);
+    expect(
+      find.text('Will be done as soon as you are connected'),
+      findsOneWidget,
+    );
+    await unmount(tester);
+  });
+
+  testWidgets('the update hint is at the flagged member only', (tester) async {
+    await seedGroup(db, behind: '["bob"]');
+    await pumpScreen(tester);
+    Finder hintOf(String name) => find.descendant(
+      of: find.widgetWithText(ListTile, name),
+      matching: find.textContaining('May need to update the app'),
+    );
+    expect(hintOf('Bob'), findsOneWidget);
+    expect(find.textContaining('May need to update the app'), findsOneWidget);
+    await unmount(tester);
   });
 }

@@ -1,14 +1,17 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/group_repository.dart';
+import 'package:redpanda/screens/group/group_actions.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart'
     show GroupChangeResult, maxNewGroupMembers;
 
-/// Member list plus admin controls (rename / remove members / leave) for
-/// one group (MS08).
+/// Member list plus admin controls (rename, admins, remove members) and
+/// leaving for one group (MS08).
 class GroupInfoScreen extends ConsumerWidget {
   final String groupId;
 
@@ -22,20 +25,28 @@ class GroupInfoScreen extends ConsumerWidget {
       builder: (context) => _RenameGroupDialog(initialName: group.label),
     );
     if (newName == null || newName.isEmpty || newName == group.label) return;
-    try {
-      final result = await ref
-          .read(groupServiceProvider)
-          .renameGroup(groupId, newName);
-      if (result == GroupChangeResult.tooLarge) {
-        throw StateError('this group is too large for the change');
-      }
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Rename failed: $e')));
-    }
+    final members = await ref.read(groupRepositoryProvider).getMembers(groupId);
+    if (!context.mounted) return;
+    await runGroupChange(
+      context,
+      () => ref.read(groupServiceProvider).renameGroup(groupId, newName),
+      failed: 'Could not rename the group. Please try again.',
+      tooLarge: groupTooLargeText(members.length),
+    );
   }
+
+  Future<void> _setAdmin(
+    BuildContext context,
+    WidgetRef ref,
+    String memberId,
+    bool admin,
+    int memberCount,
+  ) => runGroupChange(
+    context,
+    () => ref.read(groupServiceProvider).setAdmin(groupId, memberId, admin),
+    failed: 'Could not change the admin. Please try again.',
+    tooLarge: groupTooLargeText(memberCount),
+  );
 
   Future<void> _removeMember(
     BuildContext context,
@@ -50,8 +61,7 @@ class GroupInfoScreen extends ConsumerWidget {
       builder: (context) => AlertDialog(
         title: Text('Remove $displayName?'),
         content: const Text(
-          'The group key is rotated — the removed member cannot read new '
-          'messages.',
+          'They can no longer read new messages or write to the group.',
         ),
         actions: [
           TextButton(
@@ -65,41 +75,49 @@ class GroupInfoScreen extends ConsumerWidget {
         ],
       ),
     );
-    if (confirmed != true) return;
-    try {
-      final result = await ref
-          .read(groupServiceProvider)
-          .removeMember(groupId, memberId);
-      if (result != GroupChangeResult.tooLarge || !context.mounted) return;
-      final consequence = stuck
-          ? 'Nothing was changed, and $displayName stays a member.'
-          : 'Nothing was changed; the group keeps working, and $displayName '
-                'stays a member and can still read new messages.';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 10),
-          content: Text(
-            'Could not remove $displayName: this group is too large '
-            '($memberCount members). '
-            '$consequence '
-            'To continue without them, create a new group with up to '
-            '$maxNewGroupMembers members.',
-          ),
-        ),
-      );
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Remove failed: $e')));
-    }
+    if (confirmed != true || !context.mounted) return;
+    final consequence = stuck
+        ? 'Nothing was changed, and $displayName stays a member.'
+        : 'Nothing was changed; the group keeps working, and $displayName '
+              'stays a member and can still read new messages.';
+    await runGroupChange(
+      context,
+      () => ref.read(groupServiceProvider).removeMember(groupId, memberId),
+      failed: 'Could not remove $displayName. Please try again.',
+      tooLarge:
+          'Could not remove $displayName: this group is too large '
+          '($memberCount members). '
+          '$consequence '
+          'To continue without them, create a new group with up to '
+          '$maxNewGroupMembers members.',
+    );
   }
 
-  Future<void> _leave(BuildContext context, WidgetRef ref) async {
+  /// The last admin of a group with others has to name a successor first.
+  Future<void> _refuseLeave(BuildContext context) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Make someone else admin first'),
+      content: const Text('Then you can leave the group.'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('OK'),
+        ),
+      ],
+    ),
+  );
+
+  /// Leaves the group, or deletes it once [isOut].
+  Future<void> _leave(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool isOut,
+  }) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Leave group?'),
+        title: Text(isOut ? 'Delete group?' : 'Leave group?'),
         content: const Text(
           'The group and its messages are deleted from this device. This '
           'cannot be undone. Other members keep their copies.',
@@ -111,7 +129,7 @@ class GroupInfoScreen extends ConsumerWidget {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Leave'),
+            child: Text(isOut ? 'Delete' : 'Leave'),
           ),
         ],
       ),
@@ -121,24 +139,29 @@ class GroupInfoScreen extends ConsumerWidget {
     try {
       result = await ref.read(groupServiceProvider).leaveGroup(groupId);
     } catch (e) {
+      debugPrint('Leaving the group failed: $e');
       if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Leave failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not ${isOut ? 'delete' : 'leave'} the group. '
+            'Please try again.',
+          ),
+        ),
+      );
       return;
     }
     if (!context.mounted) return;
-    final stays = result == GroupChangeResult.lastAdmin
-        ? 'Make someone else admin first.'
-        : null;
-    if (stays != null || result == GroupChangeResult.queued) {
+    // Another admin may have gone since the screen was built.
+    if (result == GroupChangeResult.lastAdmin) return _refuseLeave(context);
+    if (result == GroupChangeResult.queued) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(stays ?? 'Could not leave yet. It finishes by itself.'),
+        const SnackBar(
+          content: Text('Could not leave yet. It finishes by itself.'),
         ),
       );
     }
-    if (stays == null) context.go('/');
+    context.go('/');
   }
 
   @override
@@ -148,9 +171,17 @@ class GroupInfoScreen extends ConsumerWidget {
     final group = groupsAsync.value
         ?.where((g) => g.groupId == groupId)
         .firstOrNull;
-    final isAdmin = group?.isAdmin ?? false;
+    final isOut = group?.isOut ?? false;
+    final isAdmin = (group?.isAdmin ?? false) && !isOut;
+    final left =
+        isOut && (ref.watch(groupLeftProvider(groupId)).value ?? false);
+    final behind = {
+      if (group?.behind case final json?) ...(jsonDecode(json) as List),
+    };
     final names = ref.watch(groupNamesProvider(groupId)).value;
     String nameOf(GroupMemberRow m) => names?.of(m.memberId) ?? m.displayName;
+    bool adminEntry(GroupMemberRow m) =>
+        GroupRepository.memberToInfo(m).isAdmin;
     final stuck =
         isAdmin && group != null && GroupRepository.isKeyChangeStuck(group);
 
@@ -161,83 +192,132 @@ class GroupInfoScreen extends ConsumerWidget {
           if (isAdmin)
             IconButton(
               icon: const Icon(Icons.edit),
+              tooltip: 'Rename group',
               onPressed: () => _rename(context, ref),
             ),
         ],
       ),
       body: membersAsync.when(
-        data: (members) => ListView(
-          children: [
-            if (group != null)
-              ListTile(
-                leading: const Icon(Icons.key),
-                title: Text('Key epoch ${group.keyEpoch}'),
-                subtitle: Text(
-                  group.keyEpoch == 0
-                      ? 'Waiting for the group key…'
-                      : '${members.length} member(s)',
+        data: (members) {
+          final admins = members.where(adminEntry).length;
+          final lastAdmin =
+              isAdmin &&
+              group!.keyEpoch > 0 &&
+              members.length > 1 &&
+              admins == 1;
+
+          Widget? menu(GroupMemberRow member) {
+            final self = member.memberId == group?.myMemberId;
+            final admin = adminEntry(member);
+            if (!isAdmin || self && (!admin || admins < 2)) return null;
+            return PopupMenuButton<VoidCallback>(
+              onSelected: (action) => action(),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: () => _setAdmin(
+                    context,
+                    ref,
+                    member.memberId,
+                    !admin,
+                    members.length,
+                  ),
+                  child: Text(admin ? 'Remove as admin' : 'Make admin'),
                 ),
-              ),
-            if (stuck)
-              const ListTile(
-                leading: Icon(Icons.warning, color: Colors.orange),
-                title: Text(
-                  'This group is too large for its last key change. Messages '
-                  'no longer reach the other members. Removing a member may '
-                  'help; otherwise create a new group with up to '
-                  '$maxNewGroupMembers members.',
-                ),
-              ),
-            const Divider(),
-            for (final member in members)
-              ListTile(
-                leading: CircleAvatar(
-                  child: Text(
-                    nameOf(member).isNotEmpty
-                        ? nameOf(member)[0].toUpperCase()
-                        : '?',
+                if (!self)
+                  PopupMenuItem(
+                    value: () => _removeMember(
+                      context,
+                      ref,
+                      member.memberId,
+                      nameOf(member),
+                      members.length,
+                      stuck,
+                    ),
+                    child: const Text('Remove from group'),
+                  ),
+              ],
+            );
+          }
+
+          return ListView(
+            children: [
+              if (group != null)
+                ListTile(
+                  leading: const Icon(Icons.people),
+                  title: Text(
+                    isOut
+                        ? groupOutText(left: left)
+                        : group.keyEpoch == 0
+                        ? 'Waiting to join…'
+                        : members.length == 1
+                        ? '1 member'
+                        : '${members.length} members',
                   ),
                 ),
+              if (group != null && group.hasQueued && !isOut)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.schedule),
+                  title: Text(
+                    'Will be done as soon as you are connected',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              if (stuck)
+                const ListTile(
+                  leading: Icon(Icons.warning, color: Colors.orange),
+                  title: Text(
+                    'This group is too large for the last change. New '
+                    'messages no longer reach the other members. Removing a '
+                    'member may help; otherwise create a new group with up to '
+                    '$maxNewGroupMembers members.',
+                  ),
+                ),
+              const Divider(),
+              for (final member in members)
+                ListTile(
+                  leading: CircleAvatar(
+                    child: Text(
+                      nameOf(member).isNotEmpty
+                          ? nameOf(member)[0].toUpperCase()
+                          : '?',
+                    ),
+                  ),
+                  title: Text(
+                    member.memberId == group?.myMemberId
+                        ? '${nameOf(member)} (you)'
+                        : nameOf(member),
+                  ),
+                  subtitle: Text(
+                    [
+                      adminEntry(member) ? 'Admin' : 'Member',
+                      if (!isOut &&
+                          member.memberId != group?.myMemberId &&
+                          behind.contains(member.memberId))
+                        'May need to update the app',
+                    ].join('\n'),
+                  ),
+                  trailing: menu(member),
+                ),
+              const Divider(),
+              ListTile(
+                leading: Icon(
+                  isOut ? Icons.delete : Icons.logout,
+                  color: Colors.red,
+                ),
                 title: Text(
-                  member.memberId == group?.myMemberId
-                      ? '${nameOf(member)} (you)'
-                      : nameOf(member),
+                  isOut ? 'Delete group' : 'Leave group',
+                  style: const TextStyle(color: Colors.red),
                 ),
-                subtitle: Text(
-                  GroupRepository.memberToInfo(member).isAdmin
-                      ? 'Admin'
-                      : 'Member',
-                ),
-                trailing:
-                    isAdmin &&
-                        member.memberId != group?.myMemberId &&
-                        !GroupRepository.memberToInfo(member).isAdmin
-                    ? IconButton(
-                        icon: const Icon(Icons.person_remove),
-                        onPressed: () => _removeMember(
-                          context,
-                          ref,
-                          member.memberId,
-                          nameOf(member),
-                          members.length,
-                          stuck,
-                        ),
-                      )
-                    : null,
+                onTap: () => lastAdmin
+                    ? _refuseLeave(context)
+                    : _leave(context, ref, isOut: isOut),
               ),
-            const Divider(),
-            ListTile(
-              leading: const Icon(Icons.logout, color: Colors.red),
-              title: const Text(
-                'Leave group',
-                style: TextStyle(color: Colors.red),
-              ),
-              onTap: () => _leave(context, ref),
-            ),
-          ],
-        ),
+            ],
+          );
+        },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
+        error: (_, _) => const Center(child: Text('Could not load the group.')),
       ),
     );
   }

@@ -588,6 +588,25 @@ final suggestSecondAdminProvider = FutureProvider.family<bool, String>((
   return ref.watch(groupRepositoryProvider).suggestSecondAdmin(groupId);
 });
 
+/// Whether this device is out of the group because it left itself.
+final groupLeftProvider = FutureProvider.family<bool, String>((
+  ref,
+  groupId,
+) async {
+  final groups = await ref.watch(groupsProvider.future);
+  final group = groups.where((g) => g.groupId == groupId).firstOrNull;
+  if (group == null || !group.isOut) return false;
+  final db = ref.watch(dbProvider);
+  final lines =
+      await (db.select(db.messages)..where(
+            (t) =>
+                t.conversationId.equals(groupId) &
+                t.type.equals(MessageType.groupChange),
+          ))
+          .get();
+  return lines.any((l) => isOwnLeaveLine(l.content, group.myMemberId));
+});
+
 /// All groups this device is a member of, as a live stream.
 final groupsProvider = StreamProvider<List<GroupChannelRow>>((ref) {
   return ref.watch(groupRepositoryProvider).watchGroups();
