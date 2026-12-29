@@ -717,6 +717,9 @@ void main() {
         // Not yet through: the flag stays.
         group('waiting', 1, 0),
         own('waiting', 1),
+        // Joined, no key yet.
+        group('joiner', 0, 0),
+        own('joiner', 1),
       ]);
       addTearDown(db.close);
 
@@ -729,6 +732,7 @@ void main() {
           'member': false,
           'further': true,
           'waiting': true,
+          'joiner': false,
         },
       );
     },
