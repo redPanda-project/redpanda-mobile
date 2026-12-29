@@ -127,7 +127,8 @@ class GroupIntents {
   /// The first queued intent has nothing to do.
   void drop() => _queue.removeAt(0);
 
-  /// A step of `GroupHistory.settle`, which is what to call. Queues again, in their original order, the intents whose record is not
+  /// A step of `GroupHistory.settle`, which is what to call. Queues again, in
+  /// their original order, the intents whose record is not
   /// on [path], and returns them.
   List<GroupIntent> requeueLost(List<GroupRecord> path) {
     final onPath = {for (final r in path) r.id};

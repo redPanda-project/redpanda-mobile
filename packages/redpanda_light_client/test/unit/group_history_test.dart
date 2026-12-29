@@ -284,13 +284,57 @@ void main() {
       final next = _rec(won, 'A', 'A* B+ C+ E X');
       // The newcomer knows only the inviter whose change lost.
       final inviter = won.id == one.id ? 'C' : 'B';
-      final lost = won.id == one.id ? two : one;
       final from = _base('$inviter+ X', epoch: 0);
       final h = _history(from, [one, two, next]);
       expect(h.head.id, next.id);
-      expect(h.path.map((r) => r.id), [from.id, lost.id, won.id, next.id]);
+      expect(h.path.map((r) => r.id), [from.id, won.id, next.id]);
       // Ageing does not take the newcomer back.
       h.prune(8 * _day);
+      expect(h.head.id, next.id);
+    });
+
+    test('invited twice, nothing following: the winner counts', () {
+      final one = _rec(p, 'B', 'A* B+ C+ X');
+      final two = _rec(p, 'C', 'A* B+ C+ X');
+      final won = _head(base, [p, one, two]);
+      final lost = won.id == one.id ? two : one;
+      // The losing branch may have grown before its author heard.
+      final grown = _rec(lost, lost.id == one.id ? 'B' : 'C', 'A* B+ C+ X Y');
+      for (final inviter in ['B', 'C']) {
+        final from = _base('$inviter+ X', epoch: 0);
+        expect(_history(from, [one, two]).head.id, won.id);
+        expect(_history(from, [one, two, grown]).head.id, won.id);
+      }
+    });
+
+    test('changes without a parent id age', () {
+      final h = _history(base, []);
+      var before = base;
+      for (var day = 5; day <= 200; day += 5) {
+        final next = _rec(
+          null,
+          'A',
+          'A* B',
+          epoch: before.epoch + 1,
+          at: day * _day,
+        );
+        h.add(next);
+        h.prune(day * _day);
+        before = next;
+      }
+      expect(h.head.id, before.id);
+      expect(h.path.length, lessThanOrEqualTo(3));
+    });
+
+    test('after a competitor that came too late the next change counts', () {
+      final a = _rec(p, 'A', 'A* B+ C+ D', at: _day);
+      final b = _rec(p, 'B', 'A* B+ C+ E', at: _day);
+      final won = _head(base, [p, a, b]);
+      final kept = won.id == a.id ? b : a;
+      final h = _history(base, [p, kept])..prune(9 * _day);
+      expect(h.add(won), isFalse);
+      final next = _rec(won, 'C', 'A* B+ C+ D E', at: 9 * _day);
+      h.add(next);
       expect(h.head.id, next.id);
     });
 

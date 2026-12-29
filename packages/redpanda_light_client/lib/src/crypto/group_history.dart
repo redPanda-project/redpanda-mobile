@@ -63,10 +63,16 @@ class GroupHistory {
   int get highestEpoch => _highestEpoch;
 
   /// Whether the record is held afterwards. Not held are a list without a
-  /// signer, one more than [maxAhead] above the head and one which is at once
-  /// the oldest beyond [maxOffPath].
+  /// signer, one more than [maxAhead] above the head, one which is at once
+  /// the oldest beyond [maxOffPath], and one that competes with the base: it
+  /// came too late, and what is built on it is to count as a new root.
   bool add(GroupRecord record) {
+    if (_records.containsKey(record.id)) return true;
     if (record.epoch - _headEpoch > maxAhead) return false;
+    if (record.parentId != null && record.parentId == _base.parentId) {
+      _see([record]);
+      return false;
+    }
     if (_insert(record)) {
       _evict();
       if (_records.containsKey(record.id)) _see([record]);
@@ -282,9 +288,19 @@ class GroupHistory {
             .removeLast()
             .where((r) => !compared.contains(r.id))
             .toList();
-        final eligible = siblings
-            .where((r) => adminIds.contains(r.signerIdHex))
-            .toList();
+        // Who is an admin in one that counts was most likely one before too.
+        final known = {...adminIds};
+        var eligible = <GroupRecord>[];
+        while (true) {
+          final now = siblings
+              .where((r) => known.contains(r.signerIdHex))
+              .toList();
+          if (now.length == eligible.length) break;
+          eligible = now;
+          for (final r in now) {
+            known.addAll(r.adminIds);
+          }
+        }
         if (eligible.isEmpty) {
           // None can be accepted: what was built on them counts as roots.
           open.addAll([
@@ -293,7 +309,7 @@ class GroupHistory {
           ]);
           continue;
         }
-        final chain = _descend(_winner(eligible, adminIds, children), children);
+        final chain = _descend(_winner(eligible, known, children), children);
         if (chain.last.epoch <= path.last.epoch) continue;
         final first = chain.first, best = tree?.first;
         if (best == null ||
@@ -374,7 +390,10 @@ class GroupHistory {
       // A sibling taken later must not be left behind the new base.
       for (var j = i + 1; j < path.length; j++) {
         final parent = path[j].parentId;
-        if (path.sublist(1, i + 1).any((r) => r.parentId == parent)) i = j;
+        if (parent != null &&
+            path.sublist(1, i + 1).any((r) => r.parentId == parent)) {
+          i = j;
+        }
       }
       while (i < path.length && path[i].isNotice) {
         i++;
