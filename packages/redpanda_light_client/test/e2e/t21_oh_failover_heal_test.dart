@@ -69,7 +69,7 @@ void main() async {
         selfNodeId: NodeId.fromPublicKey(aliceKeys),
         selfKeys: aliceKeys,
         seeds: [nodeB],
-        hopCandidateFilter: (_) => false,
+        relayHops: false,
       );
       await useMemoryCryptoStore(alice);
       final bobKeys = await KeyPair.generate();
@@ -79,7 +79,7 @@ void main() async {
         selfNodeId: NodeId.fromPublicKey(bobKeys),
         selfKeys: bobKeys,
         seeds: [nodeA],
-        hopCandidateFilter: (_) => false,
+        relayHops: false,
       );
       await useMemoryCryptoStore(bob);
     });
