@@ -72,6 +72,33 @@ final class LeaveIntent extends GroupIntent {
   const LeaveIntent();
 }
 
+final _hex32 = RegExp(r'^[0-9a-fA-F]{64}$');
+
+/// Throws [ArgumentError] for a field of a length no change can carry. A key
+/// nothing can be sealed for is left to [applyIntent].
+void checkIntent(GroupIntent intent) {
+  void id(String value) {
+    if (!_hex32.hasMatch(value)) {
+      throw ArgumentError.value(value, 'memberIdHex', 'not 32 bytes of hex');
+    }
+  }
+
+  switch (intent) {
+    case AddMemberIntent(:final member):
+      id(member.memberIdHex);
+      final ohId = member.ohId;
+      if (ohId != null && ohId.length != 20) {
+        throw ArgumentError.value(ohId.length, 'ohId', 'not 20 bytes');
+      }
+    case RemoveMemberIntent(:final memberIdHex):
+      id(memberIdHex);
+    case SetAdminIntent(:final memberIdHex):
+      id(memberIdHex);
+    case RenameIntent() || LeaveIntent():
+      break;
+  }
+}
+
 /// Points of small order, with which anybody could open what is sealed for
 /// them. The top bit does not count.
 const _smallOrder = {
@@ -146,7 +173,14 @@ class GroupIntents {
   /// The records which carried out an intent and can still lose.
   Set<String> get doneRecords => _done.keys.toSet();
 
-  void add(GroupIntent intent) => _queue.add((_next++, intent));
+  /// Returns the number of the request, which stays with the intent.
+  int add(GroupIntent intent) {
+    _queue.add((_next, intent));
+    return _next++;
+  }
+
+  /// The number of the first queued intent.
+  int? get firstRequest => _queue.firstOrNull?.$1;
 
   /// The first queued intent was carried out by the record [recordId].
   void done(String recordId) => _done[recordId] = _queue.removeAt(0);

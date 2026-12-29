@@ -7423,8 +7423,15 @@ class RedPandaLightClient implements RedPandaClient {
           !_isGone(group) &&
           _isGroupInbox(group, oh)) {
         group.fetched = requests;
-        if (group.ledger.fetched()) _emitGroupState(group);
-        await _workGroupIntents(group);
+        // The batch is off the node: nothing here may take it from the caller.
+        try {
+          if (group.ledger.fetched()) _emitGroupState(group);
+          await _workGroupIntents(group);
+        } catch (e) {
+          RpLog.info(
+            'RedPandaLightClient: group ${group.groupId} not changed: $e',
+          );
+        }
       }
       return messages;
     });
@@ -8584,21 +8591,26 @@ class RedPandaLightClient implements RedPandaClient {
       throw StateError('changeGroup: group $groupId is not registered');
     }
     if (!group.ledger.isAdmin) return GroupChangeResult.notAdmin;
+    final request = group.ledger.request(intent);
     group.requests++;
-    group.outcomes.remove(intent);
-    group.ledger.request(intent);
-    _emitGroupState(group);
-    // Another admin may have been first.
-    if (group.ledger.severalAdmins) {
-      final inbox = _registeredOHs
-          .where((oh) => oh.channelId == groupId && _isGroupInbox(group, oh))
-          .toList();
-      for (final oh in inbox) {
-        (await fetchMessages(oh)).forEach(_incomingMessageController.add);
+    group.awaited.add(request);
+    try {
+      _emitGroupState(group);
+      // Another admin may have been first.
+      if (group.ledger.severalAdmins) {
+        final inbox = _registeredOHs
+            .where((oh) => oh.channelId == groupId && _isGroupInbox(group, oh))
+            .toList();
+        for (final oh in inbox) {
+          (await fetchMessages(oh)).forEach(_incomingMessageController.add);
+        }
       }
+      await _workGroupIntents(group);
+      return group.outcomes[request] ?? GroupChangeResult.queued;
+    } finally {
+      group.awaited.remove(request);
+      group.outcomes.remove(request);
     }
-    await _workGroupIntents(group);
-    return group.outcomes.remove(intent) ?? GroupChangeResult.queued;
   }
 
   /// Whether the others deposit into [oh]: the mailbox the own entry names,
@@ -8625,8 +8637,10 @@ class RedPandaLightClient implements RedPandaClient {
       budgets: _groupBudgets,
       nowMs: _now().millisecondsSinceEpoch,
     );
-    for (final (intent, outcome) in results) {
-      group.outcomes[intent] = switch (outcome) {
+    for (final (_, outcome, request) in results) {
+      // Only what a call still waits for.
+      if (!group.awaited.contains(request)) continue;
+      group.outcomes[request] = switch (outcome) {
         GroupIntentOutcome.made => GroupChangeResult.done,
         GroupIntentOutcome.nothingToDo => GroupChangeResult.nothingToDo,
         GroupIntentOutcome.lastAdmin => GroupChangeResult.lastAdmin,
@@ -8656,6 +8670,9 @@ class RedPandaLightClient implements RedPandaClient {
       throw StateError(
         'retryPendingRotations: group $groupId is not registered',
       );
+    }
+    if (storedRevision != null && storedRevision > group.storedRevision) {
+      group.storedRevision = storedRevision;
     }
     await _workGroupIntents(group);
     // The app has not stored this epoch yet. Sending now could hand out a
@@ -8718,7 +8735,9 @@ class RedPandaLightClient implements RedPandaClient {
         storedEpoch: storedEpoch,
         storedRevision: storedRevision,
       ))
-        if ((!automatic || !b.own || b.limited && b.revision == 0) &&
+        if ((!automatic ||
+                !b.own ||
+                b.limited && b.revision <= group.storedRevision) &&
             !(group.nextTry[(b.recordId, b.memberIdHex)]?.isAfter(now) ??
                 false))
           b,
@@ -9730,7 +9749,13 @@ class _GroupState {
   int requests = 0;
   int fetched = -1;
   int fetchOks = 0;
-  final Map<GroupIntent, GroupChangeResult> outcomes = {};
+
+  /// The requests a call waits for, and the answers to them.
+  final Set<int> awaited = {};
+  final Map<int, GroupChangeResult> outcomes = {};
+
+  /// The highest revision of the state the app has named as stored.
+  int storedRevision = 0;
 
   /// When a notice or passed-on box goes out again.
   final Map<(String, String), DateTime> nextTry = {};

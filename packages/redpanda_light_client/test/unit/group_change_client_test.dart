@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
@@ -12,6 +13,8 @@ import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/crypto/group_ledger.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
+import 'package:redpanda_light_client/src/generated/outbound.pb.dart'
+    show MailItem;
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/logging/logger.dart';
@@ -303,6 +306,112 @@ void main() {
       ),
     );
     await waitFor(() => f.states.last.behind.contains(f.carol.id));
+  });
+
+  test('two changes asked for at once are both answered', () async {
+    final (f, _) = await _twoAdmins();
+    expect(
+      await Future.wait([
+        f.client.changeGroup(groupId, const GroupIntent.leave()),
+        f.client.changeGroup(groupId, const GroupIntent.leave()),
+      ]),
+      [GroupChangeResult.done, GroupChangeResult.nothingToDo],
+    );
+  });
+
+  test('a queued change which cannot be made costs no message', () async {
+    final f = await Fixture.start(asAdmin: true, withPrevious: false);
+    final ledger = await _ledger(f, f.admin);
+    // As a state stored by an app which did not check what it queued.
+    ledger.intents.add(
+      GroupIntent.add(
+        GroupMemberInfo(
+          memberIdHex: 'zz',
+          displayName: 'X',
+          x25519PubHex: f.bob.info(1).x25519PubHex,
+          role: 1,
+        ),
+      ),
+    );
+    ledger.intents.add(const GroupIntent.rename('next'));
+    f.client.unregisterGroup(groupId);
+    f.client.registerGroup(
+      GroupRegistration(
+        groupId: groupId,
+        label: 'T234',
+        isAdmin: true,
+        myMemberIdHex: f.me.id,
+        mySignSeed: f.me.sign.privateKey.bytes,
+        myX25519Priv: f.me.x25519.privateKey.bytes,
+        keyEpoch: 1,
+        members: f.members,
+        cryptoStateJson: ledger.toJson(),
+      ),
+    );
+    await f.client.restoreOutboundHandle(f.previous);
+    final bob = await f.peerSession();
+    f.net.nodes.single.mailbox.add(
+      MailItem()
+        ..payload = await bob.encrypt(
+          ChannelMessage(
+            messageId: Uint8List.fromList(List.filled(16, 7)),
+            timestampMs: 1,
+            content: 'kept',
+          ).encode(),
+          myMemberIdHex: f.bob.id,
+          mySignSeed: f.bob.sign.privateKey.bytes,
+        )
+        ..receivedAtMs = fixnum.Int64(1),
+    );
+    final got = <String>[];
+    f.client.incomingMessages.listen((m) => got.add(m.content));
+    got.addAll(
+      (await f.client.fetchMessages(f.previous)).map((m) => m.content),
+    );
+    await pumpEventQueue();
+    expect(got, ['kept']);
+    await waitFor(() => f.states.any((s) => s.label == 'next'));
+    expect(f.states.last.hasQueued, isFalse);
+  });
+
+  test('a change with a field of the wrong length is not queued', () async {
+    final f = await Fixture.start(asAdmin: true);
+    GroupMemberInfo member({String? id, List<int>? ohId}) => GroupMemberInfo(
+      memberIdHex: id ?? '12' * 32,
+      displayName: 'X',
+      x25519PubHex: f.bob.info(1).x25519PubHex,
+      ohId: ohId,
+      role: 1,
+    );
+    for (final intent in [
+      GroupIntent.add(member(id: 'zz')),
+      GroupIntent.add(member(ohId: const [1])),
+      const GroupIntent.remove('12'),
+      const GroupIntent.setAdmin('12', true),
+    ]) {
+      await expectLater(
+        f.client.changeGroup(groupId, intent),
+        throwsArgumentError,
+      );
+    }
+    expect(f.states.where((s) => s.hasQueued), isEmpty);
+  });
+
+  test('a notice goes out again until it is confirmed', () async {
+    final f = await Fixture.start(asAdmin: true);
+    await f.client.restoreOutboundHandle(
+      await derivedRegistration(channelId: groupId, serverEndpoint: node),
+    );
+    await f.client.changeGroup(groupId, GroupIntent.remove(f.carol.id));
+    await pumpEventQueue();
+    await f.client.retryPendingRotations(
+      groupId,
+      storedRevision: f.states.last.revision,
+    );
+    await pumpEventQueue();
+    final sent = (await f.boxes()).length;
+    await f.sweep(after: const Duration(minutes: 40));
+    expect((await f.boxes()).length, greaterThan(sent));
   });
 
   test('a restarted worker gets the queued change of the group', () async {

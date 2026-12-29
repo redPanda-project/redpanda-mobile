@@ -302,7 +302,12 @@ class GroupLedger {
 
   // ------------------------------------------------------------- changes
 
-  void request(GroupIntent intent) => intents.add(intent);
+  /// The number of the request, which the answer names. Throws
+  /// [ArgumentError], see [checkIntent].
+  int request(GroupIntent intent) {
+    checkIntent(intent);
+    return intents.add(intent);
+  }
 
   /// A change to [members] and [name] now. Throws like a key rotation.
   Future<void> change(
@@ -333,23 +338,26 @@ class GroupLedger {
     });
   }
 
-  /// Carries out the queued intents, one change each.
-  Future<List<(GroupIntent, GroupIntentOutcome)>> workIntents({
+  /// Carries out the queued intents, one change each. Each answer ends with
+  /// the number of its request. One which cannot be put into a change is
+  /// dropped.
+  Future<List<(GroupIntent, GroupIntentOutcome, int)>> workIntents({
     required GroupBudgets Function() budgets,
     required int nowMs,
   }) => _synchronized(() async {
-    final results = <(GroupIntent, GroupIntentOutcome)>[];
+    final results = <(GroupIntent, GroupIntentOutcome, int)>[];
     // Each at most once per call: what loses at once waits for the next.
     for (var left = intents.queued.length; left > 0; left--) {
       if (intents.queued.isEmpty) break;
       final intent = intents.queued.first;
+      final request = intents.firstRequest!;
       final head = history.head;
       if (intent is LeaveIntent &&
           head.members.length == 1 &&
           head.lists(myMemberIdHex)) {
         intents.drop();
         _leftDone = true;
-        results.add((intent, GroupIntentOutcome.made));
+        results.add((intent, GroupIntentOutcome.made, request));
         continue;
       }
       // On the name in force here, which a message may have changed.
@@ -374,15 +382,23 @@ class GroupLedger {
             nowMs,
             done: true,
           );
-          results.add((intent, outcome));
+          results.add((intent, outcome, request));
           if (headId != id) break;
           continue;
         } on GroupTooLargeException {
           intents.drop();
           outcome = GroupIntentOutcome.tooLarge;
+        } on FormatException {
+          if (intents.firstRequest != request) rethrow;
+          intents.drop();
+          outcome = GroupIntentOutcome.nothingToDo;
+        } on ArgumentError {
+          if (intents.firstRequest != request) rethrow;
+          intents.drop();
+          outcome = GroupIntentOutcome.nothingToDo;
         }
       }
-      results.add((intent, outcome));
+      results.add((intent, outcome, request));
     }
     return results;
   });
