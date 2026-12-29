@@ -51,6 +51,7 @@ export 'src/crypto/channel_message.dart';
 export 'src/crypto/group_control.dart';
 export 'src/crypto/group_crypto.dart';
 export 'src/crypto/group_intents.dart';
+export 'src/crypto/group_ledger.dart' show GroupLedger;
 export 'src/crypto/group_lines.dart';
 export 'src/crypto/message_crypto_v3.dart';
 export 'src/crypto/message_crypto_v4.dart';

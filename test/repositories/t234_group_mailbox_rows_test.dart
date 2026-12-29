@@ -5,7 +5,6 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
-import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -166,8 +165,7 @@ void main() {
     expect(rows.singleWhere((r) => r.ohId == '21' * 20).lastCursor, 12);
   });
 
-  test('a reported mailbox is persisted and goes into the lists the admin '
-      'builds from the database', () async {
+  test('a reported mailbox is persisted and restored with the group', () async {
     final moved = List.filled(20, 9);
     await bobReports(moved);
 
@@ -177,14 +175,5 @@ void main() {
     final bob = restored.members.singleWhere((m) => m.memberIdHex == _bob);
     expect(bob.ohId, moved);
     expect(bob.ohEndpoint, 'node-2:59558');
-
-    final service = GroupService(client, groups, handles);
-    await service.removeMember(_groupId, _carol);
-    expect(
-      client.rotations.single.members
-          .singleWhere((m) => m.memberIdHex == _bob)
-          .ohId,
-      moved,
-    );
   });
 }

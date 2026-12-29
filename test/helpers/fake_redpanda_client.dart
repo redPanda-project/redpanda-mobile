@@ -323,11 +323,19 @@ class FakeRedPandaClient implements RedPandaClient {
     }
   }
 
+  final List<({String groupId, GroupIntent intent})> intents = [];
+
+  /// What [changeGroup] answers.
+  GroupChangeResult changeResult = GroupChangeResult.done;
+
   @override
   Future<GroupChangeResult> changeGroup(
     String groupId,
     GroupIntent intent,
-  ) async => GroupChangeResult.done;
+  ) async {
+    intents.add((groupId: groupId, intent: intent));
+    return changeResult;
+  }
 
   @override
   Future<void> retryPendingRotations(

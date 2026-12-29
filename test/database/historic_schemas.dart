@@ -41,6 +41,7 @@
 /// | 18 | `7b35f70` | T114 messages.direction                              |
 /// | 19 | `05e9c4c` | T143 messages.sender_id dropped                      |
 /// | 20 | `d436bdd1` | stored_policies, key_bundles                         |
+/// | 21 | —         | unsent_invites                                       |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -287,6 +288,12 @@ const _steps = <int, List<String>>{
         'signed_bundle BLOB NULL, '
         'updated_at INTEGER NOT NULL, '
         'PRIMARY KEY (fingerprint))',
+  ],
+  21: <String>[
+    'CREATE TABLE unsent_invites ('
+        'group_id TEXT NOT NULL, '
+        'conversation_id TEXT NOT NULL, '
+        'PRIMARY KEY (group_id, conversation_id))',
   ],
 };
 

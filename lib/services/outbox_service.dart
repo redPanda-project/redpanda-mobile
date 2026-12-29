@@ -453,6 +453,12 @@ class OutboxService {
           flushConversations.contains(msg.conversationId) ||
           (msg.messageId != null &&
               flushMessages.contains((msg.conversationId, msg.messageId!)));
+      // Removed from the group or left: nothing is sent there any more.
+      if ((await _groups.getGroup(msg.conversationId))?.isOut ?? false) {
+        await _messages.markFailed(msg.id);
+        _forget(msg.conversationId, msg.messageId);
+        continue;
+      }
       if (!forced && !isDue(msg, now)) continue;
       // T164 review L3: the snapshot above may be seconds old by now (an
       // earlier attempt of this pass blocked on the network) — an ACK that

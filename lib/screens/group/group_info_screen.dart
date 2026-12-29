@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:redpanda/database/database.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart'
-    show GroupMemberInfo, GroupTooLargeException, maxNewGroupMembers;
+    show GroupChangeResult, maxNewGroupMembers;
 
 /// Member list plus admin controls (rename / remove members / leave) for
 /// one group (MS08).
@@ -22,7 +23,12 @@ class GroupInfoScreen extends ConsumerWidget {
     );
     if (newName == null || newName.isEmpty || newName == group.label) return;
     try {
-      await ref.read(groupServiceProvider).renameGroup(groupId, newName);
+      final result = await ref
+          .read(groupServiceProvider)
+          .renameGroup(groupId, newName);
+      if (result == GroupChangeResult.tooLarge) {
+        throw StateError('this group is too large for the change');
+      }
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(
@@ -61,9 +67,10 @@ class GroupInfoScreen extends ConsumerWidget {
     );
     if (confirmed != true) return;
     try {
-      await ref.read(groupServiceProvider).removeMember(groupId, memberId);
-    } on GroupTooLargeException {
-      if (!context.mounted) return;
+      final result = await ref
+          .read(groupServiceProvider)
+          .removeMember(groupId, memberId);
+      if (result != GroupChangeResult.tooLarge || !context.mounted) return;
       final consequence = stuck
           ? 'Nothing was changed, and $displayName stays a member.'
           : 'Nothing was changed; the group keeps working, and $displayName '
@@ -110,8 +117,30 @@ class GroupInfoScreen extends ConsumerWidget {
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    await ref.read(groupServiceProvider).leaveGroup(groupId);
-    if (context.mounted) context.go('/');
+    final GroupChangeResult result;
+    try {
+      result = await ref.read(groupServiceProvider).leaveGroup(groupId);
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Leave failed: $e')));
+      return;
+    }
+    if (!context.mounted) return;
+    final stays = switch (result) {
+      GroupChangeResult.lastAdmin => 'Make someone else admin first.',
+      GroupChangeResult.tooLarge => 'This group is too large to leave.',
+      _ => null,
+    };
+    if (stays != null || result == GroupChangeResult.queued) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(stays ?? 'Could not leave yet. It finishes by itself.'),
+        ),
+      );
+    }
+    if (stays == null) context.go('/');
   }
 
   @override
@@ -122,6 +151,8 @@ class GroupInfoScreen extends ConsumerWidget {
         ?.where((g) => g.groupId == groupId)
         .firstOrNull;
     final isAdmin = group?.isAdmin ?? false;
+    final names = ref.watch(groupNamesProvider(groupId)).value;
+    String nameOf(GroupMemberRow m) => names?.of(m.memberId) ?? m.displayName;
     final stuck =
         isAdmin && group != null && GroupRepository.isKeyChangeStuck(group);
 
@@ -164,30 +195,32 @@ class GroupInfoScreen extends ConsumerWidget {
               ListTile(
                 leading: CircleAvatar(
                   child: Text(
-                    member.displayName.isNotEmpty
-                        ? member.displayName[0].toUpperCase()
+                    nameOf(member).isNotEmpty
+                        ? nameOf(member)[0].toUpperCase()
                         : '?',
                   ),
                 ),
                 title: Text(
                   member.memberId == group?.myMemberId
-                      ? '${member.displayName} (you)'
-                      : member.displayName,
+                      ? '${nameOf(member)} (you)'
+                      : nameOf(member),
                 ),
                 subtitle: Text(
-                  member.role == GroupMemberInfo.roleAdmin ? 'Admin' : 'Member',
+                  GroupRepository.memberToInfo(member).isAdmin
+                      ? 'Admin'
+                      : 'Member',
                 ),
                 trailing:
                     isAdmin &&
                         member.memberId != group?.myMemberId &&
-                        member.role != GroupMemberInfo.roleAdmin
+                        !GroupRepository.memberToInfo(member).isAdmin
                     ? IconButton(
                         icon: const Icon(Icons.person_remove),
                         onPressed: () => _removeMember(
                           context,
                           ref,
                           member.memberId,
-                          member.displayName,
+                          nameOf(member),
                           members.length,
                           stuck,
                         ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -5,6 +6,9 @@ import 'package:drift/drift.dart' as drift;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -15,6 +19,11 @@ class GroupRepository {
   final AppDatabase _db;
 
   GroupRepository(this._db);
+
+  final _stored = StreamController<GroupStateUpdate>.broadcast();
+
+  /// Every state update once it is stored.
+  Stream<GroupStateUpdate> get stored => _stored.stream;
 
   /// The underlying database, for callers that need adjacent tables
   /// (e.g. resolving a 1:1 channel label for a joining member).
@@ -70,6 +79,8 @@ class GroupRepository {
     required int keyEpoch,
     required List<GroupMemberInfo> members,
     List<String> inviteOver = const [],
+    String? inviterId,
+    String? inviterChannel,
   }) async {
     await _db.transaction(() async {
       await _db
@@ -84,6 +95,8 @@ class GroupRepository {
               myX25519Priv: myX25519Priv,
               keyEpoch: drift.Value(keyEpoch),
               createdAt: drift.Value(DateTime.now()),
+              inviterId: drift.Value(inviterId),
+              inviterChannel: drift.Value(inviterChannel),
             ),
             mode: drift.InsertMode.insertOrReplace,
           );
@@ -106,26 +119,47 @@ class GroupRepository {
   /// label, epoch, crypto state, pending rotations, member list and the
   /// unknown-epoch item buffer are replaced wholesale.
   Future<void> applyStateUpdate(GroupStateUpdate update) async {
-    await _db.transaction(() async {
-      final updated =
-          await (_db.update(
-            _db.groupChannels,
-          )..where((t) => t.groupId.equals(update.groupId))).write(
-            GroupChannelsCompanion(
-              label: drift.Value(update.label),
-              keyEpoch: drift.Value(update.keyEpoch),
-              cryptoState: drift.Value(update.cryptoStateJson),
-              pendingRotations: drift.Value(
-                update.pendingRotations.isEmpty
-                    ? null
-                    : jsonEncode({
-                        for (final entry in update.pendingRotations.entries)
-                          entry.key: HEX.encode(entry.value),
-                      }),
-              ),
-            ),
-          );
-      if (updated == 0) return; // the group was left: nothing to restore
+    final applied = await _db.transaction(() async {
+      final before = await getGroup(update.groupId);
+      if (before == null) return false; // the group was left
+      // Before the list is replaced: it has the names of those who go.
+      await _storeLines(before, await getMembers(update.groupId), update);
+      final own = update.members
+          .where((m) => m.memberIdHex == before.myMemberId)
+          .firstOrNull;
+      // From the own entry as well, so that an update which leaves the flag
+      // unset takes nothing away.
+      // Null keeps what is stored.
+      final bool? isAdmin = update.isAdmin
+          ? true
+          : update.isOut
+          ? false
+          : own?.isAdmin;
+      await (_db.update(
+        _db.groupChannels,
+      )..where((t) => t.groupId.equals(update.groupId))).write(
+        GroupChannelsCompanion(
+          label: drift.Value(update.label),
+          keyEpoch: drift.Value(update.keyEpoch),
+          cryptoState: drift.Value(update.cryptoStateJson),
+          isAdmin: isAdmin == null
+              ? const drift.Value.absent()
+              : drift.Value(isAdmin),
+          isOut: drift.Value(update.isOut),
+          hasQueued: drift.Value(update.hasQueued),
+          behind: drift.Value(
+            update.behind.isEmpty ? null : jsonEncode(update.behind.toList()),
+          ),
+          pendingRotations: drift.Value(
+            update.pendingRotations.isEmpty
+                ? null
+                : jsonEncode({
+                    for (final entry in update.pendingRotations.entries)
+                      entry.key: HEX.encode(entry.value),
+                  }),
+          ),
+        ),
+      );
       await _replaceMembers(update.groupId, update.members);
       await (_db.delete(
         _db.groupPendingItems,
@@ -141,8 +175,122 @@ class GroupRepository {
               ),
             );
       }
+      return true;
     });
+    if (applied) _stored.add(update);
   }
+
+  /// Keeps the chat lines in step with [update]: one row per change in force,
+  /// none for those which lost. Lines the update does not name stay, a client
+  /// forgets old ones.
+  Future<void> _storeLines(
+    GroupChannelRow before,
+    List<GroupMemberRow> oldMembers,
+    GroupStateUpdate update,
+  ) async {
+    final groupId = update.groupId;
+    var changed = false;
+    if (update.lostIds.isNotEmpty) {
+      changed =
+          await (_db.delete(_db.messages)..where(
+                (t) =>
+                    t.conversationId.equals(groupId) &
+                    t.type.equals(MessageType.groupChange) &
+                    t.messageId.isIn(update.lostIds.map(groupLineMessageId)),
+              ))
+              .go() >
+          0;
+    }
+    final names = {
+      for (final m in oldMembers) m.memberId: m.displayName,
+      for (final m in update.members) m.memberIdHex: m.displayName,
+    };
+    for (final line in update.lines) {
+      final id = groupLineMessageId(line.id);
+      final known =
+          await (_db.select(_db.messages)..where(
+                (t) =>
+                    t.conversationId.equals(groupId) & t.messageId.equals(id),
+              ))
+              .getSingleOrNull();
+      if (known != null) continue;
+      // A name which came by message before has its line already.
+      final name = line.renamedTo == before.label ? null : line.renamedTo;
+      final content = encodeGroupLine(
+        line,
+        signerName: names[line.signerIdHex],
+        renamedTo: name,
+      );
+      if (content == null) continue;
+      changed = true;
+      await _insertLine(groupId, content, id);
+    }
+    // A rename by message, as groups with one admin do it, has no change.
+    final admins = update.members.where((m) => m.isAdmin);
+    if (!changed &&
+        update.label != before.label &&
+        before.keyEpoch > 0 &&
+        update.keyEpoch == before.keyEpoch &&
+        admins.length == 1) {
+      final by = admins.single;
+      await _insertLine(
+        groupId,
+        jsonEncode({
+          'by': by.memberIdHex,
+          'byName': by.displayName,
+          'name': update.label,
+        }),
+        null,
+      );
+    }
+  }
+
+  Future<void> _insertLine(String groupId, String content, String? messageId) {
+    return _db
+        .into(_db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: groupId,
+            content: content,
+            timestamp: DateTime.now(),
+            // Outside the send lifecycle: never sent, acknowledged or retried.
+            status: MessageStatus.received,
+            type: MessageType.groupChange,
+            direction: const drift.Value(MessageDirection.incoming),
+            messageId: drift.Value(messageId),
+          ),
+          mode: drift.InsertMode.insertOrIgnore,
+        );
+  }
+
+  /// Whether the second-admin suggestion is due: three or more members, this
+  /// device the only admin, not shown before.
+  Future<bool> suggestSecondAdmin(String groupId) async {
+    final group = await getGroup(groupId);
+    if (group == null ||
+        !group.isAdmin ||
+        group.isOut ||
+        group.secondAdminSuggested) {
+      return false;
+    }
+    final members = await getMembers(groupId);
+    return members.length >= 3 &&
+        members.where((m) => memberToInfo(m).isAdmin).length == 1;
+  }
+
+  Future<void> noteSecondAdminSuggested(String groupId) async {
+    await (_db.update(
+      _db.groupChannels,
+    )..where((t) => t.groupId.equals(groupId))).write(
+      const GroupChannelsCompanion(secondAdminSuggested: drift.Value(true)),
+    );
+  }
+
+  /// Sets the admin flag from the own member entry, in groups with a key.
+  Future<void> adminFromOwnEntry() => _db.customUpdate(
+    AppDatabase.adminFromOwnEntry,
+    updates: {_db.groupChannels},
+  );
 
   Future<void> updateMemberMailbox(
     String groupId,
@@ -421,6 +569,39 @@ class GroupRepository {
 
 final groupRepositoryProvider = Provider<GroupRepository>((ref) {
   return GroupRepository(ref.watch(dbProvider));
+});
+
+/// The names shown in one group.
+final groupNamesProvider = FutureProvider.family<GroupNames, String>((
+  ref,
+  groupId,
+) async {
+  final members = await ref.watch(groupMembersProvider(groupId).future);
+  final groups = await ref.watch(groupsProvider.future);
+  final group = groups.where((g) => g.groupId == groupId).firstOrNull;
+  final db = ref.watch(dbProvider);
+  final channel = group?.inviterChannel;
+  final inviter = channel == null
+      ? null
+      : await (db.select(
+          db.channels,
+        )..where((t) => t.conversationId.equals(channel))).getSingleOrNull();
+  return GroupNames(
+    myMemberId: group?.myMemberId ?? '',
+    inviterId: group?.inviterId,
+    inviterLabel: inviter?.label,
+    members: {for (final m in members) m.memberId: m.displayName},
+  );
+});
+
+/// See [GroupRepository.suggestSecondAdmin].
+final suggestSecondAdminProvider = FutureProvider.family<bool, String>((
+  ref,
+  groupId,
+) {
+  ref.watch(groupsProvider);
+  ref.watch(groupMembersProvider(groupId));
+  return ref.watch(groupRepositoryProvider).suggestSecondAdmin(groupId);
 });
 
 /// All groups this device is a member of, as a live stream.

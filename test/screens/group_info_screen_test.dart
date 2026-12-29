@@ -12,11 +12,16 @@ class _RefusingGroupService implements GroupService {
   final List<String> left = [];
 
   @override
-  Future<void> leaveGroup(String groupId) async => left.add(groupId);
+  Future<GroupChangeResult> leaveGroup(String groupId) async {
+    left.add(groupId);
+    return GroupChangeResult.done;
+  }
 
   @override
-  Future<void> removeMember(String groupId, String memberId) async =>
-      throw GroupTooLargeException(15);
+  Future<GroupChangeResult> removeMember(
+    String groupId,
+    String memberId,
+  ) async => GroupChangeResult.tooLarge;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -51,6 +56,9 @@ void main() {
       keyEpoch: 1,
       pendingRotations: pending,
       createdAt: DateTime(2026),
+      secondAdminSuggested: false,
+      isOut: false,
+      hasQueued: false,
     );
     await tester.pumpWidget(
       ProviderScope(
