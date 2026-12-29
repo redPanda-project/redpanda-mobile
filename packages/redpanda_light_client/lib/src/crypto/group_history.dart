@@ -374,8 +374,9 @@ class GroupHistory {
     final since = [...?children[path[i].id]];
     for (var k = 0; k < since.length; k++) {
       final r = since[k];
-      if (r.signerIdHex != leaver && before.contains(r.signerIdHex))
+      if (r.signerIdHex != leaver && before.contains(r.signerIdHex)) {
         return true;
+      }
       since.addAll(children[r.id] ?? const []);
     }
     // And what hangs on nothing known.
