@@ -366,6 +366,7 @@ void main() {
       fetchResponseTimeout: const Duration(milliseconds: 100),
     );
     final oh = await derivedRegistration(
+      protocol24: true,
       channelId: 'channel',
       serverEndpoint: '10.0.0.1:1',
     );
@@ -493,6 +494,7 @@ void main() {
   test('disconnecting ends a renewal that is under way', () async {
     final world = await _World.connected();
     final oh = await derivedRegistration(
+      protocol24: true,
       channelId: 'channel',
       serverEndpoint: '10.0.0.1:1',
     );
@@ -560,6 +562,7 @@ void main() {
     test('lets a request and a send finish first', () async {
       final world = await _World.connected();
       final oh = await derivedRegistration(
+        protocol24: true,
         channelId: 'channel',
         serverEndpoint: '10.0.0.1:1',
       );
@@ -641,6 +644,7 @@ void main() {
     test('lets an ack finish first', () async {
       final world = await _World.connected();
       final oh = await derivedRegistration(
+        protocol24: true,
         channelId: 'channel',
         serverEndpoint: '10.0.0.1:1',
       );
@@ -656,6 +660,7 @@ void main() {
 
     test('lets a subscription finish first', () async {
       final oh = await derivedRegistration(
+        protocol24: true,
         channelId: 'channel',
         serverEndpoint: '10.0.0.1:1',
       );
@@ -699,6 +704,7 @@ void main() {
       // only with another node connected is there no catch-up of its own
       final world = await _World.connected(nodes: 2);
       final oh = await derivedRegistration(
+        protocol24: true,
         channelId: 'channel',
         serverEndpoint: '10.0.0.1:1',
       );
@@ -736,6 +742,7 @@ void main() {
         // only with another node connected does a fetch count
         final world = await _World.connected(nodes: 2);
         final oh = await derivedRegistration(
+          protocol24: true,
           channelId: 'channel',
           serverEndpoint: '10.0.0.1:1',
         );

@@ -6,7 +6,6 @@ import 'dart:typed_data';
 
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:meta/meta.dart';
-import 'package:fixnum/fixnum.dart' as fixnum;
 
 import 'dart:convert' show jsonDecode, jsonEncode, utf8;
 
@@ -17,6 +16,7 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
 import 'package:redpanda_light_client/src/client/crypto_state.dart';
 import 'package:redpanda_light_client/src/client/failed_dials.dart';
+import 'package:redpanda_light_client/src/client/mailbox_requests.dart';
 import 'package:redpanda_light_client/src/crypto/identity/bundle_verifier.dart';
 import 'package:redpanda_light_client/src/crypto/identity/fingerprint.dart';
 import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
@@ -26,7 +26,6 @@ import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v3.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v4.dart';
-import 'package:redpanda_light_client/src/crypto/oh_id.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
@@ -2436,6 +2435,7 @@ class RedPandaLightClient implements RedPandaClient {
     _dialsInFlight.clear();
     _resolvedEndpoints.clear();
     _registeredOHs.clear();
+    _inactiveOHs.clear();
     _hostFetches.clear();
     _expiredTargets.clear();
     _ratchetSessions.clear();
@@ -2465,6 +2465,14 @@ class RedPandaLightClient implements RedPandaClient {
 
   // --- OH Registration & Message state ---
   final List<OHRegistration> _registeredOHs = [];
+
+  /// Restored mailboxes of the other protocol: not fetched, subscribed,
+  /// renewed or handed out, only kept until they expire.
+  final List<OHRegistration> _inactiveOHs = [];
+
+  /// An earlier app version's mailbox is one of protocol 23.
+  bool _isOtherProtocol(OHRegistration oh) =>
+      protocol24 ? oh.form != MailboxForm.v24 : oh.form == MailboxForm.v24;
   final _incomingMessageController =
       StreamController<DecryptedMessage>.broadcast();
 
@@ -2775,7 +2783,7 @@ class RedPandaLightClient implements RedPandaClient {
     OHRegistration oh,
     void Function(String result) diagResult,
   ) async {
-    final activePeer = _peerForHandle(oh, 'subscribe()');
+    final activePeer = _mailboxPeer(oh, 'subscribe()');
     if (activePeer == null) {
       // _peerForHandle already logged/kicked off the host connection.
       diagResult('host_not_connected');
@@ -2786,15 +2794,12 @@ class RedPandaLightClient implements RedPandaClient {
     final nonce = Uint8List.fromList(
       List<int>.generate(16, (_) => random.nextInt(256)),
     );
-    final now = DateTime.now();
-
-    final signingBuffer = BytesBuilder();
-    signingBuffer.addByte(_cmdOutboundSubscribeReq);
-    signingBuffer.add(oh.ohId);
-    signingBuffer.add(_int64Bytes(now.millisecondsSinceEpoch));
-    signingBuffer.add(nonce);
-    final signature = await oh.keypair.sign(
-      Uint8List.fromList(signingBuffer.toBytes()),
+    final host = activePeer.identity;
+    final request = await _mailboxRequests.subscribe(
+      oh,
+      DateTime.now(),
+      nonce,
+      host: host,
     );
 
     // Given up while signing: not to be subscribed.
@@ -2802,12 +2807,10 @@ class RedPandaLightClient implements RedPandaClient {
       diagResult('obsolete');
       return;
     }
-
-    final request = SubscribeRequest()
-      ..ohId = oh.ohId
-      ..timestampMs = _toInt64(now.millisecondsSinceEpoch)
-      ..nonce = nonce
-      ..signature = signature;
+    if (!_stillSendable(activePeer, host)) {
+      diagResult('host_not_connected');
+      return;
+    }
 
     final responses = _responsesOf(activePeer).subscribes;
     final completer = responses.register();
@@ -3377,6 +3380,13 @@ class RedPandaLightClient implements RedPandaClient {
     );
     if (alreadyKnown) return;
 
+    if (_isOtherProtocol(registration)) {
+      if (!_inactiveOHs.any((oh) => _sameBytes(oh.ohId, registration.ohId))) {
+        _inactiveOHs.add(registration);
+      }
+      _startPolling();
+      return;
+    }
     if (registration.isDerived && _isExpired(registration)) {
       _expiredAtRestore.add(_hexEncode(registration.ohId));
     }
@@ -4815,7 +4825,10 @@ class RedPandaLightClient implements RedPandaClient {
   }) async {
     final unregistrations = _unregistrations[channelId];
     final keypair = await OHKeypair.generate();
-    final ohId = OhId.derive(keypair.publicKeyBytes);
+    final ohId = OHRegistration.idFor(
+      keypair.publicKeyBytes,
+      protocol24: protocol24,
+    );
 
     final now = DateTime.now();
     final expiresAt = now.add(const Duration(days: 7));
@@ -4827,10 +4840,11 @@ class RedPandaLightClient implements RedPandaClient {
       (p) =>
           !excludeEndpoints.contains(p.address) &&
           _nodeIdOf(p) != null &&
+          (!_mailboxRequests.signsForNode || p.identity != null) &&
           !excludeNodeIds.contains(p.discoveredNodeId),
     );
     final refusing = _nodesRefusingSince(_now().subtract(_refusalPause));
-    final activePeer =
+    var activePeer =
         candidates
             .where((p) => !refusing.contains(p.discoveredNodeId))
             .firstOrNull ??
@@ -4845,15 +4859,23 @@ class RedPandaLightClient implements RedPandaClient {
     var diagResult = 'no_peer';
     try {
       var expiresAtMs = expiresAt.millisecondsSinceEpoch;
+      RegisterOhRequest? request;
       if (activePeer != null) {
-        final request = await _buildRegisterRequest(
+        final host = activePeer.identity;
+        request = await _buildRegisterRequest(
           ohId,
           keypair,
           now,
           expiresAt,
           nodeId: _nodeIdOf(activePeer)!,
+          host: host,
         );
-        final buffer = request.writeToBuffer();
+        // Lost while signing: as without a connection.
+        if (!_stillSendable(activePeer, host)) activePeer = null;
+      }
+      if (activePeer != null) {
+        final peer = activePeer;
+        final buffer = request!.writeToBuffer();
         RpLog.debug(
           'RedPandaLightClient: registerOutboundHandle() serialized ${buffer.length} bytes',
         );
@@ -4874,7 +4896,7 @@ class RedPandaLightClient implements RedPandaClient {
         try {
           responseBytes = await completer.future.timeout(ohResponseTimeout);
         } on TimeoutException {
-          unawaited(_forceReconnect(activePeer, 'registration'));
+          unawaited(_forceReconnect(peer, 'registration'));
           diagResult = 'no_response';
           final id = activePeer.discoveredNodeId;
           if (id != null) refusedNodes?.add(id);
@@ -5033,50 +5055,47 @@ class RedPandaLightClient implements RedPandaClient {
         : requestedMs;
   }
 
-  /// Builds a signed RegisterOhRequest. Signing bytes (v2, Ed25519):
-  /// [0x02 | CMD_BYTE(150) | oh_id | requested_expires_at(8 BE) | timestamp_ms(8 BE) | nonce]
-  /// (the 0x02 version prefix is added by [OHKeypair.sign]). The owner
-  /// signature (T234) says that the mailbox lives on [nodeId] until then.
+  /// A signed RegisterOhRequest for the node [nodeId] with the fingerprint
+  /// [host].
   Future<RegisterOhRequest> _buildRegisterRequest(
     List<int> ohId,
     OHKeypair keypair,
     DateTime now,
     DateTime expiresAt, {
     required List<int> nodeId,
-  }) async {
+    required Fingerprint? host,
+  }) {
     final random = Random.secure();
     final nonce = Uint8List.fromList(
       List<int>.generate(16, (_) => random.nextInt(256)),
     );
-
-    final signingBuffer = BytesBuilder();
-    signingBuffer.addByte(_cmdOutboundRegisterOhReq);
-    signingBuffer.add(ohId);
-    signingBuffer.add(_int64Bytes(expiresAt.millisecondsSinceEpoch));
-    signingBuffer.add(_int64Bytes(now.millisecondsSinceEpoch));
-    signingBuffer.add(nonce);
-
-    final signature = await keypair.sign(
-      Uint8List.fromList(signingBuffer.toBytes()),
+    return _mailboxRequests.register(
+      ohId,
+      keypair,
+      now,
+      expiresAt,
+      nonce,
+      nodeId: nodeId,
+      host: host,
     );
-
-    final ownerSignature = await keypair.sign(
-      OhId.ownerSigningBytes(
-        ohId: ohId,
-        nodeId: nodeId,
-        expiresAtMs: expiresAt.millisecondsSinceEpoch,
-      ),
-    );
-
-    return RegisterOhRequest()
-      ..ownerSignature = ownerSignature
-      ..ohId = ohId
-      ..ohAuthPublicKey = keypair.publicKeyBytes
-      ..requestedExpiresAt = _toInt64(expiresAt.millisecondsSinceEpoch)
-      ..timestampMs = _toInt64(now.millisecondsSinceEpoch)
-      ..nonce = nonce
-      ..signature = signature;
   }
+
+  late final MailboxRequests _mailboxRequests = protocol24
+      ? MailboxRequestsV24()
+      : const MailboxRequestsV23();
+
+  /// [_peerForHandle] for a mailbox request: a request signed for one node
+  /// needs the identity of the peer.
+  ActivePeer? _mailboxPeer(OHRegistration oh, String what) {
+    final peer = _peerForHandle(oh, what);
+    if (_mailboxRequests.signsForNode && peer?.identity == null) return null;
+    return peer;
+  }
+
+  /// Whether a request signed for [host] can still go to [peer].
+  bool _stillSendable(ActivePeer peer, Fingerprint? host) =>
+      !_mailboxRequests.signsForNode ||
+      (peer.canSendCommands && peer.identity == host);
 
   /// The node id of [peer] from its own handshake, or null.
   Uint8List? _nodeIdOf(ActivePeer peer) {
@@ -5549,13 +5568,15 @@ class RedPandaLightClient implements RedPandaClient {
   void _emitOwnOhSet(String channelId) {
     final set = _registeredOHs
         .where((oh) => oh.channelId == channelId)
-        .toList(growable: false);
+        .toList();
     // The set is a REPLACEMENT instruction, so an empty one would mean "this
     // channel has no mailbox any more" — a state the app cannot act on today
     // (it would only drop the persisted rows and the replay entries). Both
     // call sites run after a successful registration, so this never fires;
     // the guard keeps [OwnOhSetUpdate.handles]'s never-empty contract true.
     if (set.isEmpty) return;
+    // The stored rows of the other protocol stay until they expire.
+    set.addAll(_inactiveOHs.where((oh) => oh.channelId == channelId));
     _emitState(OwnOhSetUpdate(channelId: channelId, handles: set));
     // T44: our OH set just changed — refresh the rendezvous record so peers
     // can still find us over the DHT (publish on every own-OH change). Gated on
@@ -6309,6 +6330,10 @@ class RedPandaLightClient implements RedPandaClient {
     _silentInSweep.clear();
     _redundancySweepInProgress = true;
     try {
+      for (final oh in _inactiveOHs.where(_isExpired).toList()) {
+        _inactiveOHs.remove(oh);
+        _emitState(OwnOhRemovedUpdate(ohId: oh.ohId, channelId: oh.channelId));
+      }
       for (final oh in List.of(_registeredOHs)) {
         if (_givenUp[oh] == true) continue;
         if (!_isExpired(oh)) {
@@ -7087,7 +7112,7 @@ class RedPandaLightClient implements RedPandaClient {
     void Function(String result) diagResult,
   ) async {
     final wasExpired = _isExpired(oh);
-    final activePeer = _peerForHandle(oh, 'renewOutboundHandle()');
+    final activePeer = _mailboxPeer(oh, 'renewOutboundHandle()');
     if (activePeer == null) {
       _noteSilent(oh);
       // _peerForHandle already logged the disconnected-host case.
@@ -7104,15 +7129,22 @@ class RedPandaLightClient implements RedPandaClient {
 
     final now = DateTime.now();
     final expiresAt = now.add(const Duration(days: 7));
+    final host = activePeer.identity;
     final request = await _buildRegisterRequest(
       oh.ohId,
       oh.keypair,
       now,
       expiresAt,
       nodeId: nodeId,
+      host: host,
     );
     // Given up while signing: not to be extended on the node.
     if (_givenUp[oh] == true) return false;
+    if (!_stillSendable(activePeer, host)) {
+      _noteSilent(oh);
+      diagResult('host_not_connected');
+      return false;
+    }
 
     // Await the RegisterOhResponse (151); FIFO-matched so a concurrent
     // registration cannot clobber this renewal's completer.
@@ -7259,38 +7291,29 @@ class RedPandaLightClient implements RedPandaClient {
         ? min(state.batch, reducedFetchBatchLimit)
         : state.batch;
 
-    // Build signing bytes (v2 Ed25519, 0x02 prefix added by OHKeypair.sign):
-    // [CMD_BYTE(152) | oh_id | timestamp_ms(8 BE) | nonce | limit(4 BE) | cursor(8 BE)]
-    final signingBuffer = BytesBuilder();
-    signingBuffer.addByte(_cmdOutboundFetchReq);
-    signingBuffer.add(oh.ohId);
-    signingBuffer.add(_int64Bytes(now.millisecondsSinceEpoch));
-    signingBuffer.add(nonce);
-    final limitData = ByteData(4);
-    limitData.setInt32(0, limit, Endian.big);
-    signingBuffer.add(limitData.buffer.asUint8List());
-    signingBuffer.add(_int64Bytes(oh.lastCursor));
-
-    final signature = await oh.keypair.sign(
-      Uint8List.fromList(signingBuffer.toBytes()),
-    );
+    // Where a request counts for one node only, the peer is picked first.
+    final signsForNode = _mailboxRequests.signsForNode;
+    final picked = signsForNode ? _mailboxPeer(oh, 'fetchMessages()') : null;
+    final host = picked?.identity;
+    final request = signsForNode && picked == null
+        ? null
+        : await _mailboxRequests.fetch(
+            oh,
+            limit: limit,
+            now: now,
+            nonce: nonce,
+            host: host,
+          );
     // Given up while signing: not to be fetched.
     if (_givenUp[oh] == true) return [];
     signedAt = sinceStart();
 
-    final request = FetchRequest()
-      ..ohId = oh.ohId
-      ..limit = limit
-      ..timestampMs = _toInt64(now.millisecondsSinceEpoch)
-      ..nonce = nonce
-      ..signature = signature;
-
-    if (oh.lastCursor != 0) {
-      request.cursor = fixnum.Int64(oh.lastCursor);
-    }
-
     // The fetch must go to the node hosting this handle's mailbox.
-    final activePeer = _peerForHandle(oh, 'fetchMessages()');
+    final activePeer = !signsForNode
+        ? _peerForHandle(oh, 'fetchMessages()')
+        : picked != null && _stillSendable(picked, host)
+        ? picked
+        : null;
 
     if (activePeer == null) {
       RpLog.info(
@@ -7340,7 +7363,7 @@ class RedPandaLightClient implements RedPandaClient {
     // Register for command 153 (OUTBOUND_FETCH_RES) before sending
     final completer = _responsesOf(activePeer).fetches.register();
 
-    final buffer = request.writeToBuffer();
+    final buffer = request!.writeToBuffer();
     RpLog.debug(
       'RedPandaLightClient: fetchMessages() serialized ${buffer.length} bytes',
     );
@@ -8141,6 +8164,7 @@ class RedPandaLightClient implements RedPandaClient {
     _unregistrations.update(groupId, (n) => n + 1, ifAbsent: () => 1);
     _channelsWithoutMailbox.remove(groupId);
     _lastFetchOkAtMs.remove(groupId);
+    _inactiveOHs.removeWhere((oh) => oh.channelId == groupId);
     for (final oh in List.of(_registeredOHs)) {
       if (oh.channelId != groupId) continue;
       _registeredOHs.remove(oh);
@@ -9152,7 +9176,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// up to and including [ackedSequenceId]; the Full Node deletes them.
   /// Returns true if the node confirmed the acknowledgement.
   Future<bool> ackFetch(OHRegistration oh, int ackedSequenceId) async {
-    final activePeer = _peerForHandle(oh, 'ackFetch()');
+    final activePeer = _mailboxPeer(oh, 'ackFetch()');
     if (activePeer == null) {
       RpLog.info('RedPandaLightClient: ackFetch() no active peer available');
       return false;
@@ -9162,27 +9186,15 @@ class RedPandaLightClient implements RedPandaClient {
     final nonce = Uint8List.fromList(
       List<int>.generate(16, (_) => random.nextInt(256)),
     );
-    final now = DateTime.now();
-
-    // Signing bytes (v2 Ed25519, 0x02 prefix added by OHKeypair.sign):
-    // [CMD_BYTE(156) | oh_id | acked_sequence_id(8 BE) | timestamp_ms(8 BE) | nonce]
-    final signingBuffer = BytesBuilder();
-    signingBuffer.addByte(_cmdOutboundAckFetchReq);
-    signingBuffer.add(oh.ohId);
-    signingBuffer.add(_int64Bytes(ackedSequenceId));
-    signingBuffer.add(_int64Bytes(now.millisecondsSinceEpoch));
-    signingBuffer.add(nonce);
-
-    final signature = await oh.keypair.sign(
-      Uint8List.fromList(signingBuffer.toBytes()),
+    final host = activePeer.identity;
+    final request = await _mailboxRequests.ack(
+      oh,
+      ackedSequenceId,
+      DateTime.now(),
+      nonce,
+      host: host,
     );
-
-    final request = AckFetchRequest()
-      ..ohId = oh.ohId
-      ..ackedSequenceId = fixnum.Int64(ackedSequenceId)
-      ..timestampMs = _toInt64(now.millisecondsSinceEpoch)
-      ..nonce = nonce
-      ..signature = signature;
+    if (!_stillSendable(activePeer, host)) return false;
 
     // Register for command 157 (OUTBOUND_ACK_FETCH_RES) before sending
     final responses = _responsesOf(activePeer).acks;
@@ -9658,17 +9670,6 @@ class RedPandaLightClient implements RedPandaClient {
   void reapExpiredAcksForTesting(int nowMs) => _reapExpiredAcks(nowMs);
 
   /// Converts an int to 8-byte big-endian representation.
-  static Uint8List _int64Bytes(int value) {
-    final data = ByteData(8);
-    data.setInt64(0, value, Endian.big);
-    return data.buffer.asUint8List();
-  }
-
-  /// Converts an int to fixnum Int64 for protobuf.
-  static fixnum.Int64 _toInt64(int value) {
-    return fixnum.Int64(value);
-  }
-
   /// DEBUG ONLY: Get current peer stats
   List<PeerStats> getDebugPeerStats() {
     return _peerRepository.getBestPeers(100);
@@ -9762,7 +9763,7 @@ class _CounterpartOh {
   /// a known key (the bare id of a QR code) it counts as derived.
   late final bool isPrevious = switch (authPublicKey) {
     null => false,
-    final key => !RedPandaLightClient._sameBytes(OhId.derive(key), ohId),
+    final key => OHRegistration.formOf(ohId, key) == MailboxForm.earlier,
   };
 }
 
