@@ -240,6 +240,10 @@ class Protocol24Unsupported implements Exception {
 /// JAR that is known to be older than the switch.
 const String kAllowOldJarEnv = 'E2E_ALLOW_OLD_JAR';
 
+/// Whether a suite may skip for an older JAR: not in CI unless
+/// [kAllowOldJarEnv] says it is meant to be one.
+bool get oldJarMayBeSkipped => _ciSignal() == null || _envFlag(kAllowOldJarEnv);
+
 /// Why the protocol-24 suites are skipped, or null if the JAR speaks it: a
 /// node is started once to find out. In CI an older JAR is an error, unless
 /// [kAllowOldJarEnv] says it is meant to be one.
@@ -256,7 +260,7 @@ Future<String?> protocol24Skip({
     await probe.start();
     return null;
   } on Protocol24Unsupported catch (e) {
-    if (_ciSignal() != null && !_envFlag(kAllowOldJarEnv)) rethrow;
+    if (!oldJarMayBeSkipped) rethrow;
     return '$e';
   } finally {
     await probe.stop();

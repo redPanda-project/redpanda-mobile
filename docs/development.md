@@ -50,7 +50,7 @@ The emulator tests with two phones are described in
 [`tool/emu_duo_e2e/README.md`](../tool/emu_duo_e2e/README.md).
 
 To run the end-to-end tests with protocol 24, the nodes and clients need a test root for the crypto policy. The jar
-has to know the switch. In `packages/redpanda_light_client`:
+has to know the switch and the mailbox and DHT formats of protocol 24. In `packages/redpanda_light_client`:
 
 ```bash
 RP_PROTOCOL24=true RP_TEST_ROOT=test/crypto_core/vectors/redpandaj/policy-root-testnet.json \

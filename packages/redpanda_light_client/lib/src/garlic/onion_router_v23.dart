@@ -121,7 +121,7 @@ class OnionRouter23 extends OnionBudgets23 implements OnionRouter {
   Future<Uint8List> recordLookup({
     required OnionPath path,
     required List<int> recordKey,
-    List<int> signerId = const [],
+    required List<int> signerId,
     required OnionReturnPath returnPath,
   }) => GarlicBuilder.buildRecordLookup(
     hops: path.hops,

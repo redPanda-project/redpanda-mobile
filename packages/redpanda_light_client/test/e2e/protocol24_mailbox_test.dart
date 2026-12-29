@@ -13,6 +13,8 @@ import 'dart:typed_data';
 
 import 'package:fixnum/fixnum.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
+import 'package:redpanda_light_client/src/crypto/mailbox_auth_v24.dart';
 import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
 import 'package:test/test.dart';
 
@@ -107,20 +109,20 @@ class _Hand {
     final random = Random.secure();
     final nonce = List<int>.generate(16, (_) => random.nextInt(256));
     final now = DateTime.now().millisecondsSinceEpoch;
-    final time = ByteData(8)..setInt64(0, now);
-    final signature = await oh.keypair.sign(
-      Uint8List.fromList([
-        Command24.outboundRevokeOhReq.byte,
-        ...oh.ohId,
-        ...time.buffer.asUint8List(),
-        ...nonce,
-      ]),
+    final signer = MailboxRequestSigner(
+      await DirectSigner.fromSeed(crypto.registry, oh.keypair.privateKeyBytes),
+    );
+    final host = _client.client.peerForTesting('127.0.0.1:$_port')!.identity!;
+    final auth = await signer.revoke(
+      hostFingerprint: host.bytes,
+      timestampMs: now,
+      nonce: nonce,
     );
     final request = RevokeOhRequest()
       ..ohId = oh.ohId
       ..timestampMs = Int64(now)
       ..nonce = nonce
-      ..signature = signature;
+      ..mergeFromBuffer(auth.fields);
     final answer = await ask(
       Command24.outboundRevokeOhReq,
       request.writeToBuffer(),
@@ -226,7 +228,7 @@ void main() async {
   const listPort = 20251;
   const listedPort = 20252;
   final skip = e2eJarAvailable()
-      ? await protocol24Skip(port: 20253, testRootJson: testnetRootJson)
+      ? await protocol24FormatsSkip(port: 20253, testRootJson: testnetRootJson)
       : 'no backend JAR';
 
   group('protocol 24 commands against a node', () {

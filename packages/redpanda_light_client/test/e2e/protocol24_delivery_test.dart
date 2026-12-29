@@ -58,7 +58,7 @@ void main() async {
   const nodePorts = [20280, 20281, 20282, 20283, 20284];
   final entries = nodePorts.take(2).map((p) => '127.0.0.1:$p').toList();
   final skip = e2eJarAvailable()
-      ? await protocol24Skip(port: 20285, testRootJson: testnetRootJson)
+      ? await protocol24FormatsSkip(port: 20285, testRootJson: testnetRootJson)
       : 'no backend JAR';
 
   group('protocol 24 delivery over several nodes', () {

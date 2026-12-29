@@ -32,6 +32,7 @@ const _now = 1800000000;
 const _day = 86400;
 const _c1 = 0x0201;
 const _c2 = 0x0202;
+final _signerId = List.filled(32, 5);
 
 class _Policy implements PolicyView {
   List<SuiteId> order = [suiteId(_c1), suiteId(_c2)];
@@ -273,10 +274,34 @@ void main() {
     );
     expect(store, [GarlicBuilder.cmdRecordStore, 0, 0, 0, 1, 7]);
     final lookup = await world.open(
-      await router.recordLookup(path: path, recordKey: _ohId, returnPath: back),
+      await router.recordLookup(
+        path: path,
+        recordKey: _ohId,
+        signerId: _signerId,
+        returnPath: back,
+      ),
       path,
     );
     expect(lookup.first, GarlicBuilder.cmdRecordLookup);
+    expect(lookup.sublist(21, 53), _signerId);
+  });
+
+  test('a lookup without a signer id is refused', () async {
+    final path = await threeHops();
+    final back = world.router.returnPath(
+      ackOhId: _ohId,
+      ackSessionTag: _tag,
+      path: path,
+    );
+    await expectLater(
+      world.router.recordLookup(
+        path: path,
+        recordKey: _ohId,
+        signerId: const [],
+        returnPath: back,
+      ),
+      throwsArgumentError,
+    );
   });
 
   test(
@@ -294,12 +319,13 @@ void main() {
         await world.router.recordLookup(
           path: path,
           recordKey: _ohId,
+          signerId: _signerId,
           returnPath: back,
         ),
         path,
       );
       final block = ReturnPath24.deserialize(
-        plain.sublist(21),
+        plain.sublist(53),
         world.registry.findOnion,
       );
       expect(block.expiresAt, _now - 60 + _day);

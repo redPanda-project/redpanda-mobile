@@ -108,6 +108,7 @@ void main() async {
           channelWithOH.id,
           channelWithOH.encryptionKey,
           counterpartOhId: bobOH.ohId,
+          counterpartOhSet: contactSet(bobOH),
           isChannelCreator: true,
         );
 

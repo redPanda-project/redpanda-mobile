@@ -13,6 +13,7 @@ import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
+import '../helpers/derived_registration.dart';
 import '../helpers/memory_crypto_store.dart';
 import '../helpers/protocol24_env.dart';
 import '../helpers/wait_for.dart';
@@ -83,6 +84,7 @@ void main() async {
         sharedChannel.id,
         sharedChannel.encryptionKey,
         counterpartOhId: bobOH.ohId,
+        counterpartOhSet: contactSet(bobOH),
         isChannelCreator: true,
       );
       bob.addChannelKeys(
@@ -169,10 +171,17 @@ void main() async {
         // elsewhere. Only the return value is checked, not what the node
         // does with the item.
         final bogusChannel = await Channel.generate('MS02b Bogus');
+        // never registered; with its key, so that 24 takes it for a contact
+        final unknown = await derivedRegistration(
+          protocol24: testProtocol24,
+          channelId: bogusChannel.id,
+          serverEndpoint: alice.activePeerAddresses.first,
+        );
         alice.addChannelKeys(
           bogusChannel.id,
           bogusChannel.encryptionKey,
-          counterpartOhId: List.generate(20, (i) => 255 - i),
+          counterpartOhId: unknown.ohId,
+          counterpartOhSet: contactSet(unknown),
           isChannelCreator: true,
         );
 

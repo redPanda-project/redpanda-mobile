@@ -99,6 +99,7 @@ void main() {
       () => router.recordLookup(
         path: path,
         recordKey: ohId,
+        signerId: const [],
         returnPath: returnPath(),
       ),
     );

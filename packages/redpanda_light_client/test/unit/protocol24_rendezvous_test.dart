@@ -375,6 +375,56 @@ void main() {
         final both = (await joiner.buildSignedStore(_channel, _nowMs + 1))!;
         expect((await read(creator, both))!.counterpartOhs, [_mailbox(2)]);
       });
+
+      test('repair two blind writes with ${format.runtimeType}', () async {
+        final creator = _side(isCreator: true, mailbox: 1, format: format);
+        final joiner = _side(isCreator: false, mailbox: 2, format: format);
+        await creator.buildSignedStore(_channel, _nowMs);
+        final newer = (await joiner.buildSignedStore(_channel, _nowMs + 1))!;
+
+        final read = await creator.applyStore(
+          _channel,
+          newer,
+          askedAtMs: _nowMs,
+          nowMs: _nowMs + 2,
+        );
+        expect(read!.needsRepair, isTrue);
+
+        final opened = (await format.open(
+          _secret,
+          (await creator.buildSignedStore(_channel, _nowMs + 2))!,
+          askedAtMs: _nowMs,
+          nowMs: _nowMs + 3,
+        ))!;
+        expect(opened.timestampMs, greaterThan(_nowMs + 1));
+        expect([
+          for (final entry in opened.entries) ...entry.ohs,
+        ], unorderedEquals([_mailbox(1), _mailbox(2)]));
+      });
+
+      test(
+        'stay on the day of the record with ${format.runtimeType}',
+        () async {
+          const lastMs = (_nowMs ~/ _day + 1) * _day - 1;
+          final creator = _side(isCreator: true, mailbox: 1, format: format);
+          final joiner = _side(isCreator: false, mailbox: 2, format: format);
+          final seen = (await creator.buildSignedStore(_channel, lastMs))!;
+          await joiner.applyStore(
+            _channel,
+            seen,
+            askedAtMs: lastMs,
+            nowMs: lastMs,
+          );
+
+          final opened = await format.open(
+            _secret,
+            (await joiner.buildSignedStore(_channel, lastMs))!,
+            askedAtMs: lastMs,
+            nowMs: lastMs,
+          );
+          expect(opened?.timestampMs, lastMs);
+        },
+      );
     }
 
     test('a record of one protocol is nothing on the other', () async {

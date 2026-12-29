@@ -173,7 +173,7 @@ void main() async {
   const firstPort = 20265;
   const secondPort = 20266;
   final skip = e2eJarAvailable()
-      ? await protocol24Skip(port: 20264, testRootJson: testnetRootJson)
+      ? await protocol24FormatsSkip(port: 20264, testRootJson: testnetRootJson)
       : 'no backend JAR';
 
   group('the crypto policy against a node', () {
