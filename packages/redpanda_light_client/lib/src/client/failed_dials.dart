@@ -25,6 +25,36 @@ class FailedDials {
   /// The failure per address that waits for its proof.
   final Map<String, DateTime> _unproven = {};
 
+  /// The node each address was last connected to.
+  final Map<String, String> _nodeAt = {};
+
+  /// When the connection to an address broke, and whether that counts yet.
+  final Map<String, ({DateTime at, bool proven})> _lost = {};
+
+  /// The connection to [address] broke, and not because the client ended it.
+  /// Like a failed dial it counts only once another connection delivers data.
+  void lost(String address, {String? nodeId}) {
+    if (nodeId != null) _nodeAt[address] = nodeId;
+    _lost[address] = (at: _now(), proven: false);
+  }
+
+  /// The nodes to avoid as a relay: those with a broken connection and, with
+  /// [failedDialsToo], those with a failed dial, both since they were last
+  /// connected. Only addresses the client was connected to itself say which
+  /// node it is, and a node is left alone while one of them has no mark.
+  Set<String> downNodes({required bool failedDialsToo}) {
+    final down = <String>{};
+    final open = <String>{};
+    for (final MapEntry(key: address, value: nodeId) in _nodeAt.entries) {
+      final loss = _lost[address];
+      final broke =
+          loss != null && loss.proven && _now().difference(loss.at) < memory;
+      final marked = broke || (failedDialsToo && _recent(address) != null);
+      (marked ? down : open).add(nodeId);
+    }
+    return down.difference(open);
+  }
+
   /// A dial to [address] that began at [since] never connected.
   void dialFailed(String address, {required DateTime since}) {
     final proven = _heard.entries.any(
@@ -42,6 +72,12 @@ class FailedDials {
   void heard(String address) {
     final now = _now();
     _heard[address] = now;
+    for (final MapEntry(key: other, value: loss) in _lost.entries.toList()) {
+      final age = now.difference(loss.at);
+      if (other != address && !age.isNegative && age <= proofWithin) {
+        _lost[other] = (at: loss.at, proven: true);
+      }
+    }
     if (_unproven.isEmpty) return;
     _unproven.removeWhere((other, at) {
       if (other == address) return false;
@@ -55,9 +91,15 @@ class FailedDials {
   void failed(String address) {
     final count = _recent(address)?.count ?? 0;
     _failures[address] = (count: count + 1, last: _now());
+    // a failed dial says that a broken connection has not come back
+    if (_lost.containsKey(address)) {
+      _lost[address] = (at: _now(), proven: true);
+    }
   }
 
-  void connected(String address) {
+  void connected(String address, {String? nodeId}) {
+    if (nodeId != null) _nodeAt[address] = nodeId;
+    _lost.remove(address);
     _failures.remove(address);
     _unproven.remove(address);
   }
@@ -66,6 +108,7 @@ class FailedDials {
   void clear() {
     _heard.clear();
     _unproven.clear();
+    _lost.clear();
   }
 
   /// Whether dials to [address] keep failing; null for an address the client

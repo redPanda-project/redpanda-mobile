@@ -197,6 +197,9 @@ List<DiagEvent> _diagEvents() {
   return events;
 }
 
+String _nodeIdOf(int identity) =>
+    HEX.encode(_identities[identity].fingerprint.bytes.sublist(0, 20));
+
 /// An `Alert` as anybody on the path could send it.
 Uint8List _alert(List<int> signedPolicy) => frameBytes(
   HandshakeType.alert,
@@ -465,6 +468,39 @@ void main() {
       expect(path?.hops.length ?? 0, relays);
     });
   }
+
+  group('a relay that went down', () {
+    Future<_World> two() async {
+      final world = _World()
+        ..answers[_node] = (() => Socket24(_World.node()))
+        ..answers[_other] = () => Socket24(_World.node(identity: 1));
+      await world.build(seeds: [_node, _other]);
+      await useMemoryCryptoStore(world.client);
+      await world.settle();
+      expect(world.client.downNodesForTesting, isEmpty);
+      world.answers.remove(_node);
+      return world;
+    }
+
+    test('is noted when its connection breaks', () async {
+      final world = await two();
+      world.dials.firstWhere((d) => d.address == _node).socket.drop();
+      // the other link pings once it has been silent
+      await world.time.advance(const Duration(seconds: 14));
+      await world.settle();
+
+      expect(world.client.downNodesForTesting, {_nodeIdOf(0)});
+    });
+
+    test('is noted for a failed dial alone as well', () async {
+      final world = await two();
+      world.client.replacePeerForTesting(_node);
+      await world.settle();
+      await world.pingLinks();
+
+      expect(world.client.downNodesForTesting, {_nodeIdOf(0)});
+    });
+  });
 
   group('a failed handshake', () {
     Future<_World> failing(void Function(Node24 node) spoil) async {
