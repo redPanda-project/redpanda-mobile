@@ -10,6 +10,7 @@ import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda/shared/widgets/glass_surface.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
@@ -100,6 +101,35 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     // Advance the fake clock so the zero-duration close timer fires.
     await tester.pump(const Duration(milliseconds: 1));
+  }
+
+  for (final inset in [0.0, 34.0]) {
+    testWidgets('the newest message keeps clear of the composer with a bottom '
+        'inset of $inset', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = FakeViewPadding(bottom: inset);
+      tester.view.viewPadding = FakeViewPadding(bottom: inset);
+      addTearDown(tester.view.reset);
+      await insertMessage('newest', MessageStatus.delivered);
+
+      await tester.pumpWidget(app());
+      await tester.pump();
+
+      final bubble = find.ancestor(
+        of: find.text('newest'),
+        matching: find.byType(GestureDetector),
+      );
+      final composer = find.ancestor(
+        of: find.byType(TextField),
+        matching: find.byType(GlassSurface),
+      );
+      expect(
+        tester.getTopLeft(composer).dy - tester.getBottomLeft(bubble.first).dy,
+        inInclusiveRange(16, 40),
+      );
+
+      await unmount(tester);
+    });
   }
 
   group('ChatScreen message status icons (MS06 lifecycle)', () {
