@@ -956,26 +956,31 @@ class GroupLedger {
     );
   });
 
-  /// With [nowMs] the sender is noted as [behind] or not.
-  Future<GroupDecryptResult> decrypt(List<int> payload, {int? nowMs}) async {
-    final result = await session.decrypt(
-      payload,
-      siblingPossible: _siblingPossible,
-      held: (recordId, sender) =>
-          history.cameLate(recordId, lateAfterMs) &&
-          !_view.members.any((m) => m.memberIdHex == sender),
-    );
-    if (nowMs != null) {
-      final sender = result.senderMemberIdHex;
-      if (severalAdmins &&
-          result.epoch < epoch &&
-          nowMs - history.head.receivedAtMs > behindAfterMs) {
-        _behind.add(sender);
-      } else {
-        _behind.remove(sender);
-      }
+  Future<GroupDecryptResult> decrypt(List<int> payload) => session.decrypt(
+    payload,
+    siblingPossible: _siblingPossible,
+    held: (recordId, sender) =>
+        history.cameLate(recordId, lateAfterMs) &&
+        !_view.members.any((m) => m.memberIdHex == sender),
+  );
+
+  /// Notes whether the sender of [message] is [behind]. [sentAtMs] is the
+  /// time the message names, by the sender's clock: what was sent before the
+  /// change in force came says nothing, however late it arrives.
+  void noteSender(
+    GroupDecryptResult message, {
+    required int sentAtMs,
+    required int nowMs,
+  }) {
+    final sender = message.senderMemberIdHex;
+    final since = min(sentAtMs, nowMs) - history.head.receivedAtMs;
+    if (!severalAdmins || message.epoch >= epoch) {
+      _behind.remove(sender);
+    } else if (since > behindAfterMs) {
+      _behind.add(sender);
+    } else if (since > 0) {
+      _behind.remove(sender);
     }
-    return result;
   }
 
   /// A mailbox update of the authenticated sender; true if it changed

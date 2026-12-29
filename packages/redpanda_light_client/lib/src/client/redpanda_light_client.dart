@@ -8927,10 +8927,7 @@ class RedPandaLightClient implements RedPandaClient {
     }
 
     try {
-      final result = await group.ledger.decrypt(
-        payload,
-        nowMs: _now().millisecondsSinceEpoch,
-      );
+      final result = await group.ledger.decrypt(payload);
       final ChannelMessage channelMessage;
       try {
         channelMessage = ChannelMessage.decode(result.plaintext);
@@ -8941,6 +8938,7 @@ class RedPandaLightClient implements RedPandaClient {
         _emitGroupState(group);
         rethrow;
       }
+      _noteSender(group, result, channelMessage);
 
       if (channelMessage.isChannelAck) {
         _emitState(
@@ -8992,6 +8990,16 @@ class RedPandaLightClient implements RedPandaClient {
       RpLog.info('RedPandaLightClient: dropping malformed group item: $e');
     }
   }
+
+  void _noteSender(
+    _GroupState group,
+    GroupDecryptResult result,
+    ChannelMessage message,
+  ) => group.ledger.noteSender(
+    result,
+    sentAtMs: message.timestampMs,
+    nowMs: _now().millisecondsSinceEpoch,
+  );
 
   /// Applies a GroupControl that arrived as a regular group message
   /// (currently only the rename); mutations are only accepted from the
@@ -9102,11 +9110,9 @@ class RedPandaLightClient implements RedPandaClient {
 
     for (final payload in items) {
       try {
-        final result = await group.ledger.decrypt(
-          payload,
-          nowMs: _now().millisecondsSinceEpoch,
-        );
+        final result = await group.ledger.decrypt(payload);
         final channelMessage = ChannelMessage.decode(result.plaintext);
+        _noteSender(group, result, channelMessage);
         if (channelMessage.isChannelAck) {
           _emitState(
             ChannelAckUpdate(

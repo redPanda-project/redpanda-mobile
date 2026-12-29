@@ -294,19 +294,33 @@ void main() {
   test('who still writes under an older change is behind', () async {
     final (f, _) = await _twoAdmins();
     final old = await f.peerSession();
+    final before = DateTime.now()
+        .subtract(const Duration(minutes: 1))
+        .millisecondsSinceEpoch;
     f.net.clockOffset += const Duration(minutes: 11);
-    await f.deliver(
+    Future<void> write(int id, int sentAtMs) async => f.deliver(
       await old.encrypt(
         ChannelMessage(
-          messageId: Uint8List.fromList(List.filled(16, 7)),
-          timestampMs: 1,
+          messageId: Uint8List.fromList(List.filled(16, id)),
+          timestampMs: sentAtMs,
           content: 'late',
         ).encode(),
         myMemberIdHex: f.carol.id,
         mySignSeed: f.carol.sign.privateKey.bytes,
       ),
     );
+
+    // Sent before the change and only now arriving.
+    await write(7, before);
+    expect(f.states.last.behind, isEmpty);
+    await write(
+      8,
+      DateTime.now().add(f.net.clockOffset).millisecondsSinceEpoch,
+    );
     await waitFor(() => f.states.last.behind.contains(f.carol.id));
+    // Nor does such a message take the hint back.
+    await write(9, before);
+    expect(f.states.last.behind, contains(f.carol.id));
   });
 
   test('two changes asked for at once are both answered', () async {
