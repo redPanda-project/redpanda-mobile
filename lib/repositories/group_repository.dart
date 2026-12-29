@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' as drift;
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
@@ -283,12 +283,46 @@ class GroupRepository {
   /// stored state cannot tell.
   Future<bool> handOverFits(GroupChannelRow row) async {
     try {
-      return await (await _storedLedger(row)).handOverFits(_budgets);
+      // Measured anew only when the members, the name or the budgets change,
+      // not with every state stored.
+      final of = jsonEncode([
+        _budgets().plain,
+        row.myMemberId,
+        row.label,
+        for (final m in await getMembers(row.groupId))
+          [
+            m.memberId,
+            m.displayName,
+            m.ohId,
+            m.ohEndpoint,
+            m.x25519Pub,
+            m.role,
+          ],
+      ]);
+      final known = _handOver[row.groupId];
+      if (known != null && known.$1 == of) return await known.$2;
+      handOverMeasured++;
+      final answer = _storedLedger(
+        row,
+      ).then((ledger) => ledger.handOverFits(_budgets));
+      _handOver[row.groupId] = (of, answer);
+      try {
+        return await answer;
+      } catch (_) {
+        _handOver.remove(row.groupId);
+        rethrow;
+      }
     } catch (e) {
       debugPrint('GroupRepository: size of ${row.groupId} not known: $e');
       return true;
     }
   }
+
+  /// By group id: what [handOverFits] last measured, and for what.
+  final Map<String, (String, Future<bool>)> _handOver = {};
+
+  @visibleForTesting
+  int handOverMeasured = 0;
 
   /// Whether the second-admin suggestion is due: three or more members, this
   /// device the only admin, not shown before, and a change can still be made.

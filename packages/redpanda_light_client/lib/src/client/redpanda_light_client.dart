@@ -3496,6 +3496,20 @@ class RedPandaLightClient implements RedPandaClient {
     _startPolling();
   }
 
+  @override
+  Future<void> releaseOutboundHandle(OHRegistration registration) async =>
+      releaseOwnHandle(registration.ohId);
+
+  /// See [releaseOutboundHandle]; by id, as the worker is told.
+  void releaseOwnHandle(List<int> ohId) {
+    _inactiveOHs.removeWhere((oh) => _sameBytes(oh.ohId, ohId));
+    for (final oh in List.of(_registeredOHs)) {
+      if (!_sameBytes(oh.ohId, ohId)) continue;
+      _givenUp[oh] = true;
+      _dropOwnHandle(oh, 'not needed');
+    }
+  }
+
   /// Byte-wise equality (OH ids, channel keys).
   static bool _sameBytes(List<int> a, List<int> b) {
     if (a.length != b.length) return false;

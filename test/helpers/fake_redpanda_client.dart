@@ -273,6 +273,13 @@ class FakeRedPandaClient implements RedPandaClient {
 
   final List<String> unregisteredGroups = [];
 
+  final List<OHRegistration> releasedHandles = [];
+
+  @override
+  Future<void> releaseOutboundHandle(OHRegistration registration) async {
+    releasedHandles.add(registration);
+  }
+
   @override
   void unregisterGroup(String groupId) {
     unregisteredGroups.add(groupId);

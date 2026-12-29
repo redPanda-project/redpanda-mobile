@@ -527,6 +527,46 @@ void main() {
     await world.until(() async => !(await bob.list(id)).contains(aliceId));
   });
 
+  test('leaving a group again with an unconfirmed leave deletes nothing, '
+      'deleting it does', () async {
+    await makeBobAdmin();
+    world.held = true;
+    expect(
+      await alice.service.leaveGroup(id),
+      isNot(GroupChangeResult.tooLarge),
+    );
+    await world.until(() async => (await alice.group(id))!.isOut);
+    expect(await alice.groups.isLeaving((await alice.group(id))!), isTrue);
+
+    expect(await alice.service.leaveGroup(id), GroupChangeResult.queued);
+    expect(await alice.group(id), isNotNull);
+
+    await alice.service.deleteGroup(id);
+    expect(await alice.group(id), isNull);
+  });
+
+  test('deleting leaves a group this device is in', () async {
+    await alice.service.deleteGroup(id);
+    expect(await alice.group(id), isNotNull);
+    expect(alice.client.ledgers, contains(id));
+  });
+
+  test('the size of a change is measured once per change of the members or '
+      'the name', () async {
+    await alice.groups.suggestSecondAdmin(id);
+    await alice.service.mustNameAdminFirst(id);
+    final measured = alice.groups.handOverMeasured;
+    await alice.service.mustNameAdminFirst(id);
+    await alice.groups.suggestSecondAdmin(id);
+    expect(alice.groups.handOverMeasured, measured);
+
+    await alice.service.renameGroup(id, 'Neu');
+    await world.until(() async => (await alice.group(id))!.label == 'Neu');
+    await alice.service.mustNameAdminFirst(id);
+    await alice.service.mustNameAdminFirst(id);
+    expect(alice.groups.handOverMeasured, measured + 1);
+  });
+
   test('a new invite accepted offline keeps the old chat', () async {
     await alice.service.removeMember(id, await carol.me(id));
     await world.until(() async => (await carol.group(id))!.isOut);
@@ -565,6 +605,7 @@ void main() {
       GroupChangeResult.tooLarge,
     );
     expect(await alice.service.mustNameAdminFirst(id), isFalse);
+    expect(await alice.service.leavesNoAdmin(id), isTrue);
     expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
 
     expect(await alice.group(id), isNull);
@@ -592,19 +633,6 @@ void main() {
     },
   );
 
-  test('a leave nobody has confirmed does not keep the group from being '
-      'deleted', () async {
-    await makeBobAdmin();
-    world.held = true;
-    expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
-    await world.until(() async => (await alice.group(id))!.isOut);
-    expect(await alice.groups.isLeaving((await alice.group(id))!), isTrue);
-
-    expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
-
-    expect(await alice.group(id), isNull);
-  });
-
   test('a removal which loses while the new mailbox is registered keeps the '
       'membership', () async {
     await alice.service.removeMember(id, await carol.me(id));
@@ -613,17 +641,20 @@ void main() {
     await alice.service.sendInvite(id, _chat('alice', 'carol'));
     await world.until(() async => await carol.groups.getInvite(id) != null);
     final online = carol.client.ohRegistrationFactory!;
+    OHRegistration? fresh;
     carol.client.ohRegistrationFactory = (channelId) async {
       await carol.db
           .update(carol.db.groupChannels)
           .write(const GroupChannelsCompanion(isOut: Value(false)));
-      return online(channelId);
+      return fresh = await online(channelId);
     };
 
     await carol.service.acceptInvite(id);
 
     expect(await carol.me(id), before);
     expect(await carol.lines(id), isNotEmpty);
+    expect(await carol.groups.getInvite(id), isNull);
+    expect(carol.client.releasedHandles, [fresh]);
   });
 
   test(

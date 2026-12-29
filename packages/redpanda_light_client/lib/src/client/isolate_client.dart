@@ -726,6 +726,13 @@ class RedPandaIsolateClient implements RedPandaClient {
   }
 
   @override
+  Future<void> releaseOutboundHandle(OHRegistration registration) async {
+    await _isolateReady.future;
+    _replay.forgetOutboundHandle(registration.ohId);
+    _send(CmdReleaseOutboundHandle(registration.ohId));
+  }
+
+  @override
   void beginStateRestore() {
     _restorePending = true;
     _send(CmdBeginStateRestore());
@@ -1234,6 +1241,8 @@ void runWorker(
         );
       } else if (message is CmdRegisterGroup) {
         client!.registerGroup(message.registration);
+      } else if (message is CmdReleaseOutboundHandle) {
+        client!.releaseOwnHandle(message.ohId);
       } else if (message is CmdUnregisterGroup) {
         client!.unregisterGroup(message.groupId);
       } else if (message is CmdSendGroupMessage) {

@@ -522,6 +522,7 @@ class GroupService {
       final replaced = await _groups.database.transaction(() async {
         // A removal may have lost since the invite was accepted.
         final now = await _groups.getGroup(groupId);
+        if (now != null && !now.isOut) await _groups.deleteInvite(groupId);
         if (now == null || !now.isOut || now.myMemberId != outAs) return false;
         // What still waited was written for the membership which ended.
         await _groups.failWaitingMessages(groupId);
@@ -536,7 +537,10 @@ class GroupService {
         await _outboundHandles.replaceAllForConversation(groupId, [fresh]);
         return true;
       });
-      if (!replaced) return null;
+      if (!replaced) {
+        await _client.releaseOutboundHandle(fresh);
+        return null;
+      }
       // Takes the old mailboxes from the client, and the new one with them.
       _client.unregisterGroup(groupId);
       _deposited.remove(groupId);
@@ -627,16 +631,23 @@ class GroupService {
     return GroupChangeResult.done;
   }
 
+  /// Deletes a group this device is out of, also one whose own leave the
+  /// others have not confirmed. A group it is back in stays.
+  Future<void> deleteGroup(String groupId) => _discardGroup(
+    groupId,
+    onlyIf: () async => (await _groups.getGroup(groupId))?.isOut ?? true,
+  );
+
   /// Leaves the group. A member is gone at once. An admin first hands the
   /// others a change without them; the group is deleted once that is through,
   /// see [_onStored]. [GroupChangeResult.lastAdmin]: nothing was done.
   Future<GroupChangeResult> leaveGroup(String groupId) async {
     final group = await _groups.getGroup(groupId);
-    // Asked again: nothing to add, and nothing to delete yet. Once the leave
-    // is made, asking to delete the group does so.
+    // Asked again: nothing to add, and nothing to delete here, see
+    // [deleteGroup].
     if (group != null &&
-        !group.isOut &&
-        (_leaveAsked.contains(groupId) || await _groups.isLeaving(group))) {
+        (!group.isOut && _leaveAsked.contains(groupId) ||
+            await _groups.isLeaving(group))) {
       return GroupChangeResult.queued;
     }
     if (group != null &&
@@ -687,17 +698,28 @@ class GroupService {
   /// Whether leaving is refused until another member is made admin. Not so
   /// where that change cannot fit: then [leaveGroup] leaves on this device.
   Future<bool> mustNameAdminFirst(String groupId) async {
+    final group = await _soleAdminOf(groupId);
+    return group != null && await _groups.handOverFits(group);
+  }
+
+  /// Whether leaving leaves the others without an admin, as no change which
+  /// would name one fits.
+  Future<bool> leavesNoAdmin(String groupId) async {
+    final group = await _soleAdminOf(groupId);
+    return group != null && !await _groups.handOverFits(group);
+  }
+
+  /// The group, if this device is its only admin and there are others.
+  Future<GroupChannelRow?> _soleAdminOf(String groupId) async {
     final group = await _groups.getGroup(groupId);
     if (group == null || !group.isAdmin || group.isOut || group.keyEpoch == 0) {
-      return false;
+      return null;
     }
     final members = await _groups.getMembers(groupId);
     final admins = members.where(
       (m) => GroupRepository.memberToInfo(m).isAdmin,
     );
-    return members.length > 1 &&
-        admins.length == 1 &&
-        await _groups.handOverFits(group);
+    return members.length > 1 && admins.length == 1 ? group : null;
   }
 
   /// Removes the group from the database, then from the network client: what
