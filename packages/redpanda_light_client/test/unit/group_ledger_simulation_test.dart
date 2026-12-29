@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_intents.dart';
+import 'package:redpanda_light_client/src/crypto/group_ledger.dart';
 
 import '../crypto_core/support/test_random_sources.dart';
 import 'support/group_rogue.dart';
@@ -204,10 +205,19 @@ Future<List<String>> _run(int seed) async {
   if (problems.isNotEmpty) return problems;
   final inside = sim.inside;
   final ids = {for (final d in inside) d.id};
+  // A message under a losing change which reached a device more than an hour
+  // after the winning one, from who is not in its list, stays unread there.
+  bool heldBack(Device d, int i) =>
+      d.buffer.any((m) => m.message == i) &&
+      d.group.history.cameLate(sim.under[i], GroupLedger.lateAfterMs) &&
+      !d.group.members.any((m) => m.memberIdHex == sim.senders[i]);
   for (var i = 0; i < sim.sent.length; i++) {
     for (final d in inside) {
       final sender = sim.senders[i];
-      if (d.id != sender && sim.sent[i].contains(d.id) && !d.read.contains(i)) {
+      if (d.id != sender &&
+          sim.sent[i].contains(d.id) &&
+          !d.read.contains(i) &&
+          !heldBack(d, i)) {
         problems.add(
           '${d.name} never read message $i of ${sim.device(sender).name} '
           '(${sim.dropped['${d.name} $i']})',

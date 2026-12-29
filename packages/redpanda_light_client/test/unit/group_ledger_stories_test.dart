@@ -340,8 +340,39 @@ Future<List<String>> _shownUnderLosing(
   return shown;
 }
 
+/// D renames and writes while it is removed, without either having seen the
+/// other's change. [after] that, B gets both of D's. Whether B reads it.
+Future<bool> _sentWhileBeingRemoved(Duration after) async {
+  final sim = await _fourAdmins();
+  final [a, b, c, d] = sim.devices;
+  await sim.change(d, const GroupIntent.rename('by D'));
+  final number = (await sim.send(d))!;
+  sim.flush(d);
+  final late = List.of(b.mailbox);
+  for (final x in [a, c]) {
+    x.mailbox.clear();
+  }
+  b.mailbox.clear();
+  await sim.change(a, GroupIntent.remove(d.id));
+  sim.flush(a);
+  await sim.fetch(b);
+  // A second admin on top, so that the removal wins.
+  await sim.change(b, const GroupIntent.rename('by B'));
+  sim.now += after.inMilliseconds;
+  b.mailbox.addAll(late);
+  await sim.fetch(b);
+  expect(b.group.members.map((m) => m.memberIdHex), isNot(contains(d.id)));
+  return b.read.contains(number);
+}
+
 void main() {
   _takeBackTests();
+
+  test('what an honest member wrote under a losing change is not read after '
+      'its removal, if the change comes more than an hour late', () async {
+    expect(await _sentWhileBeingRemoved(const Duration(days: 1)), isFalse);
+    expect(await _sentWhileBeingRemoved(const Duration(minutes: 30)), isTrue);
+  });
 
   test('under a losing change which came late only members are read', () async {
     expect(await _shownUnderLosing(const Duration(days: 5)), ['C']);
