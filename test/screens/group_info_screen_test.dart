@@ -410,16 +410,18 @@ void main() {
     await unmount(tester);
   });
 
-  const toldFirst = 'You leave the group. Afterwards you can delete it here.';
+  const toldFirst =
+      'You leave the group. It is deleted from this device once the others know.';
 
-  testWidgets('a leave the others are told of first does not say that it '
-      'deletes', (tester) async {
+  testWidgets('a leave the others are told of first says when it deletes', (
+    tester,
+  ) async {
     service.tellsFirst = true;
     await seedGroup(db);
     await pumpScreen(tester);
     await tap(tester, find.text('Leave group'));
     expect(find.text(toldFirst), findsOneWidget);
-    expect(find.textContaining('deleted from this device'), findsNothing);
+    expect(find.textContaining('cannot be undone'), findsNothing);
     await unmount(tester);
   });
 

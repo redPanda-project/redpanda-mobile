@@ -188,8 +188,8 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
       builder: (context) => AlertDialog(
         title: Text(isOut ? 'Delete group?' : 'Leave group?'),
         content: Text(
-          '${tellsFirst ? 'You leave the group. Afterwards you can delete it '
-                    'here.' : 'The group and its messages are deleted from this '
+          '${tellsFirst ? 'You leave the group. It is deleted from this '
+                    'device once the others know.' : 'The group and its messages are deleted from this '
                     'device. This cannot be undone. Other members keep their '
                     'copies.'}'
           '${unconfirmed ? ' The others may not know yet that you left.' : ''}'
