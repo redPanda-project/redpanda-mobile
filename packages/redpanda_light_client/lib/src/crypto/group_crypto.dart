@@ -220,10 +220,12 @@ class GroupCryptoSession {
     });
   }
 
-  /// Derives and keeps the keys of [recordId] without making them current.
-  /// Returns false, and leaves the chains as they are, if the record has keys
-  /// already.
-  Future<bool> addKeys(
+  /// Derives and keeps the keys of the record [recordId] without making it
+  /// current. Returns the id under which they are held: another one if a record
+  /// has the same keys already (a change delivered again after an update from
+  /// `base:<epoch>`), since a second set would start its counters anew. Known
+  /// keys stay as they are; dropped ones must never be added again.
+  Future<String> addKeys(
     String recordId,
     int epoch,
     List<int> secret,
@@ -231,10 +233,18 @@ class GroupCryptoSession {
   ) {
     return _synchronized(() async {
       _checkSecret(secret);
-      if (recordId == _recordId || _kept.containsKey(recordId)) return false;
-      _kept[recordId] = await _derive(epoch, secret, memberIdsHex);
+      if (recordId == _recordId || _kept.containsKey(recordId)) return recordId;
+      final keys = await _derive(epoch, secret, memberIdsHex);
+      final outer = HEX.encode(keys.outerKey);
+      bool same(int otherEpoch, Uint8List? other) =>
+          otherEpoch == epoch && other != null && HEX.encode(other) == outer;
+      if (same(_epoch, _outerKey)) return _recordId!;
+      for (final MapEntry(key: id, value: held) in _kept.entries) {
+        if (same(held.epoch, held.outerKey)) return id;
+      }
+      _kept[recordId] = keys;
       _pruneKept();
-      return true;
+      return recordId;
     });
   }
 
@@ -250,7 +260,8 @@ class GroupCryptoSession {
     });
   }
 
-  /// Forgets the keys of the records [recordIds]. The current keys stay.
+  /// Forgets the keys of the records [recordIds]. The current keys stay, so
+  /// switch first.
   Future<void> dropKeys(Iterable<String> recordIds) {
     return _synchronized(() async {
       recordIds.forEach(_kept.remove);

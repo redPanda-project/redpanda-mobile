@@ -282,8 +282,8 @@ void main() {
       final members = await _groupOf(groupId, 2);
       final ids = [for (final m in members) m.memberIdHex];
       for (final m in members) {
-        expect(await m.session.addKeys('a', 2, secretA, ids), isTrue);
-        expect(await m.session.addKeys('b', 2, secretB, ids), isTrue);
+        expect(await m.session.addKeys('a', 2, secretA, ids), 'a');
+        expect(await m.session.addKeys('b', 2, secretB, ids), 'b');
       }
       return members;
     }
@@ -326,10 +326,7 @@ void main() {
       );
       expect(restored.toJson(), alice.session.toJson());
       final again = _Member(alice.signKeys, alice.x25519Keys, restored);
-      expect(
-        await restored.addKeys('a', 2, secretA, [alice.memberIdHex]),
-        isFalse,
-      );
+      expect(await restored.addKeys('a', 2, secretA, [alice.memberIdHex]), 'a');
       expect(await restored.switchTo('a'), isTrue);
       final read = await bob.session.decrypt(await send(again));
       expect((read.recordId, read.counter), ('a', 1));
@@ -340,6 +337,30 @@ void main() {
       expect((await bob.session.decrypt(await send(again))).recordId, 'base:1');
       expect(await restored.switchTo('none'), isFalse);
       expect(restored.epoch, 1);
+    });
+
+    test('the same keys under another record id are not held twice', () async {
+      final [alice, bob] = await _groupOf(groupId, 2);
+      final ids = [alice.memberIdHex, bob.memberIdHex];
+      for (final m in [alice, bob]) {
+        await m.session.installEpoch(2, secretA, ids);
+      }
+      final read = await send(alice);
+      final late = await send(alice);
+      await bob.session.decrypt(read);
+      final before = bob.session.toJson();
+
+      expect(await bob.session.addKeys('a', 2, secretA, ids), 'base:2');
+      expect(bob.session.toJson(), before);
+      await bob.session.installEpoch(3, secretB, ids);
+      expect(await bob.session.addKeys('a', 2, secretA, ids), 'base:2');
+
+      await expectLater(
+        bob.session.decrypt(read),
+        throwsA(isA<GroupCryptoException>()),
+      );
+      expect((await bob.session.decrypt(late)).counter, 1);
+      expect(await bob.session.switchTo('a'), isFalse);
     });
 
     test('dropped keys are gone from the stored state', () async {
