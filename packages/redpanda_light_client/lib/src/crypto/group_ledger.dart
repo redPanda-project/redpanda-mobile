@@ -74,6 +74,11 @@ class GroupLedger {
   bool _leaveConfirmed = false;
   bool _leftDone = false;
 
+  /// Lines of renames which came as messages, the latest last. Not stored:
+  /// the app keeps the lines it was given.
+  final List<GroupChangeLine> _renames = [];
+  static const int maxRenames = 16;
+
   Future<void> _pending = Future.value();
 
   GroupLedger._(
@@ -262,6 +267,14 @@ class GroupLedger {
   /// The own leave has reached another admin and nothing came against it, or
   /// there was nobody to tell.
   bool get leftDone => _leftDone && (isOut || history.head.members.length <= 1);
+
+  /// The own leave was asked for and is not through.
+  bool get leaving {
+    if (leftDone) return false;
+    final head = history.head;
+    return intents.queued.any((i) => i is LeaveIntent) ||
+        head.signerIdHex == myMemberIdHex && !head.lists(myMemberIdHex);
+  }
 
   /// After a successful fetch of the own group mailbox. True if [leftDone]
   /// came of it.
@@ -858,7 +871,52 @@ class GroupLedger {
 
   // --------------------------------------------------------------- lines
 
-  List<GroupChangeLine> changes() => changeLines(history.path);
+  List<GroupChangeLine> changes() {
+    final path = history.path;
+    // The next list repeats the name a message has already told.
+    final told = {for (final line in _renames) line.renamedTo};
+    final own = _removalLine();
+    return [
+      for (final line in changeLines(path))
+        (
+          id: line.id,
+          signerIdHex: line.signerIdHex,
+          signerName: line.signerName,
+          added: line.added,
+          removed: line.removed,
+          madeAdmin: line.madeAdmin,
+          adminTaken: line.adminTaken,
+          renamedTo: told.contains(line.renamedTo) ? null : line.renamedTo,
+          left: line.left,
+        ),
+      ..._renames,
+      ?own,
+    ];
+  }
+
+  /// Of a removal which came as a notice; a list without the own entry has
+  /// its line already.
+  GroupChangeLine? _removalLine() {
+    final head = history.head;
+    if (!head.isNotice) return null;
+    final me = _view.members
+        .where((m) => m.memberIdHex == myMemberIdHex)
+        .firstOrNull;
+    if (me == null) return null;
+    final signer = head.signerIdHex!;
+    return (
+      // The id the others have for the same change.
+      id: head.lostId == null ? head.id.split(':')[1] : head.id,
+      signerIdHex: signer,
+      signerName: nameIn(history.path.reversed, signer),
+      added: const [],
+      removed: [me],
+      madeAdmin: const [],
+      adminTaken: const [],
+      renamedTo: null,
+      left: false,
+    );
+  }
 
   /// Changes held which are not in force: their lines are to be taken back.
   Set<String> lostIds() => {
@@ -912,10 +970,26 @@ class GroupLedger {
   void setOwnMailbox(List<int> ohId, String endpoint) =>
       _view.setOwnMailbox(ohId, endpoint);
 
-  /// A rename sent as a message, which only a sole admin does.
-  bool applyRename(String senderMemberIdHex, String name) {
+  /// A rename sent as a message, which only a sole admin does. With the id of
+  /// that message it gets a line.
+  bool applyRename(String senderMemberIdHex, String name, {String? messageId}) {
     final admins = history.head.adminIds;
     if (admins.length != 1 || !admins.contains(senderMemberIdHex)) return false;
+    if (messageId != null && name != _view.label) {
+      _renames.removeWhere((l) => l.id == messageId);
+      _renames.add((
+        id: messageId,
+        signerIdHex: senderMemberIdHex,
+        signerName: nameIn([history.head], senderMemberIdHex),
+        added: const [],
+        removed: const [],
+        madeAdmin: const [],
+        adminTaken: const [],
+        renamedTo: name,
+        left: false,
+      ));
+      if (_renames.length > maxRenames) _renames.removeAt(0);
+    }
     _view.label = name;
     return true;
   }

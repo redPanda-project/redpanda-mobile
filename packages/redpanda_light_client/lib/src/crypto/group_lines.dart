@@ -8,6 +8,8 @@ import 'package:redpanda_light_client/src/domain/group_state.dart';
 typedef GroupChangeLine = ({
   String id,
   String signerIdHex,
+  // Empty if not known here.
+  String signerName,
   List<GroupMemberInfo> added,
   List<GroupMemberInfo> removed,
   List<GroupMemberInfo> madeAdmin,
@@ -15,6 +17,15 @@ typedef GroupChangeLine = ({
   String? renamedTo,
   bool left,
 });
+
+/// The name of [memberIdHex] in the first of [records] which lists it.
+String nameIn(Iterable<GroupRecord> records, String memberIdHex) =>
+    records
+        .expand((r) => r.members)
+        .where((m) => m.memberIdHex == memberIdHex)
+        .firstOrNull
+        ?.displayName ??
+    '';
 
 /// What each record on [path] changed against the one before it. None where
 /// the one it was built on is not there to compare with.
@@ -33,6 +44,7 @@ List<GroupChangeLine> changeLines(List<GroupRecord> path) {
     lines.add((
       id: now.id,
       signerIdHex: signer,
+      signerName: nameIn([now, old], signer),
       added: [
         for (final m in now.members)
           if (!was.containsKey(m.memberIdHex)) m,

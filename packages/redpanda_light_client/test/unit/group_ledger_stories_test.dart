@@ -282,4 +282,65 @@ void main() {
     expect(history.head.id, 'aa');
     expect(strays(history), isEmpty);
   });
+
+  group('what the app is told', () {
+    test('a rename by message gets one line, signed by the admin', () async {
+      final sim = Sim();
+      await sim.existingGroup(['A', 'B']);
+      final [a, b] = sim.devices;
+      expect(b.group.applyRename(a.id, 'new', messageId: 'm1'), isTrue);
+      var line = b.group.changes().single;
+      expect(
+        [line.id, line.signerIdHex, line.signerName, line.renamedTo],
+        ['m1', a.id, 'A', 'new'],
+      );
+      // The next list carries the name; it is not told twice.
+      a.group.applyRename(a.id, 'new', messageId: 'm1');
+      await sim.change(a, const GroupIntent.rename('new'));
+      await a.group.change(
+        a.group.members,
+        'new',
+        budgets: () => simBudgets,
+        nowMs: sim.now,
+      );
+      sim.store(a);
+      expect(await sim.drain(), isTrue);
+      expect(
+        b.group.changes().where((l) => l.renamedTo != null).map((l) => l.id),
+        ['m1'],
+      );
+    });
+
+    test(
+      'the own removal gets a line, a leave is told until it is through',
+      () async {
+        final sim = Sim();
+        await sim.existingGroup(['A', 'B', 'C']);
+        final [a, b, c] = sim.devices;
+        await sim.change(a, GroupIntent.setAdmin(b.id, true));
+        expect(await sim.drain(), isTrue);
+        await sim.change(a, GroupIntent.remove(c.id));
+        sim.flush(a);
+        await sim.fetch(c);
+        final line = c.group.changes().last;
+        expect(
+          [line.signerIdHex, line.signerName, line.removed.single.memberIdHex],
+          [a.id, 'A', c.id],
+        );
+        expect(line.id, a.group.changes().last.id);
+
+        expect(b.group.leaving, isFalse);
+        sim.request(b, const GroupIntent.leave());
+        expect(b.group.leaving, isTrue);
+        await sim.fetch(b);
+        await sim.work(b);
+        sim.store(b);
+        expect(b.group.leaving, isTrue);
+        sim.flush(b);
+        b.group.fetched();
+        expect(b.group.leftDone, isTrue);
+        expect(b.group.leaving, isFalse);
+      },
+    );
+  });
 }

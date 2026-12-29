@@ -139,6 +139,9 @@ class GroupStateUpdate extends StateUpdate {
   /// Removed or left: the group is read, nothing is sent.
   final bool isOut;
 
+  /// The own leave was asked for and is not through.
+  final bool leaving;
+
   /// Changes asked for which wait to be made.
   final bool hasQueued;
 
@@ -165,6 +168,7 @@ class GroupStateUpdate extends StateUpdate {
     required this.pendingRotations,
     this.isAdmin = false,
     this.isOut = false,
+    this.leaving = false,
     this.hasQueued = false,
     this.lines = const [],
     this.lostIds = const {},
