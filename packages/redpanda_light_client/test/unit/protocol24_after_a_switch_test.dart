@@ -11,6 +11,7 @@ import 'package:fixnum/fixnum.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
+import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_manager.dart';
 import 'package:redpanda_light_client/src/crypto/rendezvous_record_format.dart';
@@ -21,11 +22,13 @@ import 'package:test/test.dart';
 
 import '../helpers/derived_registration.dart';
 import '../helpers/fake_time.dart';
+import '../helpers/garlic_test_utils.dart';
 import '../helpers/memory_crypto_store.dart';
 import '../helpers/node24.dart';
 import '../helpers/policy_vectors.dart';
 import '../helpers/socket24.dart';
 import '../helpers/wait_for.dart';
+import 't160_t161_pairing_test.dart' as v23;
 
 const _node = '10.0.0.1:1';
 const _channel = 'channel';
@@ -88,6 +91,121 @@ class _Net {
     }
     fail('not reached: $what');
   }
+}
+
+/// A connected client on protocol 23 with a node and relays of its own.
+class _Side23 {
+  late final RedPandaLightClient client;
+  late final v23.ScriptedNode node;
+  late final List<TestHop> relays;
+  late final OHRegistration mailbox;
+  final List<String> received = [];
+  int _seen = 0;
+
+  static Future<_Side23> start({
+    required bool isCreator,
+    required List<OHRegistration> own,
+    required OHRegistration contact,
+  }) async {
+    final side = _Side23();
+    final (client, node, relays) = await v23.connectedClient(
+      // short slow steps behind the dense ones, which are left out
+      timing: RendezvousTiming(
+        prePublishHoldMax: v23.testHold,
+        pairingLookupDelays: List.filled(20, const Duration(milliseconds: 300)),
+        jitter: 0,
+        firstRetryFloor: Duration.zero,
+        yesterdayOffsetMin: const Duration(milliseconds: 40),
+        yesterdayOffsetMax: const Duration(milliseconds: 40),
+      ),
+    );
+    side
+      ..client = client
+      ..node = node
+      ..relays = relays
+      ..mailbox = own.last;
+    addTearDown(client.disconnect);
+    addTearDown(
+      client.incomingMessages
+          .listen((m) => side.received.add(m.content))
+          .cancel,
+    );
+    client.addChannelKeys(
+      v23.chan,
+      v23.channelKey,
+      isChannelCreator: isCreator,
+      channelSecret: v23.channelSecret,
+      counterpartOhId: contact.ohId,
+      counterpartOhSet: [_descriptor(contact)],
+    );
+    for (final handle in own) {
+      await client.restoreOutboundHandle(handle);
+    }
+    return side;
+  }
+
+  bool knows(_Side23 other) => client
+      .counterpartOhIds(v23.chan)
+      .any((id) => HEX.encode(id) == HEX.encode(other.mailbox.ohId));
+
+  /// Carries out what the node has got since the last call.
+  Future<void> pump(List<_Side23> sides, Map<String, Uint8List> records) async {
+    final submitted = await v23.peelAll(node, relays);
+    for (; _seen < submitted.length; _seen++) {
+      final s = submitted[_seen];
+      if (s.isStore) {
+        final key =
+            (await RendezvousManager()
+                    .also(
+                      (m) => m.register(
+                        v23.chan,
+                        channelSecret: v23.channelSecret,
+                        isCreator: true,
+                        ownName: '',
+                      ),
+                    )
+                    .lookupKeys(
+                      v23.chan,
+                      DateTime.now().millisecondsSinceEpoch,
+                    ))
+                .first;
+        records[HEX.encode(key)] = s.inner.sublist(5);
+      } else if (s.isLookup) {
+        final record = records[s.lookupKeyHex];
+        node.mailbox.add(
+          v23.answerItem(s.lookupAckTag, record == null ? [0] : [1, ...record]),
+        );
+      } else {
+        final ohId = HEX.encode(s.inner.sublist(1, 21));
+        for (final side in sides) {
+          if (HEX.encode(side.mailbox.ohId) == ohId) {
+            side.node.mailbox.add(_deposit(s.inner));
+          }
+        }
+      }
+    }
+    received.addAll(
+      (await client.fetchMessages(mailbox)).map((m) => m.content),
+    );
+  }
+}
+
+/// The mailbox item a delivering layer leaves.
+MailItem _deposit(Uint8List inner) {
+  final item = MailItem();
+  var at = 21;
+  if (inner[0] == GarlicBuilder.cmdDeliverTagged) {
+    item.sessionTag = inner.sublist(at, at += 16);
+  } else if (inner[0] == GarlicBuilder.cmdDeliverAcked) {
+    final tag = inner[at++];
+    item.sessionTag = inner.sublist(at, at += tag);
+    // past the return path: the payload is what its length ends the packet
+    while (_uint32(inner, at) != inner.length - at - 4) {
+      at++;
+    }
+  }
+  item.payload = inner.sublist(at + 4, at + 4 + _uint32(inner, at));
+  return item;
 }
 
 /// A connected client on protocol 24, restarted with the database of
@@ -247,19 +365,7 @@ class _Side {
 
   void _deliver(Uint8List inner) {
     final ohId = HEX.encode(inner.sublist(1, 21));
-    final item = MailItem();
-    var at = 21;
-    if (inner[0] == GarlicBuilder.cmdDeliverTagged) {
-      item.sessionTag = inner.sublist(at, at += 16);
-    } else if (inner[0] == GarlicBuilder.cmdDeliverAcked) {
-      final tag = inner[at++];
-      item.sessionTag = inner.sublist(at, at += tag);
-      // past the return path: the payload is what its length ends the packet
-      while (_uint32(inner, at) != inner.length - at - 4) {
-        at++;
-      }
-    }
-    item.payload = inner.sublist(at + 4, at + 4 + _uint32(inner, at));
+    final item = _deposit(inner);
     for (final side in net.sides) {
       for (final mailbox in side.client.registeredOutboundHandles) {
         if (HEX.encode(mailbox.ohId) == ohId) side.mail.add(item);
@@ -290,7 +396,259 @@ OHDescriptor _descriptor(OHRegistration oh) => OHDescriptor(
   authPublicKey: oh.keypair.publicKeyBytes,
 );
 
+/// Ten chats whose stored contact is of 24, on protocol 23.
+class _Chats {
+  late final RedPandaLightClient client;
+  late final v23.ScriptedNode node;
+  late final List<TestHop> relays;
+  final FakeTime time = FakeTime(DateTime.now());
+  final List<OHRegistration> own = [];
+
+  /// Today's record key of each chat.
+  final Map<String, String> _keys = {};
+
+  static List<int> secretOf(String chat) =>
+      List.filled(32, chat == 'new' ? 100 : 10 + int.parse(chat.substring(4)));
+
+  static Future<_Chats> start() async {
+    final chats = _Chats();
+    final (client, node, relays) = await v23.connectedClient(
+      createTimer: chats.time.create,
+      timing: RendezvousTiming(
+        // no publish: only the lookups are of interest
+        prePublishHoldMax: const Duration(minutes: 1),
+        jitter: 0,
+        yesterdayOffsetMin: const Duration(milliseconds: 1),
+        yesterdayOffsetMax: const Duration(milliseconds: 1),
+      ),
+    );
+    chats
+      ..client = client
+      ..node = node
+      ..relays = relays;
+    addTearDown(client.disconnect);
+    final lost = await _mailbox(protocol24: true);
+    for (var i = 0; i < 10; i++) {
+      await chats.add('chat$i', contact: [_descriptor(lost)]);
+    }
+    return chats;
+  }
+
+  Future<void> add(
+    String chat, {
+    bool isCreator = true,
+    List<OHDescriptor>? contact,
+  }) async {
+    final address = await RendezvousManager()
+        .also(
+          (m) => m
+            ..register(
+              chat,
+              channelSecret: secretOf(chat),
+              isCreator: true,
+              ownName: '',
+            ),
+        )
+        .lookupAddresses(chat, DateTime.now().millisecondsSinceEpoch);
+    _keys[HEX.encode(address.first.recordKey)] = chat;
+    client.addChannelKeys(
+      chat,
+      List.filled(32, 1),
+      isChannelCreator: isCreator,
+      channelSecret: secretOf(chat),
+      counterpartOhSet: contact,
+    );
+    if (contact == null) return;
+    final mailbox = await derivedRegistration(
+      channelId: chat,
+      serverEndpoint: v23.nodeEndpoint,
+    );
+    own.add(mailbox);
+    await client.restoreOutboundHandle(mailbox);
+  }
+
+  Future<List<v23.Submitted>> lookups() async => [
+    for (final s in await v23.peelAll(node, relays))
+      if (s.isLookup) s,
+  ];
+
+  /// The chats whose record of today was looked up.
+  Future<Set<String>> lookedUp() async => {
+    for (final s in await lookups()) ?_keys[s.lookupKeyHex],
+  };
+}
+
+extension _Also<T> on T {
+  T also(void Function(T) change) {
+    change(this);
+    return this;
+  }
+}
+
 void main() {
+  group('many chats lost their contact', () {
+    setUpAll(() => ActivePeer.plaintextTransportForTesting = true);
+    tearDownAll(() => ActivePeer.plaintextTransportForTesting = false);
+
+    test('three search at a time, without the dense steps', () async {
+      final chats = await _Chats.start();
+      final client = chats.client;
+      await client.sweepOhRedundancy();
+      // today and yesterday of three chats
+      await v23.pumpUntil(() async => (await chats.lookups()).length >= 6);
+      await chats.time.advance(const Duration(milliseconds: 9999));
+      expect(await chats.lookups(), hasLength(6));
+      expect(client.contactSearches, hasLength(3));
+      // the first slow step
+      await chats.time.advance(const Duration(milliseconds: 1));
+      await v23.pumpUntil(() async => (await chats.lookups()).length == 9);
+
+      // a new chat pairs as ever
+      await chats.add('new', isCreator: false);
+      await client.registerOutboundHandle(channelId: 'new');
+      await v23.pumpUntil(() async => (await chats.lookedUp()).contains('new'));
+      expect(client.contactSearches, hasLength(3));
+      await v23.pumpUntil(() => client.pairingLookupsActive('new'));
+      expect(chats.time.pending, contains(const Duration(milliseconds: 2500)));
+
+      // every chat gets its turn
+      await v23.pumpUntil(() async {
+        await chats.time.advance(const Duration(seconds: 10));
+        expect(client.contactSearches.length, lessThanOrEqualTo(3));
+        return (await chats.lookedUp()).length == 11;
+      }, timeout: const Duration(seconds: 60));
+      await v23.pumpUntil(() async {
+        await chats.time.advance(const Duration(seconds: 10));
+        return client.contactSearches.isEmpty;
+      }, timeout: const Duration(seconds: 60));
+    });
+
+    test('a contact found frees the place, for a chat written to', () async {
+      final chats = await _Chats.start();
+      final client = chats.client;
+      await client.sweepOhRedundancy();
+      await v23.pumpUntil(() async => (await chats.lookups()).length >= 6);
+      final searching = client.contactSearches.toList();
+      final written = 'chat9';
+      expect(searching, isNot(contains(written)));
+      await expectLater(
+        client.sendMessage(written, 'hello'),
+        throwsA(isA<UnknownCounterpartException>()),
+      );
+
+      final found = searching.first;
+      final theirs = await _mailbox();
+      final contact = RendezvousManager()
+        ..register(
+          found,
+          channelSecret: _Chats.secretOf(found),
+          isCreator: false,
+          ownName: '',
+        )
+        ..setOwnOhs(found, [_descriptor(theirs)]);
+      final store = await contact.buildSignedStore(
+        found,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+      final lookup = (await chats.lookups()).firstWhere(
+        (s) => chats._keys[s.lookupKeyHex] == found,
+      );
+      await v23.deliver(
+        client,
+        chats.node,
+        chats.own.firstWhere((oh) => oh.channelId == found),
+        v23.answerItem(lookup.lookupAckTag, [1, ...store!]),
+      );
+      await v23.pumpUntil(() => client.contactSearches.contains(written));
+      expect(client.contactSearches, hasLength(3));
+      expect(client.contactSearches, isNot(contains(found)));
+    });
+  });
+
+  group('back on 23', () {
+    setUpAll(() => ActivePeer.plaintextTransportForTesting = true);
+    tearDownAll(() => ActivePeer.plaintextTransportForTesting = false);
+
+    test('a send without a known contact leaves the ratchet alone', () async {
+      final (client, _, _) = await v23.connectedClient();
+      addTearDown(client.disconnect);
+      final updates = <StateUpdate>[];
+      addTearDown(client.stateUpdates.listen(updates.add).cancel);
+      client.addChannelKeys(
+        _channel,
+        List.filled(32, 1),
+        isChannelCreator: true,
+        counterpartOhSet: [_descriptor(await _mailbox(protocol24: true))],
+      );
+      await expectLater(
+        client.sendMessage(_channel, 'waits'),
+        throwsA(isA<UnknownCounterpartException>()),
+      );
+      await pumpEventQueue();
+      expect(updates.whereType<RatchetStateUpdate>(), isEmpty);
+    });
+
+    test('a reply block still sends without a known contact', () async {
+      final (client, node, relays) = await v23.connectedClient();
+      addTearDown(client.disconnect);
+      final block = ReverseGarlicBlock(
+        expiryTs: DateTime.now()
+            .add(const Duration(hours: 1))
+            .millisecondsSinceEpoch,
+        sessionTag: List.filled(16, 7),
+        ohId: (await _mailbox()).ohId,
+        hops: [for (final relay in relays.take(3)) relay.asGarlicHop],
+      );
+      client.addChannelKeys(
+        _channel,
+        List.filled(32, 1),
+        isChannelCreator: false,
+        pendingRgbHex: HEX.encode(block.serialize()),
+      );
+      await client.sendMessage(_channel, 'reply');
+      await v23.pumpUntil(() => node.garlic.isNotEmpty);
+      expect(client.lastSendViaRgb, isTrue);
+    });
+
+    test('the chat of the same database works again', () async {
+      final records = <String, Uint8List>{};
+      final sides = <_Side23>[];
+      Future<OHRegistration> at(bool protocol24) => derivedRegistration(
+        protocol24: protocol24,
+        channelId: v23.chan,
+        serverEndpoint: v23.nodeEndpoint,
+      );
+      final mailboxes23 = [await at(false), await at(false)];
+      final mailboxes24 = [await at(true), await at(true)];
+      // as protocol 24 left it: each holds the other's mailbox of 24
+      for (final i in [0, 1]) {
+        sides.add(
+          await _Side23.start(
+            isCreator: i == 0,
+            own: [mailboxes24[i], mailboxes23[i]],
+            contact: mailboxes24[1 - i],
+          ),
+        );
+        expect(sides[i].client.counterpartOhIds(v23.chan), isEmpty);
+      }
+      Future<void> until(bool Function() done) => v23.pumpUntil(() async {
+        for (final side in sides) {
+          await side.pump(sides, records);
+        }
+        return done();
+      }, timeout: const Duration(seconds: 60));
+
+      await until(() => sides[0].knows(sides[1]) && sides[1].knows(sides[0]));
+      await sides[0].client.sendMessage(v23.chan, 'back');
+      await sides[1].client.sendMessage(v23.chan, 'again');
+      await until(
+        () =>
+            sides[1].received.contains('back') &&
+            sides[0].received.contains('again'),
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  });
+
   group('both have switched to 24', () {
     for (final (name, creatorFirst, firstMs) in [
       ('the creator first', true, _nowMs),

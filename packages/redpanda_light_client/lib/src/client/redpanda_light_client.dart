@@ -2447,6 +2447,8 @@ class RedPandaLightClient implements RedPandaClient {
     _pendingRgbs.clear();
     _restoredChannels.clear();
     _contactLost.clear();
+    _searching.clear();
+    _searchQueue.clear();
     _announcedAfterSwitch.clear();
     _fetchFailureCounts.clear();
     _failoversInProgress.clear();
@@ -3024,6 +3026,37 @@ class RedPandaLightClient implements RedPandaClient {
   /// as in pairing, whatever their role.
   final Set<String> _contactLost = {};
 
+  /// After the flag day all channels look for their contact at once, so only
+  /// so many of them run a lookup sequence at a time.
+  static const int maxContactSearches = 3;
+  final Set<String> _searching = {};
+  final List<String> _searchQueue = [];
+
+  /// The channels of [_contactLost] that hold one of those places.
+  @visibleForTesting
+  Set<String> get contactSearches => Set.unmodifiable(_searching);
+
+  /// Takes a place for the search of [channelId], or queues it.
+  bool _takeSearchPlace(String channelId) {
+    if (_searching.contains(channelId)) return true;
+    if (_searching.length >= maxContactSearches) {
+      if (!_searchQueue.contains(channelId)) _searchQueue.add(channelId);
+      return false;
+    }
+    _searchQueue.remove(channelId);
+    _searching.add(channelId);
+    return true;
+  }
+
+  /// Gives the place of [channelId] back, to the next one waiting.
+  void _endSearch(String channelId) {
+    _searchQueue.remove(channelId);
+    if (!_searching.remove(channelId) || _disconnected) return;
+    while (_searching.length < maxContactSearches && _searchQueue.isNotEmpty) {
+      unawaited(_publishRendezvous(_searchQueue.removeAt(0)));
+    }
+  }
+
   /// Restores the persisted contact of [channelId], as far as it is of the
   /// running protocol.
   void _restoreCounterpart(
@@ -3501,6 +3534,8 @@ class RedPandaLightClient implements RedPandaClient {
         'RedPandaLightClient: sendMessage() channel $channelId has no known '
         'counterpart OH — message stays pending for retry',
       );
+      // a chat that is written to searches next
+      if (_searchQueue.remove(channelId)) _searchQueue.insert(0, channelId);
       unawaited(_recoverViaRendezvous(channelId));
       throw UnknownCounterpartException(channelId);
     }
@@ -5724,6 +5759,12 @@ class RedPandaLightClient implements RedPandaClient {
       return;
     }
     if (_needsReadBeforeWrite(channelId)) {
+      if (_contactLost.contains(channelId) &&
+          !_hasCounterpartOh(channelId) &&
+          !_pairingSequenceStarted.contains(channelId) &&
+          !_takeSearchPlace(channelId)) {
+        return;
+      }
       await _publishAfterRead(channelId);
       return;
     }
@@ -5828,6 +5869,7 @@ class RedPandaLightClient implements RedPandaClient {
       _prePublishHolds.remove(channelId);
     }
     if (_disconnected) return;
+    if (!_pairingSequenceStarted.contains(channelId)) _endSearch(channelId);
     if (sent == 0) {
       // Nothing was read, so nothing may be written. The stamp stays as it
       // was: a never-published or changed set retries on the next sweep
@@ -6155,25 +6197,34 @@ class RedPandaLightClient implements RedPandaClient {
   /// ([RendezvousTiming.pairingDelay]: jittered, today's key only — the
   /// first round already asked yesterday's). A step that fails still arms
   /// the next one: the sequence ends only when it is used up or the
-  /// counterpart is known.
+  /// counterpart is known. For a lost contact nobody waits with a QR code, so
+  /// its sequence leaves out the dense first steps.
   void _schedulePairingLookup(String channelId) {
     if (_disconnected) return;
-    final attempt = _pairingLookupAttempts[channelId] ?? 0;
+    final attempt =
+        _pairingLookupAttempts[channelId] ??
+        (_contactLost.contains(channelId)
+            ? RendezvousTiming.densePairingSteps
+            : 0);
     if (attempt >= _rendezvousTiming.pairingLookupDelays.length) {
       RpLog.info(
         'RedPandaLightClient: pairing lookups for $channelId exhausted '
         'without a counterpart mailbox — falling back to the failing-send '
         'recovery and the read before every republish',
       );
+      _endSearch(channelId);
       return;
     }
     _pairingLookupTimers[channelId]?.cancel();
-    _pairingLookupTimers[channelId] = Timer(
+    _pairingLookupTimers[channelId] = (_createTimer ?? Timer.new)(
       _rendezvousTiming.pairingDelay(attempt),
       () {
         _pairingLookupTimers.remove(channelId);
         if (_disconnected || !_rendezvous.knows(channelId)) return;
-        if (_hasCounterpartOh(channelId)) return;
+        if (_hasCounterpartOh(channelId)) {
+          _endSearch(channelId);
+          return;
+        }
         _pairingLookupAttempts[channelId] = attempt + 1;
         unawaited(
           // Review 2/Q4: a hold still waiting (its first answer lost) is
@@ -6198,6 +6249,7 @@ class RedPandaLightClient implements RedPandaClient {
 
   void _stopPairingLookups(String channelId) {
     _pairingLookupTimers.remove(channelId)?.cancel();
+    _endSearch(channelId);
   }
 
   /// T44: handles a `record_lookup` reverse-garlic answer

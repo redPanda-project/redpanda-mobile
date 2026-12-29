@@ -1,6 +1,6 @@
-import 'dart:typed_data';
 
 import 'package:drift/drift.dart' as drift;
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -20,6 +20,15 @@ class OutboundHandleRepository {
   });
 
   final bool protocol24;
+
+  /// Whether a row's mailbox is of the other protocol. Telling takes the
+  /// public key, derived from the private one, and rows never change either.
+  final Map<String, bool> _otherProtocol = {};
+  static const _rememberedRows = 1024;
+
+  /// Rows the key was derived for.
+  @visibleForTesting
+  int keyDerivations = 0;
 
   /// Conversations given up by [forgetConversation], until a mailbox is asked
   /// for again: an update still on its way must not store one.
@@ -106,10 +115,21 @@ class OutboundHandleRepository {
     List<db.OutboundHandle> rows,
   ) async {
     for (final row in rows) {
-      final handle = await toRegistration(row);
-      if (!handle.isOtherProtocol(protocol24: protocol24)) return row;
+      if (!await _isOtherProtocol(row)) return row;
     }
     return null;
+  }
+
+  Future<bool> _isOtherProtocol(db.OutboundHandle row) async {
+    final key = '${row.ohId}:${HEX.encode(row.keypairBytes)}';
+    final known = _otherProtocol[key];
+    if (known != null) return known;
+    keyDerivations++;
+    final handle = await toRegistration(row);
+    if (_otherProtocol.length >= _rememberedRows) {
+      _otherProtocol.remove(_otherProtocol.keys.first);
+    }
+    return _otherProtocol[key] = handle.isOtherProtocol(protocol24: protocol24);
   }
 
   /// All persisted own OHs for [conversationId] (T42 multi-OH).

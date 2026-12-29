@@ -117,6 +117,9 @@ class ChannelStatusScreen extends ConsumerWidget {
             subtitle: Text(
               contactKnown
                   ? 'On ${channel.counterpartOhEndpoint ?? 'unknown node'}'
+                  // a stored contact that the running protocol cannot use
+                  : channel?.counterpartOhId != null
+                  ? "Looking for the recipient's new mailbox."
                   : "Scan the recipient's QR code to enable sending.",
             ),
           ),

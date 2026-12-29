@@ -51,6 +51,10 @@ class RendezvousTiming {
     Random? random,
   }) : _random = random ?? Random.secure();
 
+  /// The first steps of the delays, meant for a contact who stands there with
+  /// the QR code.
+  static const int densePairingSteps = 4;
+
   static const List<Duration> defaultPairingLookupDelays = [
     Duration(milliseconds: 2500),
     Duration(milliseconds: 1500),

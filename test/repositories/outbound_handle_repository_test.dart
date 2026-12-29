@@ -245,6 +245,16 @@ void main() {
       );
     });
 
+    test('derives the key of a row once', () async {
+      final on23 = OutboundHandleRepository(db);
+      for (var i = 0; i < 2; i++) {
+        await on23.save(await mailbox(protocol24: false, days: 6 + i));
+        expect(await on23.getByConversationId('channel-1'), isNotNull);
+        expect(await on23.getByConversationId('channel-1'), isNotNull);
+      }
+      expect(on23.keyDerivations, 2);
+    });
+
     test('decides whether the contact is known', () async {
       final of23 = await mailbox(protocol24: false, days: 7);
       await db
