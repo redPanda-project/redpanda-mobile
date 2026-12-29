@@ -117,6 +117,7 @@ class _World {
     String? root,
     bool noRoot = false,
     bool Function(dynamic peer)? hops,
+    bool relayHops = true,
     SocketFactory24? factory,
   }) async {
     final keys = await KeyPair.generate();
@@ -132,6 +133,7 @@ class _World {
       now: time.clock,
       createTimer: time.create,
       hopCandidateFilter: hops,
+      relayHops: relayHops,
     );
     addTearDown(client.disconnect);
   }
@@ -446,6 +448,23 @@ void main() {
     // the depositing node does not come first on the way back
     expect(routes.single.split('returnPath=').last, isNot(contains(name)));
   });
+
+  // E2E tests that kill a node rule out relays; without that the dead node
+  // would be one.
+  for (final (allowed, relays) in [(true, 2), (false, 0)]) {
+    test('with relayHops $allowed a path has $relays relays', () async {
+      final world = _World()
+        ..answers[_node] = (() => Socket24(_World.node()))
+        ..answers[_other] = () => Socket24(_World.node(identity: 1));
+      await world.build(seeds: [_node, _other], relayHops: allowed);
+      await useMemoryCryptoStore(world.client);
+      await world.settle();
+
+      final path = world.client.bundleHopsForTesting!.selectPath();
+
+      expect(path?.hops.length ?? 0, relays);
+    });
+  }
 
   group('a failed handshake', () {
     Future<_World> failing(void Function(Node24 node) spoil) async {
