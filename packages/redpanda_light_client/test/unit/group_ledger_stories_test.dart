@@ -246,6 +246,37 @@ void _takeBackTests() {
     }
   });
 
+  test('what somebody who was there has done since counts also on a branch '
+      'which lost', () async {
+    for (var seed = 1; seed <= 8; seed++) {
+      overrideCryptoForTesting(
+        CryptoRoot.standard(random: SeededRandomSource(seed)),
+      );
+      addTearDown(resetCryptoForTesting);
+      final sim = Sim();
+      await sim.existingGroup(['A', 'B']);
+      final [a, b] = sim.devices;
+      await sim.change(a, GroupIntent.setAdmin(b.id, true));
+      final x = await Device.create('X');
+      sim.devices.add(x);
+      sim.invite(x, a);
+      await sim.change(a, GroupIntent.add(x.info(1)));
+      await sim.change(a, GroupIntent.setAdmin(x.id, true));
+      expect(await sim.drain(), isTrue);
+      await sim.change(a, const GroupIntent.leave());
+      final leave = a.group.headId, epoch = a.group.epoch;
+      expect(await sim.drain(), isTrue);
+      // Both rename alike at once: B has nothing to repeat if its own loses.
+      await sim.change(b, const GroupIntent.rename('same'));
+      await sim.change(x, const GroupIntent.rename('same'));
+      expect(await sim.drain(), isTrue);
+      final before = sim.view(b);
+      await _declareLost(sim, a, leave, epoch, [b], [b]);
+      expect(await sim.drain(), isTrue);
+      expect(sim.view(b), before, reason: 'seed $seed');
+    }
+  });
+
   test('who was added in the run which ends with the leave counts for nobody, '
       'also on the device of another one added by it', () async {
     final sim = await _fourAdmins();

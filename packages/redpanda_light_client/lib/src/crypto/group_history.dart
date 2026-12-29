@@ -369,6 +369,16 @@ class GroupHistory {
       for (final m in start.members)
         if (start.epoch != 0 || m.memberIdHex != myMemberId) m.memberIdHex,
     };
+    // Also on a branch which lost since.
+    final children = _links.children;
+    final since = [...?children[path[i].id]];
+    for (var k = 0; k < since.length; k++) {
+      final r = since[k];
+      if (r.signerIdHex != leaver && before.contains(r.signerIdHex))
+        return true;
+      since.addAll(children[r.id] ?? const []);
+    }
+    // And what hangs on nothing known.
     return path
         .skip(i + 1)
         .any((r) => r.signerIdHex != leaver && before.contains(r.signerIdHex));
