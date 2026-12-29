@@ -410,13 +410,15 @@ class _Chats {
   static List<int> secretOf(String chat) =>
       List.filled(32, chat == 'new' ? 100 : 10 + int.parse(chat.substring(4)));
 
-  static Future<_Chats> start() async {
+  /// With the default [hold] nothing is published: only lookups go out.
+  static Future<_Chats> start({
+    Duration hold = const Duration(minutes: 1),
+  }) async {
     final chats = _Chats();
     final (client, node, relays) = await v23.connectedClient(
       createTimer: chats.time.create,
       timing: RendezvousTiming(
-        // no publish: only the lookups are of interest
-        prePublishHoldMax: const Duration(minutes: 1),
+        prePublishHoldMax: hold,
         jitter: 0,
         yesterdayOffsetMin: const Duration(milliseconds: 1),
         yesterdayOffsetMax: const Duration(milliseconds: 1),
@@ -521,6 +523,20 @@ void main() {
         await chats.time.advance(const Duration(seconds: 10));
         return client.contactSearches.isEmpty;
       }, timeout: const Duration(seconds: 60));
+    });
+
+    test('silent contacts hold nobody up: all are read and published '
+        'before the first slow step', () async {
+      final chats = await _Chats.start(hold: v23.testHold);
+      await chats.client.sweepOhRedundancy();
+      await v23.pumpUntil(() async {
+        expect(chats.client.contactSearches.length, lessThanOrEqualTo(3));
+        final sent = await v23.peelAll(chats.node, chats.relays);
+        return sent.where((s) => s.isStore).length >= 10;
+      }, timeout: const Duration(seconds: 60));
+      expect(await chats.lookedUp(), hasLength(10));
+      await v23.pumpUntil(() => chats.client.contactSearches.isEmpty);
+      expect(chats.client.pairingLookupsActive('chat9'), isTrue);
     });
 
     test('a contact found frees the place, for a chat written to', () async {
