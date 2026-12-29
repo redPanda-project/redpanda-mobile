@@ -86,3 +86,11 @@ class GroupTooLargeException implements Exception {
   @override
   String toString() => 'GroupTooLargeException($memberCount members)';
 }
+
+/// The client holds no group of this id, so nothing was done. A [StateError],
+/// as it was before it had a type of its own.
+class GroupNotRegisteredException extends StateError {
+  final String groupId;
+
+  GroupNotRegisteredException(this.groupId, super.message);
+}

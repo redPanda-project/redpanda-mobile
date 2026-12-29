@@ -13,6 +13,7 @@ import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/crypto/group_ledger.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
+import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart'
     show MailItem;
 import 'package:redpanda_light_client/src/domain/group_state.dart';
@@ -412,6 +413,25 @@ void main() {
     final sent = (await f.boxes()).length;
     await f.sweep(after: const Duration(minutes: 40));
     expect((await f.boxes()).length, greaterThan(sent));
+  });
+
+  test('a group which is not registered has an error of its own', () async {
+    final client = RedPandaIsolateClient(seeds: const []);
+    addTearDown(client.dispose);
+    await client.connect();
+    final notRegistered = throwsA(
+      isA<GroupNotRegisteredException>().having(
+        (e) => e.groupId,
+        'groupId',
+        groupId,
+      ),
+    );
+    await expectLater(
+      client.changeGroup(groupId, const GroupIntent.leave()),
+      notRegistered,
+    );
+    await expectLater(client.retryPendingRotations(groupId), notRegistered);
+    await expectLater(client.sendGroupMessage(groupId, 'x'), notRegistered);
   });
 
   test('a restarted worker gets the queued change of the group', () async {

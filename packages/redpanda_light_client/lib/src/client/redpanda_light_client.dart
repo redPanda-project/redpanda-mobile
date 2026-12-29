@@ -8378,7 +8378,10 @@ class RedPandaLightClient implements RedPandaClient {
   }) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError('sendGroupMessage: group $groupId is not registered');
+      throw GroupNotRegisteredException(
+        groupId,
+        'sendGroupMessage: group $groupId is not registered',
+      );
     }
     if (!group.session.hasEpoch) {
       throw StateError(
@@ -8546,7 +8549,10 @@ class RedPandaLightClient implements RedPandaClient {
   }) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError('rotateGroupKey: group $groupId is not registered');
+      throw GroupNotRegisteredException(
+        groupId,
+        'rotateGroupKey: group $groupId is not registered',
+      );
     }
     await group.ledger.change(
       members,
@@ -8588,7 +8594,10 @@ class RedPandaLightClient implements RedPandaClient {
   ) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError('changeGroup: group $groupId is not registered');
+      throw GroupNotRegisteredException(
+        groupId,
+        'changeGroup: group $groupId is not registered',
+      );
     }
     if (!group.ledger.isAdmin) return GroupChangeResult.notAdmin;
     final request = group.ledger.request(intent);
@@ -8667,7 +8676,8 @@ class RedPandaLightClient implements RedPandaClient {
   }) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError(
+      throw GroupNotRegisteredException(
+        groupId,
         'retryPendingRotations: group $groupId is not registered',
       );
     }
@@ -8854,7 +8864,10 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> sendGroupInfoUpdate(String groupId, String label) async {
     final group = _groups[groupId];
     if (group == null) {
-      throw StateError('sendGroupInfoUpdate: group $groupId is not registered');
+      throw GroupNotRegisteredException(
+        groupId,
+        'sendGroupInfoUpdate: group $groupId is not registered',
+      );
     }
     if (!group.ledger.isAdmin) {
       throw StateError('only the group admin can rename the group');
