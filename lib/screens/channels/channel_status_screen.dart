@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:redpanda/database/counterpart_oh.dart';
+import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -25,6 +27,12 @@ class ChannelStatusScreen extends ConsumerWidget {
     final fetchInfo = ref.watch(channelFetchInfoProvider)[conversationId];
     final ownHandle = ref.watch(ownHandleProvider(conversationId)).value;
     final stats = ref.watch(conversationStatsProvider(conversationId)).value;
+    final contactKnown =
+        channel != null &&
+        knowsCounterpart(
+          channel,
+          protocol24: ref.watch(outboundHandleRepositoryProvider).protocol24,
+        );
     final health = ref.watch(channelHealthProvider(conversationId));
 
     return Scaffold(
@@ -100,19 +108,18 @@ class ChannelStatusScreen extends ConsumerWidget {
           ],
           const _SectionHeader('Sending (to the recipient)'),
           ListTile(
-            leading: Icon(
-              channel?.counterpartOhId != null
-                  ? Icons.send
-                  : Icons.help_outline,
-            ),
+            leading: Icon(contactKnown ? Icons.send : Icons.help_outline),
             title: Text(
-              channel?.counterpartOhId != null
+              contactKnown
                   ? "Recipient's mailbox known"
                   : "Recipient's mailbox unknown",
             ),
             subtitle: Text(
-              channel?.counterpartOhId != null
-                  ? 'On ${channel!.counterpartOhEndpoint ?? 'unknown node'}'
+              contactKnown
+                  ? 'On ${channel.counterpartOhEndpoint ?? 'unknown node'}'
+                  // a stored contact that the running protocol cannot use
+                  : channel?.counterpartOhId != null
+                  ? "Looking for the recipient's new mailbox."
                   : "Scan the recipient's QR code to enable sending.",
             ),
           ),

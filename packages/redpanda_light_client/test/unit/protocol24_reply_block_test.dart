@@ -35,6 +35,7 @@ import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
 import 'package:redpanda_light_client/src/network/v24/frame_type.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
+import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:test/test.dart';
 
 import '../crypto_core/support/policy_fixtures.dart';
@@ -46,6 +47,7 @@ import '../helpers/socket24.dart';
 import '../helpers/wait_for.dart';
 
 const _node = '10.0.0.1:1';
+late final OHDescriptor _partner;
 const _channel = 'channel';
 const _nowMs = node24Now * 1000;
 const _day = Duration.millisecondsPerDay;
@@ -67,7 +69,7 @@ ReverseGarlicBlock _block({
   suite: suite == null ? null : SuiteId(suite),
   expiryTs: expiryTs,
   sessionTag: List.filled(16, 3),
-  ohId: List.filled(20, 4),
+  ohId: _partner.handleId,
   hops: [
     for (var i = 0; i < hops; i++)
       GarlicHop(
@@ -177,7 +179,7 @@ class _World {
     _channel,
     _key,
     isChannelCreator: false,
-    counterpartOhId: _counterpart ? List.filled(20, 4) : null,
+    counterpartOhSet: _counterpart ? [_partner] : null,
     // without a known mailbox of the partner, the rendezvous is under test
     channelSecret: _counterpart ? null : List.filled(32, 2),
     sessionTags: {'05' * 16: _nowMs},
@@ -351,7 +353,10 @@ Future<List<Uint8List>> _rootKeys() async {
   return [ed.publicKey.bytes, Uint8List(64)..fillRange(0, 64, 7)];
 }
 
-void main() {
+Future<void> main() async {
+  // the blocks below name it, so it is there before they are declared
+  _partner = await contact24(4);
+
   setUpAll(() async {
     _identity = await Node24Identity.load();
     _signer = await TestPolicies.create(verifyReal: true);
@@ -418,7 +423,7 @@ void main() {
       );
       final builder = RgbBuilder(HopSelector(InMemoryPeerRepository()));
       ReverseGarlicBlock build(HopPath path) =>
-          builder.build24(ohId: List.filled(20, 4), path: path, nowMs: _nowMs);
+          builder.build24(ohId: _partner.handleId, path: path, nowMs: _nowMs);
       expect(build(path).expiryTs, _nowMs - _minute + _day);
       expect(build(path).suite, const SuiteId(0x0202));
       final later = (
@@ -542,7 +547,7 @@ void main() {
       // the node itself is the submit node, so the other one is the relay
       final inner = await hops.open(packet, [1]);
       expect(inner.first, GarlicBuilder.cmdDeliverAcked);
-      expect(inner.sublist(1, 21), List.filled(20, 4));
+      expect(inner.sublist(1, 21), _partner.handleId);
       expect(world.client.lastSendAckRequested, isTrue);
     });
 
@@ -555,7 +560,7 @@ void main() {
           suite: const SuiteId(0x0201),
           expiryTs: _nowMs + _day,
           sessionTag: List.filled(16, 3),
-          ohId: List.filled(20, 4),
+          ohId: _partner.handleId,
           hops: [hops.hop(1), hops.hop(0)],
         ),
       );

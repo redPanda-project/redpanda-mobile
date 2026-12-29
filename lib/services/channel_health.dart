@@ -1,7 +1,9 @@
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -132,19 +134,20 @@ final conversationStatsProvider =
           .map((rows) => ConversationStats.fromMessages(rows, DateTime.now()));
     });
 
-/// The newest own Outbound Handle registration for a channel (null when
-/// receiving is not set up yet). Newest first: a re-registration after
-/// expiry inserts a fresh row.
+/// The newest own Outbound Handle registration for a channel on the running
+/// protocol (null when receiving is not set up yet). Newest first: a
+/// re-registration after expiry inserts a fresh row.
 final ownHandleProvider = StreamProvider.family<OutboundHandle?, String>((
   ref,
   conversationId,
 ) {
   final db = ref.watch(dbProvider);
+  final handles = ref.watch(outboundHandleRepositoryProvider);
   return (db.select(db.outboundHandles)
         ..where((t) => t.conversationId.equals(conversationId))
-        ..orderBy([(t) => OrderingTerm.desc(t.expiresAt)])
-        ..limit(1))
-      .watchSingleOrNull();
+        ..orderBy([(t) => OrderingTerm.desc(t.expiresAt)]))
+      .watch()
+      .asyncMap(handles.firstOfRunningProtocol);
 });
 
 /// One channels-table row, live.
@@ -183,6 +186,7 @@ ChannelHealth computeChannelHealth({
   required ChannelFetchInfo? fetchInfo,
   required OutboundHandle? ownHandle,
   required bool counterpartOhKnown,
+  bool lookingForCounterpart = false,
   required ConversationStats? stats,
   required DateTime now,
 }) {
@@ -210,7 +214,11 @@ ChannelHealth computeChannelHealth({
   }
 
   if (!counterpartOhKnown) {
-    degradations.add("Recipient's mailbox unknown — scan their QR code");
+    degradations.add(
+      lookingForCounterpart
+          ? "Looking for the recipient's new mailbox"
+          : "Recipient's mailbox unknown — scan their QR code",
+    );
   }
 
   if (stats != null) {
@@ -253,7 +261,14 @@ final channelHealthProvider = Provider.family<ChannelHealth, String>((
     connection: connection,
     fetchInfo: fetchInfo,
     ownHandle: ownHandle,
-    counterpartOhKnown: channelRow?.counterpartOhId != null,
+    counterpartOhKnown:
+        channelRow != null &&
+        knowsCounterpart(
+          channelRow,
+          protocol24: ref.watch(outboundHandleRepositoryProvider).protocol24,
+        ),
+    // stored, but not usable with the running protocol
+    lookingForCounterpart: channelRow?.counterpartOhId != null,
     stats: stats,
     now: DateTime.now(),
   );

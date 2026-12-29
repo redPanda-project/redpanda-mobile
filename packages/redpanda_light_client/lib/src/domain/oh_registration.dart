@@ -40,6 +40,23 @@ class OHRegistration {
   bool isOf({required bool protocol24}) =>
       form == (protocol24 ? MailboxForm.v24 : MailboxForm.v23);
 
+  /// Whether this mailbox of the own side is left aside on the running
+  /// protocol. On 23 one of an earlier app version is still emptied.
+  bool isOtherProtocol({required bool protocol24}) =>
+      protocol24 ? form != MailboxForm.v24 : form == MailboxForm.v24;
+
+  /// Whether a contact's mailbox can be deposited into on the running
+  /// protocol. A bare id without key counts on 23 only.
+  static bool isContactMailbox(
+    List<int> ohId,
+    List<int>? authPublicKey, {
+    required bool protocol24,
+  }) {
+    if (authPublicKey == null) return !protocol24;
+    final form = formOf(ohId, authPublicKey);
+    return protocol24 ? form == MailboxForm.v24 : form != MailboxForm.v24;
+  }
+
   /// The one place that tells from an id and its key which protocol a mailbox
   /// belongs to.
   static MailboxForm formOf(List<int> ohId, List<int> authPublicKey) {

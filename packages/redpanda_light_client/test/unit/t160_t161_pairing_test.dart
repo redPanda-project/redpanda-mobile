@@ -111,6 +111,7 @@ Future<(RedPandaLightClient, ScriptedNode, List<TestHop>)> connectedClient({
   int hopCount = 6,
   RendezvousTiming? timing,
   bool Function(PeerStats peer)? hopFilter,
+  Timer Function(Duration, void Function())? createTimer,
 }) async {
   final node = ScriptedNode();
   final repo = InMemoryPeerRepository();
@@ -125,6 +126,7 @@ Future<(RedPandaLightClient, ScriptedNode, List<TestHop>)> connectedClient({
     peerRepository: repo,
     rendezvousTiming: timing ?? testTiming(),
     hopCandidateFilter: hopFilter,
+    createTimer: createTimer,
     socketFactory: (h, p) async {
       if (h == 'scripted') return node;
       throw const SocketException('test: unreachable');

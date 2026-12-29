@@ -79,6 +79,22 @@ List<OHDescriptor> knownCounterpartMailboxes(ChannelRow row) {
   }
 }
 
+/// Whether [row] has a mailbox of the contact that can be used on the running
+/// protocol; the client leaves the others aside.
+bool knowsCounterpart(ChannelRow row, {required bool protocol24}) {
+  if (row.counterpartOhId == null) return false;
+  final known = knownCounterpartMailboxes(row);
+  // a bare id without key
+  if (known.isEmpty) return !protocol24;
+  return known.any(
+    (d) => OHRegistration.isContactMailbox(
+      d.handleId,
+      d.authPublicKey,
+      protocol24: protocol24,
+    ),
+  );
+}
+
 /// [primary] promoted to the head of [existing], which is the shape
 /// [counterpartOhColumns] expects. Mailboxes already known stay in the set —
 /// they are only ever added, never dropped by a re-scan — but the one the QR
