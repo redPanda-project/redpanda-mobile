@@ -413,6 +413,36 @@ void main() {
     expect(added.member.memberIdHex, 'e' * 64);
   });
 
+  test('who was asked to be added is forgotten once nothing waits', () async {
+    final groupId = await adminGroupWithMembers(2);
+    client.changeResult = GroupChangeResult.queued;
+    client.stateController.add(joinAccept(groupId));
+    await pumpEventQueue();
+
+    // The change was dropped: stored with nothing queued and no new member.
+    final row = (await groups.getGroup(groupId))!;
+    await groups.applyStateUpdate(
+      GroupStateUpdate(
+        groupId: groupId,
+        label: row.label,
+        keyEpoch: row.keyEpoch,
+        members: [
+          for (final m in await groups.getMembers(groupId))
+            GroupRepository.memberToInfo(m),
+        ],
+        cryptoStateJson: '{}',
+        pendingItems: const [],
+        pendingRotations: const {},
+        isAdmin: true,
+      ),
+    );
+    await pumpEventQueue();
+    client.stateController.add(joinAccept(groupId));
+    await pumpEventQueue();
+
+    expect(client.intents, hasLength(2));
+  });
+
   test('a member asked to be added counts before the list is stored', () async {
     final groupId = await adminGroupWithMembers(maxNewGroupMembers - 1);
     client.changeResult = GroupChangeResult.queued;

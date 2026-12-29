@@ -122,8 +122,7 @@ class GroupRepository {
     final applied = await _db.transaction(() async {
       final before = await getGroup(update.groupId);
       if (before == null) return false; // the group was left
-      // Before the list is replaced: it has the names of those who go.
-      await _storeLines(before, await getMembers(update.groupId), update);
+      await _storeLines(before, update);
       final own = update.members
           .where((m) => m.memberIdHex == before.myMemberId)
           .firstOrNull;
@@ -185,26 +184,18 @@ class GroupRepository {
   /// forgets old ones.
   Future<void> _storeLines(
     GroupChannelRow before,
-    List<GroupMemberRow> oldMembers,
     GroupStateUpdate update,
   ) async {
     final groupId = update.groupId;
-    var changed = false;
     if (update.lostIds.isNotEmpty) {
-      changed =
-          await (_db.delete(_db.messages)..where(
-                (t) =>
-                    t.conversationId.equals(groupId) &
-                    t.type.equals(MessageType.groupChange) &
-                    t.messageId.isIn(update.lostIds.map(groupLineMessageId)),
-              ))
-              .go() >
-          0;
+      await (_db.delete(_db.messages)..where(
+            (t) =>
+                t.conversationId.equals(groupId) &
+                t.type.equals(MessageType.groupChange) &
+                t.messageId.isIn(update.lostIds.map(groupLineMessageId)),
+          ))
+          .go();
     }
-    final names = {
-      for (final m in oldMembers) m.memberId: m.displayName,
-      for (final m in update.members) m.memberIdHex: m.displayName,
-    };
     for (final line in update.lines) {
       final id = groupLineMessageId(line.id);
       final known =
@@ -214,38 +205,19 @@ class GroupRepository {
               ))
               .getSingleOrNull();
       if (known != null) continue;
-      // A name which came by message before has its line already.
-      final name = line.renamedTo == before.label ? null : line.renamedTo;
       final content = encodeGroupLine(
         line,
-        signerName: names[line.signerIdHex],
-        renamedTo: name,
+        signerName: line.signerName.isEmpty ? null : line.signerName,
+        // A name which came by message has its line; the next change repeats
+        // it, and after a restart the client no longer knows that.
+        renamedTo: line.renamedTo == before.label ? null : line.renamedTo,
       );
       if (content == null) continue;
-      changed = true;
       await _insertLine(groupId, content, id);
-    }
-    // A rename by message, as groups with one admin do it, has no change.
-    final admins = update.members.where((m) => m.isAdmin);
-    if (!changed &&
-        update.label != before.label &&
-        before.keyEpoch > 0 &&
-        update.keyEpoch == before.keyEpoch &&
-        admins.length == 1) {
-      final by = admins.single;
-      await _insertLine(
-        groupId,
-        jsonEncode({
-          'by': by.memberIdHex,
-          'byName': by.displayName,
-          'name': update.label,
-        }),
-        null,
-      );
     }
   }
 
-  Future<void> _insertLine(String groupId, String content, String? messageId) {
+  Future<void> _insertLine(String groupId, String content, String messageId) {
     return _db
         .into(_db.messages)
         .insert(
@@ -260,6 +232,18 @@ class GroupRepository {
             messageId: drift.Value(messageId),
           ),
           mode: drift.InsertMode.insertOrIgnore,
+        );
+  }
+
+  /// Gives up what waits to be sent in [groupId].
+  Future<void> failWaitingMessages(String groupId) async {
+    await (_db.update(_db.messages)..where(
+          (t) =>
+              t.conversationId.equals(groupId) &
+              t.status.equals(MessageStatus.pending),
+        ))
+        .write(
+          const MessagesCompanion(status: drift.Value(MessageStatus.failed)),
         );
   }
 

@@ -128,11 +128,9 @@ class GroupInfoScreen extends ConsumerWidget {
       return;
     }
     if (!context.mounted) return;
-    final stays = switch (result) {
-      GroupChangeResult.lastAdmin => 'Make someone else admin first.',
-      GroupChangeResult.tooLarge => 'This group is too large to leave.',
-      _ => null,
-    };
+    final stays = result == GroupChangeResult.lastAdmin
+        ? 'Make someone else admin first.'
+        : null;
     if (stays != null || result == GroupChangeResult.queued) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

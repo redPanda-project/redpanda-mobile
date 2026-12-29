@@ -3,7 +3,9 @@
 /// handshakes travel through [_World], which can hold them back.
 library;
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/group_repository.dart';
@@ -13,9 +15,6 @@ import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
-// The real ledger stands in for the network client.
-// ignore: implementation_imports
-import 'package:redpanda_light_client/src/crypto/group_ledger.dart';
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
@@ -29,6 +28,10 @@ class _World {
 
   /// While set, no box arrives anywhere.
   bool held = false;
+
+  /// While set, nobody reaches a mailbox: nothing arrives, and a change of
+  /// several admins waits.
+  bool offline = false;
 
   Future<_Device> device(String name) async {
     final device = _Device(this, name);
@@ -76,6 +79,7 @@ class _Device {
   late final OutboxService outbox = OutboxService(messages, client, groups);
   late final MessageSyncService sync;
   late final GroupService service;
+  late final OutboundHandleRepository handles = OutboundHandleRepository(db);
 
   _Device(this.world, this.name) {
     var mailbox = 0;
@@ -86,7 +90,6 @@ class _Device {
       channelId: channelId,
       serverEndpoint: 'localhost:59558',
     );
-    final handles = OutboundHandleRepository(db);
     sync = MessageSyncService(client, messages, handles, db, groups, outbox)
       ..start();
     service = GroupService(client, groups, handles)..start();
@@ -133,7 +136,15 @@ class _LedgerClient extends FakeRedPandaClient {
   final _Device device;
   final Map<String, GroupLedger> ledgers = {};
 
+  /// Its own mailbox is not fetched: a change of several admins waits.
+  bool unfetched = false;
+
+  /// What [changeGroup] answers instead of asking the ledger.
+  GroupChangeResult? answer;
+
   _LedgerClient(this.world, this.device);
+
+  bool _waits(GroupLedger l) => l.severalAdmins && (unfetched || world.offline);
 
   void _emit(GroupLedger l) {
     l.revision += 1;
@@ -148,6 +159,7 @@ class _LedgerClient extends FakeRedPandaClient {
         pendingRotations: l.pendingRotations,
         isAdmin: l.isAdmin,
         isOut: l.isOut,
+        leaving: l.leaving,
         hasQueued: l.intents.queued.isNotEmpty,
         lines: l.changes(),
         lostIds: l.lostIds(),
@@ -185,12 +197,18 @@ class _LedgerClient extends FakeRedPandaClient {
     String groupId,
     GroupIntent intent,
   ) async {
-    final ledger = ledgers[groupId]!;
+    if (answer case final fixed?) return fixed;
+    final ledger = ledgers[groupId];
+    if (ledger == null) {
+      throw StateError('changeGroup: group $groupId is not registered');
+    }
     if (!ledger.isAdmin) return GroupChangeResult.notAdmin;
     ledger.request(intent);
-    final results = await ledger.workIntents(budgets: _budgets, nowMs: _now());
     _emit(ledger);
-    return switch (results.where((r) => r.$1 == intent).firstOrNull?.$2) {
+    if (_waits(ledger)) return GroupChangeResult.queued;
+    final results = await ledger.workIntents(budgets: _budgets, nowMs: _now());
+    if (results.isNotEmpty) _emit(ledger);
+    return switch (results.where((r) => r.$1 == intent).lastOrNull?.$2) {
       GroupIntentOutcome.made => GroupChangeResult.done,
       GroupIntentOutcome.nothingToDo => GroupChangeResult.nothingToDo,
       GroupIntentOutcome.lastAdmin => GroupChangeResult.lastAdmin,
@@ -208,7 +226,9 @@ class _LedgerClient extends FakeRedPandaClient {
     final ledger = ledgers[groupId];
     if (ledger == null) return;
     final queued = ledger.intents.queued.length;
-    await ledger.workIntents(budgets: _budgets, nowMs: _now());
+    if (!_waits(ledger)) {
+      await ledger.workIntents(budgets: _budgets, nowMs: _now());
+    }
     if (queued != ledger.intents.queued.length) return _emit(ledger);
     await _deliver(
       ledger,
@@ -217,7 +237,7 @@ class _LedgerClient extends FakeRedPandaClient {
   }
 
   Future<void> _deliver(GroupLedger ledger, List<GroupBox> boxes) async {
-    if (world.held) return;
+    if (world.held || world.offline) return;
     var confirmed = false;
     for (final box in boxes) {
       for (final other in world.devices.values) {
@@ -263,9 +283,11 @@ class _LedgerClient extends FakeRedPandaClient {
   @override
   Future<void> sendGroupInfoUpdate(String groupId, String label) async {
     final from = ledgers[groupId]!.myMemberIdHex;
+    final messageId = HEX.encode(crypto.random.bytes(16));
     for (final other in world.devices.values) {
       final ledger = other.client.ledgers[groupId];
-      if (ledger != null && ledger.applyRename(from, label)) {
+      if (ledger != null &&
+          ledger.applyRename(from, label, messageId: messageId)) {
         other.client._emit(ledger);
       }
     }
@@ -376,11 +398,20 @@ void main() {
     expect(await carol.list(id), isNot(contains(await loser.me(id))));
     expect((await loser.group(id))!.isAdmin, isFalse);
 
-    // Out of the group nothing is sent.
+    // Out of the group nothing is sent, but the removal may still lose: what
+    // was written waits, until it can no longer.
     await loser.outbox.enqueue(conversationId: id, content: 'still there?');
-    await world.until(
-      () async => (await loser.messages.getPendingMessages()).isEmpty,
-    );
+    await loser.outbox.enqueue(conversationId: id, content: 'long ago');
+    await (loser.db.update(loser.db.messages)
+          ..where((t) => t.content.equals('long ago')))
+        .write(MessagesCompanion(timestamp: Value(DateTime(2000))));
+    await loser.outbox.runPass();
+    await loser.outbox.settled;
+    Future<List<String>> waiting() async => [
+      for (final m in await loser.messages.getPendingMessages()) m.content,
+    ];
+    await world.until(() async => (await waiting()).length == 1);
+    expect(await waiting(), ['still there?']);
     expect(loser.client.sentGroupMessages, isEmpty);
 
     // Invited again, it joins with a new identity and keeps the chat.
@@ -390,6 +421,8 @@ void main() {
     expect(await loser.me(id), isNot(before));
     expect((await loser.group(id))!.isOut, isFalse);
     expect((await loser.lines(id)).length, greaterThanOrEqualTo(history));
+    // What waited was written for the membership which ended.
+    expect(await waiting(), isEmpty);
   });
 
   test('the last admin cannot leave; with a second one the group goes once '
@@ -439,5 +472,134 @@ void main() {
     // No line is a message to send, to wait for or to count.
     expect(await bob.messages.getPendingMessages(), isEmpty);
     expect(await bob.messages.requeueStuckSent(), 0);
+  });
+
+  test('a rename by message is one line each and survives the next '
+      'change', () async {
+    // With a second admin in the past the client's stored state holds the
+    // older name in its list.
+    await makeBobAdmin();
+    await alice.service.setAdmin(id, await bob.me(id), false);
+    await world.until(() async => !(await bob.group(id))!.isAdmin);
+    await alice.service.renameGroup(id, 'Neu');
+    await world.until(() async => (await bob.group(id))!.label == 'Neu');
+    // The client forgets such a rename with a restart; the change after it
+    // carries the name again.
+    for (final device in [alice, bob]) {
+      device.client.ledgers.clear();
+      await device.service.restorePersistedGroups();
+    }
+    await alice.service.removeMember(id, await carol.me(id));
+    await world.until(() async => (await bob.list(id)).length == 2);
+
+    for (final device in [alice, bob]) {
+      expect((await device.group(id))!.label, 'Neu');
+      expect(
+        (await device.texts(id)).join('\n').split('renamed the group'),
+        hasLength(2),
+      );
+    }
+  });
+
+  test('asking again to leave deletes nothing before the others were '
+      'told', () async {
+    await makeBobAdmin();
+    final aliceId = await alice.me(id);
+    world.offline = true;
+    expect(await alice.service.leaveGroup(id), GroupChangeResult.queued);
+    await world.until(() async => (await alice.group(id))!.hasQueued);
+    world.offline = false;
+    world.held = true;
+
+    expect(await alice.service.leaveGroup(id), GroupChangeResult.queued);
+    // As after a restart, when only the stored state knows of it.
+    final later = GroupService(alice.client, alice.groups, alice.handles);
+    expect(await later.leaveGroup(id), GroupChangeResult.queued);
+    expect(await alice.group(id), isNotNull);
+
+    world.held = false;
+    await world.until(() async => await alice.group(id) == null);
+    await world.until(() async => !(await bob.list(id)).contains(aliceId));
+  });
+
+  test('a new invite accepted offline keeps the old chat', () async {
+    await alice.service.removeMember(id, await carol.me(id));
+    await world.until(() async => (await carol.group(id))!.isOut);
+    final before = await carol.me(id);
+    await alice.service.sendInvite(id, _chat('alice', 'carol'));
+    await world.until(() async => await carol.groups.getInvite(id) != null);
+    final online = carol.client.ohRegistrationFactory;
+    carol.client.ohRegistrationFactory = (_) async =>
+        throw StateError('offline');
+
+    await expectLater(carol.service.acceptInvite(id), throwsStateError);
+    expect(await carol.me(id), before);
+    expect((await carol.group(id))!.isOut, isTrue);
+    expect(await carol.lines(id), isNotEmpty);
+    expect(await carol.groups.getInvite(id), isNotNull);
+
+    carol.client.ohRegistrationFactory = online;
+    await carol.service.acceptInvite(id);
+    expect(await carol.me(id), isNot(before));
+    // The client has the new mailbox, as has the database.
+    expect([
+      for (final oh in carol.client.restoredHandles) oh.channelId,
+    ], contains(id));
+    expect(await carol.handles.getAllByConversationId(id), hasLength(1));
+    await world.until(() async => (await carol.group(id))!.keyEpoch > 0);
+  });
+
+  test('the only admin of a group too large for a key change leaves on this '
+      'device', () async {
+    alice.client.answer = GroupChangeResult.tooLarge;
+
+    expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
+
+    expect(await alice.group(id), isNull);
+    expect(alice.client.ledgers, isNot(contains(id)));
+  });
+
+  test('a group the client does not know is left on this device', () async {
+    alice.client.ledgers.remove(id);
+
+    expect(await alice.service.leaveGroup(id), GroupChangeResult.done);
+
+    expect(await alice.group(id), isNull);
+  });
+
+  test('an invite of a removed admin waits for the removal to lose', () async {
+    await makeBobAdmin();
+    await alice.service.removeMember(id, await bob.me(id));
+    await world.until(() async => (await bob.group(id))!.isOut);
+    await bob.db
+        .into(bob.db.unsentInvites)
+        .insert(
+          UnsentInvitesCompanion.insert(
+            groupId: id,
+            conversationId: _chat('bob', 'carol'),
+          ),
+        );
+
+    await bob.service.retryUnsentInvites();
+
+    expect(await bob.groups.getUnsentInvites(), hasLength(1));
+  });
+
+  test('of two changes delivered in turn the earlier one wins', () async {
+    await makeBobAdmin();
+    final aliceId = await alice.me(id), bobId = await bob.me(id);
+    bob.client.unfetched = true;
+    expect(
+      await bob.service.removeMember(id, aliceId),
+      GroupChangeResult.queued,
+    );
+    await alice.service.removeMember(id, bobId);
+    await world.until(() async => (await bob.group(id))!.isOut);
+    bob.client.unfetched = false;
+    await world.until(() async => !(await bob.group(id))!.hasQueued);
+
+    expect((await alice.group(id))!.isOut, isFalse);
+    expect(await carol.list(id), contains(aliceId));
+    expect(await carol.list(id), isNot(contains(bobId)));
   });
 }
