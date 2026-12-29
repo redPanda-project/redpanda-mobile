@@ -164,6 +164,27 @@ final class HandshakeLimits {
   }
 }
 
+/// The content sizes of the DHT records of protocol 24, in bytes. Java:
+/// `im.redpanda.crypto.suite.DhtRecordLimits`.
+final class DhtRecordLimits {
+  /// Exact content length of a channel record.
+  final int channelRecordBytes;
+
+  /// Exact content length of a mailbox announcement.
+  final int mailboxRecordBytes;
+
+  /// Throws [ArgumentError] unless both values are positive.
+  DhtRecordLimits({
+    required this.channelRecordBytes,
+    required this.mailboxRecordBytes,
+  }) {
+    _positive({
+      'channelRecordBytes': channelRecordBytes,
+      'mailboxRecordBytes': mailboxRecordBytes,
+    });
+  }
+}
+
 void _positive(Map<String, int> values) {
   for (final MapEntry(key: name, :value) in values.entries) {
     if (value <= 0) throw ArgumentError('$name must be positive: $value');

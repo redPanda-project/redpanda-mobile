@@ -43,3 +43,15 @@ is derived as `SHAKE256(ASCII("rp-crypto-vectors-v1/onion-v24-dart.json/<field>/
 
 Written by `WRITE_CRYPTO_VECTORS=1 dart test test/crypto_core/onion_v24_vectors_test.dart`;
 without the variable the test fails if the committed file differs.
+
+## `mailbox-auth-v24-dart.json`, `dht-record-v24-dart.json`
+
+The signed mailbox requests and DHT records of protocol 24, built by `MailboxRequestSigner` and
+`DhtRecordV24`. The format is that of redpandaj's `mailbox-auth-v24.json` and
+`dht-record-v24.json` without `negative` (see the `README.md` next to them). The inputs are derived
+as `SHAKE256(ASCII("rp-crypto-vectors-v1/<file>/<field>/<index>"), <length>)` with the fields and
+indices described there; `now` and the request values differ from those of the Java files.
+
+Written by `WRITE_CRYPTO_VECTORS=1 dart test test/crypto_core/mailbox_auth_v24_vectors_test.dart`
+(and `dht_record_v24_vectors_test.dart`); without the variable the test fails if the committed
+file differs.

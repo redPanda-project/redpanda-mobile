@@ -87,6 +87,12 @@ abstract final class StandardSuites {
     maxSigSetAlgorithms: 8,
   );
 
+  /// DHT record sizes of protocol 24 (`values.limits` of the registry).
+  static final DhtRecordLimits dhtRecordLimits = DhtRecordLimits(
+    channelRecordBytes: 1024,
+    mailboxRecordBytes: 256,
+  );
+
   /// Handshake limits and deadline (`values.limits` and `values.lifetimes` of
   /// the registry).
   static final HandshakeLimits handshakeLimits = HandshakeLimits(

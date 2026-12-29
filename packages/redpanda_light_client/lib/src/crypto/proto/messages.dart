@@ -46,11 +46,100 @@ final class WireTypedKey {
     return WireTypedKey._(algId, key);
   }
 
-  Uint8List _encode() =>
+  /// The `TypedKey` message, one value of a `repeated TypedKey` field.
+  Uint8List encode() =>
       (_Writer()
             ..number(1, algId)
             ..bytes(2, key))
           .take();
+
+  /// Throws [MalformedCryptoMessageException].
+  factory WireTypedKey.parse(List<int> input) =>
+      _read(WireReader(Uint8List.fromList(input)));
+}
+
+/// `DhtRecord` of `commands.proto`.
+final class WireDhtRecord {
+  final int kind;
+  final Uint8List location;
+  final int timestampMs;
+  final List<WireTypedKey> keys;
+  final Uint8List content;
+  final List<WireSignature> signature;
+
+  WireDhtRecord({
+    required this.kind,
+    required List<int> location,
+    required this.timestampMs,
+    required List<WireTypedKey> keys,
+    required List<int> content,
+    required List<WireSignature> signature,
+  }) : location = _copy(location),
+       keys = List.unmodifiable(keys),
+       content = _copy(content),
+       signature = List.unmodifiable(signature);
+
+  /// Throws [MalformedCryptoMessageException].
+  factory WireDhtRecord.parse(List<int> input) {
+    final reader = WireReader(Uint8List.fromList(input));
+    var kind = 0;
+    var location = _empty;
+    var timestampMs = 0;
+    final keys = <WireTypedKey>[];
+    var content = _empty;
+    final signature = <WireSignature>[];
+    while (!reader.isAtEnd) {
+      final tag = reader.tag();
+      switch ((tag.field, tag.type)) {
+        case (1, WireType.varint):
+          kind = reader.uint32();
+        case (2, WireType.lengthDelimited):
+          location = reader.bytes();
+        case (3, WireType.varint):
+          timestampMs = reader.varint();
+        case (4, WireType.lengthDelimited):
+          keys.add(WireTypedKey._read(reader.message()));
+        case (5, WireType.lengthDelimited):
+          content = reader.bytes();
+        case (6, WireType.lengthDelimited):
+          _readSignatures(reader.message(), signature);
+        default:
+          reader.skip(tag);
+      }
+    }
+    return WireDhtRecord(
+      kind: kind,
+      location: location,
+      timestampMs: timestampMs,
+      keys: keys,
+      content: content,
+      signature: signature,
+    );
+  }
+
+  Uint8List encode() {
+    final out = _Writer()
+      ..number(1, kind)
+      ..bytes(2, location)
+      ..number(3, timestampMs);
+    for (final key in keys) {
+      out.entry(4, key.encode());
+    }
+    out
+      ..bytes(5, content)
+      ..entry(6, _encodeSignatures(signature));
+    return out.take();
+  }
+}
+
+/// [values] as entries of the length-delimited field [field] of a message, to
+/// be merged into it.
+Uint8List encodeFieldEntries(int field, List<List<int>> values) {
+  final out = _Writer();
+  for (final value in values) {
+    out.entry(field, value);
+  }
+  return out.take();
 }
 
 /// `KeyBundle`.
@@ -138,10 +227,10 @@ final class WireKeyBundle {
       ..number(3, seq)
       ..number(4, notAfter);
     for (final key in sigKeys) {
-      out.entry(5, key._encode());
+      out.entry(5, key.encode());
     }
     for (final key in kemKeys) {
-      out.entry(6, key._encode());
+      out.entry(6, key.encode());
     }
     out.packed(7, suites);
     return out.take();

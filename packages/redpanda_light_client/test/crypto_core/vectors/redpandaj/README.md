@@ -7,15 +7,18 @@ The format is described in the `README.md` of that directory. Do not edit them b
 `handshake_v24_vectors_test.dart` reads the cases of `handshake-v24.json` and
 `handshake-v24-flows.json`; `handshake_v24_dialer_vectors_test.dart` plays them
 through the dialing side, their `mustFail` and `goesOn` lists included.
-`onion_v24_vectors_test.dart` reads `onion-v24.json`.
+`onion_v24_vectors_test.dart` reads `onion-v24.json`, `mailbox_auth_v24_vectors_test.dart`
+and `dht_record_v24_vectors_test.dart` the two files of their names.
 
 | File | SHA-256 | redpandaj commit |
 | --- | --- | --- |
+| `dht-record-v24.json` | `12de92fc46b6b96bdf39ecf14f4bb8b65fefd1e446c9c4dcab3586aa03d86b7a` | `d6dbe78faf1f511867c956586115611540806270` |
 | `handshake-v24-flows.json` | `eb246c7fba6195cce843babab84c3809ff329f459cf2272a51ed581e4c63b482` | `a7d83edc36f410530eaced2d19cf681cc8dd0db1` |
 | `handshake-v24.json` | `40a1355ee30e57c47b446deef9214dc412011d9075280de6416734086bda1e29` | `096fd6495eeaffaeda9fc503de813a2bb6f62e0c` |
 | `identity-fingerprint.json` | `f0b04d9591e3824041592e2e7892db75767528e6c401ab5ee8a555101a77eec0` | `a35842fa04ee24de2f52c768e3e39845b0eb9776` |
 | `kem-0x0120.json` | `348efc5ed9821ba168317653531212e6b2af501e0064ce3fe457ce27f32c2fd1` | `43c7ac3b072b26d78fbe0462abf1f11d2f5f6b7f` |
 | `key-bundle.json` | `08c9d0126b92d3ffdf68f83d79d4d708f0c2ab240b8b1407ed54b74586223763` | `3cbc43bb000f434587b9cf430b7667a2253393b6` |
+| `mailbox-auth-v24.json` | `c23bac9a8dc2305557ba4f9984cba98020dc484615811a1809f72a4a9e26f4c2` | `d6dbe78faf1f511867c956586115611540806270` |
 | `onion-v24.json` | `8402c602766642755df63c0a5c65502721fa270337fa7dff1b778bc43862af47` | `2701fb8341b4dfce632194d7d2c4853fcc6c80a6` |
 | `policy-root-testnet.json` | `1b1e3afece05deb766b74a40b8a7bc10470f3b4016491229fbd5d5416aa42bd1` | `b32ad39c43b67c5d46d33b7b44079924f1fc369d` |
 | `policy.json` | `9a4d262360cc403167f8f6130049f9f891004acf96842ea0b217160a7df00f5a` | `3cbc43bb000f434587b9cf430b7667a2253393b6` |
