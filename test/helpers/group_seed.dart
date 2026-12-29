@@ -52,7 +52,7 @@ Future<void> seedGroup(
             groupId: 'g',
             memberId: id,
             displayName: name,
-            x25519Pub: '00' * 32,
+            x25519Pub: '09' * 32,
             role: role,
           ),
         );

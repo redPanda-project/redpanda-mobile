@@ -15,6 +15,8 @@ import '../helpers/test_database.dart';
 
 class _FakeGroupService implements GroupService {
   final List<String> asked = [];
+  GroupChangeResult result = GroupChangeResult.done;
+  Object? error;
 
   @override
   Future<GroupChangeResult> setAdmin(
@@ -23,7 +25,8 @@ class _FakeGroupService implements GroupService {
     bool admin,
   ) async {
     asked.add('admin $memberId $admin');
-    return GroupChangeResult.done;
+    if (error case final e?) throw e;
+    return result;
   }
 
   @override
@@ -113,16 +116,128 @@ void main() {
     await unmount(tester);
   });
 
-  testWidgets('"Choose" ends the suggestion and makes the chosen member '
-      'admin', (tester) async {
+  Future<bool> noted() async =>
+      (await db.select(db.groupChannels).getSingle()).secondAdminSuggested;
+
+  Future<void> choose(WidgetTester tester) async {
     await seedGroup(db);
     await pump(tester, chat);
     await tester.tap(find.text('Choose'));
     await settle(tester);
-    expect(find.text(_suggestion), findsNothing);
     await tester.tap(find.widgetWithText(SimpleDialogOption, 'Carol'));
     await settle(tester);
+  }
+
+  testWidgets('"Choose" makes the chosen member admin and ends the '
+      'suggestion', (tester) async {
+    await choose(tester);
     expect(service.asked, ['admin carol true']);
+    expect(find.text(_suggestion), findsNothing);
+    expect(await noted(), isTrue);
+    await unmount(tester);
+  });
+
+  testWidgets('a cancelled choice ends the suggestion', (tester) async {
+    await seedGroup(db);
+    await pump(tester, chat);
+    await tester.tap(find.text('Choose'));
+    await settle(tester);
+    await tester.tapAt(const Offset(5, 5));
+    await settle(tester);
+    expect(service.asked, isEmpty);
+    expect(await noted(), isTrue);
+    await unmount(tester);
+  });
+
+  testWidgets('a change too large is told and does not end the suggestion', (
+    tester,
+  ) async {
+    service.result = GroupChangeResult.tooLarge;
+    await choose(tester);
+    expect(find.textContaining('too large for this change'), findsOneWidget);
+    expect(await noted(), isFalse);
+    expect(find.text(_suggestion), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('a failed choice is told without the exception and does not '
+      'end the suggestion', (tester) async {
+    service.error = StateError('internal');
+    await choose(tester);
+    expect(
+      find.text('Could not add the admin. Please try again.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('internal'), findsNothing);
+    expect(await noted(), isFalse);
+    await unmount(tester);
+  });
+
+  testWidgets('no suggestion for a plain member', (tester) async {
+    await seedGroup(
+      db,
+      members: {
+        'me': ('Me', plain),
+        'bob': ('Bob', admin),
+        'carol': ('Carol', plain),
+      },
+    );
+    await pump(tester, chat);
+    expect(find.text(_suggestion), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('no suggestion with a second admin', (tester) async {
+    await seedGroup(
+      db,
+      members: {
+        'me': ('Me', admin),
+        'bob': ('Bob', otherAdmin),
+        'carol': ('Carol', plain),
+      },
+    );
+    await pump(tester, chat);
+    expect(find.text(_suggestion), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('no suggestion once noted, also after a restart', (tester) async {
+    await seedGroup(db);
+    await pump(tester, chat);
+    await tester.tap(find.text('Not now'));
+    await settle(tester);
+    await unmount(tester);
+    // A new scope, as a new start of the app, over the same database.
+    await pump(tester, chat);
+    expect(find.text(_suggestion), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('a group one is in has a composer and says "Say hi!"', (
+    tester,
+  ) async {
+    await seedGroup(db, suggested: true);
+    await pump(tester, chat);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('Say hi!'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('no "Say hi!" without a composer', (tester) async {
+    await seedGroup(db, isOut: true);
+    await pump(tester, chat);
+    expect(find.text('Say hi!'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('tapping a change line opens nothing', (tester) async {
+    await seedGroup(db, suggested: true);
+    await seedLine(db, '1', '{"by":"me","removed":[["bob","Bob"]]}');
+    await pump(tester, chat);
+    await tester.tap(find.text('You removed Bob'));
+    await settle(tester);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
     await unmount(tester);
   });
 

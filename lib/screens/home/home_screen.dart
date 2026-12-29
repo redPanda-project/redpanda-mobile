@@ -285,11 +285,12 @@ class HomeScreen extends ConsumerWidget {
                                       .read(groupServiceProvider)
                                       .acceptInvite(invite.groupId);
                                 } catch (e) {
+                                  debugPrint('Joining the group failed: $e');
                                   messenger.showSnackBar(
-                                    SnackBar(
+                                    const SnackBar(
                                       content: Text(
                                         'Could not join the group yet, please '
-                                        'try again. ($e)',
+                                        'try again.',
                                       ),
                                     ),
                                   );
@@ -375,7 +376,10 @@ class HomeScreen extends ConsumerWidget {
             );
           },
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (err, stack) => Center(child: Text("Error: $err")),
+          error: (err, stack) {
+            debugPrint('Loading the chats failed: $err');
+            return const Center(child: Text('Could not load your chats.'));
+          },
         ),
       ),
       floatingActionButton: const _GlassActionCapsule(),

@@ -541,7 +541,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 // The suggestion sits below the newest message.
                 final extra = suggestSecondAdmin ? 1 : 0;
                 if (messages.isEmpty && extra == 0) {
-                  return const Center(child: Text("Say hi!"));
+                  // Nothing to invite to where nothing can be written.
+                  return isOut
+                      ? const SizedBox.shrink()
+                      : const Center(child: Text("Say hi!"));
                 }
                 return ListView.builder(
                   reverse:
@@ -633,7 +636,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, s) => Center(child: Text("Error: $e")),
+              error: (e, s) {
+                debugPrint('Loading the messages failed: $e');
+                return const Center(
+                  child: Text('Could not load the messages.'),
+                );
+              },
             ),
             Positioned(
               left: 12,

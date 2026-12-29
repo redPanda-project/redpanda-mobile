@@ -142,8 +142,9 @@ Gruppengröße hart auf 20 begrenzt (Service + UI, Decision 2).
 - Ändern zwei Admins gleichzeitig etwas, wählen alle Apps nach derselben festen
   Regel eine Änderung; die andere wird automatisch darauf wiederholt.
 - Der letzte Admin kann erst gehen, wenn er jemand anderen zum Admin gemacht
-  hat. Ab drei Mitgliedern mit nur einem Admin schlägt die App einmal einen
-  zweiten vor.
+  hat. Passt dafür keine Änderung mehr (Gruppe zu groß), verlässt er sie nur
+  auf diesem Gerät. Ab drei Mitgliedern mit nur einem Admin schlägt die App
+  einmal einen zweiten vor, solange das noch geht.
 - Jede Änderung der Mitglieder und Admins steht als Zeile im Chat. Wer entfernt
   wurde, behält den Chat zum Lesen.
 - Alle brauchen die neue App; ältere erkennen nur den ersten Admin an.

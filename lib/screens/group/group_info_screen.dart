@@ -108,19 +108,32 @@ class GroupInfoScreen extends ConsumerWidget {
     ),
   );
 
-  /// Leaves the group, or deletes it once [isOut].
+  /// Refuses where a successor has to be named, else asks to leave.
+  Future<void> _tapLeave(BuildContext context, WidgetRef ref) async {
+    final refused = await ref
+        .read(groupServiceProvider)
+        .mustNameAdminFirst(groupId);
+    if (!context.mounted) return;
+    if (refused) return _refuseLeave(context);
+    await _leave(context, ref, isOut: false);
+  }
+
+  /// Leaves the group, or deletes it once [isOut]. [unconfirmed]: the others
+  /// may not have the own leave.
   Future<void> _leave(
     BuildContext context,
     WidgetRef ref, {
     required bool isOut,
+    bool unconfirmed = false,
   }) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(isOut ? 'Delete group?' : 'Leave group?'),
-        content: const Text(
+        content: Text(
           'The group and its messages are deleted from this device. This '
-          'cannot be undone. Other members keep their copies.',
+          'cannot be undone. Other members keep their copies.'
+          '${unconfirmed ? ' The others may not know yet that you left.' : ''}',
         ),
         actions: [
           TextButton(
@@ -175,6 +188,7 @@ class GroupInfoScreen extends ConsumerWidget {
     final isAdmin = (group?.isAdmin ?? false) && !isOut;
     final left =
         isOut && (ref.watch(groupLeftProvider(groupId)).value ?? false);
+    final leaving = ref.watch(groupLeavingProvider(groupId)).value ?? false;
     final behind = {
       if (group?.behind case final json?) ...(jsonDecode(json) as List),
     };
@@ -200,12 +214,6 @@ class GroupInfoScreen extends ConsumerWidget {
       body: membersAsync.when(
         data: (members) {
           final admins = members.where(adminEntry).length;
-          final lastAdmin =
-              isAdmin &&
-              group!.keyEpoch > 0 &&
-              members.length > 1 &&
-              admins == 1;
-
           Widget? menu(GroupMemberRow member) {
             final self = member.memberId == group?.myMemberId;
             final admin = adminEntry(member);
@@ -259,7 +267,7 @@ class GroupInfoScreen extends ConsumerWidget {
                   dense: true,
                   leading: const Icon(Icons.schedule),
                   title: Text(
-                    'Will be done as soon as you are connected',
+                    'Not done yet. It finishes by itself.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
@@ -303,19 +311,25 @@ class GroupInfoScreen extends ConsumerWidget {
                   trailing: menu(member),
                 ),
               const Divider(),
-              ListTile(
-                leading: Icon(
-                  isOut ? Icons.delete : Icons.logout,
-                  color: Colors.red,
+              if (leaving && !isOut)
+                const ListTile(
+                  leading: Icon(Icons.logout),
+                  title: Text('Leaving…'),
+                )
+              else
+                ListTile(
+                  leading: Icon(
+                    isOut ? Icons.delete : Icons.logout,
+                    color: Colors.red,
+                  ),
+                  title: Text(
+                    isOut ? 'Delete group' : 'Leave group',
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                  onTap: () => isOut
+                      ? _leave(context, ref, isOut: true, unconfirmed: leaving)
+                      : _tapLeave(context, ref),
                 ),
-                title: Text(
-                  isOut ? 'Delete group' : 'Leave group',
-                  style: const TextStyle(color: Colors.red),
-                ),
-                onTap: () => lastAdmin
-                    ? _refuseLeave(context)
-                    : _leave(context, ref, isOut: isOut),
-              ),
             ],
           );
         },

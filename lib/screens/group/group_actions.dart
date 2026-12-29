@@ -15,8 +15,9 @@ String groupTooLargeText(int members) =>
     'changed. You can create a new group with up to $maxNewGroupMembers '
     'members.';
 
-/// Asks for [change] and says in a snack bar why it did not happen.
-Future<void> runGroupChange(
+/// Asks for [change] and says in a snack bar why it did not happen. False
+/// then.
+Future<bool> runGroupChange(
   BuildContext context,
   Future<GroupChangeResult> Function() change, {
   required String failed,
@@ -37,20 +38,22 @@ Future<void> runGroupChange(
     debugPrint('Group change failed: $e');
     problem = failed;
   }
-  if (problem == null || !messenger.mounted) return;
-  messenger.showSnackBar(
-    SnackBar(duration: const Duration(seconds: 10), content: Text(problem)),
-  );
+  if (problem != null && messenger.mounted) {
+    messenger.showSnackBar(
+      SnackBar(duration: const Duration(seconds: 10), content: Text(problem)),
+    );
+  }
+  return problem == null;
 }
 
-/// The one-time suggestion to have a second admin. Either button ends it.
+/// The one-time suggestion to have a second admin. "Not now", a choice made or
+/// cancelled ends it; a failed one does not.
 class SecondAdminCard extends ConsumerWidget {
   final String groupId;
 
   const SecondAdminCard({super.key, required this.groupId});
 
-  /// Over the context and ref of the screen: the card is gone as soon as the
-  /// suggestion is noted.
+  /// Over the context of the screen: the card may be gone meanwhile.
   static Future<void> _choose(
     BuildContext context,
     GroupRepository groups,
@@ -59,7 +62,6 @@ class SecondAdminCard extends ConsumerWidget {
   ) async {
     final group = await groups.getGroup(groupId);
     final members = await groups.getMembers(groupId);
-    await groups.noteSecondAdminSuggested(groupId);
     if (group == null || !context.mounted) return;
     final names = ProviderScope.containerOf(
       context,
@@ -85,13 +87,15 @@ class SecondAdminCard extends ConsumerWidget {
         ],
       ),
     );
-    if (chosen == null || !context.mounted) return;
-    await runGroupChange(
+    if (chosen == null) return groups.noteSecondAdminSuggested(groupId);
+    if (!context.mounted) return;
+    final done = await runGroupChange(
       context,
       () => service.setAdmin(groupId, chosen, true),
       failed: 'Could not add the admin. Please try again.',
       tooLarge: groupTooLargeText(members.length),
     );
+    if (done) await groups.noteSecondAdminSuggested(groupId);
   }
 
   @override

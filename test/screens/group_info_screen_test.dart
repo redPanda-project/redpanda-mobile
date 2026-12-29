@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/screens/group/group_info_screen.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -14,6 +16,7 @@ import '../helpers/test_database.dart';
 class _FakeGroupService implements GroupService {
   GroupChangeResult result = GroupChangeResult.done;
   Object? error;
+  bool successorNeeded = false;
   final List<String> asked = [];
 
   Future<GroupChangeResult> _answer(String what) async {
@@ -21,6 +24,9 @@ class _FakeGroupService implements GroupService {
     if (error case final e?) throw e;
     return result;
   }
+
+  @override
+  Future<bool> mustNameAdminFirst(String groupId) async => successorNeeded;
 
   @override
   Future<GroupChangeResult> leaveGroup(String groupId) => _answer('leave');
@@ -50,14 +56,41 @@ void main() {
   });
   tearDown(() => db.close());
 
-  Future<void> pumpScreen(WidgetTester tester) async {
+  Future<void> pumpScreen(WidgetTester tester, {bool? leaving}) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          if (leaving != null)
+            groupLeavingProvider('g').overrideWith((ref) => leaving),
+          dbProvider.overrideWithValue(db),
+          groupServiceProvider.overrideWithValue(service),
+        ],
+        child: const MaterialApp(home: GroupInfoScreen(groupId: 'g')),
+      ),
+    );
+    await settle(tester);
+  }
+
+  /// Behind a router, for the way home after leaving.
+  Future<void> pumpRouted(WidgetTester tester, {required bool leaving}) async {
+    final router = GoRouter(
+      initialLocation: '/g',
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const Text('home')),
+        GoRoute(
+          path: '/g',
+          builder: (_, _) => const GroupInfoScreen(groupId: 'g'),
+        ),
+      ],
+    );
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           dbProvider.overrideWithValue(db),
           groupServiceProvider.overrideWithValue(service),
+          groupLeavingProvider('g').overrideWith((ref) => leaving),
         ],
-        child: const MaterialApp(home: GroupInfoScreen(groupId: 'g')),
+        child: MaterialApp.router(routerConfig: router),
       ),
     );
     await settle(tester);
@@ -232,6 +265,7 @@ void main() {
 
   testWidgets('the last admin is told to name another before anything '
       'happens', (tester) async {
+    service.successorNeeded = true;
     await seedGroup(db);
     await pumpScreen(tester);
     await tap(tester, find.text('Leave group'));
@@ -240,6 +274,54 @@ void main() {
     expect(service.asked, isEmpty);
     await unmount(tester);
   });
+
+  testWidgets('the only admin who cannot name a successor is asked as anybody, '
+      'and leaves only once confirmed', (tester) async {
+    await seedGroup(db);
+    await pumpRouted(tester, leaving: false);
+    await tap(tester, find.text('Leave group'));
+    expect(find.text('Make someone else admin first'), findsNothing);
+    expect(find.textContaining('deleted from this device'), findsOneWidget);
+    expect(service.asked, isEmpty);
+    await tap(tester, find.text('Leave'));
+    expect(service.asked, ['leave']);
+    await unmount(tester);
+  });
+
+  testWidgets('a waiting leave is said instead of the button', (tester) async {
+    await seedGroup(db);
+    await pumpScreen(tester, leaving: true);
+    expect(find.text('Leaving…'), findsOneWidget);
+    expect(find.text('Leave group'), findsNothing);
+    await unmount(tester);
+  });
+
+  const unconfirmed = 'The others may not know yet that you left.';
+
+  /// "Delete group", confirmed, behind a router for the way home.
+  Future<void> delete(WidgetTester tester, {required bool leaving}) async {
+    await seedGroup(db, isOut: true);
+    await pumpRouted(tester, leaving: leaving);
+    await tap(tester, find.text('Delete group'));
+    expect(
+      find.textContaining(unconfirmed),
+      leaving ? findsOneWidget : findsNothing,
+    );
+    await tap(tester, find.text('Delete'));
+    expect(service.asked, ['leave']);
+    expect(find.text('home'), findsOneWidget);
+    await unmount(tester);
+  }
+
+  testWidgets(
+    'deleting during a leave says that the others may not know, and deletes',
+    (tester) => delete(tester, leaving: true),
+  );
+
+  testWidgets(
+    'deleting after a removal deletes',
+    (tester) => delete(tester, leaving: false),
+  );
 
   testWidgets('one of two admins is asked as before', (tester) async {
     await seedGroup(
@@ -270,10 +352,7 @@ void main() {
   testWidgets('a waiting change is said in one line', (tester) async {
     await seedGroup(db, hasQueued: true);
     await pumpScreen(tester);
-    expect(
-      find.text('Will be done as soon as you are connected'),
-      findsOneWidget,
-    );
+    expect(find.text('Not done yet. It finishes by itself.'), findsOneWidget);
     await unmount(tester);
   });
 
