@@ -272,6 +272,210 @@ void main() {
     });
   });
 
+  group('GroupCryptoSession keys per record', () {
+    final secretA = List<int>.filled(32, 0xA1);
+    final secretB = List<int>.filled(32, 0xB2);
+
+    /// Two members in epoch 1, both holding the records `a` and `b` of
+    /// epoch 2.
+    Future<List<_Member>> forked() async {
+      final members = await _groupOf(groupId, 2);
+      final ids = [for (final m in members) m.memberIdHex];
+      for (final m in members) {
+        expect(await m.session.addKeys('a', 2, secretA, ids), isTrue);
+        expect(await m.session.addKeys('b', 2, secretB, ids), isTrue);
+      }
+      return members;
+    }
+
+    Future<Uint8List> send(_Member m, [String text = 'x']) => m.session.encrypt(
+      utf8.encode(text),
+      myMemberIdHex: m.memberIdHex,
+      mySignSeed: m.signKeys.privateKey.bytes,
+    );
+
+    test('two records of one epoch are both readable', () async {
+      final [alice, bob] = await forked();
+      expect(alice.session.epoch, 1);
+
+      expect(await alice.session.switchTo('a'), isTrue);
+      final underA = await send(alice, 'a');
+      expect(await alice.session.switchTo('b'), isTrue);
+      final underB = await send(alice, 'b');
+
+      final readB = await bob.session.decrypt(underB);
+      expect(utf8.decode(readB.plaintext), 'b');
+      expect((readB.recordId, readB.epoch), ('b', 2));
+      expect(await bob.session.switchTo('a'), isTrue);
+      final readA = await bob.session.decrypt(underA);
+      expect((readA.recordId, readA.epoch), ('a', 2));
+      expect(bob.session.epoch, 2);
+    });
+
+    test('coming back to a record continues its counters', () async {
+      final [alice, bob] = await forked();
+      await alice.session.switchTo('a');
+      expect((await bob.session.decrypt(await send(alice))).counter, 0);
+      await alice.session.switchTo('b');
+      expect((await bob.session.decrypt(await send(alice))).counter, 0);
+
+      // Stored and read in between.
+      final restored = GroupCryptoSession.fromJson(
+        groupId,
+        alice.session.toJson(),
+      );
+      expect(restored.toJson(), alice.session.toJson());
+      final again = _Member(alice.signKeys, alice.x25519Keys, restored);
+      expect(
+        await restored.addKeys('a', 2, secretA, [alice.memberIdHex]),
+        isFalse,
+      );
+      expect(await restored.switchTo('a'), isTrue);
+      final read = await bob.session.decrypt(await send(again));
+      expect((read.recordId, read.counter), ('a', 1));
+
+      // The record of installEpoch is named after its epoch.
+      expect(await restored.switchTo('base:1'), isTrue);
+      expect(restored.epoch, 1);
+      expect((await bob.session.decrypt(await send(again))).recordId, 'base:1');
+      expect(await restored.switchTo('none'), isFalse);
+      expect(restored.epoch, 1);
+    });
+
+    test('dropped keys are gone from the stored state', () async {
+      final [alice, bob] = await forked();
+      await alice.session.switchTo('b');
+      final underB = await send(alice);
+      await bob.session.switchTo('a');
+      expect(bob.session.toJson(), contains('"b":{"e":2'));
+
+      // The current record stays.
+      await bob.session.dropKeys(['b', 'a']);
+
+      final state = jsonDecode(bob.session.toJson()) as Map<String, dynamic>;
+      expect((state['archive'] as Map).keys, ['1']);
+      expect(state['id'], 'a');
+      await expectLater(
+        bob.session.decrypt(underB, siblingPossible: true),
+        throwsA(isA<GroupUnknownEpochException>()),
+      );
+    });
+
+    test('a message that no record of its epoch opens waits', () async {
+      final [alice, bob] = await forked();
+      final ids = [alice.memberIdHex, bob.memberIdHex];
+      for (final m in [alice, bob]) {
+        await m.session.dropKeys(['b']);
+      }
+      await alice.session.addKeys('c', 2, secretB, ids);
+      await alice.session.switchTo('c');
+      final underC = await send(alice);
+
+      // One record of the epoch: the error of the cipher.
+      await expectLater(
+        bob.session.decrypt(underC),
+        throwsA(isA<AeadAuthenticationException>()),
+      );
+      // The caller expects another one.
+      await expectLater(
+        bob.session.decrypt(underC, siblingPossible: true),
+        throwsA(isA<GroupUnknownEpochException>()),
+      );
+      // Two records of the epoch.
+      await bob.session.addKeys('d', 2, List<int>.filled(32, 0xD4), ids);
+      await expectLater(
+        bob.session.decrypt(underC),
+        throwsA(isA<GroupUnknownEpochException>()),
+      );
+      await bob.session.addKeys('c', 2, secretB, ids);
+      expect((await bob.session.decrypt(underC)).recordId, 'c');
+    });
+
+    test('a state stored before records is read', () async {
+      // Written by the session that knew epochs only: the second of two
+      // members in epoch 2 after one message of its own, with epoch 1 kept.
+      // Of the first member's messages it has read one of epoch 1 (`read`);
+      // the one before it, the one after it and one of epoch 2 are unread.
+      const alice =
+          '3b5d95ed7dff2bd6e977691ba3d220905c8240008fba43ff608da198f6b7eb9c';
+      const bob =
+          '6c6d16cde949d4cfc5c65c1208a9c525be7d5dbf74993076b493462480604a8a';
+      final bobSeed = HEX.decode(
+        'b65c9436c6c9694191e7763a72c7795f2b4e8be755ad3527605fae8c14bc4566',
+      );
+      const state =
+          '{"v":1,"epoch":2,"ko":"473eac9ef8cb359680b7ea229b1e33b9aa468eae1306b31'
+          'b9ce4adb3ee9cfbf9","chains":{"3b5d95ed7dff2bd6e977691ba3d220905c824000'
+          '8fba43ff608da198f6b7eb9c":{"ck":"0a5224252e0b83bcfec28da1ebd9c402d5fce'
+          '1a118ee5766ddf3f77663f8b88a","n":0,"skipped":[]},"6c6d16cde949d4cfc5c6'
+          '5c1208a9c525be7d5dbf74993076b493462480604a8a":{"ck":"50611e8d3ad4e8cda'
+          '5293aa58b36f82cef664bfa20a7ae1084582522e3b2bc8c","n":1,"skipped":[]}},'
+          '"archive":{"1":{"ko":"5a05aa24252a10a773c247f5672c6c2763f3833b0919b9d4'
+          'a2a5916a241bc177","chains":{"3b5d95ed7dff2bd6e977691ba3d220905c8240008'
+          'fba43ff608da198f6b7eb9c":{"ck":"b29d2220168ee60da80866718e53d844705d85'
+          '4b464dc4ba47c0ecab2444ba2f","n":2,"skipped":[{"n":0,"mk":"4956657b4789'
+          '09fd5c2829e3429517e7952d32edf51e20e47f793683974532c2","ts":17985395269'
+          '53}]},"6c6d16cde949d4cfc5c65c1208a9c525be7d5dbf74993076b493462480604a8'
+          'a":{"ck":"adb98fb30b2b5216e9f62fdd7ec21db8d18950f9acde79c22e04a09545cc'
+          '78f0","n":0,"skipped":[]}},"ts":1798539526960}}}';
+      final skipped = HEX.decode(
+        '05000000016a22059ff9730395b5d4506bea393047fe9c3ade8bbcea5b61a64a76a25e'
+        '8f6775085b26179eff0c71c9790dd1f6f9aafeedc2f12c87cb3ea76ef1a9f1b6806507'
+        '24eb7e066a46321bad436736d4d138b06fde9b74f62b090fc9cc42c7dff3131b5a081e'
+        '7468416acddce01f0c59d963fbb9d58408bb893084109f558d135f5eab5aad015c29fd'
+        '5c002f2c1c84e2ddf5c804fddb08cfc69a76e38ed054b71de27afa735a76940a97',
+      );
+      final read = HEX.decode(
+        '0500000001e6665efbb9c8d7e6e443f1928974cb7abd01f6cd348d553ed31ba50cbc79'
+        '5f8070f5bb345729555887f837f4600038a2dc59d019c425e62a6e3394c75daaac16ac'
+        'f3935ad1840fa4233e4ee038ce0beba775aa0f66432637cd5772e3d0897e2894c7db44'
+        'edf2a5a3424e77f44b6305c7b80c50da9139e385a501a8e58cb022e61bf75cf67488cd'
+        '3c6110038bb4443c8de6a1aed96c1a735d5ee6ffefbfc745840bec20faea',
+      );
+      final late = HEX.decode(
+        '0500000001ed6dab876e764052a990a3e9dd0292759b6e462fc7e41e4829fea7719a76'
+        '76c4968baeaacc5c14913ffa6e0e65a940aaab0a6b6feee8f91d7628b7b7cf8832d989'
+        '0cb21d4524f8cf21fe162475ec56e8024a9afc30f451025a2cab3b1b96aec769bb6fad'
+        '13b5f6d561c462761243ea8f30921806de4c61e71f95dbe73af598cb7d70b6c0a8cc66'
+        '7255f8d5bd109e6d44932228b6c90c04b8a6f747cef9857f8fe28cd75784',
+      );
+      final current = HEX.decode(
+        '0500000002ee31f8d65238f8955aabc02562758a1a79ea9a91d3156ce90abfb2247fdc'
+        '2faa57c5d9ac1273dadeeaf30f6a03a86ae58c8aea65821c40f3a277b339da7923b8b7'
+        '8cd2eb4e514eff707e8441a20bb56d54bc52dd81641c798f2a2273148062f2a30b1b2b'
+        '72d68290c9560fd30d0581297b5879f1cc378cad1e390f1d19e96227d6abc8a1a6597d'
+        '946dabe63dc1f629a7b118227901ceec7cee2d51ccf104fb5e77e83e',
+      );
+
+      final session = GroupCryptoSession.fromJson(groupId, state);
+      expect(session.epoch, 2);
+      expect(session.toJson(), state);
+      for (final (payload, text, record) in [
+        (skipped, 'skipped in 1', 'base:1'),
+        (late, 'late in 1', 'base:1'),
+        (current, 'current', 'base:2'),
+      ]) {
+        final result = await session.decrypt(payload);
+        expect(utf8.decode(result.plaintext), text);
+        expect((result.senderMemberIdHex, result.recordId), (alice, record));
+      }
+      await expectLater(
+        session.decrypt(read),
+        throwsA(isA<GroupCryptoException>()),
+      );
+      final own = await session.encrypt(
+        utf8.encode('own'),
+        myMemberIdHex: bob,
+        mySignSeed: bobSeed,
+      );
+      final chains = jsonDecode(session.toJson())['chains'] as Map;
+      expect((chains[bob] as Map)['n'], 2);
+      expect(own.sublist(0, 5), [5, 0, 0, 0, 2]);
+      expect(await session.switchTo('base:1'), isTrue);
+      expect(session.epoch, 1);
+    });
+  });
+
   group('GroupCryptoSession v6 sealed control', () {
     test('round-trips for the right member and group', () async {
       final keys = await crypto.e2e.dh.generateKeyPair();

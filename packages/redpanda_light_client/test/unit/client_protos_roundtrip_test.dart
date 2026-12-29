@@ -432,6 +432,81 @@ void main() {
       checkRotation(rotation);
     });
 
+    test('golden bytes: parent_id and signer_id follow the old fields', () {
+      KeyRotation rotation({String? parentId, String? signerIdHex}) =>
+          KeyRotation(
+            groupSecret: Uint8List.fromList(List<int>.filled(32, 0x66)),
+            keyEpoch: 2,
+            members: [
+              GroupMemberInfo(
+                memberIdHex: '33' * 32,
+                displayName: '',
+                x25519PubHex: '55' * 32,
+                role: GroupMemberInfo.roleFurtherAdmin,
+              ),
+            ],
+            groupName: 'G',
+            parentId: parentId,
+            signerIdHex: signerIdHex,
+          );
+      final old = rotation().encode();
+      final full = rotation(parentId: '77' * 16, signerIdHex: '88' * 32);
+      expect(
+        HEX.encode(full.encode()),
+        '${HEX.encode(old)}2a10${'77' * 16}3220${'88' * 32}',
+      );
+      // Role 2 is an ordinary value: an old app sees "not 0", no first admin.
+      expect(HEX.encode(old), contains('2a20${'55' * 32}3002'));
+      final read = KeyRotation.decode(full.encode());
+      expect((read.parentId, read.signerIdHex), ('77' * 16, '88' * 32));
+      expect(read.members.single.isAdmin, isTrue);
+      final plain = KeyRotation.decode(old);
+      expect((plain.parentId, plain.signerIdHex), (null, null));
+      for (final wrong in [
+        rotation(parentId: '77' * 15),
+        rotation(parentId: '77' * 32),
+        rotation(signerIdHex: '88' * 16),
+      ]) {
+        expect(
+          () => KeyRotation.decode(wrong.encode()),
+          throwsA(isA<FormatException>()),
+        );
+      }
+    });
+
+    test('golden bytes: removal notice', () {
+      final bytes = GroupControl.notice(
+        RemovalNotice(keyEpoch: 3, parentId: '77' * 16, changeId: '99' * 16),
+      ).encode();
+      // Field 4 only: an old app finds no action and drops it.
+      expect(
+        HEX.encode(bytes),
+        '22260803'
+        '1210${'77' * 16}'
+        '1a10${'99' * 16}',
+      );
+      final read = GroupControl.decode(bytes).removalNotice!;
+      expect(
+        (read.keyEpoch, read.parentId, read.changeId),
+        (3, '77' * 16, '99' * 16),
+      );
+      expect(GroupControl.decode(bytes).keyRotation, isNull);
+      final lost = GroupControl.notice(
+        RemovalNotice(keyEpoch: 3, changeId: '99' * 16),
+      ).encode();
+      expect(GroupControl.decode(lost).removalNotice!.parentId, isNull);
+      for (final wrong in [
+        RemovalNotice(keyEpoch: 0, changeId: '99' * 16),
+        RemovalNotice(keyEpoch: 3, changeId: ''),
+        RemovalNotice(keyEpoch: 3, parentId: '77', changeId: '99' * 16),
+      ]) {
+        expect(
+          () => GroupControl.decode(GroupControl.notice(wrong).encode()),
+          throwsA(isA<FormatException>()),
+        );
+      }
+    });
+
     test('random rotations', () {
       for (var i = 0; i < 200; i++) {
         checkRotation(
