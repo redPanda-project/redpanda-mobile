@@ -496,7 +496,9 @@ void main() {
       final world = await two();
       world.client.replacePeerForTesting(_node);
       await world.settle();
-      await world.pingLinks();
+      // the other link pings once it has been silent
+      await world.time.advance(const Duration(seconds: 14));
+      await world.settle();
 
       expect(world.client.downNodesForTesting, {_nodeIdOf(0)});
     });

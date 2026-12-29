@@ -61,14 +61,21 @@ void main() {
       expect(down(), {'a'});
     });
 
+    /// A dial to [address] that fails while another connection stays up.
+    void missed(String address) {
+      dials.dialFailed(address, since: now);
+      later(const Duration(seconds: 1));
+      dials.heard(address == _b ? _a : _b);
+    }
+
     test('failed dials alone count only when asked for', () {
-      dials.failed(_a);
+      missed(_a);
       expect(down(), isEmpty);
       expect(down(failed: true), {'a'});
     });
 
     test('a node is back as soon as it connects', () {
-      dials.failed(_a);
+      missed(_a);
       dials.lost(_a);
       dials.heard(_b);
       dials.connected(_a, nodeId: 'a');
@@ -76,9 +83,7 @@ void main() {
     });
 
     test('an address without a connection of ours says nothing', () {
-      for (var i = 0; i < 3; i++) {
-        dials.failed('10.9.9.9:1');
-      }
+      missed('10.9.9.9:1');
       dials.lost('10.9.9.8:1');
       dials.heard(_b);
       expect(down(failed: true), isEmpty);
@@ -96,6 +101,59 @@ void main() {
       dials.heard(_b);
       later(FailedDials.memory);
       expect(down(), isEmpty);
+    });
+
+    const all = [_a, _b, '10.0.0.3:1', '10.0.0.4:1'];
+
+    /// Connects all four and lets each connection break.
+    void allLost() {
+      for (final address in all) {
+        dials.connected(address, nodeId: address);
+      }
+      later(const Duration(minutes: 1));
+      all.forEach(dials.lost);
+    }
+
+    test('the first node back after an outage marks nobody', () {
+      allLost();
+      later(const Duration(seconds: 2));
+      dials.connected(_a, nodeId: _a);
+      dials.heard(_a);
+      expect(down(), isEmpty);
+    });
+
+    test('nor do the dials that failed during the outage', () {
+      allLost();
+      for (final address in all) {
+        dials.dialFailed(address, since: now);
+      }
+      later(const Duration(seconds: 2));
+      dials.connected(_a, nodeId: _a);
+      dials.heard(_a);
+      expect(down(failed: true), isEmpty);
+      // a dial that begins with that connection up does count
+      missed(_b);
+      expect(down(failed: true), {_b});
+    });
+
+    test('a connection that came up during a dial proves nothing', () {
+      dials.closed(_b);
+      dials.dialFailed(_a, since: now);
+      later(const Duration(seconds: 1));
+      dials.connected(_b, nodeId: 'b');
+      dials.heard(_b);
+      expect(down(failed: true), isEmpty);
+    });
+
+    test('one dead relay of four is marked while the others stay up', () {
+      for (final address in all) {
+        dials.connected(address, nodeId: address);
+      }
+      later(const Duration(minutes: 1));
+      dials.lost(all.last);
+      later(const Duration(seconds: 1));
+      dials.heard(_b);
+      expect(down(), {all.last});
     });
   });
 

@@ -1398,6 +1398,7 @@ class RedPandaLightClient implements RedPandaClient {
             onDisconnect: () {
               _responses.remove(peer)?.close();
               _hopBundles?.closed(peer);
+              _failedDials.closed(address);
               _diagConnDown(
                 peer,
                 intentional: _intentionalDisconnects.contains(address),
