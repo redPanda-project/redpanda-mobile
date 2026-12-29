@@ -15,6 +15,8 @@ import 'dart:core' as $core;
 import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
+import 'crypto.pb.dart' as $0;
+
 export 'package:protobuf/protobuf.dart' show GeneratedMessageGenericExtensions;
 
 class KademliaIdProto extends $pb.GeneratedMessage {
@@ -454,10 +456,12 @@ class KademliaGet extends $pb.GeneratedMessage {
   factory KademliaGet({
     $core.int? jobId,
     KademliaIdProto? searchedId,
+    $core.List<$core.int>? signerId,
   }) {
     final result = KademliaGet._();
     if (jobId != null) result.jobId = jobId;
     if (searchedId != null) result.searchedId = searchedId;
+    if (signerId != null) result.signerId = signerId;
     return result;
   }
 
@@ -478,6 +482,8 @@ class KademliaGet extends $pb.GeneratedMessage {
     ..aI(1, _omitFieldNames ? '' : 'jobId')
     ..aOM<KademliaIdProto>(2, _omitFieldNames ? '' : 'searchedId',
         subBuilder: KademliaIdProto.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        3, _omitFieldNames ? '' : 'signerId', $pb.PbFieldType.OY)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -521,6 +527,17 @@ class KademliaGet extends $pb.GeneratedMessage {
   void clearSearchedId() => $_clearField(2);
   @$pb.TagNumber(2)
   KademliaIdProto ensureSearchedId() => $_ensure(1);
+
+  /// Protocol 24: the 32-byte signer id of the searched record (see DhtRecord). A record is stored
+  /// and searched by (location, signer_id). Protocol 23 neither sets nor reads it.
+  @$pb.TagNumber(3)
+  $core.List<$core.int> get signerId => $_getN(2);
+  @$pb.TagNumber(3)
+  set signerId($core.List<$core.int> value) => $_setBytes(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasSignerId() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearSignerId() => $_clearField(3);
 }
 
 class KademliaGetAnswer extends $pb.GeneratedMessage {
@@ -530,6 +547,7 @@ class KademliaGetAnswer extends $pb.GeneratedMessage {
     $core.List<$core.int>? publicKey,
     $core.List<$core.int>? content,
     $core.List<$core.int>? signature,
+    DhtRecord? record,
   }) {
     final result = KademliaGetAnswer._();
     if (ackId != null) result.ackId = ackId;
@@ -537,6 +555,7 @@ class KademliaGetAnswer extends $pb.GeneratedMessage {
     if (publicKey != null) result.publicKey = publicKey;
     if (content != null) result.content = content;
     if (signature != null) result.signature = signature;
+    if (record != null) result.record = record;
     return result;
   }
 
@@ -562,6 +581,8 @@ class KademliaGetAnswer extends $pb.GeneratedMessage {
         4, _omitFieldNames ? '' : 'content', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         5, _omitFieldNames ? '' : 'signature', $pb.PbFieldType.OY)
+    ..aOM<DhtRecord>(6, _omitFieldNames ? '' : 'record',
+        subBuilder: DhtRecord.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -630,6 +651,17 @@ class KademliaGetAnswer extends $pb.GeneratedMessage {
   $core.bool hasSignature() => $_has(4);
   @$pb.TagNumber(5)
   void clearSignature() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  DhtRecord get record => $_getN(5);
+  @$pb.TagNumber(6)
+  set record(DhtRecord value) => $_setField(6, value);
+  @$pb.TagNumber(6)
+  $core.bool hasRecord() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearRecord() => $_clearField(6);
+  @$pb.TagNumber(6)
+  DhtRecord ensureRecord() => $_ensure(5);
 }
 
 class KademliaStore extends $pb.GeneratedMessage {
@@ -639,6 +671,7 @@ class KademliaStore extends $pb.GeneratedMessage {
     $core.List<$core.int>? publicKey,
     $core.List<$core.int>? content,
     $core.List<$core.int>? signature,
+    DhtRecord? record,
   }) {
     final result = KademliaStore._();
     if (jobId != null) result.jobId = jobId;
@@ -646,6 +679,7 @@ class KademliaStore extends $pb.GeneratedMessage {
     if (publicKey != null) result.publicKey = publicKey;
     if (content != null) result.content = content;
     if (signature != null) result.signature = signature;
+    if (record != null) result.record = record;
     return result;
   }
 
@@ -671,6 +705,8 @@ class KademliaStore extends $pb.GeneratedMessage {
         4, _omitFieldNames ? '' : 'content', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         5, _omitFieldNames ? '' : 'signature', $pb.PbFieldType.OY)
+    ..aOM<DhtRecord>(6, _omitFieldNames ? '' : 'record',
+        subBuilder: DhtRecord.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -739,6 +775,161 @@ class KademliaStore extends $pb.GeneratedMessage {
   $core.bool hasSignature() => $_has(4);
   @$pb.TagNumber(5)
   void clearSignature() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  DhtRecord get record => $_getN(5);
+  @$pb.TagNumber(6)
+  set record(DhtRecord value) => $_setField(6, value);
+  @$pb.TagNumber(6)
+  $core.bool hasRecord() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearRecord() => $_clearField(6);
+  @$pb.TagNumber(6)
+  DhtRecord ensureRecord() => $_ensure(5);
+}
+
+/// DHT record of protocol 24 (only with the protocol-24 switch). Protocol 23 neither sets nor reads
+/// it; protocol 24 neither sets nor reads timestamp, public_key, content and signature of
+/// KademliaStore and KademliaGetAnswer, and ignores them if present. All integers are big endian.
+///
+///   kind      1 = channel record (secret = channel secret), 2 = mailbox announce (secret = oh_id)
+///   location  = SHA-256("redpanda.dht.location.v24" || u8 kind || u32 day || secret)[0..20],
+///               day = UTC days since 1970 of timestamp_ms; no key bytes in it
+///   keys      the signer, a direct identity: exactly one key for each algorithm of the signature set
+///               S-C, strictly ascending by alg_id. Its seed is
+///               SHA-256("redpanda.dht.signer.v24" || u8 kind || u32 day || secret) with the day of
+///               the location, expanded per algorithm as the registry says, with an empty label.
+///               So a location and a signer id serve one day only.
+///   tlv       = for each key: u16(alg_id) || u16(len) || key
+///   signer_id = SHA-256("rp-direct-identity-v1" || tlv), 32 bytes
+///   content   exactly values.limits.dhtChannelRecordBytes (kind 1) or dhtMailboxRecordBytes (kind 2)
+///               of the crypto registry
+///   signature rp-sig-v1 with context "dht record" over
+///               u16(len tlv) || tlv || u8 kind || location || i64 timestamp_ms || content
+///
+/// The location does not prove the signer, so a record is stored and searched by
+/// (location, signer_id): a record of another signer at the same location neither replaces nor hides
+/// it, and the newest timestamp wins per pair.
+///
+/// A receiver rejects a record of any other kind (compared before the value is cut to u8), with a
+/// location that is not 20 bytes long or with a negative timestamp, and a request whose signer_id is
+/// not 32 bytes long. A node that stores a record cannot tell whether the location fits the day; who
+/// searches knows the secret, computes both for the day and takes only a record with that location
+/// and that signer.
+class DhtRecord extends $pb.GeneratedMessage {
+  factory DhtRecord({
+    $core.int? kind,
+    $core.List<$core.int>? location,
+    $fixnum.Int64? timestampMs,
+    $core.Iterable<$0.TypedKey>? keys,
+    $core.List<$core.int>? content,
+    $0.SignatureBlock? signature,
+  }) {
+    final result = DhtRecord._();
+    if (kind != null) result.kind = kind;
+    if (location != null) result.location = location;
+    if (timestampMs != null) result.timestampMs = timestampMs;
+    if (keys != null) result.keys.addAll(keys);
+    if (content != null) result.content = content;
+    if (signature != null) result.signature = signature;
+    return result;
+  }
+
+  DhtRecord._();
+
+  factory DhtRecord.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      DhtRecord()..mergeFromBuffer(data, registry);
+  factory DhtRecord.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      DhtRecord()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'DhtRecord',
+      package:
+          const $pb.PackageName(_omitMessageNames ? '' : 'im.redpanda.proto'),
+      createEmptyInstance: DhtRecord.$_createMessage)
+    ..aI(1, _omitFieldNames ? '' : 'kind', fieldType: $pb.PbFieldType.OU3)
+    ..a<$core.List<$core.int>>(
+        2, _omitFieldNames ? '' : 'location', $pb.PbFieldType.OY)
+    ..aInt64(3, _omitFieldNames ? '' : 'timestampMs')
+    ..pPM<$0.TypedKey>(4, _omitFieldNames ? '' : 'keys',
+        subBuilder: $0.TypedKey.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        5, _omitFieldNames ? '' : 'content', $pb.PbFieldType.OY)
+    ..aOM<$0.SignatureBlock>(6, _omitFieldNames ? '' : 'signature',
+        subBuilder: $0.SignatureBlock.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  DhtRecord clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  DhtRecord copyWith(void Function(DhtRecord) updates) =>
+      super.copyWith((message) => updates(message as DhtRecord)) as DhtRecord;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use DhtRecord() / DhtRecord.new instead')
+  static DhtRecord create() => DhtRecord._();
+  static $pb.GeneratedMessage $_createMessage() => DhtRecord._();
+  @$core.override
+  DhtRecord createEmptyInstance() => DhtRecord._();
+  @$core.pragma('dart2js:noInline')
+  static DhtRecord getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<DhtRecord>(DhtRecord.$_createMessage);
+  static DhtRecord? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.int get kind => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set kind($core.int value) => $_setUnsignedInt32(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasKind() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearKind() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.List<$core.int> get location => $_getN(1);
+  @$pb.TagNumber(2)
+  set location($core.List<$core.int> value) => $_setBytes(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasLocation() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearLocation() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $fixnum.Int64 get timestampMs => $_getI64(2);
+  @$pb.TagNumber(3)
+  set timestampMs($fixnum.Int64 value) => $_setInt64(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasTimestampMs() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearTimestampMs() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $pb.PbList<$0.TypedKey> get keys => $_getList(3);
+
+  @$pb.TagNumber(5)
+  $core.List<$core.int> get content => $_getN(4);
+  @$pb.TagNumber(5)
+  set content($core.List<$core.int> value) => $_setBytes(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasContent() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearContent() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $0.SignatureBlock get signature => $_getN(5);
+  @$pb.TagNumber(6)
+  set signature($0.SignatureBlock value) => $_setField(6, value);
+  @$pb.TagNumber(6)
+  $core.bool hasSignature() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearSignature() => $_clearField(6);
+  @$pb.TagNumber(6)
+  $0.SignatureBlock ensureSignature() => $_ensure(5);
 }
 
 class JobAck extends $pb.GeneratedMessage {
@@ -920,6 +1111,10 @@ class FlaschenpostPut extends $pb.GeneratedMessage {
   /// [hop_count x (20 kad_id + 32 enc_pub)]), preserved when a CMD_DELIVER_ACKED deliver falls
   /// back to this MS02b forwarding — the node that makes the final deposit decision builds and
   /// sends the R-ACK (see ReturnPath / RoutingAckSender). Empty (unset) = no R-ACK requested.
+  /// With the protocol-24 switch the block is that of ReturnPathV24 instead: [u8 0x02][u16 onion
+  /// suite][u64 expires_at, Unix seconds][20 ack_oh_id][16 ack_session_tag][u8 hop_count]
+  /// [hop_count x (20 kad_id + key-agreement public key, length of the suite)], big endian. A node
+  /// passes it on unchanged.
   @$pb.TagNumber(6)
   $core.List<$core.int> get returnPath => $_getN(5);
   @$pb.TagNumber(6)

@@ -15,12 +15,38 @@ import 'dart:core' as $core;
 import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
+import 'crypto.pb.dart' as $0;
 import 'outbound.pbenum.dart';
 
 export 'package:protobuf/protobuf.dart' show GeneratedMessageGenericExtensions;
 
 export 'outbound.pbenum.dart';
 
+/// Protocol 24 (only with the protocol-24 switch)
+///
+/// Protocol 23 neither sets nor reads auth_keys and auth_signature. Protocol 24 neither sets nor reads
+/// oh_auth_public_key, signature and owner_signature, and ignores them if present. All integers are
+/// big endian.
+///
+/// The mailbox owner is a direct identity: a typed key set with exactly one key for each algorithm of
+/// the registry's signature set S-C, strictly ascending by alg_id.
+///   tlv  = for each key: u16(alg_id) || u16(len) || key
+///   oh_id = SHA-256("redpanda.oh.v1" || tlv)[0..20], checked at register (OH_ID_MISMATCH)
+///
+/// auth_signature of all five requests is a SignatureBlock of that key set (rp-sig-v1, see
+/// values.signatureSets of the crypto registry) over
+///   u16(len tlv) || tlv || host fingerprint (32) || oh_id (20) || i64 timestamp_ms ||
+///   u8(len nonce) || nonce || fields
+/// where the host fingerprint is the full 32-byte fingerprint of the node asked, so a request counts
+/// for that node only. Context and fields per request:
+///   request            context               fields
+///   RegisterOhRequest  "mailbox register"    i64 requested_expires_at
+///   FetchRequest       "mailbox fetch"       u32 limit || u64 cursor
+///   AckFetchRequest    "mailbox ack"         u64 acked_sequence_id
+///   RevokeOhRequest    "mailbox revoke"      none
+///   SubscribeRequest   "mailbox subscribe"   none
+/// Only RegisterOhRequest carries the keys; the others are checked against the set stored at register.
+///
 /// MS03 signing-byte format (master spec §8) for all signed outbound commands:
 ///   v2 (current):  signature = Ed25519 (64 bytes) over [0x02 | CMD_BYTE | fields | timestamp | nonce]
 ///                  oh_auth_public_key = 32-byte Ed25519 verify key
@@ -44,6 +70,8 @@ class RegisterOhRequest extends $pb.GeneratedMessage {
     $core.List<$core.int>? nonce,
     $core.List<$core.int>? signature,
     $core.List<$core.int>? ownerSignature,
+    $core.Iterable<$0.TypedKey>? authKeys,
+    $0.SignatureBlock? authSignature,
   }) {
     final result = RegisterOhRequest._();
     if (ohId != null) result.ohId = ohId;
@@ -54,6 +82,8 @@ class RegisterOhRequest extends $pb.GeneratedMessage {
     if (nonce != null) result.nonce = nonce;
     if (signature != null) result.signature = signature;
     if (ownerSignature != null) result.ownerSignature = ownerSignature;
+    if (authKeys != null) result.authKeys.addAll(authKeys);
+    if (authSignature != null) result.authSignature = authSignature;
     return result;
   }
 
@@ -83,6 +113,10 @@ class RegisterOhRequest extends $pb.GeneratedMessage {
         6, _omitFieldNames ? '' : 'signature', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         7, _omitFieldNames ? '' : 'ownerSignature', $pb.PbFieldType.OY)
+    ..pPM<$0.TypedKey>(8, _omitFieldNames ? '' : 'authKeys',
+        subBuilder: $0.TypedKey.$_createMessage)
+    ..aOM<$0.SignatureBlock>(9, _omitFieldNames ? '' : 'authSignature',
+        subBuilder: $0.SignatureBlock.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -169,6 +203,20 @@ class RegisterOhRequest extends $pb.GeneratedMessage {
   $core.bool hasOwnerSignature() => $_has(6);
   @$pb.TagNumber(7)
   void clearOwnerSignature() => $_clearField(7);
+
+  @$pb.TagNumber(8)
+  $pb.PbList<$0.TypedKey> get authKeys => $_getList(7);
+
+  @$pb.TagNumber(9)
+  $0.SignatureBlock get authSignature => $_getN(8);
+  @$pb.TagNumber(9)
+  set authSignature($0.SignatureBlock value) => $_setField(9, value);
+  @$pb.TagNumber(9)
+  $core.bool hasAuthSignature() => $_has(8);
+  @$pb.TagNumber(9)
+  void clearAuthSignature() => $_clearField(9);
+  @$pb.TagNumber(9)
+  $0.SignatureBlock ensureAuthSignature() => $_ensure(8);
 }
 
 class RegisterOhResponse extends $pb.GeneratedMessage {
@@ -261,6 +309,7 @@ class FetchRequest extends $pb.GeneratedMessage {
     $fixnum.Int64? timestampMs,
     $core.List<$core.int>? nonce,
     $core.List<$core.int>? signature,
+    $0.SignatureBlock? authSignature,
   }) {
     final result = FetchRequest._();
     if (ohId != null) result.ohId = ohId;
@@ -269,6 +318,7 @@ class FetchRequest extends $pb.GeneratedMessage {
     if (timestampMs != null) result.timestampMs = timestampMs;
     if (nonce != null) result.nonce = nonce;
     if (signature != null) result.signature = signature;
+    if (authSignature != null) result.authSignature = authSignature;
     return result;
   }
 
@@ -296,6 +346,8 @@ class FetchRequest extends $pb.GeneratedMessage {
         5, _omitFieldNames ? '' : 'nonce', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         6, _omitFieldNames ? '' : 'signature', $pb.PbFieldType.OY)
+    ..aOM<$0.SignatureBlock>(7, _omitFieldNames ? '' : 'authSignature',
+        subBuilder: $0.SignatureBlock.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -373,6 +425,17 @@ class FetchRequest extends $pb.GeneratedMessage {
   $core.bool hasSignature() => $_has(5);
   @$pb.TagNumber(6)
   void clearSignature() => $_clearField(6);
+
+  @$pb.TagNumber(7)
+  $0.SignatureBlock get authSignature => $_getN(6);
+  @$pb.TagNumber(7)
+  set authSignature($0.SignatureBlock value) => $_setField(7, value);
+  @$pb.TagNumber(7)
+  $core.bool hasAuthSignature() => $_has(6);
+  @$pb.TagNumber(7)
+  void clearAuthSignature() => $_clearField(7);
+  @$pb.TagNumber(7)
+  $0.SignatureBlock ensureAuthSignature() => $_ensure(6);
 }
 
 class MailItem extends $pb.GeneratedMessage {
@@ -597,6 +660,7 @@ class AckFetchRequest extends $pb.GeneratedMessage {
     $fixnum.Int64? timestampMs,
     $core.List<$core.int>? nonce,
     $core.List<$core.int>? signature,
+    $0.SignatureBlock? authSignature,
   }) {
     final result = AckFetchRequest._();
     if (ohId != null) result.ohId = ohId;
@@ -604,6 +668,7 @@ class AckFetchRequest extends $pb.GeneratedMessage {
     if (timestampMs != null) result.timestampMs = timestampMs;
     if (nonce != null) result.nonce = nonce;
     if (signature != null) result.signature = signature;
+    if (authSignature != null) result.authSignature = authSignature;
     return result;
   }
 
@@ -631,6 +696,8 @@ class AckFetchRequest extends $pb.GeneratedMessage {
         4, _omitFieldNames ? '' : 'nonce', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         5, _omitFieldNames ? '' : 'signature', $pb.PbFieldType.OY)
+    ..aOM<$0.SignatureBlock>(6, _omitFieldNames ? '' : 'authSignature',
+        subBuilder: $0.SignatureBlock.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -699,6 +766,17 @@ class AckFetchRequest extends $pb.GeneratedMessage {
   $core.bool hasSignature() => $_has(4);
   @$pb.TagNumber(5)
   void clearSignature() => $_clearField(5);
+
+  @$pb.TagNumber(6)
+  $0.SignatureBlock get authSignature => $_getN(5);
+  @$pb.TagNumber(6)
+  set authSignature($0.SignatureBlock value) => $_setField(6, value);
+  @$pb.TagNumber(6)
+  $core.bool hasAuthSignature() => $_has(5);
+  @$pb.TagNumber(6)
+  void clearAuthSignature() => $_clearField(6);
+  @$pb.TagNumber(6)
+  $0.SignatureBlock ensureAuthSignature() => $_ensure(5);
 }
 
 class AckFetchResponse extends $pb.GeneratedMessage {
@@ -855,7 +933,7 @@ class FlaschenpostPutResponse extends $pb.GeneratedMessage {
 /// anyone who knows the oh_id can compute the lookup key — and only they can. The serialized
 /// record is padded to a fixed size so record size does not reveal which OH is announced.
 ///
-/// T234: owner_proof lets a resolver that knows the oh_id verify record -> auth key -> oh_id:
+/// T234, protocol 23 only so far: owner_proof lets a resolver that knows the oh_id verify record -> auth key -> oh_id:
 ///   owner_proof = nonce(12) | AES-256-GCM(K, nonce, oh_auth_public_key(32) | expires_at_ms(8) |
 ///                 owner_signature(64))       K = SHA-256("redpanda.oh.owner.proof.v1" | oh_id)
 /// no associated data, the 16-byte tag at the end. owner_signature covers the oh_id, this node_id
@@ -1066,12 +1144,14 @@ class RevokeOhRequest extends $pb.GeneratedMessage {
     $fixnum.Int64? timestampMs,
     $core.List<$core.int>? nonce,
     $core.List<$core.int>? signature,
+    $0.SignatureBlock? authSignature,
   }) {
     final result = RevokeOhRequest._();
     if (ohId != null) result.ohId = ohId;
     if (timestampMs != null) result.timestampMs = timestampMs;
     if (nonce != null) result.nonce = nonce;
     if (signature != null) result.signature = signature;
+    if (authSignature != null) result.authSignature = authSignature;
     return result;
   }
 
@@ -1096,6 +1176,8 @@ class RevokeOhRequest extends $pb.GeneratedMessage {
         3, _omitFieldNames ? '' : 'nonce', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         4, _omitFieldNames ? '' : 'signature', $pb.PbFieldType.OY)
+    ..aOM<$0.SignatureBlock>(5, _omitFieldNames ? '' : 'authSignature',
+        subBuilder: $0.SignatureBlock.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1155,6 +1237,17 @@ class RevokeOhRequest extends $pb.GeneratedMessage {
   $core.bool hasSignature() => $_has(3);
   @$pb.TagNumber(4)
   void clearSignature() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $0.SignatureBlock get authSignature => $_getN(4);
+  @$pb.TagNumber(5)
+  set authSignature($0.SignatureBlock value) => $_setField(5, value);
+  @$pb.TagNumber(5)
+  $core.bool hasAuthSignature() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearAuthSignature() => $_clearField(5);
+  @$pb.TagNumber(5)
+  $0.SignatureBlock ensureAuthSignature() => $_ensure(4);
 }
 
 class RevokeOhResponse extends $pb.GeneratedMessage {
@@ -1241,12 +1334,14 @@ class SubscribeRequest extends $pb.GeneratedMessage {
     $fixnum.Int64? timestampMs,
     $core.List<$core.int>? nonce,
     $core.List<$core.int>? signature,
+    $0.SignatureBlock? authSignature,
   }) {
     final result = SubscribeRequest._();
     if (ohId != null) result.ohId = ohId;
     if (timestampMs != null) result.timestampMs = timestampMs;
     if (nonce != null) result.nonce = nonce;
     if (signature != null) result.signature = signature;
+    if (authSignature != null) result.authSignature = authSignature;
     return result;
   }
 
@@ -1271,6 +1366,8 @@ class SubscribeRequest extends $pb.GeneratedMessage {
         3, _omitFieldNames ? '' : 'nonce', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         4, _omitFieldNames ? '' : 'signature', $pb.PbFieldType.OY)
+    ..aOM<$0.SignatureBlock>(5, _omitFieldNames ? '' : 'authSignature',
+        subBuilder: $0.SignatureBlock.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -1330,6 +1427,17 @@ class SubscribeRequest extends $pb.GeneratedMessage {
   $core.bool hasSignature() => $_has(3);
   @$pb.TagNumber(4)
   void clearSignature() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  $0.SignatureBlock get authSignature => $_getN(4);
+  @$pb.TagNumber(5)
+  set authSignature($0.SignatureBlock value) => $_setField(5, value);
+  @$pb.TagNumber(5)
+  $core.bool hasAuthSignature() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearAuthSignature() => $_clearField(5);
+  @$pb.TagNumber(5)
+  $0.SignatureBlock ensureAuthSignature() => $_ensure(4);
 }
 
 class SubscribeResponse extends $pb.GeneratedMessage {
