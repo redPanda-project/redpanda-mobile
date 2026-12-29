@@ -76,6 +76,7 @@ void main() {
       ),
     ),
     'CmdUnregisterGroup': CmdUnregisterGroup('g1'),
+    'CmdReleaseOutboundHandle': CmdReleaseOutboundHandle(const [1]),
     'CmdSendGroupMessage': CmdSendGroupMessage(5, 'g1', 'hi'),
     'CmdRotateGroupKey': CmdRotateGroupKey(6, 'g1', const []),
     'CmdRetryPendingRotations': CmdRetryPendingRotations(7, 'g1'),
@@ -160,8 +161,9 @@ void main() {
     final reestablished = {
       ...replayed,
       ...RedPandaIsolateClient.flagOrInitReestablishedCommands,
-      // A removal: the projection re-establishes it by leaving the group out.
+      // Removals: the projection re-establishes them by leaving the entry out.
       CmdUnregisterGroup,
+      CmdReleaseOutboundHandle,
     };
 
     expect(

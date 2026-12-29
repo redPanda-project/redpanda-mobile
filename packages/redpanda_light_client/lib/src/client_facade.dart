@@ -94,6 +94,10 @@ abstract class RedPandaClient {
   /// is polled again and auto-renewed. Does not contact the network.
   Future<void> restoreOutboundHandle(OHRegistration registration);
 
+  /// Gives up a mailbox registered here which nothing is to use: it is no
+  /// longer polled or renewed. Does not contact the network.
+  Future<void> releaseOutboundHandle(OHRegistration registration);
+
   /// Brackets the restore of persisted channels and mailboxes: in between,
   /// no mailbox is added or moved, because the own set is still incomplete.
   /// Call [beginStateRestore] before the first restoring call and

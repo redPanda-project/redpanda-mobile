@@ -85,6 +85,9 @@ class GroupLedger {
 
   Future<void> _pending = Future.value();
 
+  /// Counted for tests.
+  int boxesSealed = 0;
+
   GroupLedger._(
     this.groupId,
     this.myMemberIdHex,
@@ -411,6 +414,8 @@ class GroupLedger {
   Future<bool> handOverFits(GroupBudgets Function() budgets) =>
       _synchronized(() => _handOverFits(budgets));
 
+  /// Measures only: one box of the shortest form such a change can take, which
+  /// every member's box is as long as. Nothing is drawn from the group.
   Future<bool> _handOverFits(GroupBudgets Function() budgets) async {
     final head = _live(history.head);
     for (final m in head.members) {
@@ -422,16 +427,59 @@ class GroupLedger {
       );
       if (next == null) continue;
       if (next.members.length > maxGroupMembers) return false;
-      // One is enough: whoever it is, the change has the same size.
-      try {
-        await _seal(next.members, next.name, budgets);
-        return true;
-      } on GroupTooLargeException {
-        return false;
-      }
+      final wire = _withoutEndpoints(_sealable(next.members));
+      final signed = await _sign(
+        _rotation(
+          wire,
+          next.name,
+          Uint8List(GroupCryptoSession.secretLength),
+          history.highestEpoch + 1,
+        ),
+      );
+      final one = wire.firstWhere((w) => w.memberIdHex == m.memberIdHex);
+      final box = (await _sealFor(signed, [one]))[one.memberIdHex]!;
+      // Never more than the plain size, see [_seal].
+      return box.length <= budgets().plain;
     }
     return false;
   }
+
+  /// Who cannot be sealed to is left out, or no change would ever go out.
+  List<GroupMemberInfo> _sealable(List<GroupMemberInfo> list) => [
+    for (final m in list)
+      if (usableX25519Pub(m.x25519PubHex)) _view.forRotation(m),
+  ];
+
+  /// The own entry keeps its endpoint.
+  List<GroupMemberInfo> _withoutEndpoints(List<GroupMemberInfo> members) => [
+    for (final m in members)
+      m.memberIdHex == myMemberIdHex ? m : GroupView.withoutEndpoint(m),
+  ];
+
+  /// Whether a change on the head has to name it.
+  bool get _namesParent {
+    final parent = history.head;
+    return !parent.id.startsWith('base:') &&
+        (parent.adminIds.length > 1 || parent.parentId != null);
+  }
+
+  Uint8List _rotation(
+    List<GroupMemberInfo> wire,
+    String name,
+    Uint8List secret,
+    int epoch,
+  ) => GroupControl.rotation(
+    KeyRotation(
+      groupSecret: secret,
+      keyEpoch: epoch,
+      members: wire,
+      groupName: name,
+      parentId: _namesParent ? history.head.id : null,
+      signerIdHex: wire.any((m) => m.memberIdHex == myMemberIdHex)
+          ? null
+          : myMemberIdHex,
+    ),
+  ).encode();
 
   static bool _namesTwice(List<GroupMemberInfo> members) =>
       {for (final m in members) m.memberIdHex}.length != members.length;
@@ -477,30 +525,13 @@ class GroupLedger {
     String name,
     GroupBudgets Function() budgets,
   ) async {
-    final parent = history.head;
-    // Who cannot be sealed to is left out, or no change would ever go out.
-    var members = [
-      for (final m in list)
-        if (usableX25519Pub(m.x25519PubHex)) _view.forRotation(m),
-    ];
+    var members = _sealable(list);
     final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
     final epoch = history.highestEpoch + 1;
-    final named =
-        !parent.id.startsWith('base:') &&
-        (parent.adminIds.length > 1 || parent.parentId != null);
-    final listed = members.any((m) => m.memberIdHex == myMemberIdHex);
+    final named = _namesParent;
     var wire = members;
     Future<(Uint8List, Uint8List, Map<String, Uint8List>)> seal() async {
-      final control = GroupControl.rotation(
-        KeyRotation(
-          groupSecret: secret,
-          keyEpoch: epoch,
-          members: wire,
-          groupName: name,
-          parentId: named ? parent.id : null,
-          signerIdHex: listed ? null : myMemberIdHex,
-        ),
-      ).encode();
+      final control = _rotation(wire, name, secret, epoch);
       final signed = await _sign(control);
       return (control, signed, await _sealFor(signed, wire));
     }
@@ -511,10 +542,7 @@ class GroupLedger {
     final (:plain, :acked) = budgets();
     if (!fits(sealed.$3, acked)) {
       final full = wire;
-      wire = [
-        for (final m in members)
-          m.memberIdHex == myMemberIdHex ? m : GroupView.withoutEndpoint(m),
-      ];
+      wire = _withoutEndpoints(members);
       final shorter = await seal();
       if (fits(shorter.$3, acked) || !fits(sealed.$3, plain)) {
         sealed = shorter;
@@ -626,7 +654,16 @@ class GroupLedger {
   Future<Map<String, Uint8List>> _sealFor(
     Uint8List signed,
     Iterable<GroupMemberInfo> to,
-  ) => sealGroupControl(signed, to, me: myMemberIdHex, groupId: groupId);
+  ) async {
+    final boxes = await sealGroupControl(
+      signed,
+      to,
+      me: myMemberIdHex,
+      groupId: groupId,
+    );
+    boxesSealed += boxes.length;
+    return boxes;
+  }
 
   /// Boxes of what nobody here has asked for: a member whose key is unusable
   /// is left out instead of stopping the rest.

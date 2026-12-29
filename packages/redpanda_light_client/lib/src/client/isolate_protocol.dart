@@ -354,6 +354,15 @@ class CmdRegisterGroup extends IsolateCommand {
   CmdRegisterGroup(this.registration);
 }
 
+/// See `RedPandaClient.releaseOutboundHandle`.
+class CmdReleaseOutboundHandle extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+
+  final List<int> ohId;
+  CmdReleaseOutboundHandle(this.ohId);
+}
+
 /// Forgets a group and its own mailboxes (T250).
 class CmdUnregisterGroup extends IsolateCommand {
   @override

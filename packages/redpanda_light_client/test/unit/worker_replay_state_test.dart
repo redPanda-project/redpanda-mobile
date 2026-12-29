@@ -552,6 +552,42 @@ void main() {
     expect(group.mySignSeed, [3]);
   });
 
+  test('an update of the membership a new join replaced is not replayed', () {
+    GroupRegistration join(String memberId) => GroupRegistration(
+      groupId: 'g',
+      label: 'new',
+      isAdmin: false,
+      myMemberIdHex: memberId,
+      mySignSeed: const [3],
+      myX25519Priv: const [4],
+      keyEpoch: 0,
+      members: const [],
+    );
+    final replay = WorkerReplayState()
+      ..recordGroup(CmdRegisterGroup(join('bb')))
+      ..apply(
+        const GroupStateUpdate(
+          groupId: 'g',
+          myMemberIdHex: 'aa',
+          label: 'old',
+          keyEpoch: 9,
+          members: [],
+          cryptoStateJson: '{}',
+          pendingItems: [],
+          pendingRotations: {},
+        ),
+      );
+
+    final group = replay
+        .replayCommands()
+        .whereType<CmdRegisterGroup>()
+        .single
+        .registration;
+    expect(group.label, 'new');
+    expect(group.keyEpoch, 0);
+    expect(group.cryptoStateJson, isNull);
+  });
+
   test('a forgotten group and its mailboxes are not replayed, also after a '
       'late update', () async {
     final oh = await registration(1, channelId: 'g');

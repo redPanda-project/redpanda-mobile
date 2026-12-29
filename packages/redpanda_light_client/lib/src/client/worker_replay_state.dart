@@ -139,6 +139,9 @@ class WorkerReplayState {
   void recordOutboundHandle(CmdRestoreOutboundHandle cmd) =>
       _handles[HEX.encode(cmd.ohId)] = cmd;
 
+  void forgetOutboundHandle(List<int> ohId) =>
+      _handles.remove(HEX.encode(ohId));
+
   /// Follows the precedence of `RedPandaLightClient.registerGroup`: a known
   /// group is only replaced while it has no key and the identity differs.
   void recordGroup(CmdRegisterGroup cmd) {
@@ -260,6 +263,11 @@ class WorkerReplayState {
         // mailboxes, T234) move on while the worker runs.
         final old = _groups[update.groupId]?.registration;
         if (old == null) return;
+        // Of the membership which a new join replaced.
+        if (update.myMemberIdHex.isNotEmpty &&
+            update.myMemberIdHex != old.myMemberIdHex) {
+          return;
+        }
         _groups[update.groupId] = CmdRegisterGroup(
           GroupRegistration(
             groupId: old.groupId,
