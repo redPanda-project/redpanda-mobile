@@ -20,6 +20,10 @@ class GroupHistory {
   static const int maxAgeMs = 7 * 24 * 60 * 60 * 1000;
   static const int maxWaiting = 32;
 
+  /// How far above the head a record may be. Honest changes go up by one;
+  /// without a limit a single record could use up the whole range.
+  static const int maxAhead = 1 << 20;
+
   final String groupId;
   final String myMemberId;
   GroupRecord _base;
@@ -37,22 +41,47 @@ class GroupHistory {
   ]) : _base = base,
        _highestEpoch = highestEpoch > base.epoch ? highestEpoch : base.epoch {
     _records[base.id] = base;
-    records.forEach(add);
+    // Stored records were within [maxAhead] when they arrived.
+    records.forEach(_insert);
+    _see(_records.values);
   }
 
   /// The highest epoch ever seen; the next own change goes above it.
   int get highestEpoch => _highestEpoch;
 
-  /// False for a known record. A full snapshot replaces a notice of the same
-  /// id: its id is the hash of its bytes, a notice only claims one.
+  /// False for a known record and for one more than [maxAhead] above the
+  /// head. A full snapshot replaces a notice of the same id: its id is the
+  /// hash of its bytes, a notice only claims one.
   bool add(GroupRecord record) {
+    if (record.epoch - _headEpoch > maxAhead || !_insert(record)) return false;
+    _see([record]);
+    return true;
+  }
+
+  /// The head's epoch; a notice about a lost change does not count.
+  int get _headEpoch => path.lastWhere((r) => r.lostId == null).epoch;
+
+  /// Raises [highestEpoch]. Only half of [maxAhead] counts, so that a record
+  /// which does not take over cannot push the own next change out of reach.
+  void _see(Iterable<GroupRecord> records) {
+    final head = _headEpoch;
+    if (head > _highestEpoch) _highestEpoch = head;
+    for (final r in records) {
+      if (r.lostId == null &&
+          r.epoch - head <= maxAhead ~/ 2 &&
+          r.epoch > _highestEpoch) {
+        _highestEpoch = r.epoch;
+      }
+    }
+  }
+
+  bool _insert(GroupRecord record) {
     final known = _records[record.id];
     if (known != null &&
         (known.id == _base.id || record.isNotice || !known.isNotice)) {
       return false;
     }
     _records[record.id] = record;
-    if (record.epoch > _highestEpoch) _highestEpoch = record.epoch;
     _path = null;
     final held = waiting;
     if (held.length > maxWaiting) {
@@ -106,12 +135,13 @@ class GroupHistory {
   }
 
   /// The valid children of each record, and the records without a usable
-  /// parent (unknown, a notice, or itself rejected).
+  /// parent (unknown, a notice, or itself rejected). Notices about lost
+  /// changes are not part of the tree.
   (Map<String, List<GroupRecord>>, List<GroupRecord>) _links() {
     final children = <String, List<GroupRecord>>{};
     final roots = <GroupRecord>[];
     for (final r in _records.values) {
-      if (r.id == _base.id || _rejected(r)) continue;
+      if (r.id == _base.id || r.lostId != null || _rejected(r)) continue;
       final parent = _records[r.parentId];
       if (parent == null || parent.isNotice || _rejected(parent)) {
         roots.add(r);
@@ -191,6 +221,18 @@ class GroupHistory {
   }
 
   List<GroupRecord> _computePath() {
+    final path = _treePath();
+    final top = path.last;
+    final notices = _sorted(
+      _records.values.where(
+        (r) => r.lostId == top.id && top.adminIds.contains(r.signerIdHex),
+      ),
+    );
+    if (notices.isNotEmpty) path.add(notices.first);
+    return path;
+  }
+
+  List<GroupRecord> _treePath() {
     final (children, roots) = _links();
     final path = _descend(_base, children);
     // Roots naming the same missing parent compete like siblings. Those of
@@ -200,29 +242,40 @@ class GroupHistory {
       if (_base.parentId != null && r.parentId == _base.parentId) continue;
       (groups[r.parentId ?? 'id:${r.id}'] ??= []).add(r);
     }
+    final taken = <String>{};
     while (true) {
       // A notice has no list: the admins before it still count.
       final admins = path.lastWhere((r) => !r.isNotice, orElse: () => _base);
       final adminIds = admins.adminIds;
-      String? taken;
+      String? next;
       List<GroupRecord>? tree;
-      for (final entry in groups.entries) {
-        final eligible = entry.value
+      final open = [for (final e in groups.entries) (e.key, e.value)];
+      while (open.isNotEmpty) {
+        final (key, siblings) = open.removeLast();
+        if (taken.contains(key)) continue;
+        final eligible = siblings
             .where((r) => adminIds.contains(r.signerIdHex))
             .toList();
-        if (eligible.isEmpty) continue;
+        if (eligible.isEmpty) {
+          // None can be accepted: what was built on them counts as roots.
+          open.addAll([
+            for (final r in siblings)
+              if (children[r.id] != null) (r.id, children[r.id]!),
+          ]);
+          continue;
+        }
         final chain = _descend(_winner(eligible, adminIds, children), children);
         if (chain.last.epoch <= path.last.epoch) continue;
         final first = chain.first, best = tree?.first;
         if (best == null ||
             first.epoch < best.epoch ||
             (first.epoch == best.epoch && first.id.compareTo(best.id) < 0)) {
-          taken = entry.key;
+          next = key;
           tree = chain;
         }
       }
       if (tree == null) return path;
-      groups.remove(taken);
+      taken.add(next!);
       path.addAll(tree);
     }
   }
@@ -279,23 +332,33 @@ class GroupHistory {
       final gone = <String>{};
       for (final r in path.take(i + 1)) {
         if (!keep.contains(r.id)) gone.addAll(_subtree(r.id, keep));
-        // Whoever competed with it for the same parent has lost.
-        if (r.parentId == null) continue;
-        for (final other in _records.values) {
-          if (other.parentId == r.parentId && other.id != r.id) {
-            gone.addAll(_subtree(other.id, keep));
+        // Whoever competed with it for the same parent has lost, and so has
+        // whoever competed with what it was built on. That can be off the
+        // path, under a root which could not be accepted.
+        GroupRecord? at = r;
+        while (at != null && at.parentId != null) {
+          for (final other in _records.values) {
+            if (other.parentId == at.parentId && other.id != at.id) {
+              gone.addAll(_subtree(other.id, keep));
+            }
           }
+          at = _records[at.parentId];
+          if (at != null) gone.addAll(_subtree(at.id, keep));
         }
       }
       _base = path[i];
       drop(gone);
     }
-    // Rejected records and trees apart from the path age by themselves.
+    // Rejected records, unused notices and trees apart from the path age by
+    // themselves.
     final onPath = {for (final r in path) r.id};
     bool old(String id) => _records[id]!.receivedAtMs < limit;
     drop([
       for (final r in _records.values)
-        if (!onPath.contains(r.id) && _rejected(r) && old(r.id)) r.id,
+        if (!onPath.contains(r.id) &&
+            (r.lostId != null || _rejected(r)) &&
+            old(r.id))
+          r.id,
     ]);
     // Trees naming the same missing parent age together: without the one that
     // won among them, another could take over the head.
@@ -337,58 +400,32 @@ class GroupHistory {
   ).._evicted.addAll((j['evicted'] as List).cast<String>());
 }
 
-/// Whether some app may stay on another snapshot unless an admin makes one
-/// more change: a lost or waiting one is not below the head's epoch.
-///
-/// A twin of the head (same parent, list and name) does not count. Two admins
-/// catching up at once make twins, which every app ranks alike, so they do
-/// not set each other off again; any other change goes above all seen.
-bool needsCatchUp(GroupHistory history) {
+/// Whom to tell that a lost change does not hold: members listed in one but
+/// not in the head, each with the change to name. Only changes in which the
+/// own member is an admin, and only while it is in the head's group.
+List<({GroupMemberInfo member, GroupRecord lost})> strays(
+  GroupHistory history,
+) {
   final head = history.head;
-  if (head.isNotice) return false;
-  String content(GroupRecord r) => jsonEncode([
-    r.name,
-    [for (final m in r.members) '${m.memberIdHex} ${m.isAdmin}']..sort(),
-  ]);
-  final others = [...history.losing, ...history.waiting];
-  // A waiting record's own list proves nothing about who is admin.
-  final admins = {
-    for (final r in [...history.path, ...history.losing]) ...r.adminIds,
-  };
-  return others.any(
-    (r) =>
-        !r.isNotice &&
-        r.epoch >= head.epoch &&
-        !history._rejected(r) &&
-        admins.contains(r.signerIdHex) &&
-        (head.lists(r.signerIdHex!) ||
-            r.members.any((m) => head.lists(m.memberIdHex))) &&
-        !(r.parentId == head.parentId && content(r) == content(head)),
-  );
-}
-
-/// The place of [myId] in the order in which the head's admins catch up,
-/// 0 for the first one, -1 if it is no admin.
-int catchUpTurn(GroupHistory history, String myId) {
-  final head = history.head;
-  final ranks = {
-    for (final id in head.adminIds) id: history._rank(head.id, id),
-  };
-  final order = ranks.keys.toList()
-    ..sort((a, b) => ranks[a]!.compareTo(ranks[b]!));
-  return order.indexOf(myId);
-}
-
-/// Members listed in a losing change but not in the head, who have to be
-/// told that they are out.
-List<GroupMemberInfo> strays(GroupHistory history) {
-  final head = history.head;
-  if (head.isNotice) return const [];
-  final found = <String, GroupMemberInfo>{};
-  final lost = history.losing..sort((a, b) => a.epoch.compareTo(b.epoch));
+  final me = history.myMemberId;
+  if (head.isNotice || !head.lists(me)) return const [];
+  // The latest first; of two made at once, the one the receiver ranks higher.
+  String rank(GroupRecord r) => history._rank(r.parentId, r.signerIdHex!);
+  final lost =
+      history.losing
+          .where((r) => !r.isNotice && r.adminIds.contains(me))
+          .toList()
+        ..sort((a, b) {
+          var c = b.epoch.compareTo(a.epoch);
+          if (c == 0) c = rank(a).compareTo(rank(b));
+          return c != 0 ? c : a.id.compareTo(b.id);
+        });
+  final found = <String, ({GroupMemberInfo member, GroupRecord lost})>{};
   for (final record in lost) {
     for (final m in record.members) {
-      if (!head.lists(m.memberIdHex)) found[m.memberIdHex] = m;
+      if (!head.lists(m.memberIdHex)) {
+        found.putIfAbsent(m.memberIdHex, () => (member: m, lost: record));
+      }
     }
   }
   return [for (final id in found.keys.toList()..sort()) found[id]!];

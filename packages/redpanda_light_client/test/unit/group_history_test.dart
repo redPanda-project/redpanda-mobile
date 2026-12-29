@@ -236,46 +236,133 @@ void main() {
     });
   });
 
-  group('catching up', () {
-    final a = _rec(p, 'A', 'A* B+ C+ D E+');
-    final b = _rec(p, 'B', 'A* B+ C+ D E+');
+  group('lost changes', () {
+    GroupRecord out(GroupRecord lost, String signer, {int at = 0}) =>
+        GroupRecord(
+          id: 'out:${lost.id}:${_mid(signer)}',
+          lostId: lost.id,
+          signerIdHex: _mid(signer),
+          epoch: lost.epoch,
+          receivedAtMs: at,
+          isNotice: true,
+        );
+    final lost = _rec(p, 'B', 'A* B+ C+ D E+ F');
 
-    test('twins do not set each other off', () {
-      final h = _history(base, [p, a, b]);
-      expect(h.losing, hasLength(1));
-      expect(needsCatchUp(h), isFalse);
+    test('a notice takes out who has the lost change as head', () {
+      final notice = out(lost, 'A');
+      expect(_head(base, [p, lost, notice]).id, notice.id);
+      // Before the change arrives it only waits.
+      final h = _history(base, [p, notice]);
+      expect(h.head.id, p.id);
+      expect(h.add(lost), isTrue);
+      expect(h.head.id, notice.id);
     });
 
-    test('a lost change not below the head asks for one more', () {
-      final add = _rec(p, 'A', 'A* B+ C+ D E+ F');
-      final other = _rec(p, 'B', 'A* B+ C+ E+');
-      final h = _history(base, [p, add, other]);
-      expect(needsCatchUp(h), isTrue);
-      // The next change goes above it.
-      h.add(_rec(h.head, 'C', 'A* B+ C+ E+', epoch: h.highestEpoch + 1));
-      expect(needsCatchUp(h), isFalse);
+    test('a notice counts only from an admin of the lost change', () {
+      expect(_head(base, [p, lost, out(lost, 'D')]).id, lost.id);
+      // Such a notice does not keep the right one out.
+      final right = out(lost, 'A');
+      expect(_head(base, [p, lost, out(lost, 'D'), right]).id, right.id);
+      // Of two valid ones the same is taken, whichever came first.
+      _head(base, [p, lost, right, out(lost, 'B')]);
     });
 
-    test('a record of a mere member does not count', () {
-      final forged = _rec(p, 'D', 'A* D+', epoch: 50);
-      final rootless = _rec(null, 'D', 'A* D+', epoch: 50, parentId: 'ee' * 16);
-      expect(needsCatchUp(_history(base, [p, forged, rootless])), isFalse);
+    test('a notice does not beat a later change', () {
+      final again = _rec(lost, 'A', 'A* B+ C+ D E+ F');
+      final notice = out(lost, 'A', at: _day);
+      expect(_head(base, [p, lost, notice, again]).id, again.id);
+      final h = _history(base, [p, lost, notice, again]);
+      expect(h.prune(9 * _day), contains(notice.id));
+      expect(h.head.id, again.id);
     });
 
-    test('the admins take turns', () {
-      final h = _history(base, [p]);
-      final turns = [for (final n in 'ABCE'.split('')) catchUpTurn(h, _mid(n))];
-      expect(turns.toSet(), {0, 1, 2, 3});
-      expect(catchUpTurn(h, _mid('D')), -1);
-    });
-
-    test('strays are those listed only in a lost change', () {
+    test('strays are told by the admins of the lost change', () {
       final x = _rec(p, 'A', 'A* B+ C+ D E+ X');
       final y = _rec(p, 'B', 'A* B+ C+ D E+ Y');
-      final h = _history(base, [p, x, y]);
-      final expected = h.head.id == x.id ? 'Y' : 'X';
-      expect(strays(h).map((m) => m.displayName), [expected]);
+      final won = _head(base, [p, x, y]).id == x.id ? x : y;
+      final other = won == x ? y : x;
+      List<(String, String)> told(String me) => [
+        for (final s in strays(GroupHistory(_group, _mid(me), base, [p, x, y])))
+          (s.member.displayName, s.lost.id),
+      ];
+      final name = won == x ? 'Y' : 'X';
+      expect(told('A'), [(name, other.id)]);
+      expect(told('E'), [(name, other.id)]);
+      expect(told('D'), isEmpty);
     });
+
+    test('the latest lost change is named', () {
+      final one = _rec(p, 'B', 'A* B+ C+ D E+ X');
+      final two = _rec(one, 'B', 'A* B+ C+ E+ X');
+      final won = _rec(p, 'A', 'A* B+ C+ D E+');
+      final more = _rec(won, 'C', 'A* B+ C+ D E+', epoch: 9);
+      final third = _rec(more, 'E', 'A* B+ C+ D E+');
+      final h = _history(base, [p, one, two, won, more, third]);
+      expect(h.head.id, third.id);
+      expect(strays(h).single.lost.id, two.id);
+    });
+  });
+
+  group('unacceptable roots', () {
+    test('what is built on them can still be accepted', () {
+      // D was made admin by a change that never arrived.
+      final r = _rec(null, 'D', 'A* B+ D+', epoch: 9, parentId: 'ee' * 16);
+      final child = _rec(r, 'A', 'A* B+');
+      final next = _rec(child, 'B', 'A* B+ C');
+      expect(_head(base, [p, r, child, next]).id, next.id);
+      // A child signed by a non-admin of the head stays out.
+      final own = _rec(r, 'D', 'A* D+');
+      expect(_head(base, [p, r, own]).id, p.id);
+      // And so does one which is not above the head.
+      final old = _rec(null, 'D', 'A* D+', epoch: 1, parentId: 'ee' * 16);
+      final from = _base('A* B+ C+ D E+', epoch: 2);
+      expect(_head(from, [old, _rec(old, 'A', 'A*')]).id, from.id);
+    });
+  });
+
+  test('ageing does not move the head under an unacceptable root', () {
+    for (final [one, two] in [
+      ['D', 'E'],
+      ['E', 'D'],
+    ]) {
+      final r = _rec(null, one, 'A* $one+', epoch: 3, parentId: 'ee' * 16);
+      final child = _rec(r, 'A', 'A* B+ D+ E+');
+      // Its sibling lost against it, by the weight of what was built on it.
+      final other = _rec(
+        null,
+        two,
+        'A* $two+',
+        epoch: 9,
+        parentId: 'ee' * 16,
+        at: 6 * _day,
+      );
+      final h = _history(base, [r, child, other]);
+      expect(h.head.id, child.id);
+      expect(h.prune(8 * _day), containsAll([r.id, other.id]));
+      expect(h.head.id, child.id);
+    }
+  });
+
+  test('a record far above the head is refused', () {
+    const most = GroupHistory.maxAhead;
+    final h = _history(base, [p]);
+    final far = _rec(p, 'B', 'A* B+', epoch: p.epoch + most + 1);
+    expect(h.add(far), isFalse);
+    expect(h.highestEpoch, p.epoch);
+    // One which does not take over does not push the own change out of reach.
+    expect(h.add(_rec(p, 'D', 'D*', epoch: p.epoch + most)), isTrue);
+    final own = _rec(p, 'A', 'A* B+', epoch: h.highestEpoch + 1);
+    expect(h.add(own), isTrue);
+    expect(h.head.id, own.id);
+    // The limit moves with the head.
+    final top = _rec(own, 'A', 'A* B+', epoch: own.epoch + most);
+    expect(h.add(top), isTrue);
+    expect(h.highestEpoch, top.epoch);
+    final back = GroupHistory.fromJson(
+      jsonDecode(jsonEncode(h.toJson())) as Map<String, dynamic>,
+    );
+    expect(back.head.id, top.id);
+    expect(back.highestEpoch, top.epoch);
   });
 
   group('intents', () {
@@ -387,15 +474,30 @@ void main() {
           signer,
           spec,
           epoch: parent.epoch + 1 + random.nextInt(3),
+          // Now and then a parent nobody has.
           parentId: parent == start
               ? (random.nextBool() ? 'ee' * 16 : 'base:1')
-              : null,
+              : (random.nextInt(8) == 0 ? 'ee' * 16 : null),
           tag: '$i',
           at: i * _day ~/ 2,
         );
         made.add(record);
         final kind = random.nextInt(10);
         if (kind == 0) continue; // never arrives
+        // A notice about this change, now and then from a non-admin.
+        if (random.nextInt(6) == 0) {
+          final from = random.nextInt(4) == 0 || record.adminIds.isEmpty
+              ? _mid(pick(names))
+              : pick(record.adminIds.toList());
+          records['out:${record.id}:$from'] = GroupRecord(
+            id: 'out:${record.id}:$from',
+            lostId: record.id,
+            signerIdHex: from,
+            epoch: record.epoch,
+            receivedAtMs: record.receivedAtMs,
+            isNotice: true,
+          );
+        }
         records[record.id] = kind == 1
             ? GroupRecord(
                 id: record.id,
@@ -413,7 +515,11 @@ void main() {
       for (var i = 0; i < 4; i++) {
         final h = _history(start, list..shuffle(random));
         expect([for (final r in h.path) r.id], path, reason: 'seed $seed');
-        expect(needsCatchUp(h), needsCatchUp(first), reason: 'seed $seed');
+        expect(
+          [for (final s in strays(h)) (s.member.memberIdHex, s.lost.id)],
+          [for (final s in strays(first)) (s.member.memberIdHex, s.lost.id)],
+          reason: 'seed $seed',
+        );
       }
       final head = first.head.id;
       for (var day = 7; day < 24; day += 2) {

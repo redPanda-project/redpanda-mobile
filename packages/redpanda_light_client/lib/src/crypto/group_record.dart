@@ -50,6 +50,10 @@ class GroupRecord {
   /// A removal notice: the receiver is out, there is no list.
   final bool isNotice;
 
+  /// For a notice about a change that lost: the id of that change. It takes
+  /// the receiver out only while that change is in force.
+  final String? lostId;
+
   const GroupRecord({
     required this.id,
     this.parentId,
@@ -59,6 +63,7 @@ class GroupRecord {
     this.name = '',
     required this.receivedAtMs,
     this.isNotice = false,
+    this.lostId,
   });
 
   static String idOf(String groupIdHex, List<int> controlBytes) => HEX.encode(
@@ -88,6 +93,7 @@ class GroupRecord {
     'name': name,
     'at': receivedAtMs,
     if (isNotice) 'notice': true,
+    if (lostId != null) 'lost': lostId,
   };
 
   factory GroupRecord.fromJson(Map<String, dynamic> j) => GroupRecord(
@@ -102,5 +108,6 @@ class GroupRecord {
     name: j['name'] as String,
     receivedAtMs: j['at'] as int,
     isNotice: j['notice'] == true,
+    lostId: j['lost'] as String?,
   );
 }
