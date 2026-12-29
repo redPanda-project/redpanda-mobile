@@ -447,6 +447,36 @@ void main() {
     expect(routes.single.split('returnPath=').last, isNot(contains(name)));
   });
 
+  // tests turn hops off or pin them with the filter; a path on protocol 24
+  // comes from the key bundles, not from the peer table
+  for (final (name, allowed, relays) in [
+    ('no relay', (String _) => false, 0),
+    ('only the relay at an accepted address', (String a) => a == _other, 1),
+  ]) {
+    test('the hop filter of a test leaves $name', () async {
+      final world = _World()
+        ..answers[_node] = (() => Socket24(_World.node()))
+        ..answers[_other] = () => Socket24(_World.node(identity: 1));
+      await world.build(
+        seeds: [_node, _other],
+        hops: (peer) => allowed(peer.address as String),
+      );
+      await useMemoryCryptoStore(world.client);
+      await world.settle();
+
+      final hops = world.client.bundleHopsForTesting!;
+      final path = hops.selectPath();
+
+      expect(path?.hops.length ?? 0, relays);
+      if (relays > 0) {
+        expect(
+          path!.hops.single.nodeId,
+          _identities[1].fingerprint.bytes.sublist(0, 20),
+        );
+      }
+    });
+  }
+
   group('a failed handshake', () {
     Future<_World> failing(void Function(Node24 node) spoil) async {
       final world = _World();
