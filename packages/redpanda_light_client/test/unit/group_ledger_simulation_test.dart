@@ -234,7 +234,9 @@ Future<List<String>> _run(int seed) async {
             '${sim.view(newest)}',
           );
         }
-      } else if (!d.group.isOut && d.group.session.hasEpoch && !sim.fooled(d)) {
+      } else if (!d.group.isOut &&
+          d.group.session.hasEpoch &&
+          !sim.unaware(d)) {
         problems.add(
           '$when: ${d.name} is out and does not know it: ${sim.view(d)} '
           'against ${sim.view(newest)}',
