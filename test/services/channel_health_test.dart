@@ -110,6 +110,19 @@ void main() {
       expect(health.level, ChannelHealthLevel.degraded);
     });
 
+    test('a stored contact that cannot be used is looked for, not scanned', () {
+      final health = computeChannelHealth(
+        connection: ConnectionStatus.connected,
+        fetchInfo: null,
+        ownHandle: _handle(),
+        counterpartOhKnown: false,
+        lookingForCounterpart: true,
+        stats: const ConversationStats(),
+        now: now,
+      );
+      expect(health.reasons.single, contains('Looking for'));
+    });
+
     test('queued sends degrade', () {
       final health = _health(stats: const ConversationStats(pendingCount: 1));
       expect(health.level, ChannelHealthLevel.degraded);

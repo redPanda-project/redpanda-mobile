@@ -186,6 +186,7 @@ ChannelHealth computeChannelHealth({
   required ChannelFetchInfo? fetchInfo,
   required OutboundHandle? ownHandle,
   required bool counterpartOhKnown,
+  bool lookingForCounterpart = false,
   required ConversationStats? stats,
   required DateTime now,
 }) {
@@ -213,7 +214,11 @@ ChannelHealth computeChannelHealth({
   }
 
   if (!counterpartOhKnown) {
-    degradations.add("Recipient's mailbox unknown — scan their QR code");
+    degradations.add(
+      lookingForCounterpart
+          ? "Looking for the recipient's new mailbox"
+          : "Recipient's mailbox unknown — scan their QR code",
+    );
   }
 
   if (stats != null) {
@@ -262,6 +267,8 @@ final channelHealthProvider = Provider.family<ChannelHealth, String>((
           channelRow,
           protocol24: ref.watch(outboundHandleRepositoryProvider).protocol24,
         ),
+    // stored, but not usable with the running protocol
+    lookingForCounterpart: channelRow?.counterpartOhId != null,
     stats: stats,
     now: DateTime.now(),
   );
