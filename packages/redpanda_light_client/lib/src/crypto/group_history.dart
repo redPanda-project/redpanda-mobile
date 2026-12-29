@@ -189,6 +189,29 @@ class GroupHistory {
     );
   }
 
+  /// Whether the losing record [id] arrived more than [graceMs] after the one
+  /// in force in its place: the sibling on the path of it or of what it was
+  /// built on, or else the head.
+  bool cameLate(String id, int graceMs) {
+    final record = _records[id];
+    final path = this.path;
+    if (record == null || path.any((r) => r.id == id)) return false;
+    GroupRecord? at = record;
+    GroupRecord? winner;
+    while (at != null && winner == null) {
+      final parentId = at.parentId;
+      if (parentId != null) {
+        winner = path
+            .skip(1)
+            .where((r) => !r.isNotice && r.parentId == parentId)
+            .firstOrNull;
+      }
+      final up = _records[parentId];
+      at = up != null && up.epoch < at.epoch ? up : null;
+    }
+    return record.receivedAtMs - (winner ?? head).receivedAtMs > graceMs;
+  }
+
   /// Records that nothing makes valid yet.
   List<GroupRecord> get waiting =>
       _sorted(_records.values.where((r) => !_valid.contains(r.id)));

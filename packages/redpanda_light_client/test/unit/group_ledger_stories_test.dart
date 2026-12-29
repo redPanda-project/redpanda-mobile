@@ -273,8 +273,73 @@ void _takeBackTests() {
   });
 }
 
+/// B removes A, others go on, and [after] that a list of A's arrives which was
+/// built where A still was an admin. Returns who of [senders] B shows a
+/// message of.
+Future<List<String>> _shownUnderLosing(Duration after) async {
+  final sim = await _fourAdmins();
+  final [a, b, c, d] = sim.devices;
+  final parent = a.group.headId, epoch = a.group.epoch;
+  await sim.change(b, GroupIntent.remove(a.id));
+  expect(await sim.drain(), isTrue);
+  // Two more, so that the list of A's cannot win.
+  for (final x in [c, d]) {
+    await sim.change(x, GroupIntent.rename('by ${x.name}'));
+    expect(await sim.drain(), isTrue);
+  }
+  sim.now += after.inMilliseconds;
+  final stranger = await Device.create('S');
+  final secret = crypto.random.bytes(32);
+  b.mailbox.add((
+    control: true,
+    bytes: await _box(
+      a,
+      b,
+      _list(
+        [a.info(0), b.info(2), c.info(2), stranger.info(1)],
+        epoch + 1,
+        secret: secret,
+        parent: parent,
+      ),
+    ),
+    message: -1,
+  ));
+  await sim.fetch(b);
+  expect(b.group.members.map((m) => m.memberIdHex), isNot(contains(a.id)));
+  final session = GroupCryptoSession.empty(simGroupId);
+  await session.installEpoch(epoch + 1, secret, [stranger.id, a.id, c.id]);
+  final shown = <String>[];
+  for (final sender in [stranger, a, c]) {
+    final message = await session.encrypt(
+      [1],
+      myMemberIdHex: sender.id,
+      mySignSeed: sender.seed,
+    );
+    try {
+      await b.group.decrypt(message);
+      shown.add(sender.name);
+    } on GroupCryptoException {
+      // Not shown.
+    }
+  }
+  return shown;
+}
+
 void main() {
   _takeBackTests();
+
+  test('under a losing change which came late only members are read', () async {
+    expect(await _shownUnderLosing(const Duration(days: 5)), ['C']);
+  });
+
+  test('under a losing change which came within the hour all listed are '
+      'read', () async {
+    expect(await _shownUnderLosing(const Duration(minutes: 30)), [
+      'S',
+      'A',
+      'C',
+    ]);
+  });
 
   test(
     'a leave which lost is taken back, also from who was added by it',
