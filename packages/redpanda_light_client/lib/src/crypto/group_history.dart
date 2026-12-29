@@ -600,14 +600,20 @@ typedef _Links = ({
 
 /// Whom to tell that a lost change does not hold: members listed in one but
 /// not in the head, with each change to name, as nobody knows which of them
-/// they have in force. Only changes in which the own member is an admin, and
-/// only while it is in the head's group.
+/// they have in force. Only changes in which the own member is an admin, or
+/// which it left by.
 List<({GroupMemberInfo member, GroupRecord lost})> strays(
   GroupHistory history,
 ) {
   final head = history.head;
   final me = history.myMemberId;
-  if (head.isNotice || !head.lists(me)) return const [];
+  // Who was removed only knows the list it was removed from, and speaks for
+  // its own changes alone: whom they added, nobody else may know of.
+  final removed = head.isNotice && head.lostId == null;
+  final kept = removed ? history.record(head.parentId ?? '') : head;
+  if (kept == null || kept.isNotice || !removed && !kept.lists(me)) {
+    return const [];
+  }
   // The latest first; of two made at once, the one the receiver ranks higher.
   String rank(GroupRecord r) => history._rank(r.parentId, r.signerIdHex!);
   // Not for a list of a former admin which hangs on nothing known, whoever it
@@ -617,9 +623,11 @@ List<({GroupMemberInfo member, GroupRecord lost})> strays(
           .where(
             (r) =>
                 !r.isNotice &&
+                (!removed || r.signerIdHex == me) &&
                 (r.adminIds.contains(me) ||
                     r.signerIdHex == me && !r.lists(me)) &&
-                (head.adminIds.contains(r.signerIdHex) ||
+                (removed ||
+                    head.adminIds.contains(r.signerIdHex) ||
                     history.forksFromPath(r)),
           )
           .toList()
@@ -631,7 +639,7 @@ List<({GroupMemberInfo member, GroupRecord lost})> strays(
   final found = <String, List<({GroupMemberInfo member, GroupRecord lost})>>{};
   for (final record in lost) {
     for (final m in record.members) {
-      if (head.lists(m.memberIdHex)) continue;
+      if (m.memberIdHex == me || kept.lists(m.memberIdHex)) continue;
       final named = found[m.memberIdHex] ??= [];
       if (named.length < GroupHistory.maxNamed) {
         named.add((member: m, lost: record));

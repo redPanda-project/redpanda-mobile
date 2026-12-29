@@ -72,6 +72,43 @@ Future<void> _leaveTakenBack(int seed, {required int renames}) async {
   expect(sim.unfinished, isEmpty);
 }
 
+/// The first admin adds somebody while being removed by the other one, who
+/// never hears of it.
+Future<bool> _addedByTheRemoved(int seed) async {
+  overrideCryptoForTesting(
+    CryptoRoot.standard(random: SeededRandomSource(seed)),
+  );
+  addTearDown(resetCryptoForTesting);
+  final sim = Sim();
+  await sim.existingGroup(['A', 'C']);
+  final a = sim.devices[0], c = sim.devices[1];
+  await sim.change(a, GroupIntent.setAdmin(c.id, true));
+  sim.flush(a);
+  await sim.fetch(c);
+  sim.store(c);
+  await sim.change(c, GroupIntent.remove(a.id));
+  final removal = List.of(c.group.sendable(storedEpoch: c.storedEpoch));
+  final y = await Device.create('Y');
+  sim.devices.add(y);
+  sim.invite(y, a);
+  // A has not fetched the removal yet.
+  await sim.change(a, GroupIntent.add(y.info(1)));
+  sim.flush(a);
+  await sim.fetch(y);
+  sim.store(y);
+  // What A sent and Y passed on never reaches C.
+  sim.flush(y);
+  c.mailbox.clear();
+  sim.flush(c);
+  expect(removal, isNotEmpty);
+  expect(await sim.drain(), isTrue);
+
+  // Otherwise the addition holds here, and only its lost box keeps C from it.
+  if (!a.group.isOut) return false;
+  expect(y.group.isOut, isTrue, reason: 'seed $seed: ${sim.view(y)}');
+  return true;
+}
+
 Future<Uint8List> _box(Device by, Device to, GroupControl control) async {
   final signed = await signGroupControl(
     control.encode(),
@@ -116,6 +153,17 @@ void main() {
       await _leaveTakenBack(seed, renames: 3);
     }
   });
+
+  test(
+    'who was added by an admin while that one was removed learns it',
+    () async {
+      var removed = 0;
+      for (var seed = 1; seed <= 8; seed++) {
+        if (await _addedByTheRemoved(seed)) removed++;
+      }
+      expect(removed, isPositive);
+    },
+  );
 
   test('a message stays readable when the app restarts before the key '
       'it was sent under has gone out', () async {
