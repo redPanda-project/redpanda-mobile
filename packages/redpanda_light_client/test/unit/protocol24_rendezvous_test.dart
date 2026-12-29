@@ -64,11 +64,10 @@ const _nowMs = (node24Now * 1000 ~/ _day + 1) * _day + 10 * _minute;
 Uint8List _unhex(Object? text) =>
     Uint8List.fromList(HEX.decode(text as String));
 
-OHDescriptor _mailbox(int n) => OHDescriptor(
-  serverEndpoint: _node,
-  handleId: Uint8List(20)..fillRange(0, 20, n),
-  authPublicKey: Uint8List(32)..fillRange(0, 32, n),
-);
+/// The mailboxes of the participants, by number.
+final Map<int, OHDescriptor> _mailboxes = {};
+
+OHDescriptor _mailbox(int n) => _mailboxes[n]!;
 
 RendezvousManager _side({
   required bool isCreator,
@@ -250,6 +249,12 @@ class _World {
 }
 
 void main() {
+  setUpAll(() async {
+    for (final n in [1, 2, 7]) {
+      _mailboxes[n] = await contact24(n, endpoint: _node);
+    }
+  });
+
   group('the vectors of the node', () {
     final record = _vector;
     final secret = _unhex(record['secret']);

@@ -87,17 +87,29 @@ class OutboundHandleRepository {
 
   /// The newest still-valid own OH for [conversationId] (T42: a channel can hold
   /// more than one own mailbox now, so this returns the freshest non-expired
-  /// row instead of asserting a single row).
-  Future<db.OutboundHandle?> getByConversationId(String conversationId) {
-    return (_db.select(_db.outboundHandles)
-          ..where(
-            (t) =>
-                t.conversationId.equals(conversationId) &
-                t.expiresAt.isBiggerThanValue(DateTime.now()),
-          )
-          ..orderBy([(t) => drift.OrderingTerm.desc(t.expiresAt)])
-          ..limit(1))
-        .getSingleOrNull();
+  /// row instead of asserting a single row) on the running protocol.
+  Future<db.OutboundHandle?> getByConversationId(String conversationId) async {
+    final rows =
+        await (_db.select(_db.outboundHandles)
+              ..where(
+                (t) =>
+                    t.conversationId.equals(conversationId) &
+                    t.expiresAt.isBiggerThanValue(DateTime.now()),
+              )
+              ..orderBy([(t) => drift.OrderingTerm.desc(t.expiresAt)]))
+            .get();
+    return firstOfRunningProtocol(rows);
+  }
+
+  /// The first of [rows] that is not a mailbox of the other protocol.
+  Future<db.OutboundHandle?> firstOfRunningProtocol(
+    List<db.OutboundHandle> rows,
+  ) async {
+    for (final row in rows) {
+      final handle = await toRegistration(row);
+      if (!handle.isOtherProtocol(protocol24: protocol24)) return row;
+    }
+    return null;
   }
 
   /// All persisted own OHs for [conversationId] (T42 multi-OH).

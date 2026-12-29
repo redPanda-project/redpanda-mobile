@@ -2446,6 +2446,8 @@ class RedPandaLightClient implements RedPandaClient {
     _ratchetSessions.clear();
     _pendingRgbs.clear();
     _restoredChannels.clear();
+    _contactLost.clear();
+    _announcedAfterSwitch.clear();
     _fetchFailureCounts.clear();
     _failoversInProgress.clear();
     _failoversPutOff.clear();
@@ -2477,7 +2479,7 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// An earlier app version's mailbox is one of protocol 23.
   bool _isOtherProtocol(OHRegistration oh) =>
-      protocol24 ? oh.form != MailboxForm.v24 : oh.form == MailboxForm.v24;
+      oh.isOtherProtocol(protocol24: protocol24);
   final _incomingMessageController =
       StreamController<DecryptedMessage>.broadcast();
 
@@ -3006,6 +3008,50 @@ class RedPandaLightClient implements RedPandaClient {
     }
   }
 
+  /// The mailboxes of [descriptors], a contact's, that can be deposited into
+  /// on the running protocol.
+  List<OHDescriptor> _contactMailboxes(List<OHDescriptor> descriptors) => [
+    for (final d in descriptors)
+      if (OHRegistration.isContactMailbox(
+        d.handleId,
+        d.authPublicKey,
+        protocol24: protocol24,
+      ))
+        d,
+  ];
+
+  /// Channels whose stored contact is of the other protocol: they look for it
+  /// as in pairing, whatever their role.
+  final Set<String> _contactLost = {};
+
+  /// Restores the persisted contact of [channelId], as far as it is of the
+  /// running protocol.
+  void _restoreCounterpart(
+    String channelId,
+    List<int>? ohId,
+    String? endpoint,
+    List<OHDescriptor>? set,
+  ) {
+    final usable = _contactMailboxes(set ?? const []);
+    if (usable.isNotEmpty) _replaceCounterpartOhSet(channelId, usable);
+    // the primary id comes without key; the set has it
+    final listed = set
+        ?.where((d) => ohId != null && _sameBytes(d.handleId, ohId))
+        .firstOrNull;
+    if (ohId != null &&
+        OHRegistration.isContactMailbox(
+          ohId,
+          listed?.authPublicKey,
+          protocol24: protocol24,
+        )) {
+      _seedPrimaryCounterpartOh(channelId, ohId, endpoint);
+    }
+    if ((ohId != null || (set?.isNotEmpty ?? false)) &&
+        !_hasCounterpartOh(channelId)) {
+      _contactLost.add(channelId);
+    }
+  }
+
   /// Replaces the counterpart OH set for [channelId] with [descriptors] (deduplicated
   /// by OH id, order preserved) and re-points the primary at the first entry.
   /// Returns true when the set actually changed.
@@ -3176,16 +3222,12 @@ class RedPandaLightClient implements RedPandaClient {
     // reply, channel-ACK) at a dead mailbox.
     final liveCounterpartOhSet = _channelCounterpartOhSet[channelId];
     if (liveCounterpartOhSet == null || liveCounterpartOhSet.isEmpty) {
-      if (counterpartOhSet != null && counterpartOhSet.isNotEmpty) {
-        _replaceCounterpartOhSet(channelId, counterpartOhSet);
-      }
-      if (counterpartOhId != null) {
-        _seedPrimaryCounterpartOh(
-          channelId,
-          counterpartOhId,
-          counterpartOhEndpoint,
-        );
-      }
+      _restoreCounterpart(
+        channelId,
+        counterpartOhId,
+        counterpartOhEndpoint,
+        counterpartOhSet,
+      );
     }
     // T234: the redundancy sweep runs in the poll loop, also for a channel
     // whose mailboxes have all expired.
@@ -3444,6 +3486,24 @@ class RedPandaLightClient implements RedPandaClient {
     // T27: an own send starts/extends the active-conversation window — a
     // reply is likely, so the mailbox poll switches to the fast cadence.
     _notePollActivity();
+
+    // With nowhere to send, fail before the ratchet moves: the message is
+    // retried until the contact is found.
+    final reply = _pendingRgbs[channelId];
+    if (!_hasCounterpartOh(channelId) &&
+        (reply == null ||
+            !_replyBlockUsable(reply) ||
+            _onion.blockPath(reply) == null)) {
+      if (_sendablePeers.isEmpty) {
+        throw StateError('sendMessage: no active peer available');
+      }
+      RpLog.info(
+        'RedPandaLightClient: sendMessage() channel $channelId has no known '
+        'counterpart OH — message stays pending for retry',
+      );
+      unawaited(_recoverViaRendezvous(channelId));
+      throw UnknownCounterpartException(channelId);
+    }
 
     // MS05: attach a fresh Reverse Garlic Block when this channel has an own
     // OH mailbox to reply to — one RGB per message (master spec MS05, OQ 2),
@@ -5636,6 +5696,8 @@ class RedPandaLightClient implements RedPandaClient {
         !_rendezvousPublishedOnce.contains(channelId) &&
         !_rendezvous.knowsCounterpartEntry(channelId) &&
         !_hasCounterpartOh(channelId) &&
+        !_contactLost.contains(channelId) &&
+        !_inactiveOHs.any((oh) => oh.channelId == channelId) &&
         _registeredOHs.where((oh) => oh.channelId == channelId).length == 1) {
       _creatorFirstPublish.add(channelId);
     }
@@ -5711,7 +5773,8 @@ class RedPandaLightClient implements RedPandaClient {
       // yesterday lookup) starts only with a lookup that actually went out;
       // a read that could not be sent leaves it for the next attempt.
       final wantsPairing =
-          _rendezvous.isCreatorOf(channelId) == false &&
+          (_rendezvous.isCreatorOf(channelId) == false ||
+              _contactLost.contains(channelId)) &&
           !_hasCounterpartOh(channelId) &&
           !_pairingSequenceStarted.contains(channelId);
       sent = await _lookupRendezvous(
@@ -6177,7 +6240,9 @@ class RedPandaLightClient implements RedPandaClient {
         askedAtMs: askedAtMs,
         nowMs: now,
       );
-      final counterpartOhs = resolved?.counterpartOhs;
+      final counterpartOhs = _contactMailboxes(
+        resolved?.counterpartOhs ?? const [],
+      );
       // T160: a held publish waits for exactly this — the merge state now
       // holds whatever the record carried, so the held publish writes the
       // merged record. An invalid record counts as "nothing found".
@@ -6224,7 +6289,7 @@ class RedPandaLightClient implements RedPandaClient {
           ),
         );
       }
-      if (counterpartOhs == null || counterpartOhs.isEmpty) return;
+      if (counterpartOhs.isEmpty) return;
       final changed = _replaceCounterpartOhSet(channelId, counterpartOhs);
       if (changed) {
         _emitCounterpartOhUpdate(channelId, counterpartOhs);
@@ -6762,6 +6827,8 @@ class RedPandaLightClient implements RedPandaClient {
     }
   }
 
+  final Set<String> _announcedAfterSwitch = {};
+
   @override
   Future<void> ensureOhRedundancy(String channelId) async {
     // Only 1:1 channels with a live ratchet get a multi-OH announce path;
@@ -6782,6 +6849,14 @@ class RedPandaLightClient implements RedPandaClient {
           oh,
     ];
     var own = counted();
+    // Mailboxes of both protocols: after a change back the contact may hold
+    // the other ones only, and a full set would not announce anything.
+    if (own.isNotEmpty &&
+        _inactiveOHs.any((oh) => oh.channelId == channelId) &&
+        _announcedAfterSwitch.add(channelId)) {
+      // the poll loop sends it
+      _queueOwnOhAnnounce(channelId);
+    }
     final movesFromPrevious =
         own.isEmpty &&
         _registeredOHs.any((oh) => oh.channelId == channelId && !oh.isDerived);
@@ -7022,7 +7097,7 @@ class RedPandaLightClient implements RedPandaClient {
   ) {
     // T42: the payload is a JSON ARRAY of OHDescriptor maps (breaking change,
     // no pre-T42 compatibility) — the partner's full current mailbox set.
-    final List<OHDescriptor> descriptors;
+    List<OHDescriptor> descriptors;
     try {
       final decoded = jsonDecode(utf8.decode(ohUpdateBytes));
       if (decoded is! List) {
@@ -7040,6 +7115,8 @@ class RedPandaLightClient implements RedPandaClient {
       return 'unreadable_oh_update';
     }
     if (descriptors.isEmpty) return 'empty_oh_update';
+    descriptors = _contactMailboxes(descriptors);
+    if (descriptors.isEmpty) return 'other_protocol_oh_update';
     final changed = _replaceCounterpartOhSet(channelId, descriptors);
     if (!changed) return null; // duplicate announce
     RpLog.info(
@@ -9681,7 +9758,6 @@ class RedPandaLightClient implements RedPandaClient {
   @visibleForTesting
   void reapExpiredAcksForTesting(int nowMs) => _reapExpiredAcks(nowMs);
 
-  /// Converts an int to 8-byte big-endian representation.
   /// DEBUG ONLY: Get current peer stats
   List<PeerStats> getDebugPeerStats() {
     return _peerRepository.getBestPeers(100);

@@ -380,7 +380,7 @@ void main() {
         world.client.addChannelKeys(
           channel.id,
           channel.encryptionKey,
-          counterpartOhId: List.filled(20, 9),
+          counterpartOhSet: [await contact24(9)],
           isChannelCreator: true,
         );
         await world.client.sendMessage(channel.id, 'still here');
@@ -435,8 +435,7 @@ void main() {
     world.client.addChannelKeys(
       'the-routes',
       List.filled(32, 1),
-      counterpartOhId: List.filled(20, 9),
-      counterpartOhEndpoint: _other,
+      counterpartOhSet: [await contact24(9, endpoint: _other)],
       isChannelCreator: true,
     );
     await world.client.sendMessage('the-routes', 'message');
@@ -740,7 +739,7 @@ void main() {
     world.client.addChannelKeys(
       channel.id,
       channel.encryptionKey,
-      counterpartOhId: List.filled(20, 9),
+      counterpartOhSet: [await contact24(9)],
       isChannelCreator: true,
     );
     await world.client.sendMessage(channel.id, 'by the node itself');

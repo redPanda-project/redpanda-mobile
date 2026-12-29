@@ -1,5 +1,7 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -202,5 +204,72 @@ void main() {
       );
       expect(await repo.getAllByConversationId('chan-$old'), hasLength(2));
     }
+  });
+
+  group('the running protocol', () {
+    Future<OHRegistration> mailbox({
+      required bool protocol24,
+      required int days,
+    }) async {
+      final keypair = await OHKeypair.generate();
+      return OHRegistration(
+        ohId: OHRegistration.idFor(
+          keypair.publicKeyBytes,
+          protocol24: protocol24,
+        ),
+        keypair: keypair,
+        expiresAtMs: DateTime.now()
+            .add(Duration(days: days))
+            .millisecondsSinceEpoch,
+        channelId: 'channel-1',
+        serverEndpoint: 'node-1:59558',
+      );
+    }
+
+    test('decides which own mailbox there is', () async {
+      final of23 = await mailbox(protocol24: false, days: 5);
+      await repo.save(of23);
+      final on24 = OutboundHandleRepository(db, protocol24: true);
+      expect(await on24.getByConversationId('channel-1'), isNull);
+
+      final of24 = await mailbox(protocol24: true, days: 7);
+      await on24.save(of24);
+      expect(
+        (await on24.getByConversationId('channel-1'))!.ohId,
+        HEX.encode(of24.ohId),
+      );
+      // the newer row is of 24
+      expect(
+        (await repo.getByConversationId('channel-1'))!.ohId,
+        HEX.encode(of23.ohId),
+      );
+    });
+
+    test('decides whether the contact is known', () async {
+      final of23 = await mailbox(protocol24: false, days: 7);
+      await db
+          .into(db.channels)
+          .insert(
+            ChannelsCompanion.insert(
+              conversationId: 'channel-1',
+              label: 'contact',
+              encryptionKey: '00',
+              authPublicKey: '00',
+            ).copyWith(
+              counterpartOhId: Value(HEX.encode(of23.ohId)),
+              counterpartOhEndpoint: const Value('node-1:59558'),
+              counterpartOhPublicKey: Value(
+                HEX.encode(of23.keypair.publicKeyBytes),
+              ),
+            ),
+          );
+      final row = await db.select(db.channels).getSingle();
+      expect(knowsCounterpart(row, protocol24: false), isTrue);
+      expect(knowsCounterpart(row, protocol24: true), isFalse);
+
+      final bare = row.copyWith(counterpartOhPublicKey: const Value(null));
+      expect(knowsCounterpart(bare, protocol24: false), isTrue);
+      expect(knowsCounterpart(bare, protocol24: true), isFalse);
+    });
   });
 }
