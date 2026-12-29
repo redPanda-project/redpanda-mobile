@@ -197,7 +197,9 @@ class GroupLedger {
       history.records.every(
         (r) => !r.isNotice && r.parentId == null && r.adminIds.length <= 1,
       ) &&
-      _outbox.all.every((b) => b.own && !b.limited);
+      _outbox.all.every(
+        (b) => b.own && !b.limited && b.recordId == history.head.id,
+      );
 
   /// The session with everything else under `ledger`; the session alone, as
   /// ever, while [_plain]. Key material.
@@ -457,7 +459,11 @@ class GroupLedger {
     );
     if (done) intents.done(id);
     if (!named && history.record(id)!.adminIds.length <= 1) {
-      _outbox.removeOwnBefore(id);
+      // But not those a message went out under, if they can be sent at all.
+      _outbox.removeOwnBefore(
+        id,
+        keep: (b) => _used.contains(b.recordId) && b.box.length <= plain,
+      );
     }
     for (final m in [...wire, ...removed]) {
       final box = boxes[m.memberIdHex] ?? notices[m.memberIdHex];

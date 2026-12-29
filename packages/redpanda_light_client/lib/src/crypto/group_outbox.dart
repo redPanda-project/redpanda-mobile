@@ -94,8 +94,11 @@ class GroupOutbox {
   }
 
   /// Own boxes of an earlier change which a newer one replaces.
-  void removeOwnBefore(String recordId) => _boxes.removeWhere(
-    (_, b) => b.own && !b.limited && b.recordId != recordId,
+  void removeOwnBefore(
+    String recordId, {
+    required bool Function(GroupBox) keep,
+  }) => _boxes.removeWhere(
+    (_, b) => b.own && !b.limited && b.recordId != recordId && !keep(b),
   );
 
   bool confirmed(String recordId, String memberIdHex) =>

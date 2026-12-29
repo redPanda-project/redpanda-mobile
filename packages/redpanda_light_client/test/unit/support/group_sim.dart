@@ -212,13 +212,15 @@ class Sim {
   }
 
   Future<void> work(Device d) async {
+    int held() =>
+        d.group.intents.queued.length + d.group.intents.doneRecords.length;
+    final before = held();
     final results = await d.group.workIntents(
       budgets: () => simBudgets,
       nowMs: now,
     );
-    final done = results.where((r) => r.$2 == GroupIntentOutcome.made).length;
-    made += done;
-    d.closed += results.length - done;
+    made += results.where((r) => r.$2 == GroupIntentOutcome.made).length;
+    d.closed += before - held();
   }
 
   void request(Device d, GroupIntent intent) {
