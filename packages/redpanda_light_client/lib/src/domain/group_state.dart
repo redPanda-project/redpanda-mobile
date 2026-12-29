@@ -24,7 +24,8 @@ class GroupMemberInfo extends Equatable {
   /// 32-byte X25519 public key for sealed controls (hex, 64 chars).
   final String x25519PubHex;
 
-  /// 0 = admin (the group creator), 1 = member (Decision 9: one admin).
+  /// [roleAdmin] = first admin (the group creator), [roleMember], or
+  /// [roleFurtherAdmin]. Both admin values carry equal rights, see [isAdmin].
   final int role;
 
   const GroupMemberInfo({
@@ -38,6 +39,12 @@ class GroupMemberInfo extends Equatable {
 
   static const int roleAdmin = 0;
   static const int roleMember = 1;
+
+  /// An admin other than the first one. Deployed apps take the first entry
+  /// with role 0 as the only admin, so further admins need their own value.
+  static const int roleFurtherAdmin = 2;
+
+  bool get isAdmin => role == roleAdmin || role == roleFurtherAdmin;
 
   @override
   List<Object?> get props => [
