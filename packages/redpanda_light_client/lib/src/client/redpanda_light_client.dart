@@ -2449,6 +2449,10 @@ class RedPandaLightClient implements RedPandaClient {
     _contactLost.clear();
     _searching.clear();
     _searchQueue.clear();
+    for (final timer in _searchPlaceTimers.values) {
+      timer.cancel();
+    }
+    _searchPlaceTimers.clear();
     _announcedAfterSwitch.clear();
     _fetchFailureCounts.clear();
     _failoversInProgress.clear();
@@ -3030,6 +3034,10 @@ class RedPandaLightClient implements RedPandaClient {
   /// so many of them make their first read and publish at a time.
   static const int maxContactSearches = 3;
   final Set<String> _searching = {};
+
+  /// How long a place stays taken after a first read answered at once.
+  static const Duration searchPlacePause = Duration(seconds: 5);
+  final Map<String, Timer> _searchPlaceTimers = {};
   final List<String> _searchQueue = [];
 
   /// The channels of [_contactLost] that hold one of those places.
@@ -3050,6 +3058,7 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// Gives the place of [channelId] back, to the next one waiting.
   void _endSearch(String channelId) {
+    _searchPlaceTimers.remove(channelId)?.cancel();
     _searchQueue.remove(channelId);
     if (!_searching.remove(channelId) || _disconnected) return;
     while (_searching.length < maxContactSearches && _searchQueue.isNotEmpty) {
@@ -5882,8 +5891,16 @@ class RedPandaLightClient implements RedPandaClient {
     }
     _lastRendezvousPublish.remove(channelId);
     await _publishRendezvousNow(channelId);
-    // read and published: the slow steps that follow need no place
-    _endSearch(channelId);
+    // Read and published: the slow steps that follow need no place. A quick
+    // answer keeps it a little longer, or many chats would start as one burst.
+    if (hold.done.isCompleted && _searching.contains(channelId)) {
+      _searchPlaceTimers[channelId] = (_createTimer ?? Timer.new)(
+        searchPlacePause,
+        () => _endSearch(channelId),
+      );
+    } else {
+      _endSearch(channelId);
+    }
   }
 
   /// T160: the creator's first publish at channel creation — the only one

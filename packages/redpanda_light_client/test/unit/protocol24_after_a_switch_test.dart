@@ -539,6 +539,56 @@ void main() {
       expect(chats.client.pairingLookupsActive('chat9'), isTrue);
     });
 
+    test('a quick answer without the contact does not start all at '
+        'once', () async {
+      final chats = await _Chats.start();
+      final client = chats.client;
+      await client.sweepOhRedundancy();
+      await v23.pumpUntil(() async => (await chats.lookups()).length >= 6);
+      final first = client.contactSearches.toList();
+      final before = await chats.lookedUp();
+      for (final chat in first) {
+        // the own record of before the restart
+        final mine = chats.own.firstWhere((oh) => oh.channelId == chat);
+        final self = RendezvousManager()
+          ..register(
+            chat,
+            channelSecret: _Chats.secretOf(chat),
+            isCreator: true,
+            ownName: '',
+          )
+          ..setOwnOhs(chat, [_descriptor(mine)]);
+        final store = await self.buildSignedStore(
+          chat,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+        final lookup = (await chats.lookups()).firstWhere(
+          (s) => chats._keys[s.lookupKeyHex] == chat,
+        );
+        await v23.deliver(
+          client,
+          chats.node,
+          mine,
+          v23.answerItem(lookup.lookupAckTag, [1, ...store!]),
+        );
+      }
+      bool pausing() =>
+          chats.time.pending
+              .where((d) => d == RedPandaLightClient.searchPlacePause)
+              .length ==
+          3;
+      await v23.pumpUntil(pausing);
+      expect(client.contactSearches, unorderedEquals(first));
+      expect(await chats.lookedUp(), before);
+      await chats.time.advance(RedPandaLightClient.searchPlacePause);
+      await v23.pumpUntil(() async => (await chats.lookedUp()).length == 6);
+      expect(client.contactSearches, hasLength(3));
+      expect(
+        client.contactSearches.toSet().intersection(first.toSet()),
+        isEmpty,
+      );
+    });
+
     test('a contact found frees the place, for a chat written to', () async {
       final chats = await _Chats.start();
       final client = chats.client;
