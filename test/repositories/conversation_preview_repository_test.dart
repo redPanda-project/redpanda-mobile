@@ -135,7 +135,7 @@ void main() {
     expect((await repository.labelOf('group-1'))!.isGroup, isTrue);
     expect(await repository.labelOf('gone'), isNull);
     expect(await repository.memberName('group-1', 'ben'), 'Ben');
-    expect(await repository.memberName('group-1', 'x'), isNull);
+    expect(await repository.memberName('group-1', 'x'), 'Unknown member');
   });
 
   test('stays fast with long chats', () async {

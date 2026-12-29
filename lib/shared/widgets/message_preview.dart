@@ -50,13 +50,20 @@ class LastMessagePreview extends ConsumerWidget {
           : singleLine(
               groupLineText(message.content, names).replaceAll('\n', ', '),
             );
+    } else if (message.sender case (
+      :final groupId,
+      :final memberId,
+    ) when !message.outgoing) {
+      final names = ref.watch(groupNamesProvider(groupId)).value;
+      line = names == null
+          ? ''
+          : messageLine(
+              text: message.content,
+              fromGroupMember: true,
+              senderName: names.of(memberId, message.senderName),
+            );
     } else {
-      line = messageLine(
-        text: message.content,
-        outgoing: message.outgoing,
-        fromGroupMember: message.fromGroupMember,
-        senderName: message.senderName,
-      );
+      line = messageLine(text: message.content, outgoing: message.outgoing);
     }
     return Text(line, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
