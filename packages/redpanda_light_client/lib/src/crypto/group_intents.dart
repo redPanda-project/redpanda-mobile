@@ -87,7 +87,8 @@ void checkIntent(GroupIntent intent) {
     case AddMemberIntent(:final member):
       id(member.memberIdHex);
       final ohId = member.ohId;
-      if (ohId != null && ohId.length != 20) {
+      // An empty one means none.
+      if (ohId != null && ohId.isNotEmpty && ohId.length != 20) {
         throw ArgumentError.value(ohId.length, 'ohId', 'not 20 bytes');
       }
     case RemoveMemberIntent(:final memberIdHex):
@@ -138,7 +139,21 @@ bool usableX25519Pub(String hex) {
           !usableX25519Pub(member.x25519PubHex)) {
         return null;
       }
-      members.add(groupMemberWithRole(member, GroupMemberInfo.roleMember));
+      members.add(
+        groupMemberWithRole(
+          // An empty one means none, as on the wire.
+          member.ohId?.isEmpty ?? false
+              ? GroupMemberInfo(
+                  memberIdHex: member.memberIdHex,
+                  displayName: member.displayName,
+                  ohEndpoint: member.ohEndpoint,
+                  x25519PubHex: member.x25519PubHex,
+                  role: member.role,
+                )
+              : member,
+          GroupMemberInfo.roleMember,
+        ),
+      );
     case RemoveMemberIntent(:final memberIdHex):
       if (!head.lists(memberIdHex)) return null;
       members.removeAt(at(memberIdHex));

@@ -328,61 +328,25 @@ class GroupHistory {
     return path;
   }
 
-  /// The notices that [top] lost, by an admin of it or by the one who left
-  /// by it.
+  /// The notices, by an admin of [top], that it lost.
   List<GroupRecord> _lostNotices(GroupRecord top) => _sorted(
     _records.values.where(
-      (r) =>
-          r.lostId == top.id &&
-          (top.adminIds.contains(r.signerIdHex) ||
-              r.signerIdHex == top.signerIdHex && _isLeave(top)),
+      (r) => r.lostId == top.id && top.adminIds.contains(r.signerIdHex),
     ),
   );
 
-  static bool _isLeave(GroupRecord r) =>
-      !r.isNotice && !r.lists(r.signerIdHex ?? '');
-
-  /// Whether [r] is, or is built on a chain down from, a record of the path.
-  bool forksFromPath(GroupRecord r) {
-    final onPath = {for (final p in path) p.id};
+  /// The record of the path which [r] is, or is built on a chain down from,
+  /// a child of; null without one.
+  GroupRecord? forkOf(GroupRecord r) {
+    final onPath = {for (final p in path) p.id: p};
     GroupRecord? at = r;
     while (at != null) {
-      if (onPath.contains(at.parentId)) return true;
+      final fork = onPath[at.parentId];
+      if (fork != null) return fork;
       final up = _records[at.parentId];
       at = up != null && up.epoch < at.epoch ? up : null;
     }
-    return false;
-  }
-
-  /// Whether somebody has acted since the leave `path[i]` who was a member
-  /// before the leaver's own changes which end with it.
-  bool _answered(List<GroupRecord> path, int i) {
-    final leaver = path[i].signerIdHex;
-    var from = i;
-    while (from > 1 && path[from - 1].signerIdHex == leaver) {
-      from--;
-    }
-    // Who joined by an invitation starts from a list which names the inviter
-    // and itself: it was not there before, and can tell of nobody else.
-    final start = path[from - 1];
-    final before = {
-      for (final m in start.members)
-        if (start.epoch != 0 || m.memberIdHex != myMemberId) m.memberIdHex,
-    };
-    // Also on a branch which lost since.
-    final children = _links.children;
-    final since = [...?children[path[i].id]];
-    for (var k = 0; k < since.length; k++) {
-      final r = since[k];
-      if (r.signerIdHex != leaver && before.contains(r.signerIdHex)) {
-        return true;
-      }
-      since.addAll(children[r.id] ?? const []);
-    }
-    // And what hangs on nothing known.
-    return path
-        .skip(i + 1)
-        .any((r) => r.signerIdHex != leaver && before.contains(r.signerIdHex));
+    return null;
   }
 
   List<GroupRecord> _treePath() {
@@ -397,28 +361,11 @@ class GroupHistory {
     }
     final compared = <String>{};
     while (true) {
-      // The first leave on the path which its signer has taken back, unless
-      // somebody who was there before has acted since. What others built on it
-      // gives way to what the signer builds instead.
-      var back = -1;
-      for (var i = 1; i < path.length && back < 0; i++) {
-        final r = path[i];
-        if (_isLeave(r) &&
-            (i + 1 == path.length ||
-                path[i + 1].signerIdHex != r.signerIdHex) &&
-            _lostNotices(r).isNotEmpty &&
-            !_answered(path, i)) {
-          back = i;
-        }
-      }
       // A notice has no list: the admins before it still count. A head which
       // lost says nothing about who is one now: all those on the path count.
       final adminIds = _lostNotices(path.last).isEmpty
           ? path.lastWhere((r) => !r.isNotice, orElse: () => _base).adminIds
           : {for (final r in path) ...r.adminIds};
-      final leaver = back < 0 ? null : path[back].signerIdHex!;
-      bool instead(GroupRecord r) =>
-          r.signerIdHex == leaver && r.epoch > path[back].epoch;
       List<GroupRecord>? tree, among;
       final open = [...groups.values];
       while (open.isNotEmpty) {
@@ -427,7 +374,7 @@ class GroupHistory {
             .where((r) => !compared.contains(r.id))
             .toList();
         // Who is an admin in one that counts was most likely one before too.
-        final known = {...adminIds, ?leaver};
+        final known = {...adminIds};
         var eligible = <GroupRecord>[];
         while (true) {
           final now = siblings
@@ -448,8 +395,7 @@ class GroupHistory {
           continue;
         }
         final chain = _descend(_winner(eligible, known, children), children);
-        final replaces = leaver != null && instead(chain.first);
-        if (chain.last.epoch <= path.last.epoch && !replaces) continue;
+        if (chain.last.epoch <= path.last.epoch) continue;
         final first = chain.first, best = tree?.first;
         if (best == null ||
             first.epoch < best.epoch ||
@@ -461,9 +407,6 @@ class GroupHistory {
       if (tree == null) return path;
       // A sibling whose signer was unknown stays open.
       compared.addAll(among!.map((r) => r.id));
-      if (leaver != null && instead(tree.first)) {
-        path.removeRange(back + 1, path.length);
-      }
       path.addAll(tree);
     }
   }
@@ -656,8 +599,9 @@ typedef _Links = ({
 
 /// Whom to tell that a lost change does not hold: members listed in one but
 /// not in the head, with each change to name, as nobody knows which of them
-/// they have in force. Only changes in which the own member is an admin, or
-/// which it left by.
+/// they have in force. Only changes in which the own member is an admin. Also
+/// told is who such a change brought in, though listed again since: it may
+/// still be on it.
 List<({GroupMemberInfo member, GroupRecord lost})> strays(
   GroupHistory history,
 ) {
@@ -673,18 +617,17 @@ List<({GroupMemberInfo member, GroupRecord lost})> strays(
   // The latest first; of two made at once, the one the receiver ranks higher.
   String rank(GroupRecord r) => history._rank(r.parentId, r.signerIdHex!);
   // Not for a list of a former admin which hangs on nothing known, whoever it
-  // names. The own leave is taken back the same way.
+  // names.
   final lost =
       history.losing
           .where(
             (r) =>
                 !r.isNotice &&
                 (!removed || r.signerIdHex == me) &&
-                (r.adminIds.contains(me) ||
-                    r.signerIdHex == me && !r.lists(me)) &&
+                r.adminIds.contains(me) &&
                 (removed ||
                     head.adminIds.contains(r.signerIdHex) ||
-                    history.forksFromPath(r)),
+                    history.forkOf(r) != null),
           )
           .toList()
         ..sort((a, b) {
@@ -694,9 +637,13 @@ List<({GroupMemberInfo member, GroupRecord lost})> strays(
         });
   final found = <String, List<({GroupMemberInfo member, GroupRecord lost})>>{};
   for (final record in lost) {
+    final fork = removed ? null : history.forkOf(record);
     for (final m in record.members) {
-      if (m.memberIdHex == me || kept.lists(m.memberIdHex)) continue;
-      final named = found[m.memberIdHex] ??= [];
+      final id = m.memberIdHex;
+      if (id == me || kept.lists(id) && (fork == null || fork.lists(id))) {
+        continue;
+      }
+      final named = found[id] ??= [];
       if (named.length < GroupHistory.maxNamed) {
         named.add((member: m, lost: record));
       }

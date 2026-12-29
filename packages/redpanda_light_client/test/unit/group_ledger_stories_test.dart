@@ -19,9 +19,11 @@ import 'package:redpanda_light_client/src/domain/group_state.dart';
 import '../crypto_core/support/test_random_sources.dart';
 import 'support/group_sim.dart';
 
-/// Both change the group without having seen the other's change. Which of the
-/// two holds hangs on the keys, so [seed] picks either.
-Future<void> _leaveTakenBack(int seed, {required int renames}) async {
+/// C brings in Z, makes it an admin and leaves, while A renames the group. If
+/// A's change wins, C does all three again, and Z has the lost leave, after
+/// which C is nobody to follow. A hears of C's first attempt before C's second
+/// one, or only afterwards. False if A's change did not win.
+Future<bool> _redoneAfterALostLeave(int seed, {required bool late}) async {
   overrideCryptoForTesting(
     CryptoRoot.standard(random: SeededRandomSource(seed)),
   );
@@ -46,30 +48,36 @@ Future<void> _leaveTakenBack(int seed, {required int renames}) async {
     sim.store(c);
     sim.flush(c);
   }
-  // A has not fetched yet when it leaves itself.
-  final boxes = List.of(a.mailbox);
-  a.mailbox.clear();
-  await sim.change(a, const GroupIntent.leave());
-  a.mailbox.addAll(boxes);
   await sim.fetch(z);
-  for (var i = 0; i < renames; i++) {
-    await sim.change(z, GroupIntent.rename('z$i'));
-    sim.flush(z);
+  sim.store(z);
+  final first = List.of(a.mailbox);
+  a.mailbox.clear();
+  await sim.change(a, const GroupIntent.rename('by A'));
+  sim.flush(a);
+  if (!late) {
+    a.mailbox.addAll(first);
+    await sim.fetch(a);
+    sim.store(a);
+    sim.flush(a);
+  }
+  await sim.fetch(c);
+  if (c.group.intents.queued.isEmpty) return false;
+  await sim.work(c);
+  sim.store(c);
+  sim.flush(c);
+  if (late) {
+    await sim.fetch(a);
+    a.mailbox.addAll(first);
   }
   expect(await sim.drain(), isTrue);
 
-  final inside = sim.inside;
-  expect(inside, contains(z), reason: 'seed $seed');
-  for (final d in inside) {
-    expect(sim.view(d), sim.view(z), reason: 'seed $seed, ${d.name}');
-  }
-  expect(
-    {for (final m in z.group.members) m.memberIdHex},
-    {for (final d in inside) d.id},
-    reason: 'seed $seed: ${sim.view(z)}',
-  );
+  expect(sim.view(z), sim.view(a), reason: 'seed $seed, late $late');
+  expect(z.group.isOut, isFalse, reason: 'seed $seed, late $late');
+  expect(z.group.isAdmin, isTrue);
+  expect(c.group.isOut, isTrue);
   expect(sim.problems, isEmpty);
   expect(sim.unfinished, isEmpty);
+  return true;
 }
 
 /// The first admin adds somebody while being removed by the other one, who
@@ -150,29 +158,28 @@ Future<Sim> _fourAdmins() async {
   return sim;
 }
 
-/// [leaver] says that [leave] lost and sends a list without what others have
-/// done since, with itself in it as [role].
+/// [leaver], who was an admin, says that [leave] lost and sends [told] a list
+/// of its own with [listed] in it.
 Future<void> _declareLost(
   Sim sim,
   Device leaver,
-  String leave,
-  int epoch,
+  GroupRecord leave,
   List<Device> listed,
   List<Device> told, {
-  int role = 0,
+  String? parent,
+  bool notice = true,
 }) async {
   final list = _list(
-    [
-      leaver.info(role),
-      // Somebody has to be an admin.
-      for (final (i, d) in listed.indexed) d.info(i == 0 && role != 0 ? 2 : 1),
-    ],
-    epoch + 1,
-    parent: HEX.encode(crypto.random.bytes(16)),
+    [leaver.info(0), for (final d in listed) d.info(1)],
+    leave.epoch + 1,
+    parent: parent ?? HEX.encode(crypto.random.bytes(16)),
   );
   for (final d in told) {
     for (final control in [
-      GroupControl.notice(RemovalNotice(keyEpoch: epoch, changeId: leave)),
+      if (notice)
+        GroupControl.notice(
+          RemovalNotice(keyEpoch: leave.epoch, changeId: leave.id),
+        ),
       list,
     ]) {
       d.mailbox.add((
@@ -184,124 +191,149 @@ Future<void> _declareLost(
   }
 }
 
-void _takeBackTests() {
+Map<String, String> _views(Sim sim, List<Device> of) => {
+  for (final d in of) d.name: '${sim.view(d)} out=${d.group.isOut}',
+};
+
+/// A leaves, [acted] of B and C rename the group, and B adds X. Then A declares
+/// its leave lost. Returns the views of B, C, D and X before and after.
+Future<(Map<String, String>, Map<String, String>)> _afterDeclaredLost(
+  int seed, {
+  required int acted,
+  required bool onlyOneTold,
+  bool besideTheLeave = false,
+  bool notice = true,
+}) async {
+  overrideCryptoForTesting(
+    CryptoRoot.standard(random: SeededRandomSource(seed)),
+  );
+  addTearDown(resetCryptoForTesting);
+  final sim = await _fourAdmins();
+  final [a, b, c, d] = sim.devices;
+  await sim.change(a, const GroupIntent.leave());
+  final leave = a.group.history.head;
+  expect(await sim.drain(), isTrue);
+  for (final x in [b, c].take(acted)) {
+    await sim.change(x, GroupIntent.rename('by ${x.name}'));
+    expect(await sim.drain(), isTrue);
+  }
+  final others = [b, c, d];
+  if (acted > 0) {
+    // Invited afterwards: it never saw A leave.
+    final x = await Device.create('X');
+    sim.devices.add(x);
+    sim.invite(x, b);
+    await sim.change(b, GroupIntent.add(x.info(1)));
+    expect(await sim.drain(), isTrue);
+    others.add(x);
+  }
+  final before = _views(sim, others);
+  await _declareLost(
+    sim,
+    a,
+    leave,
+    others,
+    onlyOneTold ? [others.last] : others,
+    parent: besideTheLeave ? leave.parentId : null,
+    notice: notice,
+  );
+  expect(await sim.drain(), isTrue);
+  return (before, _views(sim, others));
+}
+
+void _declaredLostTests() {
   for (final acted in [0, 1, 2]) {
     for (final onlyOneTold in [false, true]) {
-      // With nobody having acted, who is not told cannot follow.
-      if (acted == 0 && onlyOneTold) continue;
-      test('a leave taken back after $acted others have acted'
+      test('an admin who left changes nothing by calling the leave lost, after '
+          '$acted others have acted'
           '${onlyOneTold ? ', one device told' : ''}', () async {
-        final sim = await _fourAdmins();
-        final [a, b, c, d] = sim.devices;
-        await sim.change(a, const GroupIntent.leave());
-        final leave = a.group.headId, epoch = a.group.epoch;
-        expect(await sim.drain(), isTrue);
-        for (final x in [b, c].take(acted)) {
-          await sim.change(x, GroupIntent.rename('by ${x.name}'));
-          expect(await sim.drain(), isTrue);
-        }
-        final before = sim.view(b);
-        await _declareLost(
-          sim,
-          a,
-          leave,
-          epoch,
-          [b, c, d],
-          [
-            b,
-            if (!onlyOneTold) ...[c, d],
-          ],
+        final (before, after) = await _afterDeclaredLost(
+          1,
+          acted: acted,
+          onlyOneTold: onlyOneTold,
         );
-        expect(await sim.drain(), isTrue);
-        if (acted == 0) {
-          expect(b.group.isAdmin, isFalse, reason: 'the take back counts');
-        } else {
-          expect(sim.view(b), before);
-          expect(b.group.isAdmin, isTrue);
-          final number = await sim.send(c);
-          await sim.drain();
-          expect(b.read, contains(number));
-        }
-        expect(sim.view(c), sim.view(b));
-        expect(sim.view(d), sim.view(b));
+        expect(after, before);
       });
     }
+    test('beside the leave such a notice adds nothing to the list, after '
+        '$acted others have acted', () async {
+      for (var seed = 1; seed <= 8; seed++) {
+        Future<Map<String, String>> run(bool notice) async =>
+            (await _afterDeclaredLost(
+              seed,
+              acted: acted,
+              onlyOneTold: false,
+              besideTheLeave: true,
+              notice: notice,
+            )).$2;
+        expect(await run(true), await run(false), reason: 'seed $seed');
+      }
+    });
   }
 
-  test('a leaver who is back as a plain member takes nothing back', () async {
-    final sim = await _fourAdmins();
-    final [a, b, c, d] = sim.devices;
-    await sim.change(a, const GroupIntent.leave());
-    final leave = a.group.headId, epoch = a.group.epoch;
-    expect(await sim.drain(), isTrue);
-    await sim.change(b, GroupIntent.add(a.info(1)));
-    expect(await sim.drain(), isTrue);
-    await sim.change(c, const GroupIntent.rename('c'));
-    expect(await sim.drain(), isTrue);
-    final before = sim.view(b);
-    await _declareLost(sim, a, leave, epoch, [b], [b, c, d], role: 1);
-    expect(await sim.drain(), isTrue);
-    for (final x in [b, c, d]) {
-      expect(sim.view(x), before, reason: x.name);
-    }
-  });
-
-  test('what somebody who was there has done since counts also on a branch '
-      'which lost', () async {
-    for (var seed = 1; seed <= 8; seed++) {
-      overrideCryptoForTesting(
-        CryptoRoot.standard(random: SeededRandomSource(seed)),
-      );
-      addTearDown(resetCryptoForTesting);
+  test('nor in a young group whose first records are all of the one who '
+      'left', () async {
+    for (final days in [0, 8]) {
       final sim = Sim();
-      await sim.existingGroup(['A', 'B']);
-      final [a, b] = sim.devices;
+      await sim.existingGroup(['A']);
+      final a = sim.devices.first;
+      for (final name in ['B', 'C', 'D']) {
+        final d = await Device.create(name);
+        sim.devices.add(d);
+        sim.invite(d, a);
+        await sim.change(a, GroupIntent.add(d.info(1)));
+        expect(await sim.drain(), isTrue);
+      }
+      final [_, b, c, d] = sim.devices;
       await sim.change(a, GroupIntent.setAdmin(b.id, true));
-      final x = await Device.create('X');
-      sim.devices.add(x);
-      sim.invite(x, a);
-      await sim.change(a, GroupIntent.add(x.info(1)));
-      await sim.change(a, GroupIntent.setAdmin(x.id, true));
+      await sim.change(a, GroupIntent.setAdmin(c.id, true));
       expect(await sim.drain(), isTrue);
+      sim.now += Duration(days: days).inMilliseconds;
+      for (final x in sim.devices) {
+        await x.group.settle(nowMs: sim.now);
+      }
       await sim.change(a, const GroupIntent.leave());
-      final leave = a.group.headId, epoch = a.group.epoch;
+      final leave = a.group.history.head;
       expect(await sim.drain(), isTrue);
-      // Both rename alike at once: B has nothing to repeat if its own loses.
-      await sim.change(b, const GroupIntent.rename('same'));
-      await sim.change(x, const GroupIntent.rename('same'));
+      final before = _views(sim, [b, c, d]);
+      await _declareLost(sim, a, leave, [b, d], [b, c, d]);
       expect(await sim.drain(), isTrue);
-      final before = sim.view(b);
-      await _declareLost(sim, a, leave, epoch, [b], [b]);
-      expect(await sim.drain(), isTrue);
-      expect(sim.view(b), before, reason: 'seed $seed');
+      expect(_views(sim, [b, c, d]), before, reason: '$days days');
     }
   });
+}
 
-  test('who was added in the run which ends with the leave counts for nobody, '
-      'also on the device of another one added by it', () async {
-    final sim = await _fourAdmins();
-    final [a, b, c, d] = sim.devices;
-    final x = await Device.create('X'), y = await Device.create('Y');
-    sim.devices.addAll([x, y]);
-    sim.invite(x, a);
-    await sim.change(a, GroupIntent.add(x.info(1)));
-    expect(await sim.drain(), isTrue);
-    await sim.change(a, GroupIntent.setAdmin(x.id, true));
-    expect(await sim.drain(), isTrue);
-    sim.invite(y, a);
-    await sim.change(a, GroupIntent.add(y.info(1)));
-    expect(await sim.drain(), isTrue);
-    await sim.change(a, const GroupIntent.leave());
-    final leave = a.group.headId, epoch = a.group.epoch;
-    expect(await sim.drain(), isTrue);
-    await sim.change(x, const GroupIntent.rename('by X'));
-    expect(await sim.drain(), isTrue);
-    await _declareLost(sim, a, leave, epoch, [b, c, d, x, y], [b, c, d, x, y]);
-    expect(await sim.drain(), isTrue);
-    for (final other in [c, d, x, y]) {
-      expect(sim.view(other), sim.view(b), reason: other.name);
-    }
-  });
+/// One admin; the list which removes C overtakes the rename before it, which
+/// comes [after] that. Whether B reads what C wrote under the older one.
+Future<bool> _readUnderOvertaken(Duration after) async {
+  final sim = Sim();
+  await sim.existingGroup(['A', 'B', 'C']);
+  final [a, b, c] = sim.devices;
+  final secret = crypto.random.bytes(32);
+  final two = await _box(
+    a,
+    b,
+    _list([a.info(0), b.info(1), c.info(1)], 2, secret: secret),
+  );
+  final three = await _box(a, b, _list([a.info(0), b.info(1)], 3));
+  b.mailbox.add((control: true, bytes: three, message: -1));
+  await sim.fetch(b);
+  // After a restart the list in force is where its history begins.
+  sim.store(b);
+  sim.restart(b);
+  sim.now += after.inMilliseconds;
+  b.mailbox.add((control: true, bytes: two, message: -1));
+  await sim.fetch(b);
+  final session = GroupCryptoSession.empty(simGroupId);
+  await session.installEpoch(2, secret, [a.id, b.id, c.id]);
+  try {
+    await b.group.decrypt(
+      await session.encrypt([1], myMemberIdHex: c.id, mySignSeed: c.seed),
+    );
+    return true;
+  } on GroupUnknownEpochException {
+    return false;
+  }
 }
 
 /// B removes A, others go on, and [after] that a list of A's arrives which was
@@ -397,8 +429,23 @@ Future<bool> _sentWhileBeingRemoved(Duration after) async {
 }
 
 void main() {
-  _takeBackTests();
+  _declaredLostTests();
 
+  test('who an admin brought in and then left by changes which lost learns it '
+      'from another admin', () async {
+    for (final late in [false, true]) {
+      var won = 0;
+      for (var seed = 1; seed <= 8; seed++) {
+        if (await _redoneAfterALostLeave(seed, late: late)) won++;
+      }
+      expect(won, isPositive);
+    }
+  });
+
+  test('where there was always one admin, a list which comes late holds no '
+      'message back', () async {
+    expect(await _readUnderOvertaken(const Duration(hours: 2)), isTrue);
+  });
   test('what an honest member wrote under a losing change is not read after '
       'its removal, if the change comes more than an hour late', () async {
     expect(await _sentWhileBeingRemoved(const Duration(days: 1)), isFalse);
@@ -423,21 +470,6 @@ void main() {
       'A',
       'C',
     ]);
-  });
-
-  test(
-    'a leave which lost is taken back, also from who was added by it',
-    () async {
-      for (var seed = 1; seed <= 8; seed++) {
-        await _leaveTakenBack(seed, renames: 0);
-      }
-    },
-  );
-
-  test('also when that one has changed the group since', () async {
-    for (var seed = 1; seed <= 8; seed++) {
-      await _leaveTakenBack(seed, renames: 3);
-    }
   });
 
   test(

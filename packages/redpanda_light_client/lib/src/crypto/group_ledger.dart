@@ -20,6 +20,7 @@ import 'package:redpanda_light_client/src/crypto/group_view.dart';
 import 'package:redpanda_light_client/src/crypto/group_wire.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
+import 'package:redpanda_light_client/src/logging/logger.dart';
 
 export 'package:redpanda_light_client/src/crypto/group_lines.dart';
 export 'package:redpanda_light_client/src/crypto/group_outbox.dart';
@@ -396,6 +397,11 @@ class GroupLedger {
           if (intents.firstRequest != request) rethrow;
           intents.drop();
           outcome = GroupIntentOutcome.nothingToDo;
+        } catch (e) {
+          // The changes made so far stand: their answers still go out.
+          if (results.isEmpty) rethrow;
+          RpLog.info('GroupLedger: group $groupId not changed: $e');
+          break;
         }
       }
       results.add((intent, outcome, request));
@@ -960,6 +966,8 @@ class GroupLedger {
     payload,
     siblingPossible: _siblingPossible,
     held: (recordId, sender) =>
+        // Without a second admin nothing can have competed.
+        _siblingPossible &&
         history.cameLate(recordId, lateAfterMs) &&
         !_view.members.any((m) => m.memberIdHex == sender),
   );

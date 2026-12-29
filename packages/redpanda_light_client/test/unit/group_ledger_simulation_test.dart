@@ -17,6 +17,47 @@ import 'support/group_sim.dart';
 
 const _committedSeeds = [1, 2, 3, 28, 137, 223];
 
+/// A device which an admin brought in and then left by changes that lost: it
+/// is on them, listed again since by that admin, and follows only who is an
+/// admin in the list it has. Returns it with one of those who stayed.
+(Device, Device)? _stranded(Sim sim) {
+  final inside = [
+    for (final d in sim.inside)
+      if (!sim.fooled(d)) d,
+  ];
+  if (inside.isEmpty) return null;
+  final newest = inside.reduce(
+    (a, b) => a.group.epoch >= b.group.epoch ? a : b,
+  );
+  final winning = {for (final r in newest.group.history.path) r.id};
+  for (final d in sim.devices) {
+    if (d.ledger == null || d == newest) continue;
+    if (!newest.group.members.any((m) => m.memberIdHex == d.id)) continue;
+    final path = d.group.history.path;
+    final head = path.lastWhere((r) => !r.isNotice);
+    if (winning.contains(head.id)) continue;
+    final leftOnIt = path.any(
+      (r) =>
+          !winning.contains(r.id) &&
+          r.signerIdHex != null &&
+          !r.isNotice &&
+          !r.lists(r.signerIdHex!),
+    );
+    if (!leftOnIt) continue;
+    for (final w in inside) {
+      if (w != d &&
+          winning.contains(w.group.headId) &&
+          w.group.isAdmin &&
+          head.adminIds.contains(w.id)) {
+        return (d, w);
+      }
+    }
+  }
+  return null;
+}
+
+var _extraSeeds = 0, _cheatedSeeds = 0;
+
 Future<List<String>> _run(int seed) async {
   // Keys and nonces too, or a seed could not be run again.
   overrideCryptoForTesting(
@@ -162,8 +203,13 @@ Future<List<String>> _run(int seed) async {
     problems.add('${sim.made} changes for $requested intents');
   }
 
+  List<Device> members() => [
+    for (final d in sim.inside)
+      if (!sim.fooled(d)) d,
+  ];
+
   void check(String when) {
-    final inside = sim.inside;
+    final inside = members();
     if (inside.isEmpty) {
       problems.add('$when: nobody is left');
       return;
@@ -182,7 +228,7 @@ Future<List<String>> _run(int seed) async {
             '${sim.view(newest)}',
           );
         }
-      } else if (!d.group.isOut && d.group.session.hasEpoch) {
+      } else if (!d.group.isOut && d.group.session.hasEpoch && !sim.fooled(d)) {
         problems.add(
           '$when: ${d.name} is out and does not know it: ${sim.view(d)} '
           'against ${sim.view(newest)}',
@@ -191,6 +237,12 @@ Future<List<String>> _run(int seed) async {
     }
   }
 
+  if (_stranded(sim) case (final device, final helper)?) {
+    sim.extraChanges++;
+    trace(() => '${device.name} is stranded, ${helper.name} changes once more');
+    await sim.change(helper, const GroupIntent.rename('once more'));
+    if (!await sim.drain()) return [...problems, 'does not come to rest'];
+  }
   check('at the end');
   problems.addAll(sim.unfinished);
   for (final d in sim.devices) {
@@ -202,16 +254,20 @@ Future<List<String>> _run(int seed) async {
       );
     }
   }
+  if (sim.extraChanges > 0) _extraSeeds++;
+  if (sim.cheats > 0) _cheatedSeeds++;
   if (problems.isNotEmpty) return problems;
-  final inside = sim.inside;
+  final inside = members();
   final ids = {for (final d in inside) d.id};
   // A message under a losing change which reached a device more than an hour
   // after the winning one, from who is not in its list, stays unread there.
   bool heldBack(Device d, int i) =>
       d.buffer.any((m) => m.message == i) &&
-      d.group.history.cameLate(sim.under[i], GroupLedger.lateAfterMs) &&
+      sim.late(d, sim.under[i], GroupLedger.lateAfterMs) &&
       !d.group.members.any((m) => m.memberIdHex == sim.senders[i]);
   for (var i = 0; i < sim.sent.length; i++) {
+    // Written under a list which only the fooled take for one.
+    if (sim.declared.contains(sim.under[i])) continue;
     for (final d in inside) {
       final sender = sim.senders[i];
       if (d.id != sender &&
@@ -285,7 +341,11 @@ void main() {
       }
     }
     // ignore: avoid_print
-    print('${seeds.length} seeds from ${seeds.first}: ${failed.length} failed');
+    print(
+      '${seeds.length} seeds from ${seeds.first}: ${failed.length} failed, '
+      '$_cheatedSeeds with a former admin cheating, '
+      '$_extraSeeds needed one more change',
+    );
     expect(failed.keys, isEmpty, reason: 'run one with GROUP_SEED=n');
   }, timeout: const Timeout(Duration(minutes: 30)));
 }
