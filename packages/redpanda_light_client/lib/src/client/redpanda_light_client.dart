@@ -408,6 +408,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// Chooses hops from those bundles; null until [cryptoReady].
   BundleHopSelector? _bundleHops;
 
+  /// False only in tests that rule out relay hops.
+  final bool _relayHops;
+
   @visibleForTesting
   BundleHopSelector? get bundleHopsForTesting => _bundleHops;
 
@@ -579,6 +582,7 @@ class RedPandaLightClient implements RedPandaClient {
           bundles: () => hopBundles.view,
           connectedNodes: () => hopBundles.connectedNodes,
           namedBy: hopBundles.namedBy,
+          relays: _relayHops,
         );
         _policyChanges = state.policy!.changes.listen((_) {
           _policyAppliedAt = _now();
@@ -823,8 +827,11 @@ class RedPandaLightClient implements RedPandaClient {
     this.handshakeTimeout = ActivePeer.handshakeTimeout,
     // T160: hold/pairing-lookup timing (tests pass short durations).
     RendezvousTiming? rendezvousTiming,
-    // Extra predicate for garlic hop candidates (tests pin local nodes).
+    // Extra predicate for garlic hop candidates (tests pin local nodes);
+    // protocol 23 only.
     bool Function(PeerStats peer)? hopCandidateFilter,
+    // False: no relays at all, on both protocols (tests that kill nodes).
+    bool relayHops = true,
     // Clock for the connection routine's time-based decisions (see [_now]).
     DateTime Function()? now,
     // Monotonic clock for abandoned response slots (see [_ResponseQueue]),
@@ -846,6 +853,7 @@ class RedPandaLightClient implements RedPandaClient {
            // fresh dial happens until the OS gives up — post-airplane-mode
            // reconnects took ~2 min even though the network was back.
            ((h, p) => Socket.connect(h, p, timeout: connectTimeout)),
+       _relayHops = relayHops,
        _peerRepository = peerRepository ?? InMemoryPeerRepository() {
     _pins = protocol24
         ? (SeedPins.parse(seedPins)..requirePinned(seeds))
@@ -853,7 +861,9 @@ class RedPandaLightClient implements RedPandaClient {
     _hopSelector = HopSelector(
       _peerRepository,
       // on protocol 24 no stored key is one of a checked key bundle
-      candidateFilter: hopCandidateFilter ?? (protocol24 ? (_) => false : null),
+      candidateFilter: relayHops
+          ? hopCandidateFilter ?? (protocol24 ? (_) => false : null)
+          : (_) => false,
       nodeScorer: _nodeScorer,
       // a peer list proves no identity
       nodeIdAt: protocol24
