@@ -80,7 +80,9 @@ Future<OpenedControl> openGroupControl(
   );
 }
 
-/// Whoever of those who come into question signed [opened].
+/// Whoever of those who come into question signed [opened]: admins of the
+/// parent, of a valid record (the inviter's among them) and, last, those the
+/// list itself names.
 Future<String?> signerOf(OpenedControl opened, GroupHistory history) async {
   final rotation = opened.decoded.keyRotation;
   final notice = opened.decoded.removalNotice;
@@ -91,12 +93,9 @@ Future<String?> signerOf(OpenedControl opened, GroupHistory history) async {
           ...?history
               .record(rotation?.parentId ?? notice?.parentId ?? '')
               ?.adminIds,
-          for (final r in history.path) ...r.adminIds,
+          ...history.knownAdmins,
           for (final m in rotation?.members ?? const <GroupMemberInfo>[])
             if (m.isAdmin) m.memberIdHex,
-          if (notice != null)
-            for (final r in history.records)
-              for (final m in r.members) m.memberIdHex,
         };
   final verifier = crypto.signatures.verifier;
   for (final id in candidates) {

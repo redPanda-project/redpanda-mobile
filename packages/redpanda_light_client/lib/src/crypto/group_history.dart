@@ -59,11 +59,28 @@ class GroupHistory {
     // Stored records were within [maxAhead] when they arrived.
     records.forEach(_insert);
     _evict();
-    _see(_records.values);
+    _see();
   }
 
-  /// The highest epoch ever seen; the next own change goes above it.
-  int get highestEpoch => _highestEpoch;
+  /// The highest epoch of a valid record ever seen; the next own change goes
+  /// above it.
+  int get highestEpoch {
+    _see();
+    return _highestEpoch;
+  }
+
+  /// Who is an admin in a valid record.
+  Set<String> get knownAdmins => {
+    for (final r in _records.values)
+      if (isValid(r.id)) ...r.adminIds,
+  };
+
+  /// Ids a limit has thrown out, not yet reported by [prune].
+  Set<String> get evicted => _evicted.toSet();
+
+  void remove(String id) {
+    if (id != _base.id && _records.remove(id) != null) _changed();
+  }
 
   /// Whether the record is held afterwards. Not held are a list without a
   /// signer, one more than [maxAhead] above the head, one which is at once
@@ -73,12 +90,14 @@ class GroupHistory {
     if (_records.containsKey(record.id)) return true;
     if (record.epoch - _headEpoch > maxAhead) return false;
     if (record.parentId != null && record.parentId == _base.parentId) {
-      _see([record]);
+      // It lost against the base, but its epoch has been used.
+      final epoch = min(record.epoch, _headEpoch + maxRaise);
+      if (epoch > _highestEpoch) _highestEpoch = epoch;
       return false;
     }
     if (_insert(record)) {
       _evict();
-      if (_records.containsKey(record.id)) _see([record]);
+      _see();
     }
     return _records.containsKey(record.id);
   }
@@ -87,11 +106,17 @@ class GroupHistory {
 
   Iterable<GroupRecord> get records => _records.values;
 
-  /// Drops the oldest waiting records beyond [max]; [prune] reports them.
+  /// Drops waiting records beyond [max], first those whose signer is an admin
+  /// in no valid one, the oldest first; [prune] reports them.
   void limitWaiting(int max) {
     final found = waiting;
     if (found.length <= max) return;
-    found.sort((a, b) => a.receivedAtMs.compareTo(b.receivedAtMs));
+    final admins = knownAdmins;
+    int known(GroupRecord r) => admins.contains(r.signerIdHex) ? 1 : 0;
+    found.sort((a, b) {
+      final c = known(a).compareTo(known(b));
+      return c != 0 ? c : a.receivedAtMs.compareTo(b.receivedAtMs);
+    });
     for (final old in found.take(found.length - max)) {
       _records.remove(old.id);
       _evicted.add(old.id);
@@ -102,11 +127,11 @@ class GroupHistory {
   /// The head's epoch; a notice about a lost change does not count.
   int get _headEpoch => path.lastWhere((r) => r.lostId == null).epoch;
 
-  void _see(Iterable<GroupRecord> records) {
+  void _see() {
     final head = _headEpoch;
     if (head > _highestEpoch) _highestEpoch = head;
-    for (final r in records) {
-      if (r.lostId != null) continue;
+    for (final r in _records.values) {
+      if (r.lostId != null || !isValid(r.id)) continue;
       final epoch = min(r.epoch, head + maxRaise);
       if (epoch > _highestEpoch) _highestEpoch = epoch;
     }
@@ -398,6 +423,7 @@ class GroupHistory {
   /// A step of [settle], which is what to call. Drops what is older than
   /// [maxAgeMs] without moving the head.
   List<String> prune(int nowMs) {
+    _see();
     final limit = nowMs - maxAgeMs;
     final removed = [..._evicted];
     _evicted.clear();
@@ -521,19 +547,26 @@ typedef _Links = ({
 
 /// Whom to tell that a lost change does not hold: members listed in one but
 /// not in the head, with each change to name, as nobody knows which of them
-/// they have in force. Only changes in which the own member is an admin, and
-/// only while it is in the head's group.
+/// they have in force. Only changes in which the own member is an admin, by
+/// an admin of the head or of the list on the path they were built on, and
+/// only while the own member is in the head's group.
 List<({GroupMemberInfo member, GroupRecord lost})> strays(
   GroupHistory history,
 ) {
   final head = history.head;
   final me = history.myMemberId;
   if (head.isNotice || !head.lists(me)) return const [];
+  // By who is an admin now, or was where it competed with the path.
+  bool counts(GroupRecord r) =>
+      head.adminIds.contains(r.signerIdHex) ||
+      history.path.any(
+        (p) => p.id == r.parentId && p.adminIds.contains(r.signerIdHex),
+      );
   // The latest first; of two made at once, the one the receiver ranks higher.
   String rank(GroupRecord r) => history._rank(r.parentId, r.signerIdHex!);
   final lost =
       history.losing
-          .where((r) => !r.isNotice && r.adminIds.contains(me))
+          .where((r) => !r.isNotice && r.adminIds.contains(me) && counts(r))
           .toList()
         ..sort((a, b) {
           var c = b.epoch.compareTo(a.epoch);

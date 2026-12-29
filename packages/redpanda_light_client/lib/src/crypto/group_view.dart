@@ -12,8 +12,9 @@ class GroupView {
   List<GroupMemberInfo> members;
   String label;
 
-  /// Record and counter of the last mailbox update applied, by member id.
-  final Map<String, (String, int)> mailed = {};
+  /// Epoch, record and counter of the last mailbox update applied, by member
+  /// id.
+  final Map<String, (int, String, int)> mailed = {};
 
   GroupView(this.me, this.members, this.label);
 
@@ -57,10 +58,12 @@ class GroupView {
   static GroupMemberInfo withoutEndpoint(GroupMemberInfo m) =>
       _mailbox(m, m.ohId, null);
 
-  /// An update of [sender] under [recordId]; true if it changed something. Of
-  /// two under one record the later counter wins.
+  /// An update of [sender] under [recordId] of [epoch]; true if it changed
+  /// something. One of a lower epoch never replaces; of two under one record
+  /// the later counter wins.
   bool applyMailbox(
     String sender,
+    int epoch,
     String recordId,
     int counter,
     List<int> ohId,
@@ -69,8 +72,12 @@ class GroupView {
     final i = members.indexWhere((m) => m.memberIdHex == sender);
     if (i < 0 || sender == me) return false;
     final last = mailed[sender];
-    if (last != null && last.$1 == recordId && counter < last.$2) return false;
-    mailed[sender] = (recordId, counter);
+    if (last != null &&
+        (epoch < last.$1 ||
+            epoch == last.$1 && recordId == last.$2 && counter < last.$3)) {
+      return false;
+    }
+    mailed[sender] = (epoch, recordId, counter);
     final replaced = _mailbox(members[i], ohId, endpoint);
     if (replaced == members[i]) return false;
     members = List.of(members)..[i] = replaced;
