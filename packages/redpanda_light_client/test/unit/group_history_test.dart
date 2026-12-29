@@ -47,6 +47,15 @@ GroupRecord _rec(
   );
 }
 
+GroupRecord _gone(GroupRecord change, GroupRecord parent, String signer) =>
+    GroupRecord.removed(
+      changeId: change.id,
+      signerIdHex: _mid(signer),
+      parentId: parent.id,
+      epoch: change.epoch,
+      receivedAtMs: 0,
+    );
+
 GroupRecord _base(String spec, {int epoch = 1}) => GroupRecord(
   id: 'base:$epoch',
   epoch: epoch,
@@ -160,25 +169,43 @@ void main() {
       ]);
     });
 
-    test('a removal notice takes the receiver out, a heavier branch back', () {
+    test('a removal notice takes the receiver out, a later list back', () {
       final a = _rec(p, 'A', 'A* B+ C+ D');
-      final notice = GroupRecord(
-        id: a.id,
-        parentId: p.id,
-        signerIdHex: a.signerIdHex,
-        epoch: a.epoch,
-        receivedAtMs: 0,
-        isNotice: true,
-      );
-      expect(_head(base, [p, notice]).isNotice, isTrue);
+      final notice = _gone(a, p, 'A');
+      expect(_head(base, [p, notice]).id, notice.id);
       // A later list of an admin from before the notice counts again.
-      final back = _rec(null, 'B', 'A* B+ E+', epoch: 9, parentId: 'ee' * 16);
+      final back = _rec(null, 'B', 'A* B+ E+', epoch: 9, parentId: a.id);
       expect(_head(base, [p, notice, back]).id, back.id);
-      // The full snapshot of the same id replaces the notice, not the reverse.
-      final h = _history(base, [p, notice]);
-      expect(h.add(a), isTrue);
-      expect(h.add(notice), isFalse);
-      expect(h.head.members, a.members);
+    });
+
+    test('a forged notice does not keep the real one out', () {
+      final a = _rec(p, 'A', 'A* B+ C+ D');
+      final forged = _gone(a, p, 'F');
+      final real = _gone(a, p, 'A');
+      for (final order in [
+        [forged, real],
+        [real, forged],
+      ]) {
+        final h = _history(base, [p, ...order]);
+        expect(h.head.id, real.id);
+      }
+      // Nobody can name a notice: its id is not the change's.
+      expect(real.id, isNot(a.id));
+    });
+
+    test('no record is its own ancestor', () {
+      GroupRecord ring(String id, String parent, int epoch) => GroupRecord(
+        id: id,
+        parentId: parent,
+        signerIdHex: _mid('B'),
+        epoch: epoch,
+        members: _list('A* B+'),
+        receivedAtMs: 0,
+      );
+      final h = _history(base, [p, ring('r1', 'r2', 3), ring('r2', 'r1', 4)]);
+      expect(h.head.id, 'r2');
+      h.prune(8 * _day);
+      expect(h.path.map((r) => r.id), ['r2']);
     });
 
     test('6: ageing does not move the head', () {
@@ -193,7 +220,7 @@ void main() {
       final w3 = _rec(w2, 'C', 'A* B+ C+ D', at: 9 * _day);
       final h = _history(base, [p, w, l, w2, l2, w3]);
       expect(h.head.id, w3.id);
-      final removed = h.prune(8 * _day);
+      final removed = h.prune(8 * _day + 1);
       expect(removed, containsAll([base.id, p.id, l.id, l2.id]));
       expect(h.head.id, w3.id);
       expect(h.path.first.id, w.id);
@@ -206,25 +233,101 @@ void main() {
       expect(h.highestEpoch, 20);
     });
 
-    test('at most 32 waiting records, the oldest received go first', () {
+    test('a child which just came does not age its parent out', () {
+      final w = _rec(p, 'A', 'A* B+ C+ D', at: 30 * _day);
+      final l = _rec(p, 'B', 'A* B+ C+ E+', at: 30 * _day);
+      final both = _history(base, [p, w, l]).head;
+      for (final [one, two] in [
+        [w, l],
+        [l, w],
+      ]) {
+        final h = _history(base, [p])..add(one);
+        expect(h.prune(30 * _day + 1000), [base.id]);
+        h.add(two);
+        expect(h.head.id, both.id);
+      }
+    });
+
+    test('at most 256 records off the path, the oldest received go first', () {
       final h = _history(base, []);
-      for (var i = 0; i < 40; i++) {
+      for (var i = 0; i < 264; i++) {
         h.add(_rec(null, 'D', 'D*', epoch: 2, tag: '$i', at: i + 1));
       }
-      expect(h.waiting.length, GroupHistory.maxWaiting);
+      expect(h.waiting.length, GroupHistory.maxOffPath);
       expect(h.waiting.every((r) => r.receivedAtMs > 8), isTrue);
+      // One which is at once the oldest is not held.
+      expect(h.add(_rec(null, 'D', 'D*', epoch: 2, tag: 'x')), isFalse);
       // The dropped ids reach the key store also after a restart.
       final back = GroupHistory.fromJson(
         jsonDecode(jsonEncode(h.toJson())) as Map<String, dynamic>,
       );
-      expect(back.prune(0).length, 8);
+      expect(back.prune(0).length, 9);
     });
 
-    test('known ids are refused, the JSON round trip keeps everything', () {
+    test('a long chain loads quickly', () {
+      var tip = p;
+      final records = [
+        p,
+        for (var i = 0; i < 300; i++) tip = _rec(tip, 'B', 'A* B+ C+'),
+      ];
+      final watch = Stopwatch()..start();
+      final h = _history(base, records);
+      expect(h.head.id, tip.id);
+      expect(h.waiting, isEmpty);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    });
+
+    test('a newcomer invited by two admins at once follows the group', () {
+      final one = _rec(p, 'B', 'A* B+ C+ X');
+      final two = _rec(p, 'C', 'A* B+ C+ X');
+      final won = _head(base, [p, one, two]);
+      final next = _rec(won, 'A', 'A* B+ C+ E X');
+      // The newcomer knows only the inviter whose change lost.
+      final inviter = won.id == one.id ? 'C' : 'B';
+      final lost = won.id == one.id ? two : one;
+      final from = _base('$inviter+ X', epoch: 0);
+      final h = _history(from, [one, two, next]);
+      expect(h.head.id, next.id);
+      expect(h.path.map((r) => r.id), [from.id, lost.id, won.id, next.id]);
+      // Ageing does not take the newcomer back.
+      h.prune(8 * _day);
+      expect(h.head.id, next.id);
+    });
+
+    test('a list without a signer is refused', () {
+      final h = _history(base, []);
+      final unsigned = GroupRecord(
+        id: 'ff' * 16,
+        epoch: 2,
+        members: _list('A*'),
+        receivedAtMs: 0,
+      );
+      expect(h.add(unsigned), isFalse);
+      expect(h.waiting, isEmpty);
+    });
+
+    test('unreadable JSON is a FormatException', () {
+      for (final read in <void Function()>[
+        () => GroupRecord.fromJson({'id': 1}),
+        () => GroupHistory.fromJson({'group': _group}),
+        () => GroupIntent.fromJson({'kind': 'remove'}),
+        () => GroupIntents.fromJson({
+          'next': 0,
+          'queue': [
+            [1],
+          ],
+          'done': <String, dynamic>{},
+        }),
+      ]) {
+        expect(read, throwsFormatException);
+      }
+    });
+
+    test('known ids change nothing, the JSON round trip keeps everything', () {
       final a = _rec(p, 'A', 'A* B+ C+ D', at: 5);
       final b = _rec(p, 'B', 'A* B+ C+ E+', at: 6);
       final h = _history(base, [p, a, b]);
-      expect(h.add(a), isFalse);
+      expect(h.add(a), isTrue);
       final json = jsonEncode(h.toJson());
       final back = GroupHistory.fromJson(
         jsonDecode(json) as Map<String, dynamic>,
@@ -238,13 +341,11 @@ void main() {
 
   group('lost changes', () {
     GroupRecord out(GroupRecord lost, String signer, {int at = 0}) =>
-        GroupRecord(
-          id: 'out:${lost.id}:${_mid(signer)}',
-          lostId: lost.id,
+        GroupRecord.lost(
+          changeId: lost.id,
           signerIdHex: _mid(signer),
           epoch: lost.epoch,
           receivedAtMs: at,
-          isNotice: true,
         );
     final lost = _rec(p, 'B', 'A* B+ C+ D E+ F');
 
@@ -351,6 +452,7 @@ void main() {
     expect(h.highestEpoch, p.epoch);
     // One which does not take over does not push the own change out of reach.
     expect(h.add(_rec(p, 'D', 'D*', epoch: p.epoch + most)), isTrue);
+    expect(h.highestEpoch, p.epoch + GroupHistory.maxRaise);
     final own = _rec(p, 'A', 'A* B+', epoch: h.highestEpoch + 1);
     expect(h.add(own), isTrue);
     expect(h.head.id, own.id);
@@ -407,6 +509,25 @@ void main() {
       expect(applyIntent(one, const GroupIntent.leave(), a), isNull);
       expect(applyIntent(one, GroupIntent.remove(a), a), isNull);
       expect(applyIntent(one, GroupIntent.setAdmin(a, false), a), isNull);
+    });
+
+    test('settle repeats what lost, not what only aged', () {
+      final start = _base('A* B+');
+      final first = _rec(null, 'A', 'A* B+ C', epoch: 2);
+      final second = _rec(first, 'A', 'A* B+', epoch: 3);
+      final h = _history(start, [first, second]);
+      final intents = GroupIntents()
+        ..add(GroupIntent.add(_list('C').single))
+        ..add(GroupIntent.remove(c))
+        ..add(const GroupIntent.rename('h'));
+      intents
+        ..done(first.id)
+        ..done(second.id)
+        ..done('gone');
+      expect(h.settle(intents, 8 * _day), containsAll([start.id, first.id]));
+      expect(intents.queued.map((i) => i.toJson()['kind']), ['rename']);
+      h.settle(intents, 9 * _day);
+      expect(intents.queued, hasLength(1));
     });
 
     test('lost records give their intents back in order, also after a '
@@ -489,25 +610,23 @@ void main() {
           final from = random.nextInt(4) == 0 || record.adminIds.isEmpty
               ? _mid(pick(names))
               : pick(record.adminIds.toList());
-          records['out:${record.id}:$from'] = GroupRecord(
-            id: 'out:${record.id}:$from',
-            lostId: record.id,
+          records['out:${record.id}:$from'] = GroupRecord.lost(
+            changeId: record.id,
             signerIdHex: from,
             epoch: record.epoch,
             receivedAtMs: record.receivedAtMs,
-            isNotice: true,
           );
         }
-        records[record.id] = kind == 1
-            ? GroupRecord(
-                id: record.id,
+        final held = kind == 1
+            ? GroupRecord.removed(
+                changeId: record.id,
+                signerIdHex: record.signerIdHex!,
                 parentId: record.parentId,
-                signerIdHex: record.signerIdHex,
                 epoch: record.epoch,
                 receivedAtMs: record.receivedAtMs,
-                isNotice: true,
               )
             : record;
+        records[held.id] = held;
       }
       final list = records.values.toList();
       final first = _history(start, list);
@@ -525,6 +644,46 @@ void main() {
       for (var day = 7; day < 24; day += 2) {
         first.prune(day * _day);
         expect(first.head.id, head, reason: 'seed $seed, day $day');
+      }
+    }
+  });
+
+  test('adding and ageing mixed leave every device with the same head', () {
+    for (var seed = 0; seed < 300; seed++) {
+      final random = Random(seed);
+      final start = _base('A* B+ C+ D');
+      final made = [p];
+      for (var i = 0; i < 3 + random.nextInt(10); i++) {
+        final parent = random.nextBool()
+            ? made.last
+            : made[random.nextInt(made.length)];
+        final admins = [
+          for (final m in parent.members)
+            if (m.isAdmin) m.displayName,
+        ];
+        final signer = admins[random.nextInt(admins.length)];
+        final spec = [
+          '$signer+',
+          for (final n in ['A', 'B', 'C', 'D', 'E'])
+            if (n != signer && random.nextBool()) random.nextBool() ? '$n+' : n,
+        ].join(' ');
+        made.add(_rec(parent, signer, spec, tag: '$i'));
+      }
+      String? head;
+      for (var device = 0; device < 4; device++) {
+        final h = _history(start, []);
+        // Everything arrives within seven days, long after the base.
+        final times = [for (final _ in made) random.nextInt(7 * _day)]..sort();
+        final order = [...made]..shuffle(random);
+        for (var i = 0; i < order.length; i++) {
+          final at = 30 * _day + times[i];
+          h.add(GroupRecord.fromJson({...order[i].toJson(), 'at': at}));
+          if (random.nextBool()) h.prune(at);
+        }
+        head ??= h.head.id;
+        expect(h.head.id, head, reason: 'seed $seed, device $device');
+        h.prune(60 * _day);
+        expect(h.head.id, head, reason: 'seed $seed, aged');
       }
     }
   });

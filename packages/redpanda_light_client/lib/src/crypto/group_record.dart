@@ -35,10 +35,22 @@ GroupMemberInfo groupMemberWithRole(GroupMemberInfo m, int role) =>
       role: role,
     );
 
+/// Runs [read] on stored JSON; whatever is wrong with it is a
+/// [FormatException].
+T readingJson<T>(T Function() read) {
+  try {
+    return read();
+  } on FormatException {
+    rethrow;
+  } catch (e) {
+    throw FormatException('unreadable group state: $e');
+  }
+}
+
 /// One snapshot of a group.
 class GroupRecord {
   /// Hex, see [idOf]; `base:<epoch>` for a snapshot taken from the database,
-  /// which no other record can name.
+  /// which no other record can name, and `gone:`/`out:` for notices.
   final String id;
   final String? parentId;
   final String? signerIdHex;
@@ -65,6 +77,38 @@ class GroupRecord {
     this.isNotice = false,
     this.lostId,
   });
+
+  /// The receiver was removed by the change [changeId]. Its id is one that no
+  /// record can name as parent, and each signer has their own.
+  GroupRecord.removed({
+    required String changeId,
+    required String signerIdHex,
+    String? parentId,
+    required int epoch,
+    required int receivedAtMs,
+  }) : this(
+         id: 'gone:$changeId:$signerIdHex',
+         parentId: parentId,
+         signerIdHex: signerIdHex,
+         epoch: epoch,
+         receivedAtMs: receivedAtMs,
+         isNotice: true,
+       );
+
+  /// The change [changeId], which lists the receiver, lost.
+  GroupRecord.lost({
+    required String changeId,
+    required String signerIdHex,
+    required int epoch,
+    required int receivedAtMs,
+  }) : this(
+         id: 'out:$changeId:$signerIdHex',
+         lostId: changeId,
+         signerIdHex: signerIdHex,
+         epoch: epoch,
+         receivedAtMs: receivedAtMs,
+         isNotice: true,
+       );
 
   static String idOf(String groupIdHex, List<int> controlBytes) => HEX.encode(
     crypto.digest
@@ -96,18 +140,20 @@ class GroupRecord {
     if (lostId != null) 'lost': lostId,
   };
 
-  factory GroupRecord.fromJson(Map<String, dynamic> j) => GroupRecord(
-    id: j['id'] as String,
-    parentId: j['parent'] as String?,
-    signerIdHex: j['signer'] as String?,
-    epoch: j['epoch'] as int,
-    members: [
-      for (final m in j['members'] as List)
-        groupMemberFromJson(m as Map<String, dynamic>),
-    ],
-    name: j['name'] as String,
-    receivedAtMs: j['at'] as int,
-    isNotice: j['notice'] == true,
-    lostId: j['lost'] as String?,
+  factory GroupRecord.fromJson(Map<String, dynamic> j) => readingJson(
+    () => GroupRecord(
+      id: j['id'] as String,
+      parentId: j['parent'] as String?,
+      signerIdHex: j['signer'] as String?,
+      epoch: j['epoch'] as int,
+      members: [
+        for (final m in j['members'] as List)
+          groupMemberFromJson(m as Map<String, dynamic>),
+      ],
+      name: j['name'] as String,
+      receivedAtMs: j['at'] as int,
+      isNotice: j['notice'] == true,
+      lostId: j['lost'] as String?,
+    ),
   );
 }
