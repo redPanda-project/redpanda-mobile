@@ -763,7 +763,11 @@ class RedPandaLightClient implements RedPandaClient {
       _handleBackoff(address);
       return;
     }
-    if (!established) _noteFailedDial(address, since: dialledAt);
+    if (!established) {
+      _noteFailedDial(address, since: dialledAt);
+    } else if (!_disconnected) {
+      _failedDials.lost(address, nodeId: peer.discoveredNodeId);
+    }
     if (ruled) {
       _handleBackoff(address);
     } else {
@@ -876,6 +880,8 @@ class RedPandaLightClient implements RedPandaClient {
           : null,
       softExclude: _ownMailboxHosts,
       dialFailing: _failedDials.failing,
+      // on protocol 23 a failed dial alone does not put a node aside
+      downNodes: () => _failedDials.downNodes(failedDialsToo: protocol24),
       connectedNodeIds: () => {
         for (final peer in _sendablePeers) ?peer.discoveredNodeId,
       },
@@ -1361,7 +1367,7 @@ class RedPandaLightClient implements RedPandaClient {
               final wasConnected = _currentStatus == ConnectionStatus.connected;
               if (status == ConnectionStatus.connected) {
                 established = true;
-                _failedDials.connected(address);
+                _failedDials.connected(address, nodeId: peer.discoveredNodeId);
                 _diagConnUp(peer, identityChanged: _noteIdentity(peer));
                 _renewal?.consider(peer);
                 if (peer.identity case final identity?) {
@@ -1392,6 +1398,7 @@ class RedPandaLightClient implements RedPandaClient {
             onDisconnect: () {
               _responses.remove(peer)?.close();
               _hopBundles?.closed(peer);
+              _failedDials.closed(address);
               _diagConnDown(
                 peer,
                 intentional: _intentionalDisconnects.contains(address),
@@ -1685,6 +1692,15 @@ class RedPandaLightClient implements RedPandaClient {
   /// The relay scores, to seed round trips (tests).
   @visibleForTesting
   NodeScorer get nodeScorerForTesting => _nodeScorer;
+
+  /// Ends the connection to [address] as the client does by its own choice
+  /// (tests).
+  @visibleForTesting
+  void replacePeerForTesting(String address) => _replacePeer(_peers[address]!);
+
+  /// The nodes to avoid as relays for having gone down (tests).
+  @visibleForTesting
+  Set<String> get downNodesForTesting => _hopSelector.downNodes!();
 
   /// [FailedDials.failing] of [address] (tests).
   @visibleForTesting
