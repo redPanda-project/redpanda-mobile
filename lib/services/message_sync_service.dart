@@ -46,6 +46,7 @@ class MessageSyncService {
   final OutboxService _outbox;
 
   final _overflowController = StreamController<OhMailboxUpdate>.broadcast();
+  final _newMessageController = StreamController<NewMessage>.broadcast();
   StreamSubscription<DecryptedMessage>? _messageSub;
   StreamSubscription<StateUpdate>? _stateSub;
   StreamSubscription<List<String>>? _conversationIdsSub;
@@ -84,6 +85,10 @@ class MessageSyncService {
 
   /// Mailbox overflow warnings; the chat UI surfaces these to the user.
   Stream<OhMailboxUpdate> get overflowEvents => _overflowController.stream;
+
+  /// Incoming messages that were stored for the first time (not a
+  /// re-delivery), for the in-app strip. Carries the text: do not log it.
+  Stream<NewMessage> get newMessages => _newMessageController.stream;
 
   /// Hands the stored crypto state to the client; see [CryptoStateStore].
   Future<void> restoreCryptoState() => _cryptoState.restore();
@@ -217,13 +222,14 @@ class MessageSyncService {
       // Without a channel association the message cannot be shown anywhere.
       return;
     }
+    var stored = false;
     await _db.transaction(() async {
       // T251: a group message can still be on its way when the group is left.
       if (msg.senderMemberIdHex != null &&
           !await _groups.isGroup(conversationId)) {
         return;
       }
-      await _messages.insertIncomingIfNew(
+      stored = await _messages.insertIncomingIfNew(
         messageId: msg.id,
         conversationId: conversationId,
         content: msg.content,
@@ -233,6 +239,16 @@ class MessageSyncService {
         senderMemberId: msg.senderMemberIdHex,
       );
     });
+    // After the commit, so the strip never announces a row that rolled back.
+    if (stored && !_newMessageController.isClosed) {
+      _newMessageController.add(
+        NewMessage(
+          conversationId: conversationId,
+          content: msg.content,
+          senderMemberId: msg.senderMemberIdHex,
+        ),
+      );
+    }
   }
 
   /// Persists cursor/expiry after fetches and renewals; forwards overflow.
@@ -454,7 +470,23 @@ class MessageSyncService {
   Future<void> dispose() async {
     await stop();
     await _overflowController.close();
+    await _newMessageController.close();
   }
+}
+
+/// A message that was just stored for the first time.
+class NewMessage {
+  final String conversationId;
+  final String content;
+
+  /// Hex member id for a group message, null in 1:1 chats.
+  final String? senderMemberId;
+
+  const NewMessage({
+    required this.conversationId,
+    required this.content,
+    this.senderMemberId,
+  });
 }
 
 final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
@@ -471,6 +503,10 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
 });
 
 /// Mailbox overflow warnings for the UI.
+final newMessagesProvider = Provider<Stream<NewMessage>>((ref) {
+  return ref.watch(messageSyncServiceProvider).newMessages;
+});
+
 final mailboxOverflowProvider = StreamProvider<OhMailboxUpdate>((ref) {
   return ref.watch(messageSyncServiceProvider).overflowEvents;
 });
