@@ -198,6 +198,12 @@ class GroupCryptoSession {
   /// True once an epoch is installed and messages can be sent/received.
   bool get hasEpoch => _epoch > 0 && _outerKey != null;
 
+  /// Record of the current keys; null while there are none.
+  String? get recordId => _recordId;
+
+  /// Whether the keys of [id] are here.
+  bool holds(String id) => id == _recordId || _kept.containsKey(id);
+
   /// Installs epoch [newEpoch] from its 32-byte [secret]: derives the outer
   /// key and one chain seed per member in [memberIdsHex], keeps the previous
   /// keys and lets the secret go out of scope (Decision 3).

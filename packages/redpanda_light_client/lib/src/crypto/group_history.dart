@@ -80,6 +80,22 @@ class GroupHistory {
     return _records.containsKey(record.id);
   }
 
+  GroupRecord? record(String id) => _records[id];
+
+  Iterable<GroupRecord> get records => _records.values;
+
+  /// Drops the oldest waiting records beyond [max]; [prune] reports them.
+  void limitWaiting(int max) {
+    final found = waiting;
+    if (found.length <= max) return;
+    found.sort((a, b) => a.receivedAtMs.compareTo(b.receivedAtMs));
+    for (final old in found.take(found.length - max)) {
+      _records.remove(old.id);
+      _evicted.add(old.id);
+    }
+    _changed();
+  }
+
   /// The head's epoch; a notice about a lost change does not count.
   int get _headEpoch => path.lastWhere((r) => r.lostId == null).epoch;
 

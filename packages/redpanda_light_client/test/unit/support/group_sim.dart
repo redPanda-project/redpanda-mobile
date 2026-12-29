@@ -1,0 +1,283 @@
+/// Devices of one group around real [GroupLedger]s and simulated mailboxes.
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:hex/hex.dart';
+
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
+import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
+import 'package:redpanda_light_client/src/crypto/group_intents.dart';
+import 'package:redpanda_light_client/src/crypto/group_ledger.dart';
+import 'package:redpanda_light_client/src/domain/group_state.dart';
+
+final simGroupId = 'ab' * 32;
+const simBudgets = (plain: 100000, acked: 100000);
+
+/// A control box or a group message in a mailbox.
+typedef Mail = ({bool control, Uint8List bytes, int message});
+
+class Device {
+  final String name;
+  final String id;
+  final Uint8List seed;
+  final Uint8List x25519Priv;
+  final String x25519Pub;
+
+  GroupLedger? ledger;
+  GroupRegistration? registration;
+  String? stored;
+  int storedEpoch = 0;
+  bool online = true;
+  final List<Mail> mailbox = [];
+
+  /// Taken from the mailbox since the last store: back after a crash.
+  final List<Mail> unstored = [];
+  final List<Mail> buffer = [];
+  final Set<int> read = {};
+
+  Device(this.name, this.id, this.seed, this.x25519Priv, this.x25519Pub);
+
+  GroupMemberInfo info(int role) => GroupMemberInfo(
+    memberIdHex: id,
+    displayName: name,
+    ohId: List.filled(20, name.codeUnitAt(0)),
+    ohEndpoint: '127.0.0.1:4000',
+    x25519PubHex: x25519Pub,
+    role: role,
+  );
+
+  static Future<Device> create(String name) async {
+    final sign = await crypto.signatures.signer.generateKeyPair();
+    final dh = await crypto.e2e.dh.generateKeyPair();
+    return Device(
+      name,
+      HEX.encode(sign.publicKey.bytes),
+      Uint8List.fromList(sign.privateKey.bytes),
+      Uint8List.fromList(dh.privateKey.bytes),
+      HEX.encode(dh.publicKey.bytes),
+    );
+  }
+
+  GroupLedger get group => ledger!;
+}
+
+class Sim {
+  final List<Device> devices = [];
+  int now = 1000000;
+  int made = 0;
+
+  /// Message number → who was listed by its sender when it was sent.
+  final List<Set<String>> sent = [];
+  final List<String> senders = [];
+
+  /// `sender/record/counter` → message number.
+  final Map<String, int> counters = {};
+  final List<String> problems = [];
+
+  /// Why a device threw a message away, by `device number`.
+  final Map<String, String> dropped = {};
+
+  Device device(String id) => devices.firstWhere((d) => d.id == id);
+
+  /// A group as today's app has stored it: epoch 1, the first one admin.
+  Future<void> existingGroup(List<String> names) async {
+    for (final name in names) {
+      devices.add(await Device.create(name));
+    }
+    final list = [for (final (i, d) in devices.indexed) d.info(i == 0 ? 0 : 1)];
+    final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
+    for (final (i, d) in devices.indexed) {
+      final session = GroupCryptoSession.empty(simGroupId);
+      await session.installEpoch(1, secret, [
+        for (final m in list) m.memberIdHex,
+      ]);
+      _register(d, list, 1, session.toJson(), i == 0);
+    }
+  }
+
+  void _register(
+    Device d,
+    List<GroupMemberInfo> members,
+    int epoch,
+    String? state,
+    bool admin,
+  ) {
+    d.registration = GroupRegistration(
+      groupId: simGroupId,
+      label: 'group',
+      isAdmin: admin,
+      myMemberIdHex: d.id,
+      mySignSeed: d.seed,
+      myX25519Priv: d.x25519Priv,
+      keyEpoch: epoch,
+      members: members,
+      cryptoStateJson: state,
+    );
+    d.ledger = GroupLedger.open(d.registration!, nowMs: now);
+    store(d);
+  }
+
+  /// A newcomer who has accepted the invitation of [admin].
+  void invite(Device d, Device admin) {
+    if (d.ledger != null) return;
+    _register(d, [admin.info(0), d.info(1)], 0, null, false);
+  }
+
+  void store(Device d) {
+    d.stored = d.group.toJson();
+    d.storedEpoch = d.group.epoch;
+    d.unstored.clear();
+  }
+
+  /// Back to what was stored.
+  void restart(Device d) {
+    final r = d.registration!;
+    d.ledger = GroupLedger.open(
+      GroupRegistration(
+        groupId: r.groupId,
+        label: r.label,
+        isAdmin: r.isAdmin,
+        myMemberIdHex: r.myMemberIdHex,
+        mySignSeed: r.mySignSeed,
+        myX25519Priv: r.myX25519Priv,
+        keyEpoch: r.keyEpoch,
+        members: r.members,
+        cryptoStateJson: d.stored,
+      ),
+      nowMs: now,
+    );
+    d.mailbox.addAll(d.unstored);
+    d.unstored.clear();
+  }
+
+  Future<void> deliver(Device d, int index, {bool keep = false}) async {
+    final mail = d.mailbox[index];
+    if (!keep) {
+      d.mailbox.removeAt(index);
+      d.unstored.add(mail);
+    }
+    if (mail.control) {
+      await d.group.receive(mail.bytes, nowMs: now);
+      for (final held in List.of(d.buffer)) {
+        d.buffer.remove(held);
+        await _read(d, held);
+      }
+    } else {
+      await _read(d, mail);
+    }
+  }
+
+  Future<void> _read(Device d, Mail mail) async {
+    try {
+      final r = await d.group.decrypt(mail.bytes);
+      final key = '${r.senderMemberIdHex}/${r.recordId}/${r.counter}';
+      final other = counters.putIfAbsent(key, () => mail.message);
+      if (other != mail.message) problems.add('counter used twice: $key');
+      d.read.add(mail.message);
+    } on GroupUnknownEpochException {
+      d.buffer.add(mail);
+    } catch (e) {
+      // A second delivery, or a message for others.
+      dropped['${d.name} ${mail.message}'] = '$e';
+    }
+  }
+
+  Future<void> fetch(Device d) async {
+    while (d.mailbox.isNotEmpty) {
+      await deliver(d, 0);
+    }
+  }
+
+  Future<void> work(Device d) async {
+    final results = await d.group.workIntents(budgets: simBudgets, nowMs: now);
+    made += results.where((r) => r.$2 == GroupIntentOutcome.made).length;
+  }
+
+  /// Fetch, then carry out [intent], as the app does it.
+  Future<void> change(Device d, GroupIntent intent) async {
+    d.group.request(intent);
+    await fetch(d);
+    await work(d);
+    store(d);
+  }
+
+  /// Deposits what can go out; [confirm] says whether the confirmation of a
+  /// box arrives.
+  void flush(Device d, {bool Function()? confirm}) {
+    for (final b in d.group.sendable(storedEpoch: d.storedEpoch)) {
+      device(
+        b.memberIdHex,
+      ).mailbox.add((control: true, bytes: b.box, message: -1));
+      if (confirm == null || confirm()) {
+        d.group.confirmed(b.recordId, b.memberIdHex);
+      } else {
+        d.group.attempted(b.recordId, b.memberIdHex, acked: true);
+      }
+    }
+  }
+
+  /// Stored first, as the app does, then sent to everybody listed.
+  Future<int?> send(Device d) async {
+    if (d.ledger == null || d.group.isOut || !d.group.session.hasEpoch) {
+      return null;
+    }
+    final number = sent.length;
+    final Uint8List bytes;
+    try {
+      bytes = await d.group.encrypt(utf8.encode('$number'));
+    } on StateError {
+      return null;
+    }
+    store(d);
+    sent.add({for (final m in d.group.members) m.memberIdHex});
+    senders.add(d.id);
+    for (final m in d.group.members) {
+      if (m.memberIdHex == d.id) continue;
+      device(
+        m.memberIdHex,
+      ).mailbox.add((control: false, bytes: bytes, message: number));
+    }
+    return number;
+  }
+
+  bool get quiet => devices.every(
+    (d) =>
+        d.mailbox.isEmpty &&
+        (d.ledger == null ||
+            d.group.sendable(storedEpoch: d.storedEpoch).isEmpty &&
+                d.group.intents.queued.isEmpty),
+  );
+
+  /// Everybody online until nothing is left to do.
+  Future<bool> drain() async {
+    for (var round = 0; round < 60; round++) {
+      for (final d in devices) {
+        d.online = true;
+        if (d.ledger == null) continue;
+        await fetch(d);
+        await work(d);
+        store(d);
+        flush(d);
+        store(d);
+      }
+      if (quiet) return true;
+    }
+    return false;
+  }
+
+  String view(Device d) {
+    final g = d.group;
+    final list = [
+      for (final m in g.members) '${device(m.memberIdHex).name}${m.role}',
+    ]..sort();
+    return '${list.join(' ')} "${g.label}" e${g.epoch}';
+  }
+
+  /// Those who are in, by the views of the devices themselves.
+  List<Device> get inside => [
+    for (final d in devices)
+      if (d.ledger != null && !d.group.isOut && d.group.session.hasEpoch) d,
+  ];
+}

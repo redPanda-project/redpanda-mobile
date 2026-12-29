@@ -1,0 +1,813 @@
+/// Everything one device keeps of one group: keys, records, intents and the
+/// sealed boxes still to be sent. No sockets and no timers; the caller says
+/// what time it is and moves the bytes.
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:hex/hex.dart';
+import 'package:redpanda_light_client/src/crypto/api/api.dart';
+import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
+import 'package:redpanda_light_client/src/crypto/group_control.dart';
+import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
+import 'package:redpanda_light_client/src/crypto/group_history.dart';
+import 'package:redpanda_light_client/src/crypto/group_intents.dart';
+import 'package:redpanda_light_client/src/crypto/group_lines.dart';
+import 'package:redpanda_light_client/src/crypto/group_outbox.dart';
+import 'package:redpanda_light_client/src/domain/group_state.dart';
+import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
+
+export 'package:redpanda_light_client/src/crypto/group_lines.dart';
+export 'package:redpanda_light_client/src/crypto/group_outbox.dart';
+
+/// The largest sealed box that goes out at all, and with a confirmation.
+typedef GroupBudgets = ({int plain, int acked});
+
+enum GroupReceipt { applied, known, dropped }
+
+enum GroupIntentOutcome { made, nothingToDo, lastAdmin, tooLarge }
+
+class GroupLedger {
+  static const int maxWaiting = 32;
+  static const int maxDropped = 1024;
+
+  final String groupId;
+  final String myMemberIdHex;
+  final Uint8List _signSeed;
+  final Uint8List _x25519Priv;
+  final GroupCryptoSession session;
+  final GroupHistory history;
+  final GroupIntents intents;
+  final GroupOutbox _outbox = GroupOutbox();
+  List<GroupMemberInfo> _members;
+  String _label;
+  String _headId;
+
+  /// Record and counter of the last mailbox update applied, by member id.
+  final Map<String, (String, int)> _mailed = {};
+
+  /// Records whose keys went, with the time: never to be added again.
+  final Map<String, int> _dropped = {};
+
+  /// `lost change:member` already told.
+  final Set<String> _told = {};
+
+  /// Records under which a message was sent: their boxes go out even if
+  /// they lose, or nobody could read it.
+  final Set<String> _used = {};
+
+  /// Notices whose signer is not known here yet, as received.
+  final List<String> _early = [];
+  static const int maxEarly = 16;
+
+  Future<void> _pending = Future.value();
+
+  GroupLedger._(
+    this.groupId,
+    this.myMemberIdHex,
+    this._signSeed,
+    this._x25519Priv,
+    this.session,
+    this.history,
+    this.intents,
+    this._members,
+    this._label,
+  ) : _headId = history.head.id;
+
+  /// From what the app has stored. Without a readable `ledger` part the
+  /// registered list is the base, so that the keys are kept.
+  factory GroupLedger.open(GroupRegistration r, {required int nowMs}) {
+    var session = GroupCryptoSession.empty(r.groupId);
+    Map<String, dynamic>? stored;
+    final json = r.cryptoStateJson;
+    if (json != null) {
+      try {
+        session = GroupCryptoSession.fromJson(r.groupId, json);
+        stored =
+            (jsonDecode(json) as Map<String, dynamic>)['ledger']
+                as Map<String, dynamic>?;
+      } catch (_) {
+        // Unreadable keys start empty, an unreadable ledger part from the base.
+      }
+    }
+    GroupLedger make(
+      GroupHistory history,
+      GroupIntents intents,
+      List<GroupMemberInfo> members,
+      String label,
+    ) => GroupLedger._(
+      r.groupId,
+      r.myMemberIdHex,
+      Uint8List.fromList(r.mySignSeed),
+      Uint8List.fromList(r.myX25519Priv),
+      session,
+      history,
+      intents,
+      members,
+      label,
+    );
+    if (stored != null) {
+      try {
+        final ledger = make(
+          GroupHistory.fromJson(stored['history'] as Map<String, dynamic>),
+          GroupIntents.fromJson(stored['intents'] as Map<String, dynamic>),
+          [
+            for (final m in stored['members'] as List)
+              groupMemberFromJson(m as Map<String, dynamic>),
+          ],
+          stored['label'] as String,
+        );
+        for (final b in stored['boxes'] as List) {
+          ledger._outbox.put(GroupBox.fromJson(b as Map<String, dynamic>));
+        }
+        for (final e in (stored['mailed'] as Map<String, dynamic>).entries) {
+          final [record, counter] = e.value as List;
+          ledger._mailed[e.key] = (record as String, counter as int);
+        }
+        ledger._dropped.addAll((stored['dropped'] as Map).cast<String, int>());
+        ledger._told.addAll((stored['told'] as List).cast<String>());
+        ledger._used.addAll((stored['used'] as List).cast<String>());
+        ledger._early.addAll((stored['early'] as List).cast<String>());
+        ledger._headId = stored['head'] as String;
+        return ledger;
+      } catch (_) {
+        // Fall through to the base.
+      }
+    }
+    final epoch = session.hasEpoch ? session.epoch : r.keyEpoch;
+    final base = GroupRecord(
+      id: session.recordId ?? 'base:$epoch',
+      epoch: epoch,
+      members: List.of(r.members),
+      name: r.label,
+      receivedAtMs: nowMs,
+    );
+    final ledger = make(
+      GroupHistory(r.groupId, r.myMemberIdHex, base),
+      GroupIntents(),
+      List.of(r.members),
+      r.label,
+    );
+    for (final MapEntry(key: id, value: box) in r.pendingRotations.entries) {
+      final member = r.members.where((m) => m.memberIdHex == id).firstOrNull;
+      if (member == null) continue;
+      ledger._outbox.put(
+        GroupBox(
+          recordId: base.id,
+          recipient: member,
+          box: Uint8List.fromList(box),
+          epoch: epoch,
+          own: true,
+          limited: false,
+        ),
+      );
+    }
+    return ledger;
+  }
+
+  /// The session with everything else under `ledger`. Key material.
+  String toJson() => jsonEncode({
+    ...jsonDecode(session.toJson()) as Map<String, dynamic>,
+    'ledger': {
+      'history': history.toJson(),
+      'intents': intents.toJson(),
+      'members': _members.map(groupMemberToJson).toList(),
+      'label': _label,
+      'head': _headId,
+      'boxes': [for (final b in _outbox.all) b.toJson()],
+      'mailed': {
+        for (final e in _mailed.entries) e.key: [e.value.$1, e.value.$2],
+      },
+      'dropped': _dropped,
+      'told': _told.toList(),
+      'used': _used.toList(),
+      'early': _early,
+    },
+  });
+
+  // ---------------------------------------------------------------- view
+
+  List<GroupMemberInfo> get members => List.unmodifiable(_members);
+  String get label => _label;
+  int get epoch => history.head.epoch;
+  String get headId => history.head.id;
+
+  bool get isOut {
+    final head = history.head;
+    return head.isNotice || head.epoch > 0 && !head.lists(myMemberIdHex);
+  }
+
+  bool get isAdmin => !isOut && history.head.adminIds.contains(myMemberIdHex);
+
+  /// With several admins, now or in a change still held, an epoch can have
+  /// two sets of keys.
+  bool get _siblingPossible =>
+      history.records.any((r) => r.adminIds.length > 1);
+
+  // ------------------------------------------------------------- changes
+
+  void request(GroupIntent intent) => intents.add(intent);
+
+  /// A change to [members] and [name] now. Throws like a key rotation.
+  Future<void> change(
+    List<GroupMemberInfo> members,
+    String name, {
+    required GroupBudgets budgets,
+    required int nowMs,
+  }) => _synchronized(() async {
+    if (!isAdmin) throw StateError('only a group admin can rotate the key');
+    if (members.length > maxGroupMembers) {
+      throw ArgumentError.value(members.length, 'members', 'too many');
+    }
+    if (!members.any((m) => m.memberIdHex == myMemberIdHex)) {
+      throw ArgumentError.value(members, 'members', 'must include the admin');
+    }
+    if (!members.any((m) => m.isAdmin)) {
+      throw ArgumentError.value(members, 'members', 'no admin would remain');
+    }
+    await _make(members, name, budgets, nowMs);
+  });
+
+  /// Carries out the queued intents, one change each.
+  Future<List<(GroupIntent, GroupIntentOutcome)>> workIntents({
+    required GroupBudgets budgets,
+    required int nowMs,
+  }) => _synchronized(() async {
+    final results = <(GroupIntent, GroupIntentOutcome)>[];
+    // Each at most once per call: what loses at once waits for the next.
+    for (var left = intents.queued.length; left > 0; left--) {
+      if (intents.queued.isEmpty) break;
+      final intent = intents.queued.first;
+      final head = history.head;
+      final next = isOut ? null : applyIntent(head, intent, myMemberIdHex);
+      var outcome = GroupIntentOutcome.made;
+      if (next == null) {
+        intents.drop();
+        outcome = isAdmin && _wouldOrphan(intent)
+            ? GroupIntentOutcome.lastAdmin
+            : GroupIntentOutcome.nothingToDo;
+      } else {
+        try {
+          if (next.members.length > maxGroupMembers) {
+            throw GroupTooLargeException(next.members.length);
+          }
+          final id = await _make(
+            next.members,
+            next.name,
+            budgets,
+            nowMs,
+            done: true,
+          );
+          results.add((intent, outcome));
+          if (headId != id) break;
+          continue;
+        } on GroupTooLargeException {
+          intents.drop();
+          outcome = GroupIntentOutcome.tooLarge;
+        }
+      }
+      results.add((intent, outcome));
+    }
+    return results;
+  });
+
+  bool _wouldOrphan(GroupIntent intent) {
+    final admins = history.head.adminIds;
+    bool only(String id) => admins.length == 1 && admins.contains(id);
+    return switch (intent) {
+      LeaveIntent() => only(myMemberIdHex),
+      RemoveMemberIntent(:final memberIdHex) => only(memberIdHex),
+      SetAdminIntent(:final memberIdHex, admin: false) => only(memberIdHex),
+      _ => false,
+    };
+  }
+
+  /// The draws are those of a key rotation so far: the secret, then one box
+  /// per listed member, again without endpoints if too large; notices last.
+  Future<String> _make(
+    List<GroupMemberInfo> list,
+    String name,
+    GroupBudgets budgets,
+    int nowMs, {
+    bool done = false,
+  }) async {
+    final parent = history.head;
+    var members = [for (final m in list) _forRotation(m)];
+    final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
+    final epoch = history.highestEpoch + 1;
+    final named =
+        !parent.id.startsWith('base:') &&
+        (parent.adminIds.length > 1 || parent.parentId != null);
+    final listed = members.any((m) => m.memberIdHex == myMemberIdHex);
+    var wire = members;
+    Future<(Uint8List, Uint8List, Map<String, Uint8List>)> seal() async {
+      final control = GroupControl.rotation(
+        KeyRotation(
+          groupSecret: secret,
+          keyEpoch: epoch,
+          members: wire,
+          groupName: name,
+          parentId: named ? parent.id : null,
+          signerIdHex: listed ? null : myMemberIdHex,
+        ),
+      ).encode();
+      final signed = await _sign(control);
+      return (control, signed, await _sealFor(signed, wire));
+    }
+
+    bool fits(Map<String, Uint8List> boxes, int budget) =>
+        boxes.values.every((b) => b.length <= budget);
+    var sealed = await seal();
+    if (!fits(sealed.$3, budgets.acked)) {
+      final full = wire;
+      wire = [
+        for (final m in members)
+          m.memberIdHex == myMemberIdHex ? m : _mailbox(m, m.ohId, null),
+      ];
+      final shorter = await seal();
+      if (fits(shorter.$3, budgets.acked) || !fits(sealed.$3, budgets.plain)) {
+        sealed = shorter;
+      } else {
+        wire = full;
+      }
+      if (!fits(sealed.$3, budgets.plain)) {
+        throw GroupTooLargeException(members.length);
+      }
+    }
+    final (control, _, boxes) = sealed;
+    final id = GroupRecord.idOf(groupId, control);
+
+    final removed = [
+      for (final m in parent.members)
+        if (m.memberIdHex != myMemberIdHex &&
+            !wire.any((w) => w.memberIdHex == m.memberIdHex))
+          _known(m),
+    ];
+    final notices = <String, Uint8List>{};
+    if (removed.isNotEmpty) {
+      final signed = await _sign(
+        GroupControl.notice(
+          RemovalNotice(
+            keyEpoch: epoch,
+            // A snapshot from the database has no id of its own on the wire.
+            parentId: parent.id.startsWith('base:')
+                ? GroupRecord.idOf(groupId, utf8.encode(parent.id))
+                : parent.id,
+            changeId: id,
+          ),
+        ).encode(),
+      );
+      notices.addAll(await _sealFor(signed, removed));
+    }
+
+    await session.addKeys(id, epoch, secret, [
+      for (final m in members) m.memberIdHex,
+    ]);
+    history.add(
+      GroupRecord(
+        id: id,
+        parentId: named ? parent.id : null,
+        signerIdHex: myMemberIdHex,
+        epoch: epoch,
+        members: wire,
+        name: name,
+        receivedAtMs: nowMs,
+      ),
+    );
+    if (done) intents.done(id);
+    for (final m in [...wire, ...removed]) {
+      final box = boxes[m.memberIdHex] ?? notices[m.memberIdHex];
+      if (box == null) continue;
+      _outbox.put(
+        GroupBox(
+          recordId: id,
+          recipient: m,
+          box: box,
+          epoch: epoch,
+          own: true,
+          limited: notices.containsKey(m.memberIdHex),
+        ),
+      );
+    }
+    // The own list keeps its endpoints, whatever was left out on the wire.
+    await _settle(nowMs, made: (id, members));
+    return id;
+  }
+
+  Future<Uint8List> _sign(Uint8List control) async {
+    final signer = crypto.signatures.signer;
+    final signature = await signer.sign(signer.privateKeyFromBytes(_signSeed), [
+      ...utf8.encode(groupId),
+      ...control,
+    ]);
+    final length = ByteData(4)..setUint32(0, control.length);
+    return (BytesBuilder()
+          ..add(length.buffer.asUint8List())
+          ..add(control)
+          ..add(signature))
+        .toBytes();
+  }
+
+  /// [signed] sealed for every other one in [to], member id → box.
+  Future<Map<String, Uint8List>> _sealFor(
+    Uint8List signed,
+    List<GroupMemberInfo> to,
+  ) async => {
+    for (final m in to)
+      if (m.memberIdHex != myMemberIdHex)
+        m.memberIdHex: await GroupCryptoSession.seal(
+          signed,
+          memberX25519Pub: HEX.decode(m.x25519PubHex),
+          groupId: groupId,
+        ),
+  };
+
+  /// Boxes of what nobody here has asked for: a member whose key is unusable
+  /// is left out instead of stopping the rest.
+  Future<void> _queue(
+    Uint8List signed,
+    Iterable<GroupMemberInfo> to,
+    String recordId,
+    int epoch,
+  ) async {
+    for (final m in to) {
+      try {
+        final box = (await _sealFor(signed, [m]))[m.memberIdHex];
+        if (box == null) continue;
+        _outbox.put(
+          GroupBox(
+            recordId: recordId,
+            recipient: _known(m),
+            box: box,
+            epoch: epoch,
+          ),
+        );
+      } catch (_) {
+        // Not a key at all.
+      }
+    }
+  }
+
+  // ------------------------------------------------------------- receive
+
+  /// A sealed control out of the own group mailbox.
+  Future<GroupReceipt> receive(List<int> payload, {required int nowMs}) =>
+      _synchronized(() async {
+        final result = await _tryReceive(payload, nowMs);
+        if (result == GroupReceipt.applied) {
+          // It may have brought who signed one of these.
+          final early = List.of(_early);
+          _early.clear();
+          for (final held in early) {
+            await _tryReceive(HEX.decode(held), nowMs);
+          }
+        }
+        return result;
+      });
+
+  Future<GroupReceipt> _tryReceive(List<int> payload, int nowMs) async {
+    try {
+      return await _receive(payload, nowMs);
+    } on AeadAuthenticationException {
+      return GroupReceipt.dropped;
+    } on FormatException {
+      return GroupReceipt.dropped;
+    }
+  }
+
+  Future<GroupReceipt> _receive(List<int> payload, int nowMs) async {
+    final signed = await GroupCryptoSession.unseal(
+      payload,
+      myX25519Priv: _x25519Priv,
+      groupId: groupId,
+    );
+    final sigLength = crypto.signatures.signatureLength;
+    if (signed.length < 4 + sigLength ||
+        4 + ByteData.sublistView(signed, 0, 4).getUint32(0) + sigLength !=
+            signed.length) {
+      throw const FormatException('sealed control: bad framing');
+    }
+    final control = Uint8List.sublistView(signed, 4, signed.length - sigLength);
+    final signature = Uint8List.sublistView(signed, signed.length - sigLength);
+    final decoded = GroupControl.decode(control);
+    final rotation = decoded.keyRotation;
+    final notice = decoded.removalNotice;
+    if (rotation == null && notice == null) return GroupReceipt.dropped;
+    if (rotation != null && rotation.members.length > maxGroupMembers) {
+      return GroupReceipt.dropped;
+    }
+    final signerId = await _signerOf(control, signature, rotation, notice);
+    if (signerId == null) {
+      // A notice carries no list: it may have overtaken the change that
+      // brought its signer.
+      if (notice != null) {
+        _early.add(HEX.encode(payload));
+        if (_early.length > maxEarly) _early.removeAt(0);
+      }
+      return GroupReceipt.dropped;
+    }
+
+    final GroupRecord record;
+    if (rotation != null) {
+      record = GroupRecord(
+        id: GroupRecord.idOf(groupId, control),
+        parentId: rotation.parentId,
+        signerIdHex: signerId,
+        epoch: rotation.keyEpoch,
+        members: rotation.members,
+        name: rotation.groupName,
+        receivedAtMs: nowMs,
+      );
+    } else if (notice!.parentId != null) {
+      record = GroupRecord.removed(
+        changeId: notice.changeId,
+        signerIdHex: signerId,
+        parentId: notice.parentId,
+        epoch: notice.keyEpoch,
+        receivedAtMs: nowMs,
+      );
+    } else {
+      record = GroupRecord.lost(
+        changeId: notice.changeId,
+        signerIdHex: signerId,
+        epoch: notice.keyEpoch,
+        receivedAtMs: nowMs,
+      );
+    }
+    if (history.record(record.id) != null ||
+        _dropped.containsKey(record.id) ||
+        session.holds(record.id)) {
+      return GroupReceipt.known;
+    }
+    if (rotation != null) {
+      final held = await session.addKeys(
+        record.id,
+        record.epoch,
+        rotation.groupSecret,
+        [for (final m in rotation.members) m.memberIdHex],
+      );
+      if (held != record.id) return GroupReceipt.known;
+    }
+    if (!history.add(record)) {
+      await session.dropKeys([record.id]);
+      return GroupReceipt.dropped;
+    }
+    history.limitWaiting(maxWaiting);
+
+    // Passed on at once, the plain bytes are not kept.
+    if (rotation != null &&
+        history.isValid(record.id) &&
+        (record.parentId != null || record.adminIds.length > 1)) {
+      await _queue(
+        signed,
+        record.members.where((m) => m.memberIdHex != signerId),
+        record.id,
+        record.epoch,
+      );
+    }
+    await _settle(nowMs);
+    return GroupReceipt.applied;
+  }
+
+  /// Whoever of those who come into question signed [control].
+  Future<String?> _signerOf(
+    Uint8List control,
+    Uint8List signature,
+    KeyRotation? rotation,
+    RemovalNotice? notice,
+  ) async {
+    final named = rotation?.signerIdHex;
+    final candidates = named != null
+        ? {named}
+        : <String>{
+            ...?history
+                .record(rotation?.parentId ?? notice?.parentId ?? '')
+                ?.adminIds,
+            for (final r in history.path) ...r.adminIds,
+            for (final m in rotation?.members ?? const <GroupMemberInfo>[])
+              if (m.isAdmin) m.memberIdHex,
+            if (notice != null)
+              for (final r in history.records)
+                for (final m in r.members) m.memberIdHex,
+          };
+    final verifier = crypto.signatures.verifier;
+    for (final id in candidates) {
+      try {
+        if (await verifier.verify(verifier.publicKeyFromBytes(HEX.decode(id)), [
+          ...utf8.encode(groupId),
+          ...control,
+        ], signature)) {
+          return id;
+        }
+      } catch (_) {
+        // Not a key at all.
+      }
+    }
+    return null;
+  }
+
+  // -------------------------------------------------------------- settle
+
+  /// What follows after records or time have moved on. To be called now and
+  /// then, so that old records go.
+  Future<void> settle({required int nowMs}) =>
+      _synchronized(() => _settle(nowMs));
+
+  Future<void> _settle(
+    int nowMs, {
+    (String, List<GroupMemberInfo>)? made,
+  }) async {
+    final before = {for (final r in history.path) r.id};
+    final removed = history.settle(intents, nowMs);
+    // Never a notice: it has no keys.
+    await session.switchTo(history.path.lastWhere((r) => !r.isNotice).id);
+    // Superseded keys on the path stay as long as the session keeps them.
+    await session.dropKeys(removed.where((id) => !before.contains(id)));
+    for (final id in removed) {
+      _dropped[id] = nowMs;
+    }
+    _dropped.removeWhere((_, at) => at < nowMs - 2 * GroupHistory.maxAgeMs);
+    while (_dropped.length > maxDropped) {
+      _dropped.remove(_dropped.keys.first);
+    }
+    final gone = removed.toSet();
+    _outbox.removeRecords(gone);
+    _used.removeAll(gone);
+    _told.removeWhere((t) => gone.contains(t.split(':').first));
+
+    final head = history.head;
+    if (head.id != _headId) {
+      _headId = head.id;
+      if (!head.isNotice) {
+        // A mailbox update may have arrived while sealing an own change.
+        _members = made != null && made.$1 == head.id
+            ? [
+                for (final m in made.$2)
+                  m.memberIdHex == myMemberIdHex ? m : _forRotation(m),
+              ]
+            : [for (final m in head.members) _withKnownEndpoint(m)];
+        if (head.name.isNotEmpty) _label = head.name;
+      }
+    }
+
+    for (final (:member, :lost) in strays(history)) {
+      if (!_told.add('${lost.id}:${member.memberIdHex}')) continue;
+      final signed = await _sign(
+        GroupControl.notice(
+          RemovalNotice(keyEpoch: lost.epoch, changeId: lost.id),
+        ).encode(),
+      );
+      await _queue(signed, [member], lost.id, lost.epoch);
+    }
+  }
+
+  // --------------------------------------------------------------- boxes
+
+  /// What can go out now, each with the recipient's newest known mailbox.
+  /// Own boxes wait until [storedEpoch] reaches theirs, and while their
+  /// change is not on the path.
+  List<GroupBox> sendable({required int storedEpoch}) {
+    final onPath = {for (final r in history.path) r.id};
+    return [
+      for (final b in _outbox.all)
+        if (!b.own ||
+            b.epoch <= storedEpoch &&
+                (onPath.contains(b.recordId) || _used.contains(b.recordId)))
+          GroupBox(
+            recordId: b.recordId,
+            recipient: _known(b.recipient),
+            box: b.box,
+            epoch: b.epoch,
+            own: b.own,
+            limited: b.limited,
+            attempts: b.attempts,
+          ),
+    ];
+  }
+
+  void confirmed(String recordId, String memberIdHex) =>
+      _outbox.confirmed(recordId, memberIdHex);
+
+  /// One submission; [acked]: it asked for a confirmation.
+  void attempted(String recordId, String memberIdHex, {required bool acked}) =>
+      _outbox.attempted(recordId, memberIdHex, acked: acked);
+
+  // --------------------------------------------------------------- lines
+
+  List<GroupChangeLine> changes() => changeLines(history.path);
+
+  /// Changes held which are not in force: their lines are to be taken back.
+  Set<String> lostIds() => {
+    for (final r in history.losing)
+      if (!r.isNotice) r.id,
+  };
+
+  // ------------------------------------------------------------ messages
+
+  Future<Uint8List> encrypt(List<int> plaintext) => _synchronized(() {
+    final id = session.recordId;
+    if (id != null) _used.add(id);
+    return session.encrypt(
+      plaintext,
+      myMemberIdHex: myMemberIdHex,
+      mySignSeed: _signSeed,
+    );
+  });
+
+  Future<GroupDecryptResult> decrypt(List<int> payload) =>
+      session.decrypt(payload, siblingPossible: _siblingPossible);
+
+  /// A mailbox update of the authenticated sender; true if it changed
+  /// something. Of two under one record the later counter wins.
+  bool applyMailbox(GroupDecryptResult from, List<int> ohId, String endpoint) {
+    final sender = from.senderMemberIdHex;
+    final i = _members.indexWhere((m) => m.memberIdHex == sender);
+    if (i < 0 || sender == myMemberIdHex) return false;
+    final last = _mailed[sender];
+    if (last != null && last.$1 == from.recordId && from.counter < last.$2) {
+      return false;
+    }
+    _mailed[sender] = (from.recordId, from.counter);
+    final replaced = _mailbox(_members[i], ohId, endpoint);
+    if (replaced == _members[i]) return false;
+    _members = List.of(_members)..[i] = replaced;
+    return true;
+  }
+
+  void setOwnMailbox(List<int> ohId, String endpoint) {
+    _members = [
+      for (final m in _members)
+        m.memberIdHex == myMemberIdHex ? _mailbox(m, ohId, endpoint) : m,
+    ];
+  }
+
+  /// A rename sent as a message, which only a sole admin does.
+  bool applyRename(String senderMemberIdHex, String name) {
+    final admins = history.head.adminIds;
+    if (admins.length != 1 || !admins.contains(senderMemberIdHex)) return false;
+    _label = name;
+    return true;
+  }
+
+  // ------------------------------------------------------------ internal
+
+  GroupMemberInfo? _live(String id) =>
+      _members.where((m) => m.memberIdHex == id).firstOrNull;
+
+  GroupMemberInfo _known(GroupMemberInfo m) {
+    final live = _live(m.memberIdHex);
+    return live?.ohId == null
+        ? m
+        : _mailbox(m, live!.ohId, live.ohEndpoint ?? m.ohEndpoint);
+  }
+
+  /// With the mailbox known here; an endpoint out of bounds is left out.
+  GroupMemberInfo _forRotation(GroupMemberInfo member) {
+    final live = _live(member.memberIdHex);
+    final newest = live?.ohId == null ? member : live!;
+    final endpoint = newest.ohEndpoint;
+    return _mailbox(
+      member,
+      newest.ohId,
+      endpoint != null && GroupControl.isValidEndpoint(endpoint)
+          ? endpoint
+          : null,
+    );
+  }
+
+  /// A list may leave endpoints out: another member keeps the known one of the
+  /// same mailbox.
+  GroupMemberInfo _withKnownEndpoint(GroupMemberInfo m) {
+    final ohId = m.ohId;
+    if (m.ohEndpoint != null ||
+        ohId == null ||
+        m.memberIdHex == myMemberIdHex) {
+      return m;
+    }
+    final known = _live(m.memberIdHex);
+    if (known?.ohId == null || HEX.encode(known!.ohId!) != HEX.encode(ohId)) {
+      return m;
+    }
+    return _mailbox(m, ohId, known.ohEndpoint);
+  }
+
+  static GroupMemberInfo _mailbox(
+    GroupMemberInfo m,
+    List<int>? ohId,
+    String? endpoint,
+  ) => GroupMemberInfo(
+    memberIdHex: m.memberIdHex,
+    displayName: m.displayName,
+    ohId: ohId,
+    ohEndpoint: endpoint,
+    x25519PubHex: m.x25519PubHex,
+    role: m.role,
+  );
+
+  Future<T> _synchronized<T>(Future<T> Function() action) {
+    final result = _pending.then((_) => action());
+    _pending = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+}
