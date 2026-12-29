@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +19,11 @@ class _FakeGroupService implements GroupService {
   GroupChangeResult result = GroupChangeResult.done;
   Object? error;
   bool successorNeeded = false;
+  bool noAdmin = false;
+
+  /// Holds [mustNameAdminFirst] back.
+  Completer<void>? preparing;
+  int prepared = 0;
   final List<String> asked = [];
 
   Future<GroupChangeResult> _answer(String what) async {
@@ -26,7 +33,17 @@ class _FakeGroupService implements GroupService {
   }
 
   @override
-  Future<bool> mustNameAdminFirst(String groupId) async => successorNeeded;
+  Future<bool> mustNameAdminFirst(String groupId) async {
+    prepared++;
+    await preparing?.future;
+    return successorNeeded;
+  }
+
+  @override
+  Future<bool> leavesNoAdmin(String groupId) async => noAdmin;
+
+  @override
+  Future<void> deleteGroup(String groupId) => _answer('delete');
 
   @override
   Future<GroupChangeResult> leaveGroup(String groupId) => _answer('leave');
@@ -288,11 +305,50 @@ void main() {
     await unmount(tester);
   });
 
-  testWidgets('a waiting leave is said instead of the button', (tester) async {
+  const unmanaged = 'Nobody will be able to manage it afterwards.';
+
+  for (final noAdmin in [true, false]) {
+    testWidgets('leaving says that nobody will manage the group: $noAdmin', (
+      tester,
+    ) async {
+      await seedGroup(db);
+      service.noAdmin = noAdmin;
+      await pumpScreen(tester);
+      await tap(tester, find.text('Leave group'));
+      expect(
+        find.textContaining(unmanaged),
+        noAdmin ? findsOneWidget : findsNothing,
+      );
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('a second tap while the dialog is prepared does nothing', (
+    tester,
+  ) async {
     await seedGroup(db);
+    service.preparing = Completer<void>();
+    await pumpScreen(tester);
+    await tap(tester, find.text('Leave group'));
+    await tap(tester, find.text('Leave group'));
+    service.preparing!.complete();
+    await settle(tester);
+    expect(service.prepared, 1);
+    expect(find.text('Leave group?'), findsOneWidget);
+
+    // Once closed, it can be asked for again.
+    await tap(tester, find.text('Cancel'));
+    await tap(tester, find.text('Leave group'));
+    expect(service.prepared, 2);
+    await unmount(tester);
+  });
+
+  testWidgets('a waiting leave is said instead of the button', (tester) async {
+    await seedGroup(db, hasQueued: true);
     await pumpScreen(tester, leaving: true);
     expect(find.text('Leaving…'), findsOneWidget);
     expect(find.text('Leave group'), findsNothing);
+    expect(find.textContaining('Not done yet'), findsNothing);
     await unmount(tester);
   });
 
@@ -308,7 +364,7 @@ void main() {
       leaving ? findsOneWidget : findsNothing,
     );
     await tap(tester, find.text('Delete'));
-    expect(service.asked, ['leave']);
+    expect(service.asked, ['delete']);
     expect(find.text('home'), findsOneWidget);
     await unmount(tester);
   }

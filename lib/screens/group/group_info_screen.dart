@@ -12,10 +12,20 @@ import 'package:redpanda_light_client/redpanda_light_client.dart'
 
 /// Member list plus admin controls (rename, admins, remove members) and
 /// leaving for one group (MS08).
-class GroupInfoScreen extends ConsumerWidget {
+class GroupInfoScreen extends ConsumerStatefulWidget {
   final String groupId;
 
   const GroupInfoScreen({super.key, required this.groupId});
+
+  @override
+  ConsumerState<GroupInfoScreen> createState() => _GroupInfoScreenState();
+}
+
+class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
+  String get groupId => widget.groupId;
+
+  /// From the tap on "Leave group" or "Delete group" until it is dealt with.
+  bool _leaveTapped = false;
 
   Future<void> _rename(BuildContext context, WidgetRef ref) async {
     final group = await ref.read(groupRepositoryProvider).getGroup(groupId);
@@ -108,23 +118,36 @@ class GroupInfoScreen extends ConsumerWidget {
     ),
   );
 
+  /// Further taps do nothing while one is being dealt with.
+  Future<void> _once(Future<void> Function() tapped) async {
+    if (_leaveTapped) return;
+    _leaveTapped = true;
+    try {
+      await tapped();
+    } finally {
+      _leaveTapped = false;
+    }
+  }
+
   /// Refuses where a successor has to be named, else asks to leave.
   Future<void> _tapLeave(BuildContext context, WidgetRef ref) async {
-    final refused = await ref
-        .read(groupServiceProvider)
-        .mustNameAdminFirst(groupId);
+    final service = ref.read(groupServiceProvider);
+    final refused = await service.mustNameAdminFirst(groupId);
     if (!context.mounted) return;
     if (refused) return _refuseLeave(context);
-    await _leave(context, ref, isOut: false);
+    final noAdmin = await service.leavesNoAdmin(groupId);
+    if (!context.mounted) return;
+    await _leave(context, ref, isOut: false, noAdmin: noAdmin);
   }
 
   /// Leaves the group, or deletes it once [isOut]. [unconfirmed]: the others
-  /// may not have the own leave.
+  /// may not have the own leave. [noAdmin]: the group is left without one.
   Future<void> _leave(
     BuildContext context,
     WidgetRef ref, {
     required bool isOut,
     bool unconfirmed = false,
+    bool noAdmin = false,
   }) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -133,7 +156,8 @@ class GroupInfoScreen extends ConsumerWidget {
         content: Text(
           'The group and its messages are deleted from this device. This '
           'cannot be undone. Other members keep their copies.'
-          '${unconfirmed ? ' The others may not know yet that you left.' : ''}',
+          '${unconfirmed ? ' The others may not know yet that you left.' : ''}'
+          '${noAdmin ? ' Nobody will be able to manage it afterwards.' : ''}',
         ),
         actions: [
           TextButton(
@@ -148,9 +172,14 @@ class GroupInfoScreen extends ConsumerWidget {
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    final GroupChangeResult result;
+    var result = GroupChangeResult.done;
     try {
-      result = await ref.read(groupServiceProvider).leaveGroup(groupId);
+      final service = ref.read(groupServiceProvider);
+      if (isOut) {
+        await service.deleteGroup(groupId);
+      } else {
+        result = await service.leaveGroup(groupId);
+      }
     } catch (e) {
       debugPrint('Leaving the group failed: $e');
       if (!context.mounted) return;
@@ -178,7 +207,7 @@ class GroupInfoScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final membersAsync = ref.watch(groupMembersProvider(groupId));
     final groupsAsync = ref.watch(groupsProvider);
     final group = groupsAsync.value
@@ -262,7 +291,7 @@ class GroupInfoScreen extends ConsumerWidget {
                         : '${members.length} members',
                   ),
                 ),
-              if (group != null && group.hasQueued && !isOut)
+              if (group != null && group.hasQueued && !isOut && !leaving)
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.schedule),
@@ -326,9 +355,16 @@ class GroupInfoScreen extends ConsumerWidget {
                     isOut ? 'Delete group' : 'Leave group',
                     style: const TextStyle(color: Colors.red),
                   ),
-                  onTap: () => isOut
-                      ? _leave(context, ref, isOut: true, unconfirmed: leaving)
-                      : _tapLeave(context, ref),
+                  onTap: () => _once(
+                    () => isOut
+                        ? _leave(
+                            context,
+                            ref,
+                            isOut: true,
+                            unconfirmed: leaving,
+                          )
+                        : _tapLeave(context, ref),
+                  ),
                 ),
             ],
           );
