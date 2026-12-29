@@ -150,8 +150,8 @@ final class MailboxRequestSigner {
   }
 
   /// `u16(len tlv) ‖ tlv ‖ host fingerprint ‖ oh_id ‖ i64 timestamp_ms ‖
-  /// u8(len nonce) ‖ nonce ‖ fields`. Throws [ArgumentError] for a length the
-  /// node does not take.
+  /// u8(len nonce) ‖ nonce ‖ fields`. Throws [ArgumentError] for lengths
+  /// outside the lengths of outbound.proto.
   static Uint8List signedMessage({
     required List<int> tlv,
     required List<int> hostFingerprint,

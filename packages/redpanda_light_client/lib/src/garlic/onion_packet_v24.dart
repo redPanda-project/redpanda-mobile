@@ -32,6 +32,8 @@ abstract final class OnionPacketV24 {
   static const int version = 0x03;
   static const String hkdfLabel = 'rp-onion-v24';
 
+  static const int signerIdLength = 32;
+
   /// version, suite_id, packet_id and next_hop.
   static const int prefixLength = 1 + 2 + 4 + GarlicHop.nodeIdLength;
 
@@ -143,21 +145,26 @@ abstract final class OnionPacketV24 {
   }
 
   /// A packet whose last hop looks [recordKey] up and answers over
-  /// [returnPath].
+  /// [returnPath]. [signerId] follows the key where a record is named by both.
   static Future<Uint8List> recordLookup({
     required PolicyView policy,
     required OnionSuite suite,
     required List<GarlicHop> hops,
     required List<int> recordKey,
+    List<int> signerId = const [],
     required ReturnPath24 returnPath,
   }) async {
     _checkPolicy(policy, suite, returnPath);
     if (recordKey.length != GarlicHop.nodeIdLength) {
       throw ArgumentError.value(recordKey.length, 'recordKey');
     }
+    if (signerId.isNotEmpty && signerId.length != signerIdLength) {
+      throw ArgumentError.value(signerId.length, 'signerId');
+    }
     final inner = BytesBuilder()
       ..addByte(GarlicBuilder.cmdRecordLookup)
       ..add(recordKey)
+      ..add(signerId)
       ..add(returnPath.serialize());
     return _wrap(suite, hops, inner.toBytes());
   }

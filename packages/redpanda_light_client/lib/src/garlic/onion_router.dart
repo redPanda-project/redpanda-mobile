@@ -108,10 +108,12 @@ abstract interface class OnionRouter implements OnionBudgets {
     required List<int> kademliaStore,
   });
 
-  /// A packet looking a DHT record up, answered over [returnPath].
+  /// A packet looking a DHT record up, answered over [returnPath]. On
+  /// protocol 24 [signerId] names the record with [recordKey]; 23 has none.
   Future<Uint8List> recordLookup({
     required OnionPath path,
     required List<int> recordKey,
+    List<int> signerId,
     required OnionReturnPath returnPath,
   });
 }
