@@ -16,6 +16,75 @@ import 'package:redpanda_light_client/src/crypto/group_wire.dart';
 
 import 'group_sim.dart';
 
+/// An admin who has left and afterwards says that the leave lost, with a list
+/// of its own to replace what was done since. Only once an admin who stayed
+/// has acted on the leave: before that, who is not told could not follow.
+Future<void> cheatingLeaver(Sim sim, Random random) async {
+  final inside = sim.inside;
+  for (final leaver in sim.devices) {
+    final ledger = leaver.ledger;
+    if (ledger == null || !ledger.isOut) continue;
+    final leave = ledger.history.head;
+    if (leave.isNotice || leave.signerIdHex != leaver.id) continue;
+    final answered = inside.any((d) {
+      final path = d.group.history.path;
+      final at = path.indexWhere((r) => r.id == leave.id);
+      if (at < 1) return false;
+      final before = {for (final m in path[at - 1].members) m.memberIdHex};
+      var from = at;
+      while (from > 1 && path[from - 1].signerIdHex == leaver.id) {
+        from--;
+      }
+      return from == at &&
+          path
+              .skip(at + 1)
+              .any(
+                (r) =>
+                    r.signerIdHex != leaver.id &&
+                    before.contains(r.signerIdHex),
+              );
+    });
+    if (!answered) continue;
+    final told = [
+      for (final d in inside)
+        if (random.nextBool()) d,
+    ];
+    if (told.isEmpty) continue;
+    final list = GroupControl.rotation(
+      KeyRotation(
+        groupSecret: crypto.random.bytes(32),
+        keyEpoch: leave.epoch + 1,
+        members: [leaver.info(0), for (final d in told) d.info(1)],
+        groupName: 'mine',
+        parentId: HEX.encode(crypto.random.bytes(16)),
+      ),
+    );
+    for (final to in told) {
+      for (final control in [
+        GroupControl.notice(
+          RemovalNotice(keyEpoch: leave.epoch, changeId: leave.id),
+        ),
+        list,
+      ]) {
+        final signed = await signGroupControl(
+          control.encode(),
+          signSeed: leaver.seed,
+          groupId: simGroupId,
+        );
+        final box = (await sealGroupControl(
+          signed,
+          [to.info(1)],
+          me: leaver.id,
+          groupId: simGroupId,
+        ))[to.id]!;
+        to.mailbox.add((control: true, bytes: box, message: -1));
+      }
+    }
+    sim.cheats++;
+    return;
+  }
+}
+
 class Rogue {
   final Sim sim;
   final Device self;

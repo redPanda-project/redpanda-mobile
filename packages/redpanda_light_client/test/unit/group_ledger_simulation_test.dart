@@ -97,6 +97,7 @@ Future<List<String>> _run(int seed) async {
         if (d.ledger != null) d,
     ];
     if (chance(0.06)) await rogue.act();
+    if (chance(0.05)) await cheatingLeaver(sim, random);
     final d = pick(live);
     final roll = random.nextInt(100);
     if (roll < 14) {
@@ -245,6 +246,7 @@ Future<List<String>> _run(int seed) async {
     print(
       'seed $seed: $requested intents, ${sim.made} changes, '
       '${sim.sent.length} messages, ${inside.length} inside, '
+      '${sim.cheats} leaves declared lost, '
       '${sim.view(inside.first)}',
     );
   }
