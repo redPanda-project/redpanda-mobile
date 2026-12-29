@@ -256,6 +256,36 @@ void main() {
     expect(a.group.label, 'renamed');
   });
 
+  // With [restarted] there has been a second admin before, so the stored state
+  // holds a ledger, whose head has the older name.
+  for (final restarted in [false, true]) {
+    test('the next change starts from the name a message gave, also at who '
+        'becomes admin later${restarted ? ', after a restart' : ''}', () async {
+      final sim = await _group(['A', 'B', 'C']);
+      final [a, b, c] = sim.devices;
+      if (restarted) {
+        for (final admin in [true, false]) {
+          await sim.change(a, GroupIntent.setAdmin(b.id, admin));
+          await sim.drain();
+        }
+      }
+      for (final d in sim.devices) {
+        d.group.applyRename(a.id, 'renamed');
+        sim.store(d);
+      }
+      if (restarted) sim.devices.forEach(sim.restart);
+      await sim.change(a, GroupIntent.setAdmin(b.id, true));
+      await sim.drain();
+      expect([
+        for (final d in sim.devices) d.group.label,
+      ], everyElement('renamed'));
+      if (restarted) sim.devices.forEach(sim.restart);
+      await sim.change(b, GroupIntent.remove(c.id));
+      await sim.drain();
+      expect([a.group.label, b.group.label], ['renamed', 'renamed']);
+    });
+  }
+
   test('after the epoch has fallen back, the stored revision lets the own '
       'boxes go', () async {
     // Which of the two admins loses depends on their keys.
