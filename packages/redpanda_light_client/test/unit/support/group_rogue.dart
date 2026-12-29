@@ -26,7 +26,9 @@ Future<void> cheatingLeaver(Sim sim, Random random) async {
     if (ledger == null || !ledger.isOut) continue;
     final leave = ledger.history.head;
     if (leave.isNotice || leave.signerIdHex != leaver.id) continue;
-    final answered = inside.any((d) {
+    // Only devices which themselves hold a later change of somebody who was
+    // there before: the others have nothing to refuse the leave with.
+    bool knowsBetter(Device d) {
       final path = d.group.history.path;
       final at = path.indexWhere((r) => r.id == leave.id);
       if (at < 1) return false;
@@ -42,13 +44,11 @@ Future<void> cheatingLeaver(Sim sim, Random random) async {
           .any(
             (r) => r.signerIdHex != leaver.id && before.contains(r.signerIdHex),
           );
-    });
-    if (!answered) continue;
-    // Not who knows the group only from an invitation by the leaver: such a
-    // device cannot tell who was there before the leaver's last changes.
+    }
+
     final told = [
       for (final d in inside)
-        if (random.nextBool() && !_invitedBy(d, leaver)) d,
+        if (knowsBetter(d) && random.nextBool()) d,
     ];
     if (told.isEmpty) continue;
     final list = GroupControl.rotation(
@@ -84,11 +84,6 @@ Future<void> cheatingLeaver(Sim sim, Random random) async {
     sim.cheats++;
     return;
   }
-}
-
-bool _invitedBy(Device d, Device admin) {
-  final first = d.group.history.path.first;
-  return first.epoch == 0 && first.lists(admin.id);
 }
 
 class Rogue {
