@@ -37,7 +37,8 @@ Future<List<String>> _run(int seed) async {
   final rogue = await Rogue.create(sim, sim.device(sim.plainMember!), random);
   var requested = 0;
 
-  String n(String id) => sim.device(id).name;
+  String n(String id) =>
+      sim.devices.where((d) => d.id == id).firstOrNull?.name ?? 'S';
   String lines(Device d) => [
     for (final r in d.group.history.records)
       '${r.id.substring(0, 6)}<${r.parentId?.substring(0, 6)} e${r.epoch} '

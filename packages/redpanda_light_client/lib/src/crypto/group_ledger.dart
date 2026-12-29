@@ -168,6 +168,9 @@ class GroupLedger {
       List.of(r.members),
       r.label,
     );
+    // A message may have gone out under it: a later change must not take the
+    // boxes along.
+    if (r.pendingRotations.isNotEmpty) ledger._used.add(base.id);
     for (final MapEntry(key: id, value: box) in r.pendingRotations.entries) {
       final member = r.members.where((m) => m.memberIdHex == id).firstOrNull;
       if (member == null) continue;
