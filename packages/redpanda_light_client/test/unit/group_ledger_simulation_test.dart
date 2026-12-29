@@ -14,7 +14,7 @@ import '../crypto_core/support/test_random_sources.dart';
 import 'support/group_rogue.dart';
 import 'support/group_sim.dart';
 
-const _committedSeeds = [1, 2, 3, 223];
+const _committedSeeds = [1, 2, 3, 28, 137, 223];
 
 Future<List<String>> _run(int seed) async {
   // Keys and nonces too, or a seed could not be run again.

@@ -663,8 +663,8 @@ class GroupLedger {
     return GroupReceipt.applied;
   }
 
-  /// To the others listed, if the change is in force or by an admin of the
-  /// list in force, and only to who is in that list or the one before.
+  /// To the others listed, if the change is valid or by an admin of the list
+  /// in force, and only to who is in that list or the one before.
   Future<void> _passOn(Uint8List signed, GroupRecord record) async {
     if (history.record(record.id) == null) return;
     final path = [
@@ -672,7 +672,7 @@ class GroupLedger {
         if (!r.isNotice) r,
     ];
     final head = path.last;
-    if (!path.any((r) => r.id == record.id) &&
+    if (!history.isValid(record.id) &&
         !head.adminIds.contains(record.signerIdHex)) {
       return;
     }

@@ -547,26 +547,19 @@ typedef _Links = ({
 
 /// Whom to tell that a lost change does not hold: members listed in one but
 /// not in the head, with each change to name, as nobody knows which of them
-/// they have in force. Only changes in which the own member is an admin, by
-/// an admin of the head or of the list on the path they were built on, and
-/// only while the own member is in the head's group.
+/// they have in force. Only changes in which the own member is an admin, and
+/// only while it is in the head's group.
 List<({GroupMemberInfo member, GroupRecord lost})> strays(
   GroupHistory history,
 ) {
   final head = history.head;
   final me = history.myMemberId;
   if (head.isNotice || !head.lists(me)) return const [];
-  // By who is an admin now, or was where it competed with the path.
-  bool counts(GroupRecord r) =>
-      head.adminIds.contains(r.signerIdHex) ||
-      history.path.any(
-        (p) => p.id == r.parentId && p.adminIds.contains(r.signerIdHex),
-      );
   // The latest first; of two made at once, the one the receiver ranks higher.
   String rank(GroupRecord r) => history._rank(r.parentId, r.signerIdHex!);
   final lost =
       history.losing
-          .where((r) => !r.isNotice && r.adminIds.contains(me) && counts(r))
+          .where((r) => !r.isNotice && r.adminIds.contains(me))
           .toList()
         ..sort((a, b) {
           var c = b.epoch.compareTo(a.epoch);
