@@ -15,7 +15,7 @@ message GroupMember {
   bytes oh_id = 3;         // 20 B group-OH mailbox id (absent = unknown)
   string oh_endpoint = 4;  // host:port of the OH host (absent = unknown)
   bytes x25519_pub = 5;    // 32 B, for sealed controls
-  uint32 role = 6;         // 0 = admin, 1 = member
+  uint32 role = 6;         // 0 = first admin, 1 = member, 2 = further admin
 }
 
 message GroupControl {
@@ -24,6 +24,7 @@ message GroupControl {
     GroupInfoUpdate info_update = 2; // travels as a group message (v5)
     // travels as a group message (v5)
     MemberMailboxUpdate member_mailbox_update = 3;
+    RemovalNotice removal_notice = 4; // travels sealed (envelope v6)
   }
 }
 
@@ -34,6 +35,19 @@ message KeyRotation {
   uint32 key_epoch = 2;              // >= 1
   repeated GroupMember members = 3;  // full replacement list
   string group_name = 4;
+  // 16 B id of the change this one was made on. Absent while the group has
+  // only ever had one admin.
+  bytes parent_id = 5;
+  // 32 B member id of the signer, only if it is not in the list (it leaves).
+  bytes signer_id = 6;
+}
+
+// Tells a member that a change has removed it. Signed like a KeyRotation, but
+// without its secret and list.
+message RemovalNotice {
+  uint32 key_epoch = 1;  // of the change
+  bytes parent_id = 2;   // 16 B; absent: the receiver is not in the group
+  bytes change_id = 3;   // 16 B id of the change
 }
 
 // The sender's group mailbox has changed (T234). Applies to the entry of the
