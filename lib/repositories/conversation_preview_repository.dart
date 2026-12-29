@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show BooleanExpressionOperators;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/shared/providers.dart';
 
@@ -16,11 +17,16 @@ class LastMessage {
   /// True for an incoming group message (it has a sender id).
   final bool fromGroupMember;
 
+  /// The group whose change line this is; [content] is then the data of the
+  /// line, not a text. Null for a message.
+  final String? changeOfGroup;
+
   const LastMessage({
     required this.content,
     required this.outgoing,
     this.senderName,
     this.fromGroupMember = false,
+    this.changeOfGroup,
   });
 }
 
@@ -49,6 +55,7 @@ class ConversationPreviewRepository {
         .customSelect(
           'SELECT m.conversation_id AS conversation_id, m.content AS content, '
           'm.direction AS direction, m.sender_member_id AS sender_member_id, '
+          'm.type AS type, '
           'gm.display_name AS sender_name '
           'FROM (SELECT uuid AS cid FROM channels '
           'UNION SELECT group_id FROM group_channels) c '
@@ -75,6 +82,9 @@ class ConversationPreviewRepository {
                 senderName: row.readNullable<String>('sender_name'),
                 fromGroupMember:
                     row.readNullable<String>('sender_member_id') != null,
+                changeOfGroup: row.read<int>('type') == MessageType.groupChange
+                    ? row.read<String>('conversation_id')
+                    : null,
               ),
           },
         );

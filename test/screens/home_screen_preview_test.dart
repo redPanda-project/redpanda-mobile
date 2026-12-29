@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/domain/message_direction.dart';
@@ -114,6 +115,42 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 3));
   }
+
+  testWidgets('a change line as last line reads as text, with the names of '
+      'the group', (tester) async {
+    await group('group-1', 'Hikers');
+    await db
+        .into(db.groupMembers)
+        .insert(
+          GroupMembersCompanion.insert(
+            groupId: 'group-1',
+            memberId: 'ben-id',
+            displayName: 'Ben',
+            x25519Pub: '00' * 32,
+            role: 1,
+          ),
+        );
+    await db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: 'group-1',
+            content:
+                '{"by":"ben-id","added":[["nora-id","Nora"]],'
+                '"admin":[["me","Me"]]}',
+            timestamp: DateTime(2026, 1, 1, 12),
+            status: MessageStatus.received,
+            type: MessageType.groupChange,
+            direction: const Value(MessageDirection.incoming),
+          ),
+        );
+
+    await pumpHome(tester);
+
+    expect(find.text('Ben added Nora Ben made you an admin'), findsOneWidget);
+    expect(find.textContaining('{'), findsNothing);
+    await unmount(tester);
+  });
 
   testWidgets('rows show the last message: theirs, own, from a group member, '
       'or a hint', (tester) async {

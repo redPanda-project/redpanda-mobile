@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
+import 'package:redpanda/repositories/group_repository.dart';
 
 /// Longest text taken into a one-line preview; the rest is cut anyway.
 const _maxPreviewChars = 200;
@@ -28,25 +31,31 @@ String messageLine({
 
 /// Subtitle of an overview row: the newest message, or a hint when there is
 /// none yet. One line, cut with an ellipsis.
-class LastMessagePreview extends StatelessWidget {
+class LastMessagePreview extends ConsumerWidget {
   final LastMessage? message;
 
   const LastMessagePreview({super.key, required this.message});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final message = this.message;
-    return Text(
-      message == null
-          ? 'No messages yet'
-          : messageLine(
-              text: message.content,
-              outgoing: message.outgoing,
-              fromGroupMember: message.fromGroupMember,
-              senderName: message.senderName,
-            ),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
+    final String line;
+    if (message == null) {
+      line = 'No messages yet';
+    } else if (message.changeOfGroup case final groupId?) {
+      // Empty until the names are there, rather than wrong ones.
+      final names = ref.watch(groupNamesProvider(groupId)).value;
+      line = names == null
+          ? ''
+          : singleLine(groupLineText(message.content, names));
+    } else {
+      line = messageLine(
+        text: message.content,
+        outgoing: message.outgoing,
+        fromGroupMember: message.fromGroupMember,
+        senderName: message.senderName,
+      );
+    }
+    return Text(line, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
 }
