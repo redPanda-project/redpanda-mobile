@@ -107,6 +107,29 @@ Future<void> run(int seed) async {
     await monotonic();
   }
 
+  // Nothing arrives for long: the signs end at the bound, and nothing waits.
+  w.loss.clear();
+  for (final side in sides) {
+    side.skew = Duration.zero;
+    await side.connect(true);
+  }
+  final silent = sides[r.nextInt(2)];
+  await silent.other.write();
+  await w.advance(const Duration(minutes: 10));
+  w.loss[w.mia] = w.loss[w.ben] = 1;
+  await w.advance(const Duration(minutes: 10));
+  for (var i = 0; i < 12; i++) {
+    await silent.show();
+    await w.advance(const Duration(seconds: 60));
+    await silent.hide();
+  }
+  expect((await silent.row)!.unanswered, 20, reason: 'seed $seed');
+  await silent.service.appVisible(true);
+  await see(silent);
+  await silent.hide();
+  await w.advance(const Duration(minutes: 5));
+  expect(silent.service.hasTimer, isFalse, reason: 'seed $seed');
+
   // Everything works again.
   w
     ..loss.clear()

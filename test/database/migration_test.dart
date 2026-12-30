@@ -796,6 +796,32 @@ void main() {
     expect(await db.select(db.contactSigns).get(), isEmpty);
   });
 
+  test('v27: what was read in a 1:1 chat is never reported', () async {
+    String message(int id, String chat, int direction) =>
+        'INSERT INTO messages (id, conversation_id, content, timestamp, '
+        "status, type, direction) VALUES ($id, '$chat', 'x', 0, 0, 0, "
+        '$direction)';
+    final db = createTestDatabaseAtVersion(27, [
+      ...ddlForSchemaVersion(27),
+      'INSERT INTO channels (uuid, label, encryption_key, auth_public_key) '
+          "VALUES ('mia', 'Mia', 'k', 'k')",
+      message(1, 'mia', 1),
+      message(2, 'mia', 0),
+      message(3, 'hike', 1),
+      message(4, 'mia', 1),
+      message(5, 'mia', 1),
+      'INSERT INTO chat_states (conversation_id, read_up_to) '
+          "VALUES ('mia', 4), ('hike', 3)",
+    ]);
+    addTearDown(db.close);
+
+    final rows = await db.select(db.messages).get();
+    expect(
+      {for (final row in rows) row.id: row.readState},
+      {1: 3, 2: 0, 3: 0, 4: 3, 5: 0},
+    );
+  });
+
   // Join answers are kept since schema 25.
   test('v24: stored groups stay, no join answer waits', () async {
     final db = createTestDatabaseAtVersion(24, [

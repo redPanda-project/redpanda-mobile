@@ -21,9 +21,13 @@ class SignMemory {
   /// The contact's own time of its newest "here".
   int here = 0;
 
-  /// The own signs since the last proof, oldest first: message id and the row
-  /// ids of the read messages it carried.
-  List<(String, List<int>)> sent = [];
+  /// The own signs since the last proof, oldest first: message id, the row
+  /// ids of the read messages it carried, and the resend count of the chat
+  /// with it.
+  List<(String, List<int>, int)> sent = [];
+
+  /// When the last own sign was counted, by the own clock.
+  int sentAt = 0;
 
   SignMemory();
 
@@ -35,9 +39,14 @@ class SignMemory {
       memory
         ..seen = map['s'] as String?
         ..here = map['h'] as int? ?? 0
+        ..sentAt = map['t'] as int? ?? 0
         ..sent = [
           for (final entry in map['o'] as List? ?? const [])
-            (entry[0] as String, List<int>.from(entry[1] as List)),
+            (
+              entry[0] as String,
+              List<int>.from(entry[1] as List),
+              entry[2] as int,
+            ),
         ];
     } catch (_) {
       // Unreadable: as if there was none.
@@ -48,13 +57,14 @@ class SignMemory {
   String toJson() => jsonEncode({
     's': ?seen,
     if (here != 0) 'h': here,
+    if (sentAt != 0) 't': sentAt,
     if (sent.isNotEmpty)
       'o': [
-        for (final (id, rows) in sent) [id, rows],
+        for (final (id, rows, count) in sent) [id, rows, count],
       ],
   });
 
-  Set<int> get carried => {for (final (_, rows) in sent) ...rows};
+  Set<int> get carried => {for (final (_, rows, _) in sent) ...rows};
 }
 
 /// The rows behind the signs. Every method which reads and then writes belongs
@@ -136,22 +146,35 @@ class SignRepository {
           ))
           .write(const MessagesCompanion(readState: Value(ReadState.never)));
 
-  /// The read incoming messages of [id] since [since], those still to report
-  /// first.
-  Future<List<Message>> read(String id, DateTime since) =>
-      (_db.select(_db.messages)
-            ..where(
-              (t) =>
-                  t.conversationId.equals(id) &
-                  t.direction.equals(MessageDirection.incoming) &
-                  t.readState.isIn(const [
-                    ReadState.toReport,
-                    ReadState.reported,
-                  ]) &
-                  t.timestamp.isBiggerOrEqualValue(since),
-            )
-            ..orderBy([(t) => OrderingTerm.asc(t.id)]))
-          .get();
+  /// The newest [open] incoming messages of [id] still to report, of whatever
+  /// age, oldest first; then the newest [again] reported ones since [since],
+  /// newest first.
+  Future<List<Message>> read(
+    String id,
+    DateTime since, {
+    required int open,
+    required int again,
+  }) async {
+    Future<List<Message>> newest(int state, int limit, DateTime? after) =>
+        (_db.select(_db.messages)
+              ..where(
+                (t) =>
+                    t.conversationId.equals(id) &
+                    t.direction.equals(MessageDirection.incoming) &
+                    t.readState.equals(state) &
+                    (after == null
+                        ? const Constant(true)
+                        : t.timestamp.isBiggerOrEqualValue(after)),
+              )
+              ..orderBy([(t) => OrderingTerm.desc(t.id)])
+              ..limit(limit))
+            .get();
+    final toReport = await newest(ReadState.toReport, open, null);
+    return [
+      ...toReport.reversed,
+      ...await newest(ReadState.reported, again, since),
+    ];
+  }
 
   /// The conversations with something still to report.
   Future<Set<String>> toReport() async {

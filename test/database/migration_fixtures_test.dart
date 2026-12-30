@@ -14,6 +14,7 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/message_direction.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../helpers/test_database.dart';
@@ -50,9 +51,9 @@ const _newGroupColumns = {
 
 /// The new tables, the columns, the admin flag, the code mark, the two
 /// indexes, the rows read, the pairing column, the name column and its update,
-/// the arrival time, the read state, the version and the commit.
+/// the arrival time, the read state and its update, the version and the commit.
 int _steps(Set<String> newTables) =>
-    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 1 + 2 + 2 + 1;
+    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 1 + 3 + 2 + 1;
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 
@@ -198,10 +199,15 @@ void _migrationTests(int schema, int tableCount, Set<String> newTables) {
       // every stored name but the placeholder was typed
       expect(row.remove('name_by_hand'), row['label'] == 'New contact' ? 0 : 1);
     }
+    final contacts = {for (final row in dump['channels']!) row['uuid']};
     for (final row in dump['messages']!) {
       expect(row.containsKey('arrived_at'), isTrue);
       expect(row.remove('arrived_at'), null);
-      expect(row.remove('read_state'), 0);
+      // what counts as read in a 1:1 chat is never reported
+      final received =
+          row['direction'] == MessageDirection.incoming &&
+          contacts.contains(row['conversation_id']);
+      expect(row.remove('read_state'), received ? 3 : 0);
     }
     for (final row in dump['group_channels']!) {
       for (final MapEntry(:key, :value) in _newGroupColumns.entries) {

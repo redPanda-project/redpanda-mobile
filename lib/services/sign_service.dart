@@ -86,6 +86,12 @@ class SignService {
   static const Duration readLatest = Duration(seconds: 5);
   static const Duration releaseEvery = Duration(minutes: 10);
 
+  /// Between two signs of a chat over the resend bound.
+  static const Duration overBoundEvery = Duration(minutes: 10);
+
+  /// Read messages still to report which signs carry, the newest ones.
+  static const int maxOpenRead = 10 * Sign.maxRead;
+
   /// Signs without anything from the contact, after which none is sent.
   static const int maxUnanswered = 20;
 
@@ -140,6 +146,8 @@ class SignService {
       _readReceipts = stored.readReceipts;
       _showOnline = stored.showOnline;
     } catch (e) {
+      // Nothing is told rather than what was switched off.
+      _readReceipts = _showOnline = false;
       debugPrint('SignService: switches not read (${e.runtimeType})');
     }
   }();
@@ -196,11 +204,17 @@ class SignService {
     }
     _announceWaits = false;
     final now = _elapsed();
-    for (final MapEntry(key: id, value: c) in _contacts.entries) {
+    // A copy: a contact may be removed while this waits.
+    for (final MapEntry(key: id, value: c) in _contacts.entries.toList()) {
+      // The monotonic clock may stand still while the device sleeps: nothing
+      // of before counts for "online" afterwards.
       c
         ..askAt = null
         ..answerAt = null
-        ..announceAt = null;
+        ..announceAt = null
+        ..onlineUntil = null
+        ..asks.clear();
+      _changed(id);
       final here = c.hereAt;
       if (_showOnline &&
           _connected &&
@@ -263,16 +277,27 @@ class SignService {
     if (watcher != null && !watcher.isClosed) watcher.add(null);
   }
 
-  Future<void> setReadReceipts(bool on) => _run(() async {
-    _readReceipts = on;
-    if (!on) {
-      await _store.neverReport();
-      for (final c in _contacts.values) {
-        c.readAt = c.firstRead = null;
+  /// Throws if the switch could not be stored or applied.
+  Future<void> setReadReceipts(bool on) async {
+    Object? failure;
+    await _run(() async {
+      try {
+        // Stored first: off must not be on again after a restart.
+        await _settings.setReadReceipts(on);
+        _readReceipts = on;
+        if (!on) {
+          await _store.neverReport();
+          for (final c in _contacts.values) {
+            c.readAt = c.firstRead = null;
+          }
+        }
+      } catch (e) {
+        failure = e;
+        rethrow;
       }
-    }
-    await _settings.setReadReceipts(on);
-  });
+    });
+    if (failure != null) throw failure!;
+  }
 
   Future<void> setShowOnline(bool on) => _run(() async {
     _showOnline = on;
@@ -328,9 +353,15 @@ class SignService {
         final at = memory.sent.indexWhere((s) => s.$1 == hex);
         if (at >= 0) {
           proof = true;
-          // Only what the named sign carried is known to have arrived.
-          await _store.markReported(memory.sent[at].$2);
-          memory.sent = memory.sent.sublist(at + 1);
+          // Only what the named sign carried is known to have arrived, and
+          // the chain only up to it.
+          final (_, rows, count) = memory.sent[at];
+          await _store.markReported(rows);
+          await _messages.confirmResends(id, '', count);
+          memory.sent = [
+            for (final (sign, carried, later) in memory.sent.skip(at + 1))
+              (sign, carried, max(later - count, 0)),
+          ];
         }
       }
       if (_readReceipts && sign.read.isNotEmpty) {
@@ -375,7 +406,6 @@ class SignService {
               releasedAt > now ||
               now - releasedAt >= releaseEvery.inMilliseconds) &&
           (proof || !resends);
-      if (proof) await _messages.noteConfirmed(id, '');
       await _store.write(
         id,
         ContactSignsCompanion(
@@ -471,17 +501,37 @@ class SignService {
     c.readAt = at < first + readLatest ? at : first + readLatest;
   }
 
-  /// Sets the read report due if something was not carried by any sign yet.
+  Future<List<Message>> _read(String id) => _store.read(
+    id,
+    _now().subtract(askedPeriod),
+    open: maxOpenRead,
+    again: Sign.maxRead,
+  );
+
+  /// Whether another sign may go to the contact.
+  Future<bool> _mayGo(String id, int unanswered, SignMemory memory) async {
+    if (unanswered >= maxUnanswered) return false;
+    final resends = await _messages.resendBound(id, ['']);
+    // Signs end before the texts do.
+    if (resends.isStopped('')) return false;
+    if (!resends.isOver('')) return true;
+    // Over the bound only after something of the contact, and rarely.
+    final since = _now().millisecondsSinceEpoch - memory.sentAt;
+    return unanswered == 0 &&
+        (since < 0 || since >= overBoundEvery.inMilliseconds);
+  }
+
+  /// Sets the read report due if something was not carried by any sign yet
+  /// and a sign may go.
   Future<void> _planRead(String id) async {
     final c = _contact(id);
-    if (c.readAt != null) return;
-    final carried = {
-      ...SignMemory.parse((await _store.row(id))?.memory).carried,
-      ...c.flying,
-    };
-    final open = (await _store.read(
+    if (c.readAt != null || c.blocked) return;
+    final row = await _store.row(id);
+    final memory = SignMemory.parse(row?.memory);
+    if (!await _mayGo(id, row?.unanswered ?? 0, memory)) return;
+    final carried = {...memory.carried, ...c.flying};
+    final open = (await _read(
       id,
-      _now().subtract(askedPeriod),
     )).any((m) => m.readState == ReadState.toReport && !carried.contains(m.id));
     if (open) c.readAt = _elapsed() + readAfter;
   }
@@ -577,9 +627,9 @@ class SignService {
       }
       if (due(c.readAt)) {
         c.readAt = c.firstRead = null;
-        if (_readReceipts && _connected) {
-          await _send(id);
-          // More than one sign holds.
+        // More than one sign holds. Without a sign what comes from the
+        // contact plans it again.
+        if (_readReceipts && _connected && await _send(id)) {
           await _planRead(id);
         }
       }
@@ -614,24 +664,23 @@ class SignService {
     if (c.blocked) return false;
     var rows = <int>[];
     Sign? sign;
+    var count = 0;
     await _store.transaction(() async {
       if (!await _store.isContact(id) || !await _store.hasHeardFrom(id)) return;
       final row = await _store.row(id);
       final unanswered = row?.unanswered ?? 0;
-      if (unanswered >= maxUnanswered) return;
-      // Whatever is heard, the chain must not run too far ahead of a proof.
-      final resends = await _messages.resendBound(id, ['']);
-      if (resends.ended) return;
       final memory = SignMemory.parse(row?.memory);
+      // Whatever is heard, the chain must not run too far ahead of a proof.
+      if (!await _mayGo(id, unanswered, memory)) return;
       final read = <Uint8List>[];
       if (_readReceipts) {
         final carried = {...memory.carried, ...c.flying};
-        final all = await _store.read(id, _now().subtract(askedPeriod));
+        final all = await _read(id);
         bool open(Message m) => m.readState == ReadState.toReport;
         for (final m in [
           ...all.where((m) => open(m) && !carried.contains(m.id)),
           ...all.where((m) => open(m) && carried.contains(m.id)),
-          ...all.reversed.where((m) => !open(m)),
+          ...all.where((m) => !open(m)),
         ]) {
           if (read.length == Sign.maxRead) break;
           final bytes = _bytes(m.messageId);
@@ -649,11 +698,16 @@ class SignService {
         lastSeen: _bytes(memory.seen),
         read: read,
       );
+      memory.sentAt = _now().millisecondsSinceEpoch;
       await _store.write(
         id,
-        ContactSignsCompanion(unanswered: Value(unanswered + 1)),
+        ContactSignsCompanion(
+          unanswered: Value(unanswered + 1),
+          memory: Value(memory.toJson()),
+        ),
       );
       await _messages.noteResend(id, ['']);
+      count = await _messages.resendCount(id, '');
     });
     final built = sign;
     if (built == null) return false;
@@ -674,7 +728,7 @@ class SignService {
     }
     if (_readReceipts) c.readAt = c.firstRead = null;
     c.flying.addAll(rows);
-    unawaited(_transmit(id, c, built, rows, otherMailbox, at));
+    unawaited(_transmit(id, c, built, rows, count, otherMailbox, at));
     return true;
   }
 
@@ -683,6 +737,7 @@ class SignService {
     _Contact c,
     Sign sign,
     List<int> rows,
+    int count,
     bool otherMailbox,
     Duration at,
   ) async {
@@ -692,13 +747,13 @@ class SignService {
         sign,
         otherMailbox: otherMailbox,
       );
-      if (sign.ask) c.asks[signId] = at;
+      if (sign.ask && _visible) c.asks[signId] = at;
       await _run(
         () => _store.transaction(() async {
           rows.forEach(c.flying.remove);
           if (!await _store.isContact(id)) return;
           final memory = SignMemory.parse((await _store.row(id))?.memory);
-          memory.sent.add((signId, rows));
+          memory.sent.add((signId, rows, count));
           if (memory.sent.length > maxUnanswered) memory.sent.removeAt(0);
           await _store.write(
             id,

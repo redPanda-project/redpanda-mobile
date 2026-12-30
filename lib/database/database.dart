@@ -788,6 +788,7 @@ class AppDatabase extends _$AppDatabase {
           await m.createTable(contactSigns);
           if (from >= 17) {
             await m.addColumn(messages, messages.readState);
+            await m.database.customStatement(readBeforeSigns);
           }
         }
       }),
@@ -798,6 +799,14 @@ class AppDatabase extends _$AppDatabase {
   static const String readAllStored =
       'INSERT INTO chat_states (conversation_id, read_up_to) '
       'SELECT conversation_id, MAX(id) FROM messages GROUP BY conversation_id';
+
+  /// What was read before there were signs is never reported (1:1).
+  static const String readBeforeSigns =
+      'UPDATE messages SET read_state = 3 '
+      'WHERE direction = ${MessageDirection.incoming} '
+      'AND conversation_id IN (SELECT uuid FROM channels) '
+      'AND id <= (SELECT c.read_up_to FROM chat_states c '
+      'WHERE c.conversation_id = messages.conversation_id)';
 
   /// Every name there is was typed, except the placeholder.
   static const String namesByHand =

@@ -70,12 +70,17 @@ class Settings extends SignSettings {
   bool read = true;
   bool online = true;
 
-  @override
-  Future<({bool readReceipts, bool showOnline})> load() async =>
-      (readReceipts: read, showOnline: online);
+  /// The store cannot be reached.
+  bool broken = false;
 
   @override
-  Future<void> setReadReceipts(bool on) async => read = on;
+  Future<({bool readReceipts, bool showOnline})> load() async => broken
+      ? throw StateError('settings')
+      : (readReceipts: read, showOnline: online);
+
+  @override
+  Future<void> setReadReceipts(bool on) async =>
+      broken ? throw StateError('settings') : read = on;
 
   @override
   Future<void> setShowOnline(bool on) async => online = on;
@@ -141,6 +146,9 @@ class Side {
   bool connected = true;
   Object? sendFailure;
 
+  /// Run when the service asks for the time.
+  void Function()? onClock;
+
   /// What was handed to the client, and whether to another mailbox.
   final sent = <Sign>[];
   final otherMailbox = <bool>[];
@@ -166,7 +174,10 @@ class Side {
       messages,
       outbox,
       settings: settings,
-      now: () => wall,
+      now: () {
+        onClock?.call();
+        return wall;
+      },
       elapsed: () => world.time - _bootedAt,
       random: world.random,
       createTimer: (wait, run) {
@@ -281,6 +292,8 @@ class Side {
           timestamp: wall,
         );
         if (fresh) await outbox.onMessageFrom(chat);
+        // The channel-ACK is one more encryption.
+        gap++;
         world._post(this, (ms, at) => AckMail(this, ms, at, mail.id));
       case AckMail():
         await outbox.onChannelAck(
