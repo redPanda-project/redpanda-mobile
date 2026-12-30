@@ -41,5 +41,4 @@ message ChannelMessage {
   bytes group_handshake = 7; // MS08: serialized GroupHandshake (1:1 only)
   bytes group_control = 8;   // MS08: serialized GroupControl (groups only)
   bytes oh_update = 9;       // T21: UTF-8 OHDescriptor JSON (OH failover)
-  uint32 age_seconds = 10;   // from writing to this attempt; absent = just written
 }
