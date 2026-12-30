@@ -215,11 +215,19 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
                             minHeight: constraints.maxHeight,
                           ),
                           child: Column(
-                            mainAxisAlignment: MainAxisAlignment.end,
+                            // The red page has its text at the top.
+                            mainAxisAlignment: red
+                                ? MainAxisAlignment.spaceBetween
+                                : MainAxisAlignment.end,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: red
                                 ? _redPage(view)
-                                : _overLight(view, name, askName),
+                                : _overLight(
+                                    view,
+                                    name,
+                                    askName,
+                                    roomy: constraints.maxHeight > 600,
+                                  ),
                           ),
                         ),
                       ),
@@ -234,7 +242,12 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
     );
   }
 
-  List<Widget> _overLight(PairingView? view, String? name, bool askName) {
+  List<Widget> _overLight(
+    PairingView? view,
+    String? name,
+    bool askName, {
+    required bool roomy,
+  }) {
     final List<Widget> content;
     switch (view) {
       case PairingWaiting():
@@ -251,7 +264,7 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
               'was used before.',
             ),
           ],
-          const SizedBox(height: 32),
+          SizedBox(height: roomy ? 140 : 32),
           _Button('Go to my chats', onPressed: () => context.go('/')),
         ];
       case PairingWords(:final words):
@@ -322,7 +335,7 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
     final failed = view is PairingFailed;
     return [
       Padding(
-        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        padding: const EdgeInsets.fromLTRB(24, 32, 24, 48),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -350,14 +363,21 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
                 'and could read along.',
                 align: TextAlign.start,
               ),
-              SizedBox(height: 14),
-              _Body(
-                'Remove this contact and scan a new code, best when you are '
-                'in the same room.',
-                align: TextAlign.start,
-              ),
             ],
-            const SizedBox(height: 48),
+            const SizedBox(height: 14),
+            const _Body(
+              'Remove this contact and scan a new code, best when you are '
+              'in the same room.',
+              align: TextAlign.start,
+            ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             _Button(
               'Remove and start again',
               main: true,
@@ -390,6 +410,8 @@ class _Title extends StatelessWidget {
     child: Text(
       text,
       textAlign: align,
+      // A long word still fits on a small phone.
+      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.7),
       style: const TextStyle(
         fontSize: 30,
         fontWeight: FontWeight.w700,
@@ -445,8 +467,11 @@ class _Button extends StatelessWidget {
         width: 1.5,
       ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
     ),
-    child: Text(label, textAlign: TextAlign.center),
+    child: Text(
+      label,
+      textAlign: TextAlign.center,
+      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+    ),
   );
 }
