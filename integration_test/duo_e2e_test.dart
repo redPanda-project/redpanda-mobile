@@ -70,6 +70,12 @@ void writeResult(bool ok, String detail) {
   log('RESULT ok=$ok detail=$detail');
 }
 
+/// Pumps a frame, or only waits a moment while the app is not visible: no frame
+/// is drawn then, and `pump` would wait for one forever.
+Future<void> pumpFrame(WidgetTester tester) => tester.binding.framesEnabled
+    ? tester.pump()
+    : Future<void>.delayed(const Duration(milliseconds: 50));
+
 /// Pumps real frames until [condition] is true or [timeout] elapses.
 Future<bool> pumpUntil(
   WidgetTester tester,
@@ -79,7 +85,7 @@ Future<bool> pumpUntil(
 }) async {
   final deadline = DateTime.now().add(timeout);
   while (DateTime.now().isBefore(deadline)) {
-    await tester.pump();
+    await pumpFrame(tester);
     try {
       if (condition()) return true;
     } catch (_) {
@@ -96,7 +102,7 @@ Future<bool> pumpUntil(
 Future<void> pumpFor(WidgetTester tester, Duration duration) async {
   final end = DateTime.now().add(duration);
   while (DateTime.now().isBefore(end)) {
-    await tester.pump();
+    await pumpFrame(tester);
     await Future<void>.delayed(const Duration(milliseconds: 250));
   }
 }
@@ -270,7 +276,7 @@ Future<void> setAppVisible(WidgetTester tester, bool visible) async {
   ]) {
     tester.binding.handleAppLifecycleStateChanged(state);
   }
-  await tester.pump();
+  await pumpFrame(tester);
 }
 
 Future<void> expectSign(WidgetTester tester, Finder finder) async {
@@ -516,6 +522,7 @@ Future<void> runBob(WidgetTester tester) async {
     'alice_result.json',
     timeout: const Duration(minutes: 14),
   );
+  await setAppVisible(tester, true);
 }
 
 void main() {

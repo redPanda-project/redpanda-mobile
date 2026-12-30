@@ -167,6 +167,12 @@ Future<String> detectRole() async {
 // Pump helpers (real frames, real time — the app keeps networking)
 // ---------------------------------------------------------------------------
 
+/// Pumps a frame, or only waits a moment while the app is not visible: no frame
+/// is drawn then, and `pump` would wait for one forever.
+Future<void> pumpFrame(WidgetTester tester) => tester.binding.framesEnabled
+    ? tester.pump()
+    : Future<void>.delayed(const Duration(milliseconds: 50));
+
 Future<bool> pumpUntil(
   WidgetTester tester,
   bool Function() condition, {
@@ -180,7 +186,7 @@ Future<bool> pumpUntil(
   final deadline = DateTime.now().add(timeout);
   var nextProgress = DateTime.now().add(const Duration(seconds: 15));
   while (DateTime.now().isBefore(deadline)) {
-    await tester.pump();
+    await pumpFrame(tester);
     try {
       if (condition()) return true;
     } catch (_) {
@@ -282,7 +288,7 @@ class ConnectionWatcher {
 Future<void> pumpFor(WidgetTester tester, Duration duration) async {
   final end = DateTime.now().add(duration);
   while (DateTime.now().isBefore(end)) {
-    await tester.pump();
+    await pumpFrame(tester);
     await Future<void>.delayed(const Duration(milliseconds: 250));
   }
 }
@@ -322,7 +328,7 @@ Future<String?> waitForKv(
 }) async {
   final deadline = DateTime.now().add(timeout);
   while (DateTime.now().isBefore(deadline)) {
-    await tester.pump();
+    await pumpFrame(tester);
     try {
       final value = await kvGet(name);
       if (value != null) return value;
@@ -529,7 +535,7 @@ Future<void> setAppVisible(WidgetTester tester, bool visible) async {
   ]) {
     tester.binding.handleAppLifecycleStateChanged(state);
   }
-  await tester.pump();
+  await pumpFrame(tester);
 }
 
 Future<void> expectSign(WidgetTester tester, Finder finder) async {
