@@ -68,6 +68,23 @@ Future<void> pumpUntil(
   }
 }
 
+/// Runs [body] with every timer of a second or more put off for an hour. The
+/// periodic checks then never redial, so a new connection can only be the
+/// redial at once. Not measured in time, which depends on the machine.
+Future<void> withoutLongTimers(Future<void> Function() body) {
+  Duration putOff(Duration d) =>
+      d < const Duration(seconds: 1) ? d : const Duration(hours: 1);
+  return runZoned(
+    body,
+    zoneSpecification: ZoneSpecification(
+      createTimer: (self, parent, zone, duration, f) =>
+          parent.createTimer(zone, putOff(duration), f),
+      createPeriodicTimer: (self, parent, zone, period, f) =>
+          parent.createPeriodicTimer(zone, putOff(period), f),
+    ),
+  );
+}
+
 Future<OHRegistration> hostRegistration() async {
   return OHRegistration(
     ohId: List.generate(20, (i) => i),
@@ -140,28 +157,30 @@ void main() {
     );
   }
 
-  test('a fetch timeout drops the connection and redials at once', () async {
-    await connectClient(answersFetch: false);
-    final oh = await restored();
+  test(
+    'a fetch timeout drops the connection and redials at once',
+    () => withoutLongTimers(() async {
+      await connectClient(answersFetch: false);
+      final oh = await restored();
 
-    expect(await client.fetchMessages(oh), isEmpty);
-    expect(sockets.first.destroyed, isTrue);
-    final watch = Stopwatch()..start();
-    await redialed(2);
-    expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
-  });
+      expect(await client.fetchMessages(oh), isEmpty);
+      expect(sockets.first.destroyed, isTrue);
+      await redialed(2);
+    }),
+  );
 
-  test('further timeouts redial at once as well', () async {
-    await connectClient(answersFetch: false);
-    final oh = await restored();
+  test(
+    'further timeouts redial at once as well',
+    () => withoutLongTimers(() async {
+      await connectClient(answersFetch: false);
+      final oh = await restored();
 
-    for (var dials = 2; dials <= 4; dials++) {
-      // Past the pause after a second unanswered fetch.
-      elapsedOffset += const Duration(seconds: 20);
-      await client.fetchMessages(oh);
-      final watch = Stopwatch()..start();
-      await redialed(dials);
-      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
-    }
-  });
+      for (var dials = 2; dials <= 4; dials++) {
+        // Past the pause after a second unanswered fetch.
+        elapsedOffset += const Duration(seconds: 20);
+        await client.fetchMessages(oh);
+        await redialed(dials);
+      }
+    }),
+  );
 }
