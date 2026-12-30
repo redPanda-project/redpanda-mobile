@@ -1,0 +1,67 @@
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/shared/app_theme.dart';
+
+double _contrast(Color a, Color b) {
+  final x = a.computeLuminance();
+  final y = b.computeLuminance();
+  return (max(x, y) + 0.05) / (min(x, y) + 0.05);
+}
+
+void main() {
+  for (final (name, c) in [
+    ('light', AppColors.light),
+    ('dark', AppColors.dark),
+  ]) {
+    test('$name: every text pair reaches 4.5:1', () {
+      final pairs = <String, (Color, List<Color>)>{
+        'ink': (
+          c.ink,
+          [c.bg, c.tint, c.header, c.mine, c.theirs, c.wall, c.sheet],
+        ),
+        'soft': (c.soft, [c.bg, c.tint, c.header, c.theirs, c.wall, c.sheet]),
+        'accent': (c.accent, [c.bg, c.tint, c.theirs, c.sheet]),
+        'onAccent': (c.onAccent, [c.accent]),
+        'warn': (c.warn, [c.bg, c.tint]),
+        'onStrip': (c.onStrip, [c.strip]),
+        'onStripSoft': (c.onStripSoft, [c.strip]),
+        'brand': (c.brand, [c.strip]),
+      };
+      for (final MapEntry(:key, value: (text, backgrounds)) in pairs.entries) {
+        for (final (i, background) in backgrounds.indexed) {
+          expect(
+            _contrast(text, background),
+            greaterThanOrEqualTo(4.5),
+            reason: '$key on background $i',
+          );
+        }
+      }
+    });
+
+    test('$name: the online dot and the switches reach 3:1', () {
+      expect(_contrast(c.online, c.header), greaterThanOrEqualTo(3));
+      expect(_contrast(c.switchOff, c.bg), greaterThanOrEqualTo(3));
+      expect(_contrast(c.accent, c.bg), greaterThanOrEqualTo(3));
+    });
+
+    test('$name: the theme carries these colours', () {
+      final theme = buildAppTheme(
+        name == 'dark' ? Brightness.dark : Brightness.light,
+      );
+      expect(theme.extension<AppColors>(), same(c));
+      expect(theme.colorScheme.surface, c.bg);
+    });
+  }
+
+  test('white initials reach 4.5:1 on every contact colour', () {
+    for (final color in AppColors.contacts) {
+      expect(
+        _contrast(AppColors.onContact, color),
+        greaterThanOrEqualTo(4.5),
+        reason: '$color',
+      );
+    }
+  });
+}

@@ -46,8 +46,16 @@ class _Strip {
   final int count;
   final String title;
   final String body;
+  final bool isGroup;
 
-  const _Strip(this.id, this.chats, this.count, this.title, this.body);
+  const _Strip(
+    this.id,
+    this.chats,
+    this.count,
+    this.title,
+    this.body,
+    this.isGroup,
+  );
 
   /// The chat to open on tap; null when the strip stands for several chats.
   String? get conversationId => chats.length == 1 ? chats.single : null;
@@ -203,6 +211,7 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
         count,
         title,
         count == 1 ? detail! : '$count new messages',
+        chats.length == 1 && (labels[chats.single]?.isGroup ?? false),
       ),
     );
   }
@@ -291,6 +300,8 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
                       child: NewMessageStrip(
                         title: strip.title,
                         body: strip.body,
+                        conversationId: strip.conversationId,
+                        isGroup: strip.isGroup,
                         onTap: () => _open(strip),
                         onDismiss: _hide,
                       ),

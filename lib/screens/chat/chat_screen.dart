@@ -16,6 +16,7 @@ import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/shared/message_drafts.dart';
+import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/glass_backdrop.dart';
 import 'package:redpanda/shared/widgets/glass_surface.dart';
@@ -653,9 +654,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 ),
                                 decoration: isMe
                                     ? BoxDecoration(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.primaryContainer,
+                                        color: AppColors.of(context).mine,
                                         borderRadius: BorderRadius.circular(16),
                                       )
                                     : null,

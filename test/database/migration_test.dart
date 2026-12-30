@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:sqlite3/sqlite3.dart' show Database;
 
@@ -21,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 22', () {
-      expect(db.schemaVersion, equals(22));
+    test('schema version is 23', () {
+      expect(db.schemaVersion, equals(23));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -688,6 +689,10 @@ void main() {
           contains('idx_messages_conv_message_id'),
           reason: 'v$from must end up with the per-conversation dedup index',
         );
+        expect(
+          indexes.map((row) => row.read<String>('name')),
+          containsAll(['idx_messages_conversation_id', 'idx_messages_status']),
+        );
       });
     }
   });
@@ -737,4 +742,48 @@ void main() {
       );
     },
   );
+
+  // Unread counts and drafts since schema 23.
+  test('v22: what is stored counts as read, a new chat has no row', () async {
+    String message(int id, String chat) =>
+        'INSERT INTO messages (id, conversation_id, content, timestamp, '
+        "status, type, direction) VALUES ($id, '$chat', 'x', 0, 0, 0, 1)";
+    final db = createTestDatabaseAtVersion(22, [
+      ...ddlForSchemaVersion(22),
+      'INSERT INTO channels (uuid, label, encryption_key, auth_public_key) '
+          "VALUES ('mia', 'Mia', 'k', 'k')",
+      'INSERT INTO group_channels (group_id, label, my_member_id, '
+          "my_sign_seed, my_x25519_priv) VALUES ('hike', 'Hike', 'm', 's', 'x')",
+      message(1, 'mia'),
+      message(2, 'hike'),
+      message(3, 'mia'),
+    ]);
+    addTearDown(db.close);
+    final chats = ChatStateRepository(db);
+
+    expect(await chats.watchUnreadCounts().first, isEmpty);
+    final rows = await db.select(db.chatStates).get();
+    expect(
+      {for (final row in rows) row.conversationId: row.readUpTo},
+      {'mia': 3, 'hike': 2},
+    );
+    expect(rows.map((row) => row.draft), everyElement(isNull));
+    expect((await db.select(db.channels).getSingle()).openCode, isFalse);
+    final plan = await db
+        .customSelect(
+          'EXPLAIN QUERY PLAN SELECT * FROM messages WHERE status IN (0, 4)',
+        )
+        .get();
+    expect(
+      plan.map((row) => row.read<String>('detail')),
+      contains(contains('idx_messages_status')),
+    );
+
+    await db.customStatement(message(4, 'hike'));
+    await db.customStatement(message(5, 'ben'));
+    // raw statements tell no stream about themselves
+    db.markTablesUpdated({db.messages});
+    // 'ben' is no chat of this device
+    expect(await chats.watchUnreadCounts().first, {'hike': 1});
+  });
 }

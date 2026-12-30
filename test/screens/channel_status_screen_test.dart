@@ -19,6 +19,7 @@ void main() {
       (null, "Scan the recipient's QR code to enable sending."),
     ]) {
       final row = ChannelRow(
+        openCode: false,
         conversationId: 'chan',
         label: 'contact',
         encryptionKey: '',
