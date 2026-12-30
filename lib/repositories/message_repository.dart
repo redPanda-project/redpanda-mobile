@@ -453,6 +453,28 @@ class MessageRepository {
     );
   }
 
+  /// Puts the own messages of [conversationId] which were handed to the
+  /// network and not confirmed back to new, to be sent again at once: the
+  /// contact may no longer be able to read them. The one exception to
+  /// [MessageLifecycle].
+  Future<void> requeueUnconfirmed(String conversationId) async {
+    await (_db.update(_db.messages)..where(
+          (t) =>
+              t.conversationId.equals(conversationId) &
+              t.direction.equals(MessageDirection.outgoing) &
+              (t.status.equals(MessageStatus.routed) |
+                  (t.status.equals(MessageStatus.sent) &
+                      t.lastRetryAt.isNotNull())),
+        ))
+        .write(
+          const MessagesCompanion(
+            status: drift.Value(MessageStatus.pending),
+            retryCount: drift.Value(0),
+            lastRetryAt: drift.Value(null),
+          ),
+        );
+  }
+
   /// Safety net (TD002/T51): re-queues messages that have sat in `sent` for
   /// longer than [olderThan] for a fresh send attempt.
   ///

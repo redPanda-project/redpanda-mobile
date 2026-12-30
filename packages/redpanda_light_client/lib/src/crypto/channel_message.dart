@@ -61,6 +61,10 @@ class ChannelMessage {
   /// partner holds the message keys.
   final Uint8List? ohUpdate;
 
+  /// Comparing words after pairing (`pairing.dart`); at most one is set.
+  final Uint8List? pairingCommit;
+  final Uint8List? pairingNonce;
+
   const ChannelMessage({
     required this.messageId,
     required this.timestampMs,
@@ -70,6 +74,8 @@ class ChannelMessage {
     this.groupHandshake,
     this.groupControl,
     this.ohUpdate,
+    this.pairingCommit,
+    this.pairingNonce,
   });
 
   /// True when this message is a Channel-ACK (MS06).
@@ -85,6 +91,10 @@ class ChannelMessage {
   /// True when this message announces a new counterpart mailbox (T21 failover).
   bool get isOhUpdate => ohUpdate != null && ohUpdate!.isNotEmpty;
 
+  /// True when this message belongs to comparing words after pairing, also
+  /// with a field of a wrong length.
+  bool get isPairing => pairingCommit != null || pairingNonce != null;
+
   /// Encodes this message to its proto3 binary representation.
   Uint8List encode() {
     final pb = client_pb.ChannelMessage();
@@ -96,6 +106,8 @@ class ChannelMessage {
     if (_isSet(groupHandshake)) pb.groupHandshake = groupHandshake!;
     if (_isSet(groupControl)) pb.groupControl = groupControl!;
     if (_isSet(ohUpdate)) pb.ohUpdate = ohUpdate!;
+    if (_isSet(pairingCommit)) pb.pairingCommit = pairingCommit!;
+    if (_isSet(pairingNonce)) pb.pairingNonce = pairingNonce!;
     return pb.writeToBuffer();
   }
 
@@ -135,6 +147,12 @@ class ChannelMessage {
           ? Uint8List.fromList(pb.groupControl)
           : null,
       ohUpdate: pb.hasOhUpdate() ? Uint8List.fromList(pb.ohUpdate) : null,
+      pairingCommit: pb.hasPairingCommit()
+          ? Uint8List.fromList(pb.pairingCommit)
+          : null,
+      pairingNonce: pb.hasPairingNonce()
+          ? Uint8List.fromList(pb.pairingNonce)
+          : null,
     );
   }
 

@@ -79,10 +79,11 @@ class _RecordingOutbox extends OutboxService {
   final List<String> order;
 
   @override
-  Future<void> onChannelAck(ChannelAckUpdate update) async {
+  Future<bool> onChannelAck(ChannelAckUpdate update) async {
     order.add('channelAck:start');
-    await super.onChannelAck(update);
+    final first = await super.onChannelAck(update);
     order.add('channelAck:done');
+    return first;
   }
 }
 

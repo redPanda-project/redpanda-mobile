@@ -515,8 +515,15 @@ class RedPandaIsolateClient implements RedPandaClient {
           final statusCode = event.statusCode;
           final tooLarge = event.tooLargeMemberCount;
           final unregistered = event.unregisteredGroupId;
+          final pairing = event.pairing;
           completer.completeError(
-            unregistered != null
+            pairing != null
+                ? PairingSendException(
+                    pairing.channelId,
+                    event.error!,
+                    encrypted: pairing.encrypted,
+                  )
+                : unregistered != null
                 ? GroupNotRegisteredException(unregistered, event.error!)
                 : tooLarge != null
                 ? GroupTooLargeException(tooLarge)
@@ -1026,6 +1033,18 @@ class RedPandaIsolateClient implements RedPandaClient {
   }
 
   @override
+  Future<void> sendPairing(
+    String channelId, {
+    List<int>? commit,
+    List<int>? nonce,
+  }) {
+    return _groupOp(
+      (requestId) =>
+          CmdSendPairing(requestId, channelId, commit: commit, nonce: nonce),
+    );
+  }
+
+  @override
   Future<void> sendGroupHandshake(String channelId, List<int> handshake) {
     return _groupOp(
       (requestId) => CmdSendGroupHandshake(requestId, channelId, handshake),
@@ -1375,6 +1394,16 @@ void runWorker(
           ),
           change: () => result,
         );
+      } else if (message is CmdSendPairing) {
+        await _runGroupOp(
+          mainSendPort,
+          message.requestId,
+          () => client!.sendPairing(
+            message.channelId,
+            commit: message.commit,
+            nonce: message.nonce,
+          ),
+        );
       } else if (message is CmdSendGroupHandshake) {
         await _runGroupOp(
           mainSendPort,
@@ -1449,6 +1478,14 @@ Future<void> _runGroupOp(
   try {
     await op();
     mainSendPort.send(EventGroupOpDone(requestId, change: change?.call()));
+  } on PairingSendException catch (e) {
+    mainSendPort.send(
+      EventGroupOpDone(
+        requestId,
+        error: e.message,
+        pairing: (channelId: e.channelId, encrypted: e.encrypted),
+      ),
+    );
   } on GroupSendException catch (e) {
     mainSendPort.send(
       EventGroupOpDone(

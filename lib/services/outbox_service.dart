@@ -1190,7 +1190,9 @@ class OutboxService {
   }
 
   /// Applies an application-layer delivery confirmation (Channel-ACK, MS06).
-  Future<void> onChannelAck(ChannelAckUpdate update) async {
+  ///
+  /// True for the first confirmation of an own message of a 1:1 chat.
+  Future<bool> onChannelAck(ChannelAckUpdate update) async {
     // Only a first confirmation is a sign of life: a second copy of a
     // message is confirmed again.
     // MS08 (Decision 13): group acks aggregate per member — `delivered`
@@ -1200,7 +1202,7 @@ class OutboxService {
     final memberIdHex = update.memberIdHex;
     if (memberIdHex != null) {
       final group = await _groups.getGroup(update.channelId);
-      if (group == null) return;
+      if (group == null) return false;
       await _messages.noteHeard(update.channelId, memberIdHex);
       if (await _messages.isOwnMessage(update.channelId, update.messageIdHex)) {
         await _messages.noteConfirmed(update.channelId, memberIdHex);
@@ -1229,7 +1231,7 @@ class OutboxService {
         ownMemberId: group.myMemberId,
         delivered: true,
       );
-      if (!complete) return;
+      if (!complete) return false;
     }
     // T164: a delivered 1:1 message is done. (Group messages carry no
     // budget; review round 1 H1 was about resetting it on ONE member's ack.)
@@ -1248,6 +1250,7 @@ class OutboxService {
       await _messages.noteHeard(update.channelId, '');
       onSignOfLife(update.channelId);
     }
+    return first;
   }
 }
 

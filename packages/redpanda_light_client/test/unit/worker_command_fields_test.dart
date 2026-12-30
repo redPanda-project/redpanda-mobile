@@ -119,6 +119,7 @@ class _RecordingClient implements RedPandaLightClient {
       case 'rotateGroupKey':
       case 'retryPendingRotations':
       case 'removeChannel':
+      case 'sendPairing':
       case 'sendGroupHandshake':
       case 'sendGroupInfoUpdate':
         return Future<void>.value();
@@ -776,6 +777,22 @@ void main() {
       await reaches<CmdRemoveChannel>(
         'removeChannel',
         {'channelId': 'chan-remove'},
+        ['channelId'],
+      );
+
+      await answers<CmdSendPairing>(
+        client
+            .sendPairing('chan-pair', commit: [61], nonce: [62])
+            .then((_) => true),
+        true,
+      );
+      await reaches<CmdSendPairing>(
+        'sendPairing',
+        {
+          'channelId': 'chan-pair',
+          'commit': [61],
+          'nonce': [62],
+        },
         ['channelId'],
       );
 

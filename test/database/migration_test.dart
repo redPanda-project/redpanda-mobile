@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 23', () {
-      expect(db.schemaVersion, equals(23));
+    test('schema version is 24', () {
+      expect(db.schemaVersion, equals(24));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -742,6 +742,20 @@ void main() {
       );
     },
   );
+
+  // The comparison of words since schema 24.
+  test('v23: a stored chat cannot be compared', () async {
+    final db = createTestDatabaseAtVersion(23, [
+      ...ddlForSchemaVersion(23),
+      'INSERT INTO channels (uuid, label, encryption_key, auth_public_key) '
+          "VALUES ('mia', 'Mia', 'k', 'k')",
+    ]);
+    addTearDown(db.close);
+
+    final row = await db.select(db.channels).getSingle();
+    expect(row.label, 'Mia');
+    expect(row.pairing, isNull);
+  });
 
   // Unread counts and drafts since schema 23.
   test('v22: what is stored counts as read, a new chat has no row', () async {

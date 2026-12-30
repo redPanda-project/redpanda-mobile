@@ -38,9 +38,9 @@ const _newGroupColumns = {
 };
 
 /// The new tables, the columns, the admin flag, the code mark, the two
-/// indexes, the rows read, the version and the commit.
+/// indexes, the rows read, the pairing column, the version and the commit.
 int _steps(Set<String> newTables) =>
-    newTables.length + _newGroupColumns.length + 1 + 4 + 2;
+    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 2;
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 
@@ -181,6 +181,8 @@ void _migrationTests(int schema, int tableCount, Set<String> newTables) {
     }, newest);
     for (final row in dump['channels']!) {
       expect(row.remove('open_code'), 0);
+      expect(row.containsKey('pairing'), isTrue);
+      expect(row.remove('pairing'), null);
     }
     for (final row in dump['group_channels']!) {
       for (final MapEntry(:key, :value) in _newGroupColumns.entries) {

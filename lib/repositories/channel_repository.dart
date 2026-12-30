@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart' as db;
+import 'package:redpanda/domain/pairing_record.dart';
 import 'package:drift/drift.dart' as drift;
 import 'package:hex/hex.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -61,6 +62,14 @@ class DriftChannelRepository implements ChannelRepository {
     // came back NULL and the two ratchets silently diverged. Existing rows are
     // therefore updated in place, and only with the columns the QR actually
     // carries.
+    // For a new row only, and made before the transaction: the first key of
+    // the chat is stored with it, so that it is the same after a crash.
+    final isCreator = channel.authPrivateKey != null;
+    final ratchet = await RatchetSession.create(
+      channelKey: channel.encryptionKey,
+      isChannelCreator: isCreator,
+    );
+    final pairing = PairingRecord.initial(channel.id, isCreator: isCreator);
     return _db.transaction(() async {
       final existing = await (_db.select(
         _db.channels,
@@ -118,6 +127,8 @@ class DriftChannelRepository implements ChannelRepository {
               counterpartOhPublicKey: newOhColumns.counterpartOhPublicKey,
               counterpartOhSet: newOhColumns.counterpartOhSet,
               lastSeen: drift.Value(DateTime.now()),
+              ratchetState: drift.Value(ratchet.toStored()),
+              pairing: drift.Value(pairing.toColumn()),
             ),
           );
       return true;

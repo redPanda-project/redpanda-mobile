@@ -276,6 +276,15 @@ abstract class RedPandaClient {
   /// go out with [retryPendingRotations] once the state is stored.
   Future<GroupChangeResult> changeGroup(String groupId, GroupIntent intent);
 
+  /// Sends one message of the comparison of words (`PairingState.outgoing`;
+  /// exactly one of [commit] and [nonce]) to all mailboxes of the contact of
+  /// [channelId], once. Throws [PairingSendException] when it did not go out.
+  Future<void> sendPairing(
+    String channelId, {
+    List<int>? commit,
+    List<int>? nonce,
+  });
+
   /// Sends a group handshake (invite proposal / join accept, Decision 8)
   /// over the existing 1:1 channel [channelId], ratchet-encrypted like any
   /// other 1:1 message. [handshake] is a serialized `GroupHandshake`.
