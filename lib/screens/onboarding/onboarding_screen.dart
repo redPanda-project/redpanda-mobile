@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/widgets/panda_page.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -66,6 +67,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ),
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _completeOnboarding(),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'People who scan your code see this name.',
+            style: TextStyle(fontSize: 14, color: AppColors.of(context).soft),
           ),
           const SizedBox(height: 16),
           FilledButton(

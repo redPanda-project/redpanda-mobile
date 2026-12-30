@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
@@ -243,6 +244,30 @@ void main() {
 
     // Invite consumed.
     expect(await groups.getInvite('a' * 64), isNull);
+  });
+
+  test('a contact nobody has named yet joins as "Member N"', () async {
+    final channel = await insertCounterpartChannel('New contact');
+    await db
+        .update(db.channels)
+        .write(const ChannelsCompanion(openCode: Value(true)));
+    final groupId = await service.createGroup('Runde', const []);
+
+    client.stateController.add(
+      GroupHandshakeEvent(
+        channelId: channel.id,
+        isProposal: false,
+        groupIdHex: groupId,
+        memberIdHex: 'c' * 64,
+        x25519PubHex: 'd' * 64,
+        ohId: List.filled(20, 9),
+        ohEndpoint: 'localhost:59560',
+      ),
+    );
+    await pumpEventQueue();
+
+    final added = client.intents.single.intent as AddMemberIntent;
+    expect(added.member.displayName, 'Member 2');
   });
 
   test(

@@ -24,7 +24,8 @@ abstract class ChannelRepository {
   /// contact until somebody has used it.
   Future<void> addOpenCode(Channel channel);
 
-  /// The open code nobody has used yet, if there is one.
+  /// The newest open code nobody has used yet, if it is young enough to be
+  /// shown again.
   Future<Channel?> unusedCode();
 
   /// The ids of the open codes nobody has used yet; no chat list shows them.
@@ -42,6 +43,9 @@ abstract class ChannelRepository {
   /// Names a contact; an open code is a contact from then on.
   Future<void> setName(String conversationId, String name);
 }
+
+/// How long an unused code is shown again.
+const openCodeLifetime = Duration(days: 7);
 
 class DriftChannelRepository implements ChannelRepository {
   final db.AppDatabase _db;
@@ -162,8 +166,21 @@ class DriftChannelRepository implements ChannelRepository {
 
   @override
   Future<Channel?> unusedCode() async {
-    final rows = await (_unusedCodes()..limit(1)).get();
-    return rows.isEmpty ? null : _mapToDomain(rows.single);
+    final query = _unusedCodes()
+      ..orderBy([
+        (t) => drift.OrderingTerm.desc(t.lastSeen),
+        // Several can be made within the second the time is stored in.
+        (t) => drift.OrderingTerm.desc(const drift.CustomExpression('rowid')),
+      ])
+      ..limit(1);
+    final row = await query.getSingleOrNull();
+    if (row == null) return null;
+    // The time of creation. A clock set back leaves the code usable.
+    final created = row.lastSeen;
+    return created != null &&
+            DateTime.now().difference(created) > openCodeLifetime
+        ? null
+        : _mapToDomain(row);
   }
 
   @override
@@ -246,18 +263,21 @@ final unusedCodesProvider = StreamProvider<Set<String>>(
 );
 
 /// The channels which are contacts: all but the codes nobody has used.
+/// Loading until both are known, so that no unused code shows for a moment.
 final contactsProvider = Provider<AsyncValue<List<Channel>>>((ref) {
-  final unused = ref.watch(unusedCodesProvider).value ?? const {};
-  return ref
-      .watch(channelsProvider)
-      .whenData(
-        (channels) => unused.isEmpty
-            ? channels
-            : [
-                for (final channel in channels)
-                  if (!unused.contains(channel.id)) channel,
-              ],
-      );
+  final unused = ref.watch(unusedCodesProvider);
+  final channels = ref.watch(channelsProvider);
+  if (unused.hasValue) {
+    return channels.whenData(
+      (all) => [
+        for (final channel in all)
+          if (!unused.requireValue.contains(channel.id)) channel,
+      ],
+    );
+  }
+  return unused.hasError
+      ? AsyncError(unused.error!, unused.stackTrace!)
+      : const AsyncLoading();
 });
 
 final channelRowProvider = StreamProvider.family<db.ChannelRow?, String>(
