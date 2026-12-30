@@ -3600,6 +3600,10 @@ class RedPandaLightClient implements RedPandaClient {
     // optional reply path) and encrypt it into a v4 payload with the channel
     // ratchet (MS03b): the AES-GCM key is the per-message key MK_n, not the
     // static K_enc.
+    // Nothing is encrypted for a send which cannot leave.
+    if (_sendablePeers.isEmpty) {
+      throw StateError('sendMessage: no active peer available');
+    }
     _dropSunsetReplyBlock(channelId);
     final timestampMs = sentAtMs ?? DateTime.now().millisecondsSinceEpoch;
     ChannelMessage messageWith(ReverseGarlicBlock? reply) => ChannelMessage(
@@ -8446,6 +8450,9 @@ class RedPandaLightClient implements RedPandaClient {
       timestampMs: sentAtMs ?? DateTime.now().millisecondsSinceEpoch,
       content: content,
     );
+    if (_sendablePeers.isEmpty) {
+      throw StateError('sendGroupMessage: no active peer available');
+    }
     final payload = await group.ledger.encrypt(channelMessage.encode());
     // Persist immediately: the sending chain has advanced even if the
     // fan-out below fails partially or completely.
@@ -9206,12 +9213,13 @@ class RedPandaLightClient implements RedPandaClient {
         }
         if (!_incomingMessageController.isClosed && !_isGone(group)) {
           // The original server receive time was not buffered; the drain
-          // time is close enough (ordering uses the sender timestamp).
+          // time stands in, the message keeps the time its sender names.
           _incomingMessageController.add(
             DecryptedMessage(
               id: _hexEncode(channelMessage.messageId),
               content: channelMessage.content,
               receivedAtMs: DateTime.now().millisecondsSinceEpoch,
+              sentAtMs: channelMessage.timestampMs,
               channelId: group.groupId,
               senderMemberIdHex: result.senderMemberIdHex,
             ),

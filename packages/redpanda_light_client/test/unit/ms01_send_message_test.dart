@@ -1,3 +1,4 @@
+import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
@@ -65,6 +66,27 @@ void main() {
         );
       },
     );
+
+    test('without a peer nothing is encrypted', () async {
+      final channel = await Channel.generate('Test');
+      client.addChannelKeys(
+        channel.id,
+        channel.encryptionKey,
+        counterpartOhId: List.filled(20, 1),
+        isChannelCreator: true,
+      );
+      final moved = <Object>[];
+      final sub = client.stateUpdates.listen(moved.add);
+      addTearDown(sub.cancel);
+
+      await expectLater(
+        client.sendMessage(channel.id, 'Hello'),
+        throwsStateError,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(moved.whereType<RatchetStateUpdate>(), isEmpty);
+    });
   });
 
   group('MS03 message-format-v3: encrypt → decrypt roundtrip', () {
