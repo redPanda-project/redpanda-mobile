@@ -42,6 +42,7 @@ export 'src/domain/oh_mailbox_update.dart';
 export 'src/domain/counterpart_oh_update.dart';
 export 'src/domain/rendezvous_state_update.dart';
 export 'src/domain/decrypted_message.dart';
+export 'src/domain/received_batch.dart';
 export 'src/domain/reverse_garlic_block.dart';
 export 'src/domain/routing_ack.dart';
 export 'src/domain/send_exceptions.dart';

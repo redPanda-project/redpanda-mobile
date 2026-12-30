@@ -61,6 +61,11 @@ void main() {
     'CmdRestoreNodeScores': CmdRestoreNodeScores(const <NodeScore>[]),
     'CmdRestoreCryptoState': CmdRestoreCryptoState(const StoredCryptoState()),
     'CmdPolicyPersisted': CmdPolicyPersisted(Uint8List(1), stored: true),
+    'CmdReceivedStored': CmdReceivedStored(
+      'b',
+      stored: true,
+      notStored: const {},
+    ),
     'CmdBeginStateRestore': CmdBeginStateRestore(),
     'CmdCompleteStateRestore': CmdCompleteStateRestore(),
     'CmdRegisterGroup': CmdRegisterGroup(

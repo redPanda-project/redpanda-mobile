@@ -97,6 +97,9 @@ class Rig {
   static Future<Rig> create({
     Map<String, int>? sessionTags,
     String? pendingRgbHex,
+    // What a restarted app hands back, with the partner going on.
+    String? ratchetState,
+    RatchetSession? partner,
   }) async {
     final (client, socket, relays) = await connectedClient();
     addTearDown(client.disconnect);
@@ -110,6 +113,7 @@ class Rig {
       isChannelCreator: false,
       sessionTags: sessionTags,
       pendingRgbHex: pendingRgbHex,
+      ratchetState: ratchetState,
     );
     final ownOh = OHRegistration(
       ohId: List<int>.generate(20, (i) => 60 + i),
@@ -119,11 +123,13 @@ class Rig {
           .millisecondsSinceEpoch,
       channelId: channelId,
     );
-    final partner = await RatchetSession.create(
-      channelKey: channelKey,
-      isChannelCreator: true,
-    );
-    return Rig._(client, socket, relays, ownOh, partner, states);
+    final other =
+        partner ??
+        await RatchetSession.create(
+          channelKey: channelKey,
+          isChannelCreator: true,
+        );
+    return Rig._(client, socket, relays, ownOh, other, states);
   }
 
   void _handle(int command, Uint8List payload) {

@@ -6,7 +6,19 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 /// Test double for [RedPandaClient] with scriptable send behaviour and
 /// manually controllable incoming/update streams.
 class FakeRedPandaClient implements RedPandaClient {
-  final incomingController = StreamController<DecryptedMessage>.broadcast();
+  late final incomingController = StreamController<DecryptedMessage>.broadcast(
+    sync: true,
+  )..stream.listen((message) => stateController.add(message));
+
+  /// The batches answered, as (id, stored, left out).
+  final confirmed = <(String, bool, Set<String>)>[];
+
+  @override
+  void confirmReceived(
+    String batchId, {
+    bool stored = true,
+    Set<String> notStored = const {},
+  }) => confirmed.add((batchId, stored, notStored));
 
   /// The one state channel (T110) — tests push any [StateUpdate] into it.
   final stateController = StreamController<StateUpdate>.broadcast();
@@ -183,9 +195,6 @@ class FakeRedPandaClient implements RedPandaClient {
   void restoreNodeScores(List<NodeScore> scores) {
     restoredNodeScores.addAll(scores);
   }
-
-  @override
-  Stream<DecryptedMessage> get incomingMessages => incomingController.stream;
 
   @override
   Future<void> ensureOhRedundancy(String channelId) async {

@@ -18,6 +18,7 @@ import 'package:redpanda_light_client/src/crypto/rendezvous_record_format.dart';
 import 'package:redpanda_light_client/src/client/crypto_state.dart';
 import 'package:redpanda_light_client/src/client/failed_dials.dart';
 import 'package:redpanda_light_client/src/client/mailbox_requests.dart';
+import 'package:redpanda_light_client/src/client/received_batches.dart';
 import 'package:redpanda_light_client/src/crypto/identity/bundle_verifier.dart';
 import 'package:redpanda_light_client/src/crypto/identity/fingerprint.dart';
 import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
@@ -81,6 +82,9 @@ import 'package:redpanda_light_client/src/network/v24/link24.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 import 'package:redpanda_light_client/src/network/v24/link_renewal.dart';
 import 'package:redpanda_light_client/src/network/v24/link_terms.dart';
+
+export 'package:redpanda_light_client/src/client_facade.dart'
+    show RedPandaClientMessages;
 
 /// Whether a sealed rotation [box] is too large for one packet. One that
 /// stays pending marks a group too large for its last key change (T236).
@@ -2463,6 +2467,7 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> disconnect() async {
     if (_disconnected) return; // idempotent: the teardown runs exactly once
     _disconnected = true;
+    _batches.close();
     _connectionTimer?.cancel();
     _policyChanges?.cancel();
     _renewal?.close();
@@ -2515,7 +2520,6 @@ class RedPandaLightClient implements RedPandaClient {
     for (final hold in _prePublishHolds.values) {
       hold.release(); // release a held publish (it sees _disconnected)
     }
-    await _incomingMessageController.close();
     // One channel to close — the old per-event controllers for ACKs, node
     // scores and group state were never closed at all.
     await _stateController.close();
@@ -2532,8 +2536,6 @@ class RedPandaLightClient implements RedPandaClient {
   /// An earlier app version's mailbox is one of protocol 23.
   bool _isOtherProtocol(OHRegistration oh) =>
       oh.isOtherProtocol(protocol24: protocol24);
-  final _incomingMessageController =
-      StreamController<DecryptedMessage>.broadcast();
 
   /// The single outbound state channel (see [StateUpdate]): every one-way
   /// state change — ratchet, garlic session, OH mailbox/fetch/own-set/
@@ -2543,10 +2545,22 @@ class RedPandaLightClient implements RedPandaClient {
 
   /// Publishes one state change. The only emit path — the closed-check
   /// lives here instead of at ~20 call sites.
-  void _emitState(StateUpdate update) {
-    if (_stateController.isClosed) return;
-    _stateController.add(update);
-  }
+  void _emitState(StateUpdate update) => _batches.add(update);
+
+  late final _batches = ReceivedBatches((update) {
+    if (!_stateController.isClosed) _stateController.add(update);
+  });
+
+  /// Set by the network worker: the app behind it answers every
+  /// [ReceivedBatch] with [confirmReceived].
+  set awaitsStored(bool value) => _batches.enabled = value;
+
+  @override
+  void confirmReceived(
+    String batchId, {
+    bool stored = true,
+    Set<String> notStored = const {},
+  }) => _batches.answer(batchId, stored: stored, notStored: notStored);
 
   // --- OH failover state (T21) ---
 
@@ -3466,10 +3480,6 @@ class RedPandaLightClient implements RedPandaClient {
     );
   }
 
-  @override
-  Stream<DecryptedMessage> get incomingMessages =>
-      _incomingMessageController.stream;
-
   /// Timestamp (ms since epoch) of the last successful mailbox fetch per
   /// channel id. Fed by [_emitFetchStatus]; read by [runChannelDoctor] to
   /// judge how fresh the receiving pipeline is. Purely diagnostic.
@@ -3649,7 +3659,10 @@ class RedPandaLightClient implements RedPandaClient {
         : OwnReplyPathShape.open;
     final channelMessage = messageWith(rgb);
     final session = await _ratchetSessions[channelId]!;
-    final payload = await session.encrypt(channelMessage, channelId);
+    final payload = await _batches.whenStored(
+      channelId,
+      () => session.encrypt(channelMessage, channelId),
+    );
     if (_unregistrations[channelId] != removals) {
       throw StateError('sendMessage: channel $channelId was removed');
     }
@@ -6793,7 +6806,10 @@ class RedPandaLightClient implements RedPandaClient {
         ),
       ).encode(),
     );
-    final payload = await group.ledger.encrypt(message.encode());
+    final payload = await _batches.whenStored(
+      group.groupId,
+      () => group.ledger.encrypt(message.encode()),
+    );
     _emitGroupState(group);
     return payload;
   }
@@ -7212,7 +7228,10 @@ class RedPandaLightClient implements RedPandaClient {
       ohUpdate: Uint8List.fromList(utf8.encode(pending.descriptorsJson)),
     );
     final session = await sessionFuture;
-    final payload = await session.encrypt(message, channelId);
+    final payload = await _batches.whenStored(
+      channelId,
+      () => session.encrypt(message, channelId),
+    );
     if (_unregistrations[channelId] != removals) return;
     _emitRatchetState(channelId, session);
 
@@ -7524,6 +7543,7 @@ class RedPandaLightClient implements RedPandaClient {
   @override
   Future<List<DecryptedMessage>> fetchMessages(OHRegistration oh) {
     final result = _fetchTail.then((_) async {
+      if (_batches.isBlocked(oh.channelId)) return <DecryptedMessage>[];
       final group = _groups[oh.channelId];
       final requests = group?.requests ?? 0;
       final oks = group?.fetchOks;
@@ -7831,6 +7851,9 @@ class RedPandaLightClient implements RedPandaClient {
     // after this cursor, so an item of this batch that fails below is not
     // fetched again — see the ack after the loop.
     final previousCursor = oh.lastCursor;
+    // From here to the last report of this fetch, the chat reports one batch.
+    final batch = _batches.hold(oh.channelId);
+    batch?.onRejected(() => oh.lastCursor = previousCursor);
     oh.lastCursor = response.nextCursor.toInt();
 
     // Only here: without a key nothing would be read.
@@ -7843,367 +7866,409 @@ class RedPandaLightClient implements RedPandaClient {
       _fetchSoon(oh);
     }
 
-    // Decrypt each MailItem. The dedup id and sender timestamp come from the
-    // decrypted ChannelMessage (sender-chosen), NOT from the server's
-    // MailItem.message_id — the reference node never sets that field.
-    // A per-item failure is logged and skipped so one bad item cannot abort
-    // the whole batch.
-    //
-    // Dispatch on the envelope version byte: v4 (MS03b) goes through the
-    // channel ratchet; v3 is decrypted with the static K_enc and accepted
-    // only for the T20 loopback self-test.
-    final messages = <DecryptedMessage>[];
-    final pairings = <PairingReceived>[];
-    final ackedMessageIds = <Uint8List>[];
-    final ackedGroupMessageIds = <Uint8List>[];
-    RatchetSession? session;
-    var ratchetAdvanced = false;
-    var garlicStateChanged = false;
-    if (RpDiag.enabled) _diagFetchStats.items += response.items.length;
-    for (final item in response.items) {
-      if (gone()) break;
-      // T180: exactly one `fetch.item` per item, emitted once its handler
-      // returned (or threw) — see [_DiagItem].
-      final diag = _DiagItem();
-      try {
-        // MS05: a non-empty session tag marks a reverse-garlic reply. It must
-        // match an outstanding tag of THIS channel; unknown, already consumed
-        // or foreign tags are dropped unread (single-use discipline, master
-        // spec MS05, Decision 5 — the server-side dedup only covers 5-minute
-        // replays).
-        final viaSessionTag = item.sessionTag.isNotEmpty;
-        final String? tagHex;
-        if (viaSessionTag) {
-          tagHex = _hexEncode(item.sessionTag);
-          // T44: an outstanding record-lookup ack tag marks this item as a
-          // rendezvous `record_lookup` answer (`[1 status][KademliaStore]`),
-          // delivered via reverse garlic into our own OH mailbox — never
-          // channel-encrypted. Checked ahead of the R-ACK/channel-reply tags.
-          final recordLookup = _recordLookupTags.remove(tagHex);
-          if (recordLookup != null) {
-            _recordLookupTagCreatedAt.remove(tagHex);
-            diag.kind = 'lookup-answer';
-            await _handleRecordLookupAnswer(
-              recordLookup.channelId,
-              item.payload,
-              askedAtMs: recordLookup.askedAtMs,
-              tagHex: tagHex,
-            );
-            diag.accept();
-            continue;
-          }
-          // MS06: an outstanding ack tag marks this item as an R-ACK for one
-          // of our sends — a plaintext RoutingAck, never channel-encrypted
-          // (master spec MS06, Decision 3: correlation via ack_session_tag).
-          final ackEntry = _ackTagStore.consume(tagHex);
-          if (ackEntry != null) {
-            diag
-              ..kind = 'r-ack'
-              ..msg = ackEntry.messageIdHex;
-            diag.finish(
-              _handleRoutingAck(ackEntry, item.payload, tagHex: tagHex),
-            );
-            continue;
-          }
-          if (group != null) {
-            // Groups issue no reply session tags (MS08, Decision 7) — a
-            // tagged item that is not an outstanding R-ACK is foreign.
-            RpLog.info(
-              'RedPandaLightClient: dropping tagged mail item on group OH — '
-              'not an outstanding R-ACK',
-            );
-            diag.drop('tag_not_outstanding_group');
-            continue;
-          }
-          final tagChannel = _sessionTagStore.lookup(tagHex);
-          if (tagChannel == null || tagChannel != oh.channelId) {
-            RpLog.info(
-              'RedPandaLightClient: dropping tagged mail item — session tag '
-              '${tagChannel == null ? 'unknown or already consumed' : 'belongs to another channel'}',
-            );
-            diag.drop(
-              tagChannel == null
-                  ? 'session_tag_unknown_or_consumed'
-                  : 'session_tag_other_channel',
-            );
-            continue;
-          }
-        } else {
-          tagHex = null;
-        }
-        if (group != null) {
-          diag.kind = 'group';
-          await _handleGroupItem(group, item, messages, ackedGroupMessageIds);
-          diag.accept();
-          continue;
-        }
-        try {
-          final ChannelMessage channelMessage;
-          if (item.payload.isNotEmpty &&
-              item.payload[0] == MessageCryptoV4.version) {
-            session ??= await _ratchetSessions[oh.channelId]!;
-            // Set before the call: `decrypt` commits the advanced chain (or
-            // drops a used skipped key) once the AEAD tag verifies, before it
-            // decodes the plaintext — an item that then fails to decode has
-            // still moved the session. Publishing an unchanged session after
-            // an authentication failure is harmless.
-            ratchetAdvanced = true;
-            channelMessage = await session.decrypt(item.payload, oh.channelId!);
-            // removed meanwhile: nothing of this item is applied
-            if (gone()) break;
-          } else {
-            // T20: v3 envelopes are accepted only for the loopback self-test
-            // — an untagged item whose message id has a pending loopback
-            // entry. It completes the pending test and is swallowed: never a
-            // chat message, never channel-ACKed. Every other v3 item is
-            // dropped.
-            final loopbackMessage = await MessageCryptoV3.decrypt(
-              item.payload,
-              // Non-null here: group == null implies encKey != null (checked
-              // right after the fetch above).
-              encKey!,
-              oh.channelId!,
-            );
-            final messageIdHex = _hexEncode(loopbackMessage.messageId);
-            final loopback = tagHex == null
-                ? _pendingLoopbacks.remove(messageIdHex)
-                : null;
-            if (loopback == null) {
-              // Kind and msg stay at their defaults: the item is not a
-              // self-test message and its message id is sender-chosen.
-              diag.drop('v3_not_pending_loopback');
-              continue;
-            }
-            diag
-              ..kind = 'loopback'
-              ..msg = messageIdHex;
-            if (!loopback.isCompleted) loopback.complete();
-            diag.accept();
-            continue;
-          }
-          // Consume the tag only for an accepted reply: an item that fails
-          // leaves its tag outstanding for a later item carrying the same
-          // tag (this item itself is normally not fetched again — the cursor
-          // has moved past it), while a replayed ciphertext fails decryption
-          // and can never resurrect an already consumed tag.
-          if (tagHex != null) {
-            _sessionTagStore.consume(tagHex);
-            garlicStateChanged = true;
-          }
-          // T20: a v4 message with a pending loopback message id is
-          // swallowed like a self-test message: it completes the pending
-          // test, never surfaces as a chat message and is never
-          // channel-ACKed. Its content is not checked (T212): a v4 chat
-          // message with the self-test text is a chat message.
-          final loopback = _pendingLoopbacks.remove(
-            _hexEncode(channelMessage.messageId),
-          );
-          if (loopback != null) {
-            diag
-              ..kind = 'loopback'
-              ..msg = _hexEncode(channelMessage.messageId);
-            if (!loopback.isCompleted) loopback.complete();
-            diag.accept();
-            continue;
-          }
-          // Comparing words after pairing: never a chat message, never
-          // channel-ACKed.
-          if (channelMessage.isPairing) {
-            diag
-              ..kind = 'pairing'
-              ..msg = _hexEncode(channelMessage.messageId);
-            final pairing = await PairingMessage.received(
-              channelMessage,
-              session,
-              item.payload,
-            );
-            if (pairing == null) {
-              diag.drop('pairing_refused');
-              continue;
-            }
-            pairings.add(
-              PairingReceived(
-                channelId: oh.channelId!,
-                commit: pairing.commit,
-                nonce: pairing.nonce,
-              ),
-            );
-            diag.accept();
-            continue;
-          }
-          // T21: an in-band mailbox failover announcement — apply the new
-          // counterpart OH and swallow the item (never a chat message).
-          if (channelMessage.isOhUpdate) {
-            diag
-              ..kind = 'oh-update'
-              ..msg = _hexEncode(channelMessage.messageId);
-            diag.finish(
-              _handleCounterpartOhUpdate(
-                oh.channelId!,
-                channelMessage.ohUpdate!,
-              ),
-            );
-            continue;
-          }
-          // MS08: a group handshake rides the 1:1 channel — surface it as an
-          // event, never as a chat message.
-          if (channelMessage.isGroupHandshake) {
-            diag
-              ..kind = 'group-handshake'
-              ..msg = _hexEncode(channelMessage.messageId);
-            _emitGroupHandshake(oh.channelId!, channelMessage.groupHandshake!);
-            diag.accept();
-            continue;
-          }
-          // MS06: a Channel-ACK confirms the partner received our message —
-          // surface it as a status update, never as a chat message.
-          if (channelMessage.isChannelAck) {
-            diag
-              ..kind = 'channel-ack'
-              ..msg = _hexEncode(channelMessage.ackMessageId!);
-            if (RpDiag.enabled) {
-              final ackedHex = _hexEncode(channelMessage.ackMessageId!);
-              final sentAt = _diagSentAtMs[ackedHex];
-              RpDiag.emit(DiagEvt.ackDelivered, {
-                DiagKey.msg: ackedHex,
-                DiagKey.channel: oh.channelId,
-                DiagKey.latencyMs: sentAt == null
-                    ? null
-                    : DateTime.now().millisecondsSinceEpoch - sentAt,
-                DiagKey.mailbox: _hexEncode(oh.ohId),
-              });
-            }
-            _emitState(
-              ChannelAckUpdate(
-                channelId: oh.channelId!,
-                messageIdHex: _hexEncode(channelMessage.ackMessageId!),
-              ),
-            );
-            diag.accept();
-            continue;
-          }
-          diag
-            ..kind = 'message'
-            ..msg = _hexEncode(channelMessage.messageId);
-          if (_storeReplyPath(oh.channelId!, channelMessage.replyPath)) {
-            garlicStateChanged = true;
-          }
-          messages.add(
-            DecryptedMessage(
-              id: _hexEncode(channelMessage.messageId),
-              content: channelMessage.content,
-              receivedAtMs: item.receivedAtMs.toInt(),
-              sentAtMs: channelMessage.timestampMs,
-              channelId: oh.channelId,
-              viaSessionTag: viaSessionTag,
-            ),
-          );
-          // MS06 (OQ 1): acknowledge on receipt — a Channel-ACK is queued for
-          // every accepted regular message and sent after the loop.
-          ackedMessageIds.add(Uint8List.fromList(channelMessage.messageId));
-          diag.accept();
-        } catch (e) {
-          RpLog.info('RedPandaLightClient: failed to decrypt mail item: $e');
-          diag.drop('processing_failed: $e');
-        }
-      } finally {
-        _diagFetchItem(oh, item, diag);
+    final run = _FetchRun(group, encKey, gone);
+    try {
+      // Decrypt each MailItem. The dedup id and sender timestamp come from the
+      // decrypted ChannelMessage (sender-chosen), NOT from the server's
+      // MailItem.message_id — the reference node never sets that field.
+      // A per-item failure is logged and skipped so one bad item cannot abort
+      // the whole batch.
+      //
+      // Dispatch on the envelope version byte: v4 (MS03b) goes through the
+      // channel ratchet; v3 is decrypted with the static K_enc and accepted
+      // only for the T20 loopback self-test.
+      if (RpDiag.enabled) _diagFetchStats.items += response.items.length;
+      for (final item in response.items) {
+        if (gone()) break;
+        await _processItem(oh, item, run);
+      }
+      _finishFetch(
+        oh,
+        run,
+        batch,
+        nextCursor: response.nextCursor.toInt(),
+        itemCount: response.items.length,
+        overflow: response.mailboxOverflow,
+        previousCursor: previousCursor,
+      );
+      final total = sinceStart();
+      if (response.items.isNotEmpty || total > const Duration(seconds: 3)) {
+        // Phase telemetry (T27): where fetch time goes — durations and item
+        // counts only, no identifiers.
+        RpLog.info(
+          'RedPandaLightClient: fetch phases for ${response.items.length} '
+          'item(s): sign ${signedAt.inMilliseconds}ms, response '
+          '${(respondedAt - signedAt).inMilliseconds}ms, decrypt+dispatch '
+          '${(total - respondedAt).inMilliseconds}ms',
+        );
+      }
+    } finally {
+      if (batch != null) {
+        _batches.release(batch);
+        await batch.done;
       }
     }
+    // Nothing of a batch which was not stored counts as received.
+    return gone() || _batches.isBlocked(oh.channelId) ? [] : run.messages;
+  }
+
+  /// Applies one mail item of a fetch.
+  Future<void> _processItem(
+    OHRegistration oh,
+    MailItem item,
+    _FetchRun run,
+  ) async {
+    final group = run.group;
+    final encKey = run.encKey;
+    final messages = run.messages;
+    final pairings = run.pairings;
+    final ackedMessageIds = run.ackedMessageIds;
+    final ackedGroupMessageIds = run.ackedGroupMessageIds;
+    // T180: exactly one `fetch.item` per item, emitted once its handler
+    // returned (or threw) — see [_DiagItem].
+    final diag = _DiagItem();
+    try {
+      // MS05: a non-empty session tag marks a reverse-garlic reply. It must
+      // match an outstanding tag of THIS channel; unknown, already consumed
+      // or foreign tags are dropped unread (single-use discipline, master
+      // spec MS05, Decision 5 — the server-side dedup only covers 5-minute
+      // replays).
+      final viaSessionTag = item.sessionTag.isNotEmpty;
+      final String? tagHex;
+      if (viaSessionTag) {
+        tagHex = _hexEncode(item.sessionTag);
+        // T44: an outstanding record-lookup ack tag marks this item as a
+        // rendezvous `record_lookup` answer (`[1 status][KademliaStore]`),
+        // delivered via reverse garlic into our own OH mailbox — never
+        // channel-encrypted. Checked ahead of the R-ACK/channel-reply tags.
+        final recordLookup = _recordLookupTags.remove(tagHex);
+        if (recordLookup != null) {
+          _recordLookupTagCreatedAt.remove(tagHex);
+          diag.kind = 'lookup-answer';
+          await _handleRecordLookupAnswer(
+            recordLookup.channelId,
+            item.payload,
+            askedAtMs: recordLookup.askedAtMs,
+            tagHex: tagHex,
+          );
+          diag.accept();
+          return;
+        }
+        // MS06: an outstanding ack tag marks this item as an R-ACK for one
+        // of our sends — a plaintext RoutingAck, never channel-encrypted
+        // (master spec MS06, Decision 3: correlation via ack_session_tag).
+        final ackEntry = _ackTagStore.consume(tagHex);
+        if (ackEntry != null) {
+          diag
+            ..kind = 'r-ack'
+            ..msg = ackEntry.messageIdHex;
+          diag.finish(
+            _handleRoutingAck(ackEntry, item.payload, tagHex: tagHex),
+          );
+          return;
+        }
+        if (group != null) {
+          // Groups issue no reply session tags (MS08, Decision 7) — a
+          // tagged item that is not an outstanding R-ACK is foreign.
+          RpLog.info(
+            'RedPandaLightClient: dropping tagged mail item on group OH — '
+            'not an outstanding R-ACK',
+          );
+          diag.drop('tag_not_outstanding_group');
+          return;
+        }
+        final tagChannel = _sessionTagStore.lookup(tagHex);
+        if (tagChannel == null || tagChannel != oh.channelId) {
+          RpLog.info(
+            'RedPandaLightClient: dropping tagged mail item — session tag '
+            '${tagChannel == null ? 'unknown or already consumed' : 'belongs to another channel'}',
+          );
+          diag.drop(
+            tagChannel == null
+                ? 'session_tag_unknown_or_consumed'
+                : 'session_tag_other_channel',
+          );
+          return;
+        }
+      } else {
+        tagHex = null;
+      }
+      if (group != null) {
+        diag.kind = 'group';
+        await _handleGroupItem(group, item, messages, ackedGroupMessageIds);
+        diag.accept();
+        return;
+      }
+      try {
+        final ChannelMessage channelMessage;
+        if (item.payload.isNotEmpty &&
+            item.payload[0] == MessageCryptoV4.version) {
+          final session = run.session ??= await _ratchetSessions[oh.channelId]!;
+          // Set before the call: `decrypt` commits the advanced chain (or
+          // drops a used skipped key) once the AEAD tag verifies, before it
+          // decodes the plaintext — an item that then fails to decode has
+          // still moved the session. Publishing an unchanged session after
+          // an authentication failure is harmless.
+          run.ratchetAdvanced = true;
+          channelMessage = await session.decrypt(item.payload, oh.channelId!);
+          // removed meanwhile: nothing of this item is applied
+          if (run.gone()) return;
+        } else {
+          // T20: v3 envelopes are accepted only for the loopback self-test
+          // — an untagged item whose message id has a pending loopback
+          // entry. It completes the pending test and is swallowed: never a
+          // chat message, never channel-ACKed. Every other v3 item is
+          // dropped.
+          final loopbackMessage = await MessageCryptoV3.decrypt(
+            item.payload,
+            // Non-null here: group == null implies encKey != null (checked
+            // right after the fetch above).
+            encKey!,
+            oh.channelId!,
+          );
+          final messageIdHex = _hexEncode(loopbackMessage.messageId);
+          final loopback = tagHex == null
+              ? _pendingLoopbacks.remove(messageIdHex)
+              : null;
+          if (loopback == null) {
+            // Kind and msg stay at their defaults: the item is not a
+            // self-test message and its message id is sender-chosen.
+            diag.drop('v3_not_pending_loopback');
+            return;
+          }
+          diag
+            ..kind = 'loopback'
+            ..msg = messageIdHex;
+          if (!loopback.isCompleted) loopback.complete();
+          diag.accept();
+          return;
+        }
+        // Consume the tag only for an accepted reply: an item that fails
+        // leaves its tag outstanding for a later item carrying the same
+        // tag (this item itself is normally not fetched again — the cursor
+        // has moved past it), while a replayed ciphertext fails decryption
+        // and can never resurrect an already consumed tag.
+        if (tagHex != null) {
+          _sessionTagStore.consume(tagHex);
+          run.garlicStateChanged = true;
+        }
+        // T20: a v4 message with a pending loopback message id is
+        // swallowed like a self-test message: it completes the pending
+        // test, never surfaces as a chat message and is never
+        // channel-ACKed. Its content is not checked (T212): a v4 chat
+        // message with the self-test text is a chat message.
+        final loopback = _pendingLoopbacks.remove(
+          _hexEncode(channelMessage.messageId),
+        );
+        if (loopback != null) {
+          diag
+            ..kind = 'loopback'
+            ..msg = _hexEncode(channelMessage.messageId);
+          if (!loopback.isCompleted) loopback.complete();
+          diag.accept();
+          return;
+        }
+        // Comparing words after pairing: never a chat message, never
+        // channel-ACKed.
+        if (channelMessage.isPairing) {
+          diag
+            ..kind = 'pairing'
+            ..msg = _hexEncode(channelMessage.messageId);
+          final pairing = await PairingMessage.received(
+            channelMessage,
+            run.session!,
+            item.payload,
+          );
+          if (pairing == null) {
+            diag.drop('pairing_refused');
+            return;
+          }
+          pairings.add(
+            PairingReceived(
+              channelId: oh.channelId!,
+              commit: pairing.commit,
+              nonce: pairing.nonce,
+            ),
+          );
+          diag.accept();
+          return;
+        }
+        // T21: an in-band mailbox failover announcement — apply the new
+        // counterpart OH and swallow the item (never a chat message).
+        if (channelMessage.isOhUpdate) {
+          diag
+            ..kind = 'oh-update'
+            ..msg = _hexEncode(channelMessage.messageId);
+          diag.finish(
+            _handleCounterpartOhUpdate(oh.channelId!, channelMessage.ohUpdate!),
+          );
+          return;
+        }
+        // MS08: a group handshake rides the 1:1 channel — surface it as an
+        // event, never as a chat message.
+        if (channelMessage.isGroupHandshake) {
+          diag
+            ..kind = 'group-handshake'
+            ..msg = _hexEncode(channelMessage.messageId);
+          _emitGroupHandshake(oh.channelId!, channelMessage.groupHandshake!);
+          diag.accept();
+          return;
+        }
+        // MS06: a Channel-ACK confirms the partner received our message —
+        // surface it as a status update, never as a chat message.
+        if (channelMessage.isChannelAck) {
+          diag
+            ..kind = 'channel-ack'
+            ..msg = _hexEncode(channelMessage.ackMessageId!);
+          if (RpDiag.enabled) {
+            final ackedHex = _hexEncode(channelMessage.ackMessageId!);
+            final sentAt = _diagSentAtMs[ackedHex];
+            RpDiag.emit(DiagEvt.ackDelivered, {
+              DiagKey.msg: ackedHex,
+              DiagKey.channel: oh.channelId,
+              DiagKey.latencyMs: sentAt == null
+                  ? null
+                  : DateTime.now().millisecondsSinceEpoch - sentAt,
+              DiagKey.mailbox: _hexEncode(oh.ohId),
+            });
+          }
+          _emitState(
+            ChannelAckUpdate(
+              channelId: oh.channelId!,
+              messageIdHex: _hexEncode(channelMessage.ackMessageId!),
+            ),
+          );
+          diag.accept();
+          return;
+        }
+        diag
+          ..kind = 'message'
+          ..msg = _hexEncode(channelMessage.messageId);
+        if (_storeReplyPath(oh.channelId!, channelMessage.replyPath)) {
+          run.garlicStateChanged = true;
+        }
+        messages.add(
+          DecryptedMessage(
+            id: _hexEncode(channelMessage.messageId),
+            content: channelMessage.content,
+            receivedAtMs: item.receivedAtMs.toInt(),
+            sentAtMs: channelMessage.timestampMs,
+            channelId: oh.channelId,
+            viaSessionTag: viaSessionTag,
+          ),
+        );
+        // MS06 (OQ 1): acknowledge on receipt — a Channel-ACK is queued for
+        // every accepted regular message and sent after the loop.
+        ackedMessageIds.add(Uint8List.fromList(channelMessage.messageId));
+        diag.accept();
+      } catch (e) {
+        RpLog.info('RedPandaLightClient: failed to decrypt mail item: $e');
+        diag.drop('processing_failed: $e');
+      }
+    } finally {
+      _diagFetchItem(oh, item, diag);
+    }
+  }
+
+  /// Reports what a fetch changed, and confirms its items once they are
+  /// stored: to the partner, to the group, then to the node.
+  void _finishFetch(
+    OHRegistration oh,
+    _FetchRun run,
+    OpenBatch? batch, {
+    required int nextCursor,
+    required int itemCount,
+    required bool overflow,
+    required int previousCursor,
+  }) {
+    final group = run.group;
     // The group or channel may have been removed while its items were
     // processed.
-    if (gone()) return [];
-    if (ratchetAdvanced && session != null) {
-      _emitRatchetState(oh.channelId!, session);
+    if (run.gone()) return;
+    if (run.ratchetAdvanced && run.session != null) {
+      _emitRatchetState(oh.channelId!, run.session!);
     }
     // After the ratchet state: the receiver reads the binding from it.
-    if (pairings.isNotEmpty) _notePollActivity();
-    pairings.forEach(_emitState);
-    if (garlicStateChanged) {
+    if (run.pairings.isNotEmpty) _notePollActivity();
+    run.pairings.forEach(_emitState);
+    if (run.garlicStateChanged) {
       _emitGarlicSession(oh.channelId!);
     }
 
-    // MS06 (OQ 1): confirm receipt to the sender — fire-and-forget, a lost
-    // ACK only leaves their message at `routed` instead of `delivered`.
-    for (final ackedId in ackedMessageIds) {
-      unawaited(
-        _sendChannelAck(oh.channelId!, ackedId).catchError((Object e) {
-          RpLog.info('RedPandaLightClient: failed to send channel ack: $e');
-        }),
-      );
-    }
-    // MS08 (Decision 13): group channel-ACKs are v5 broadcasts to all
-    // members — every member sees who confirmed.
-    if (group != null) {
-      for (final ackedId in ackedGroupMessageIds) {
+    void confirm(Set<String> notStored) {
+      // MS06 (OQ 1): confirm receipt to the sender — fire-and-forget, a lost
+      // ACK only leaves their message at `routed` instead of `delivered`.
+      for (final ackedId in run.ackedMessageIds) {
+        if (notStored.contains(_hexEncode(ackedId))) continue;
         unawaited(
-          _sendGroupAck(group, ackedId).catchError((Object e) {
-            RpLog.info('RedPandaLightClient: failed to send group ack: $e');
+          _sendChannelAck(oh.channelId!, ackedId).catchError((Object e) {
+            RpLog.info('RedPandaLightClient: failed to send channel ack: $e');
           }),
+        );
+      }
+      // MS08 (Decision 13): group channel-ACKs are v5 broadcasts to all
+      // members — every member sees who confirmed.
+      if (group != null) {
+        for (final ackedId in run.ackedGroupMessageIds) {
+          if (notStored.contains(_hexEncode(ackedId))) continue;
+          unawaited(
+            _sendGroupAck(group, ackedId).catchError((Object e) {
+              RpLog.info('RedPandaLightClient: failed to send group ack: $e');
+            }),
+          );
+        }
+      }
+
+      // Acknowledge the fetched batch so the Full Node can delete it.
+      // Fire-and-forget (T27): the ack signs a second request and used to gate
+      // delivery — fetched messages reached the app only after it completed.
+      // Failures are tolerated: the cursor has already moved past the batch,
+      // so later fetches do not hand it out again even though the node still
+      // holds the unacknowledged items. They come back when a fetch starts
+      // from an older cursor — after a restart that restored a cursor
+      // persisted before this fetch (the new one is normally published at the
+      // end of it, as `OhMailboxUpdate`; a handle renewal running meanwhile
+      // can publish it earlier) — or when the node resets a cursor beyond its
+      // last assigned sequence to 0 and hands out everything unacknowledged
+      // again. They are then deduplicated by message_id in the app layer.
+      // The chain serializes
+      // overlapping acks.
+      if (itemCount > 0) {
+        final ackCursor = nextCursor;
+        _ackFetchTail = _ackFetchTail.then(
+          (_) => ackFetch(oh, ackCursor)
+              .then((ok) {
+                if (!ok) {
+                  RpLog.info(
+                    'RedPandaLightClient: background ackFetch reported failure',
+                  );
+                }
+              })
+              .catchError((Object e) {
+                RpLog.info(
+                  'RedPandaLightClient: background ackFetch failed: $e',
+                );
+              }),
         );
       }
     }
 
-    final decryptedAt = sinceStart();
-
-    // Acknowledge the fetched batch so the Full Node can delete it.
-    // Fire-and-forget (T27): the ack signs a second request and used to gate
-    // delivery — fetched messages reached the app only after it completed.
-    // Failures are tolerated: the cursor has already moved past the batch,
-    // so later fetches do not hand it out again even though the node still
-    // holds the unacknowledged items. They come back when a fetch starts
-    // from an older cursor — after a restart that restored a cursor
-    // persisted before this fetch (the new one is normally published at the
-    // end of it, as `OhMailboxUpdate`; a handle renewal running meanwhile
-    // can publish it earlier) — or when the node resets a cursor beyond its
-    // last assigned sequence to 0 and hands out everything unacknowledged
-    // again. They are then deduplicated by message_id in the app layer.
-    // The chain serializes
-    // overlapping acks.
-    if (response.items.isNotEmpty) {
-      final ackCursor = response.nextCursor.toInt();
-      _ackFetchTail = _ackFetchTail.then(
-        (_) => ackFetch(oh, ackCursor)
-            .then((ok) {
-              if (!ok) {
-                RpLog.info(
-                  'RedPandaLightClient: background ackFetch reported failure',
-                );
-              }
-            })
-            .catchError((Object e) {
-              RpLog.info('RedPandaLightClient: background ackFetch failed: $e');
-            }),
-      );
-    }
-
-    if (response.items.isNotEmpty ||
-        sinceStart() > const Duration(seconds: 3)) {
-      // Phase telemetry (T27): where fetch time goes — durations and item
-      // counts only, no identifiers.
-      RpLog.info(
-        'RedPandaLightClient: fetch phases for ${response.items.length} '
-        'item(s): sign ${signedAt.inMilliseconds}ms, response '
-        '${(respondedAt - signedAt).inMilliseconds}ms, decrypt+dispatch '
-        '${(decryptedAt - respondedAt).inMilliseconds}ms',
-      );
-    }
-
-    if (response.items.isNotEmpty ||
-        response.mailboxOverflow ||
-        oh.lastCursor != previousCursor) {
+    if (itemCount > 0 || overflow || oh.lastCursor != previousCursor) {
       _emitState(
         OhMailboxUpdate(
           ohId: oh.ohId,
           channelId: oh.channelId,
           lastCursor: oh.lastCursor,
           expiresAtMs: oh.expiresAtMs,
-          mailboxOverflow: response.mailboxOverflow,
+          mailboxOverflow: overflow,
         ),
       );
     }
 
-    return messages;
+    // With an app they are part of the batch; else who asked for the fetch
+    // hands them on.
+    if (_batches.enabled) run.messages.forEach(_emitState);
+    batch == null ? confirm(const {}) : batch.onStored(confirm);
   }
 
   /// Emits the `fetch.item` of one mail item (T180). An item whose handler
@@ -8387,7 +8452,10 @@ class RedPandaLightClient implements RedPandaClient {
       ackMessageId: ackedId,
     );
     final session = await sessionFuture;
-    final payload = await session.encrypt(ackMessage, channelId);
+    final payload = await _batches.whenStored(
+      channelId,
+      () => session.encrypt(ackMessage, channelId),
+    );
     if (_unregistrations[channelId] != removals) return;
     _emitRatchetState(channelId, session);
 
@@ -8474,6 +8542,7 @@ class RedPandaLightClient implements RedPandaClient {
     _groups.remove(groupId);
     // Mailboxes under the id of a 1:1 channel are the channel's.
     if (_channelEncryptionKeys.containsKey(groupId)) return;
+    _batches.drop(groupId);
     // Also without the group: a join that did not finish may have left a
     // mailbox behind.
     _unregistrations.update(groupId, (n) => n + 1, ifAbsent: () => 1);
@@ -8483,6 +8552,7 @@ class RedPandaLightClient implements RedPandaClient {
   @override
   Future<void> removeChannel(String channelId) async {
     _unregistrations.update(channelId, (n) => n + 1, ifAbsent: () => 1);
+    _batches.drop(channelId);
     _restoredChannels.remove(channelId);
     _channelEncryptionKeys.remove(channelId);
     for (final target
@@ -8627,7 +8697,10 @@ class RedPandaLightClient implements RedPandaClient {
     if (_sendablePeers.isEmpty) {
       throw StateError('sendGroupMessage: no active peer available');
     }
-    final payload = await group.ledger.encrypt(channelMessage.encode());
+    final payload = await _batches.whenStored(
+      group.groupId,
+      () => group.ledger.encrypt(channelMessage.encode()),
+    );
     // Persist immediately: the sending chain has advanced even if the
     // fan-out below fails partially or completely.
     _emitGroupState(group);
@@ -8838,7 +8911,7 @@ class RedPandaLightClient implements RedPandaClient {
             .where((oh) => oh.channelId == groupId && _isGroupInbox(group, oh))
             .toList();
         for (final oh in inbox) {
-          (await fetchMessages(oh)).forEach(_incomingMessageController.add);
+          _handOn(await fetchMessages(oh));
         }
       }
       await _workGroupIntents(group);
@@ -9089,7 +9162,10 @@ class RedPandaLightClient implements RedPandaClient {
       pairingNonce: pairing.nonce,
     );
     final session = await sessionFuture;
-    final payload = await session.encrypt(message, channelId);
+    final payload = await _batches.whenStored(
+      channelId,
+      () => session.encrypt(message, channelId),
+    );
     if (_unregistrations[channelId] != removals) {
       throw PairingSendException(channelId, 'removed', encrypted: true);
     }
@@ -9147,7 +9223,10 @@ class RedPandaLightClient implements RedPandaClient {
         _onion.maxPayload(route.path.length, suite: route.path.suite)) {
       throw DepositException(DepositStatus.badRequest);
     }
-    final payload = await session.encrypt(message, channelId);
+    final payload = await _batches.whenStored(
+      channelId,
+      () => session.encrypt(message, channelId),
+    );
     if (_unregistrations[channelId] != removals) {
       throw StateError('sendGroupHandshake: channel $channelId was removed');
     }
@@ -9197,7 +9276,10 @@ class RedPandaLightClient implements RedPandaClient {
       content: '',
       groupControl: control,
     );
-    final payload = await group.ledger.encrypt(message.encode());
+    final payload = await _batches.whenStored(
+      group.groupId,
+      () => group.ledger.encrypt(message.encode()),
+    );
     _emitGroupState(group);
     await _fanOutToGroup(group, payload);
   }
@@ -9422,7 +9504,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// Retries the buffered unknown-epoch items after a rotation installed
   /// new keys (Decision 10). Still-unknown epochs go back into the buffer.
   Future<void> _drainGroupBuffer(_GroupState group) async {
-    if (group.pendingItems.isEmpty) return;
+    if (group.pendingItems.isEmpty || _batches.isBlocked(group.groupId)) return;
+    // Not waited for: the caller may be inside a fetch.
+    final batch = _batches.hold(group.groupId);
     final before = group.pendingItems.length;
     final ackedMessageIds = <Uint8List>[];
     var opened = false;
@@ -9451,10 +9535,10 @@ class RedPandaLightClient implements RedPandaClient {
           _applyGroupControlMessage(group, result, channelMessage);
           continue;
         }
-        if (!_incomingMessageController.isClosed && !_isGone(group)) {
+        if (!_isGone(group)) {
           // The original server receive time was not buffered; the drain
           // time stands in, the message keeps the time its sender names.
-          _incomingMessageController.add(
+          _emitState(
             DecryptedMessage(
               id: _hexEncode(channelMessage.messageId),
               content: channelMessage.content,
@@ -9478,13 +9562,20 @@ class RedPandaLightClient implements RedPandaClient {
     _dropOrphanedItems(group);
     if (opened || group.pendingItems.length != before) _emitGroupState(group);
 
-    for (final ackedId in ackedMessageIds) {
-      unawaited(
-        _sendGroupAck(group, ackedId).catchError((Object e) {
-          RpLog.info('RedPandaLightClient: failed to send group ack: $e');
-        }),
-      );
+    void confirm(Set<String> notStored) {
+      for (final ackedId in ackedMessageIds) {
+        if (notStored.contains(_hexEncode(ackedId))) continue;
+        unawaited(
+          _sendGroupAck(group, ackedId).catchError((Object e) {
+            RpLog.info('RedPandaLightClient: failed to send group ack: $e');
+          }),
+        );
+      }
     }
+
+    if (batch == null) return confirm(const {});
+    batch.onStored(confirm);
+    _batches.release(batch);
   }
 
   /// Confirms receipt of a group message to all members (Decision 13):
@@ -9498,7 +9589,10 @@ class RedPandaLightClient implements RedPandaClient {
       content: '',
       ackMessageId: ackedId,
     );
-    final payload = await group.ledger.encrypt(ackMessage.encode());
+    final payload = await _batches.whenStored(
+      group.groupId,
+      () => group.ledger.encrypt(ackMessage.encode()),
+    );
     _emitGroupState(group);
     try {
       await _fanOutToGroup(group, payload);
@@ -9911,9 +10005,7 @@ class RedPandaLightClient implements RedPandaClient {
           'OH $ohHex (${followUp ? 'follow-up' : 'full cycle'})',
         );
       }
-      for (final msg in messages) {
-        _incomingMessageController.add(msg);
-      }
+      _handOn(messages);
       return messages.length;
     } catch (e) {
       RpLog.info('RedPandaLightClient: Polling error: $e');
@@ -9922,6 +10014,10 @@ class RedPandaLightClient implements RedPandaClient {
     } finally {
       _cycleFetchPhase[ohHex] = _CycleFetchPhase.done;
     }
+  }
+
+  void _handOn(List<DecryptedMessage> messages) {
+    if (!_batches.enabled) messages.forEach(_emitState);
   }
 
   /// Records chat activity (own send / fresh registration) so the poll loop
@@ -10484,4 +10580,23 @@ class _DiagItem {
   /// [dropReason] null = accepted.
   void finish(String? dropReason) =>
       dropReason == null ? accept() : drop(dropReason);
+}
+
+/// What the items of one fetch add up to.
+class _FetchRun {
+  _FetchRun(this.group, this.encKey, this.gone);
+
+  final _GroupState? group;
+  final List<int>? encKey;
+
+  /// Whether the group or channel was removed meanwhile.
+  final bool Function() gone;
+
+  final messages = <DecryptedMessage>[];
+  final pairings = <PairingReceived>[];
+  final ackedMessageIds = <Uint8List>[];
+  final ackedGroupMessageIds = <Uint8List>[];
+  RatchetSession? session;
+  bool ratchetAdvanced = false;
+  bool garlicStateChanged = false;
 }

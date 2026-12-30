@@ -22,6 +22,7 @@ import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/loopback_result.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:redpanda_light_client/src/domain/received_batch.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/garlic/node_scorer.dart';
 import 'package:redpanda_light_client/src/models/connection_status.dart';
@@ -111,6 +112,8 @@ class RedPandaIsolateClient implements RedPandaClient {
     CmdCompleteStateRestore,
     // carried by the replayed CmdRestoreCryptoState
     CmdPolicyPersisted,
+    // a new worker knows nothing of the batch: it fetches the items again
+    CmdReceivedStored,
   };
 
   /// Worker entry point override — exists only so tests can inject a fake
@@ -123,9 +126,6 @@ class RedPandaIsolateClient implements RedPandaClient {
 
   final _peerStatsController = StreamController<PeerStatsSnapshot>.broadcast();
   PeerStatsSnapshot? _lastSnapshot;
-
-  final _incomingMessageController =
-      StreamController<DecryptedMessage>.broadcast();
 
   /// The single state channel: everything the worker publishes about changed
   /// state arrives as one [EventStateUpdate] and is forwarded here unchanged.
@@ -422,8 +422,6 @@ class RedPandaIsolateClient implements RedPandaClient {
       );
       _lastSnapshot = snapshot;
       _peerStatsController.add(snapshot);
-    } else if (event is EventIncomingMessage) {
-      _incomingMessageController.add(event.message);
     } else if (event is EventOhRegistered) {
       // Keep the registration replayable for a respawned worker.
       if (event.channelId == null ||
@@ -511,7 +509,14 @@ class RedPandaIsolateClient implements RedPandaClient {
       // ONE branch for every state change: keep the worker-restore projection
       // current, then republish unchanged. Adding a state event costs nothing
       // here.
-      _replay.apply(event.update);
+      final update = event.update;
+      // A batch enters the projection when the app has stored it, so that a
+      // respawned worker never starts beyond the database.
+      if (update is ReceivedBatch) {
+        _unanswered[update.id] = update;
+      } else {
+        _replay.apply(update);
+      }
       if (!_stateController.isClosed) {
         _stateController.add(event.update);
       }
@@ -579,10 +584,6 @@ class RedPandaIsolateClient implements RedPandaClient {
   );
 
   @override
-  Stream<DecryptedMessage> get incomingMessages =>
-      _incomingMessageController.stream;
-
-  @override
   Future<void> connect() async {
     _connectRequested = true;
     await _isolateReady.future;
@@ -592,6 +593,7 @@ class RedPandaIsolateClient implements RedPandaClient {
   @override
   Future<void> disconnect() async {
     _connectRequested = false;
+    _unanswered.clear();
     _send(CmdDisconnect());
   }
 
@@ -740,7 +742,30 @@ class RedPandaIsolateClient implements RedPandaClient {
   }
 
   @override
-  Stream<StateUpdate> get stateUpdates => _stateController.stream;
+  Stream<StateUpdate> get stateUpdates => Stream.multi((listener) {
+    // Still unanswered: a new listener may be the one to store it.
+    _unanswered.values.forEach(listener.addSync);
+    final subscription = _stateController.stream.listen(
+      listener.addSync,
+      onError: listener.addErrorSync,
+      onDone: listener.closeSync,
+    );
+    listener.onCancel = subscription.cancel;
+  }, isBroadcast: true);
+
+  /// Batches the app has not answered yet, by id.
+  final Map<String, ReceivedBatch> _unanswered = {};
+
+  @override
+  void confirmReceived(
+    String batchId, {
+    bool stored = true,
+    Set<String> notStored = const {},
+  }) {
+    final batch = _unanswered.remove(batchId);
+    if (batch != null && stored) _replay.apply(batch);
+    _send(CmdReceivedStored(batchId, stored: stored, notStored: notStored));
+  }
 
   @override
   Future<void> ensureOhRedundancy(String channelId) async {
@@ -830,6 +855,7 @@ class RedPandaIsolateClient implements RedPandaClient {
   @override
   void unregisterGroup(String groupId) {
     if (_replay.forgetGroup(groupId)) {
+      _unanswered.removeWhere((_, batch) => batch.channelId == groupId);
       // Registrations asked for before this are not replayed either.
       _registrationChannels.removeWhere((_, channelId) => channelId == groupId);
     }
@@ -839,6 +865,7 @@ class RedPandaIsolateClient implements RedPandaClient {
   @override
   Future<void> removeChannel(String channelId) {
     _replay.forgetChannel(channelId);
+    _unanswered.removeWhere((_, batch) => batch.channelId == channelId);
     // Registrations asked for before this are not replayed either.
     final asked = {
       for (final entry in _registrationChannels.entries)
@@ -1099,11 +1126,6 @@ void runWorker(
         mainSendPort.send(EventPeerCount(count));
       });
 
-      // Forward incoming messages to main isolate
-      client!.incomingMessages.listen((msg) {
-        mainSendPort.send(EventIncomingMessage(msg));
-      });
-
       // ONE forwarder for every state change (ratchet, garlic, OH mailbox/
       // fetch/own-set/peer-set, ACKs, node scores, group state + handshakes).
       // A new state event needs no new listener here.
@@ -1238,6 +1260,12 @@ void runWorker(
         client!.restoreNodeScores(message.scores);
       } else if (message is CmdRestoreCryptoState) {
         await client!.restoreCryptoState(message.state);
+      } else if (message is CmdReceivedStored) {
+        client!.confirmReceived(
+          message.batchId,
+          stored: message.stored,
+          notStored: message.notStored,
+        );
       } else if (message is CmdPolicyPersisted) {
         client!.confirmPolicyPersisted(
           message.signedPolicy,

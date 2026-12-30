@@ -7,6 +7,7 @@ import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_mailbox_update.dart';
+import 'package:redpanda_light_client/src/domain/received_batch.dart';
 import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
 import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
@@ -184,6 +185,8 @@ class WorkerReplayState {
   /// Folds one state update into the cached restore commands.
   void apply(StateUpdate update) {
     switch (update) {
+      case ReceivedBatch(:final updates):
+        updates.forEach(apply);
       case BundleCacheUpdate(:final upserts, :final removed):
         for (final fingerprint in removed) {
           _bundles.remove(HEX.encode(fingerprint));

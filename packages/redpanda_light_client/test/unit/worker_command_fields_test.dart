@@ -50,8 +50,6 @@ class _RecordingClient implements RedPandaLightClient {
   @override
   Stream<Never> get peerCountStream => const Stream.empty();
   @override
-  Stream<Never> get incomingMessages => const Stream.empty();
-  @override
   List<PeerStats> getDebugPeerStats() => const [];
   @override
   Set<String> get activePeerAddresses => const {};
@@ -621,6 +619,19 @@ void main() {
           ],
         },
       );
+
+      for (final stored in [true, false]) {
+        client.confirmReceived('batch', stored: stored, notStored: {'message'});
+        await reaches<CmdReceivedStored>(
+          'confirmReceived',
+          {
+            'batchId': 'batch',
+            'stored': stored,
+            'notStored': ['message'],
+          },
+          ['batchId'],
+        );
+      }
 
       for (final stored in [true, false]) {
         client.confirmPolicyPersisted(Uint8List.fromList([47]), stored: stored);
