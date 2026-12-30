@@ -265,8 +265,8 @@ abstract class RedPandaClient {
   });
 
   /// Sends [report] to the contact, encrypted, to the known mailbox at [turn]
-  /// modulo their number; the caller counts the turns. Fails with [PictureReportSendException]; like [sendSign] it
-  /// waits until what was received is stored and is not encrypted more than
+  /// modulo their number; the caller counts the turns. Fails with
+  /// [PictureReportSendException]; like [sendSign] it waits until what was received is stored and is not encrypted more than
   /// 5 s after the call, or after [deadline]. The caller counts it as a
   /// re-send if it was encrypted, and also after a [TimeoutException] or
   /// [WorkerRestartedError], which leave that open.

@@ -268,9 +268,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// for the fields of an item.
   static const int cutFetchAnswerBytes = 63 * 1024;
 
-  /// Follow-up fetches of one mailbox in a row; after that the regular poll
-  /// asks on.
-  static const int maxFetchFollowUps = 32;
+  /// Follow-up fetches of one mailbox in a row, enough for a full one; after
+  /// that the regular poll asks on.
+  static const int maxFetchFollowUps = 64;
 
   /// What the fetches so far tell about each own mailbox; goes with it.
   final Expando<_MailboxFetches> _mailboxFetches = Expando();
