@@ -24,7 +24,7 @@ void main() {
         'soft': (c.soft, [c.bg, c.tint, c.header, c.theirs, c.wall, c.sheet]),
         'accent': (c.accent, [c.bg, c.tint, c.theirs, c.sheet]),
         'onAccent': (c.onAccent, [c.accent]),
-        'warn': (c.warn, [c.bg]),
+        'warn': (c.warn, [c.bg, c.tint]),
         'onStrip': (c.onStrip, [c.strip]),
         'onStripSoft': (c.onStripSoft, [c.strip]),
         'brand': (c.brand, [c.strip]),

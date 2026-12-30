@@ -43,6 +43,7 @@
 /// | 20 | `d436bdd1` | stored_policies, key_bundles                         |
 /// | 21 | —         | unsent_invites                                       |
 /// | 22 | —         | several admins: six columns on group_channels        |
+/// | 23 | —         | chat_states, channels.open_code, indexes on messages |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -305,6 +306,16 @@ const _steps = <int, List<String>>{
     'ALTER TABLE group_channels ADD COLUMN behind TEXT NULL',
     'ALTER TABLE group_channels ADD COLUMN inviter_id TEXT NULL',
     'ALTER TABLE group_channels ADD COLUMN inviter_channel TEXT NULL',
+  ],
+  23: <String>[
+    'CREATE TABLE chat_states ('
+        'conversation_id TEXT NOT NULL, '
+        'read_up_to INTEGER NOT NULL DEFAULT 0, '
+        'draft TEXT NULL, '
+        'PRIMARY KEY (conversation_id))',
+    'ALTER TABLE channels ADD COLUMN open_code INTEGER NOT NULL DEFAULT 0',
+    'CREATE INDEX idx_messages_conversation_id ON messages (conversation_id)',
+    'CREATE INDEX idx_messages_status ON messages (status)',
   ],
 };
 

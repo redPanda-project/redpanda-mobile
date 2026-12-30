@@ -12,9 +12,32 @@ void main() {
   late AppDatabase db;
   late ChatStateRepository chats;
 
-  setUp(() {
+  setUp(() async {
     db = createTestDatabase();
     chats = ChatStateRepository(db);
+    for (final id in ['mia', 'ben', 'tom']) {
+      await db
+          .into(db.channels)
+          .insert(
+            ChannelsCompanion.insert(
+              conversationId: id,
+              label: id,
+              encryptionKey: 'k',
+              authPublicKey: 'k',
+            ),
+          );
+    }
+    await db
+        .into(db.groupChannels)
+        .insert(
+          GroupChannelsCompanion.insert(
+            groupId: 'hike',
+            label: 'Hike',
+            myMemberId: 'me',
+            mySignSeed: 's',
+            myX25519Priv: 'x',
+          ),
+        );
   });
 
   tearDown(() => db.close());
@@ -84,19 +107,58 @@ void main() {
     expect(await chats.draftOf('ben'), 'Hello');
   });
 
+  test('the streams speak only when a map changes', () async {
+    await add('mia');
+    final counts = <Map<String, int>>[];
+    final drafts = <Map<String, String>>[];
+    final subscriptions = [
+      chats.watchUnreadCounts().listen(counts.add),
+      chats.watchDrafts().listen(drafts.add),
+    ];
+    await pumpEventQueue();
+
+    // writes that change neither map
+    await add('mia', direction: MessageDirection.outgoing);
+    await chats.setDraft('ben', '');
+    await pumpEventQueue();
+    await chats.markRead('mia');
+    await pumpEventQueue();
+    await chats.markRead('mia');
+    await pumpEventQueue();
+
+    expect(counts, [
+      {'mia': 1},
+      <String, int>{},
+    ]);
+    expect(drafts, [<String, String>{}]);
+    for (final subscription in subscriptions) {
+      await subscription.cancel();
+    }
+  });
+
+  test('counting does not scan all messages', () async {
+    final plan = [
+      for (final row
+          in await db
+              .customSelect(
+                'EXPLAIN QUERY PLAN ${ChatStateRepository.unreadQuery}',
+              )
+              .get())
+        row.read<String>('detail'),
+    ];
+    expect(plan.where((line) => line.startsWith('SCAN m')), isEmpty);
+    expect(
+      plan,
+      contains(
+        contains(
+          'idx_messages_conversation_id (conversation_id=? AND rowid>?)',
+        ),
+      ),
+    );
+  });
+
   for (final keep in [false, true]) {
     test('deleting a group (keepMessages: $keep) drops its draft', () async {
-      await db
-          .into(db.groupChannels)
-          .insert(
-            GroupChannelsCompanion.insert(
-              groupId: 'hike',
-              label: 'Hike',
-              myMemberId: 'me',
-              mySignSeed: 's',
-              myX25519Priv: 'x',
-            ),
-          );
       await add('hike');
       await chats.markRead('hike');
       await chats.setDraft('hike', 'Saturday?');
@@ -104,6 +166,11 @@ void main() {
       final rows = await db.select(db.chatStates).get();
       expect(rows, hasLength(keep ? 1 : 0));
       expect(await chats.draftOf('hike'), isNull);
+
+      // a write that comes late, as from a page still open
+      await chats.setDraft('hike', 'Sunday?');
+      expect(await chats.draftOf('hike'), isNull);
+      expect(await db.select(db.chatStates).get(), hasLength(keep ? 1 : 0));
     });
   }
 }

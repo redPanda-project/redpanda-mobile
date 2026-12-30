@@ -37,10 +37,10 @@ const _newGroupColumns = {
   'inviter_channel': null,
 };
 
-/// The new tables, the columns, the admin flag, the code mark, the rows read,
-/// the version and the commit.
+/// The new tables, the columns, the admin flag, the code mark, the two
+/// indexes, the rows read, the version and the commit.
 int _steps(Set<String> newTables) =>
-    newTables.length + _newGroupColumns.length + 1 + 2 + 2;
+    newTables.length + _newGroupColumns.length + 1 + 4 + 2;
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 
