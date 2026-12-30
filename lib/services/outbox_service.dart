@@ -616,6 +616,14 @@ class OutboxService {
     for (final msg in queue) {
       if (_disposed || !_connected) break;
       final isNew = resend.isNew(msg) && !_asked.contains(msg.id);
+      // At the bound without a sign: nothing to read for a whole backlog.
+      if (!isNew &&
+          group == null &&
+          !oneFree &&
+          !_asked.contains(msg.id) &&
+          bound.isOver('')) {
+        continue;
+      }
       if (!isNew) await sendNew();
       if (done.contains(msg.id)) continue;
       if (failed && !isNew) continue;
