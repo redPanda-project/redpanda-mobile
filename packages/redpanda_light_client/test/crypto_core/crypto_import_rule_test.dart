@@ -124,6 +124,7 @@ const Set<String> nonCryptoPackages = {
   'protoc_plugin',
   // pubspec.yaml (app)
   'flutter',
+  'material_ui',
   'flutter_riverpod',
   'path_provider',
   'go_router',
