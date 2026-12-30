@@ -624,7 +624,8 @@ class MessageRepository {
   /// process by [OutboxService.recoverAfterRestart]; the re-send reuses the
   /// stable network message id, so receivers that already got the message
   /// deduplicate it. retryCount and lastRetryAt are kept so the normal
-  /// backoff continues instead of restarting.
+  /// backoff continues instead of restarting. A row without `lastRetryAt` was
+  /// never handed over (a group message with no other member) and stays.
   /// Returns the number of re-queued messages.
   Future<int> requeueStuckSent() {
     return (_db.update(_db.messages)..where(

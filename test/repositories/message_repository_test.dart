@@ -107,7 +107,14 @@ void main() {
         return id;
       }
 
-      final sentId = await insertWithStatus('stuck', MessageStatus.sent);
+      final sentId = await repo.insertOutgoing(
+        conversationId: 'channel-1',
+        content: 'stuck',
+      );
+      await repo.markSent(sentId);
+      final handedOver = (await repo.getMessage(sentId))!.lastRetryAt;
+      // No attempt behind it: a group message without anyone to send it to.
+      await insertWithStatus('nobody to send to', MessageStatus.sent);
       await insertWithStatus('routed', MessageStatus.routed);
       await insertWithStatus('delivered', MessageStatus.delivered);
       await insertWithStatus('failed', MessageStatus.failed);
@@ -131,7 +138,7 @@ void main() {
       // send attempt.
       final requeued = pending.singleWhere((m) => m.id == sentId);
       expect(requeued.retryCount, equals(0));
-      expect(requeued.lastRetryAt, isNull);
+      expect(requeued.lastRetryAt, handedOver);
     });
 
     test('markSent stamps lastRetryAt so the message is a stale-sent '
