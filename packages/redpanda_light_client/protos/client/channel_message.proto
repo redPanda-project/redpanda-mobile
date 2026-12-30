@@ -23,6 +23,8 @@
 //   v6 (GroupCryptoSession.seal, sealed control):
 //          [0x06][eph_pub 32][nonce 12][AES-GCM(signed rotation) + tag 16]
 //          signed rotation = [control_len 4 BE][GroupControl][admin sig 64]
+//   v7 (PicturePieces, one piece of a picture, key of that picture):
+//          [0x07][id 16][nonce 12][AES-GCM(index 2 BE + bytes) + tag 16]
 //
 // The ciphertexts of v3/v4/v5 carry a serialized ChannelMessage; v6 carries a
 // serialized GroupControl (group_control.proto) inside the signed wrapper.

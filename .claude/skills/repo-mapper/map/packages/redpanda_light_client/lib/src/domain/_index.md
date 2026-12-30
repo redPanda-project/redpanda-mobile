@@ -30,6 +30,8 @@
 * 📄 **oh_registration.dart** — `OHRegistration`: registrierter eigener Outbound Handle.
 * 📄 **pairing_received.dart** — `PairingReceived`: eingegangene Nachricht des Wortvergleichs (nach dem Ratchet-Stand desselben Abrufs).
 
+* 📄 **picture_reference.dart** — `PictureReference`, `PictureReport`: strenge Codecs für Bildverweis und Rückmeldung des Empfängers, mit den Grenzen (`PictureLimits`).
+
 * 📄 **rendezvous_state_update.dart** — `RendezvousStateUpdate`: T44-Rendezvous-Merge-Zustand eines Kanals.
 
 * 📄 **reverse_garlic_block.dart** — `ReverseGarlicBlock`: Reply-Pfad-Deskriptor (MS05) inkl. proto3-Codec.
