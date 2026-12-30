@@ -103,6 +103,12 @@ class ScriptedNode extends ScriptedSocket {
       );
   Status fetchStatus = Status.OK;
 
+  /// The cursor every fetch answer names.
+  int nextCursor = 0;
+
+  /// Fetch acks (156) received.
+  int acks = 0;
+
   /// Delivered with the next fetch.
   final List<MailItem> mailbox = [];
 
@@ -166,13 +172,14 @@ class ScriptedNode extends ScriptedSocket {
         if (!(answersFetchIf?.call(fetch) ?? answersFetch)) return;
         final response = FetchResponse()
           ..status = fetchStatus
-          ..nextCursor = fixnum.Int64.ZERO;
+          ..nextCursor = fixnum.Int64(nextCursor);
         if (fetchStatus == Status.OK) {
           response.items.addAll(mailbox);
           mailbox.clear();
         }
         replyCommand(153, response.writeToBuffer());
       case 156:
+        acks++;
         replyCommand(
           157,
           (AckFetchResponse()..status = Status.OK).writeToBuffer(),

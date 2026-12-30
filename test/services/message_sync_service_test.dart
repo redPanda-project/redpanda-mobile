@@ -6,6 +6,7 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -308,6 +309,70 @@ void main() {
   });
 
   group('restorePersistedState', () {
+    Future<MessageSyncService> withGroups({
+      Future<Future<void> Function()> Function()? restoreGroups,
+    }) async {
+      final groups = GroupRepository(db);
+      final groupService = GroupService(client, groups, ohRepo);
+      final sync = MessageSyncService(
+        client,
+        MessageRepository(db),
+        ohRepo,
+        db,
+        groups,
+        OutboxService(MessageRepository(db), client, groups),
+        restoreGroups: restoreGroups ?? groupService.registerPersistedGroups,
+      );
+      addTearDown(sync.dispose);
+      return sync;
+    }
+
+    Future<void> insertGroup(String groupId, {String seed = '01'}) async {
+      await db
+          .into(db.groupChannels)
+          .insert(
+            GroupChannelsCompanion.insert(
+              groupId: groupId,
+              label: 'Group',
+              myMemberId: 'aa',
+              mySignSeed: seed,
+              myX25519Priv: '02',
+              isAdmin: const drift.Value(false),
+              keyEpoch: const drift.Value(1),
+            ),
+          );
+    }
+
+    test('restores the groups inside the bracket, before the mailboxes, and '
+        'skips an unreadable one', () async {
+      await insertChannel('channel-1');
+      await insertHandle(channelId: 'channel-1');
+      await insertGroup('b' * 64, seed: 'not hex');
+      await insertGroup('c' * 64);
+
+      await (await withGroups()).restorePersistedState();
+
+      expect(client.restoreSteps, [
+        'begin',
+        'channel',
+        'group',
+        'handle',
+        'complete',
+      ]);
+      expect(client.registeredGroups.single.groupId, 'c' * 64);
+    });
+
+    test('restores the mailboxes when the group step fails', () async {
+      await insertHandle(channelId: 'channel-1');
+
+      final sync = await withGroups(
+        restoreGroups: () => Future.error(StateError('broken')),
+      );
+      await sync.restorePersistedState();
+
+      expect(client.restoreSteps, ['begin', 'handle', 'complete']);
+    });
+
     test('registers channel keys and restores valid OHs with cursor', () async {
       await insertChannel('channel-1');
       await insertHandle(channelId: 'channel-1');

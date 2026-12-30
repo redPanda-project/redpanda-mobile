@@ -784,21 +784,47 @@ class GroupService {
   /// Restores persisted groups into the network client on startup and
   /// retries undelivered rotation boxes.
   Future<void> restorePersistedGroups() async {
+    final followUp = await registerPersistedGroups();
+    await followUp();
+  }
+
+  /// The first part of [restorePersistedGroups], which only registers. The
+  /// returned step does the rest, once the mailboxes are restored too.
+  Future<Future<void> Function()> registerPersistedGroups() async {
     await _groups.adminFromOwnEntry();
     final groups = await _groups.getAllGroups();
+    final leftDone = <String>[];
+    final registered = <GroupChannelRow>[];
     for (final row in groups) {
-      // The own leave was through before the app ended.
-      if (row.isOut && await _groups.isLeftDone(row)) {
-        await _discardGroup(row.groupId);
-        continue;
+      try {
+        // The own leave was through before the app ended.
+        if (row.isOut && await _groups.isLeftDone(row)) {
+          leftDone.add(row.groupId);
+          continue;
+        }
+        final registration = await _groups.toRegistration(row);
+        // The group may have been left, or joined anew, since the rows were
+        // read.
+        final current = await _groups.getGroup(row.groupId);
+        if (current?.myMemberId != registration.myMemberIdHex) continue;
+        _client.registerGroup(registration);
+        registered.add(row);
+      } catch (e) {
+        debugPrint('GroupService: group not restored (${e.runtimeType})');
       }
-      final registration = await _groups.toRegistration(row);
-      // The group may have been left, or joined anew, since the rows were read.
-      final current = await _groups.getGroup(row.groupId);
-      if (current?.myMemberId != registration.myMemberIdHex) continue;
-      _client.registerGroup(registration);
-      unawaited(_retry(row));
     }
+    return () async {
+      for (final row in registered) {
+        unawaited(_retry(row));
+      }
+      for (final groupId in leftDone) {
+        try {
+          await _discardGroup(groupId);
+        } catch (e) {
+          debugPrint('GroupService: group not discarded (${e.runtimeType})');
+        }
+      }
+    };
   }
 
   Future<void> _handleHandshake(GroupHandshakeEvent event) async {

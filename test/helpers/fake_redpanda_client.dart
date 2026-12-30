@@ -277,6 +277,7 @@ class FakeRedPandaClient implements RedPandaClient {
 
   @override
   void registerGroup(GroupRegistration registration) {
+    restoreSteps.add('group');
     registeredGroups.add(registration);
   }
 

@@ -2130,6 +2130,17 @@ class RedPandaLightClient implements RedPandaClient {
     if (!_pollInProgress) _armPollTimer();
   }
 
+  /// Fetches the mailboxes of [channelId] which rest because its key or group
+  /// was missing.
+  void _fetchKeyed(String channelId) {
+    for (final oh in _registeredOHs) {
+      final state = _mailboxFetches[oh];
+      if (oh.channelId != channelId || state?.keylessUntil == null) continue;
+      state!.keylessUntil = null;
+      _fetchSoon(oh);
+    }
+  }
+
   /// The mailboxes (hex ids) a follow-up fetch is queued for.
   @visibleForTesting
   Set<String> get queuedFollowUpsForTesting => {..._pollFollowUpOhs};
@@ -3264,6 +3275,7 @@ class RedPandaLightClient implements RedPandaClient {
     final liveKey = _channelEncryptionKeys[channelId];
     if (liveKey == null) {
       _channelEncryptionKeys[channelId] = encryptionKey;
+      _fetchKeyed(channelId);
     } else if (!_sameBytes(liveKey, encryptionKey)) {
       RpLog.info(
         'RedPandaLightClient: ignoring a re-registration of channel '
@@ -7554,6 +7566,14 @@ class RedPandaLightClient implements RedPandaClient {
     );
     final now = DateTime.now();
     final state = _fetchesOf(oh);
+    // Its items could not be read yet; see [_fetchKeyed].
+    final keylessUntil = state.keylessUntil;
+    if (keylessUntil != null &&
+        _elapsed() < keylessUntil &&
+        !_groups.containsKey(oh.channelId) &&
+        !_channelEncryptionKeys.containsKey(oh.channelId)) {
+      return [];
+    }
     final endpoint = oh.serverEndpoint;
     final knownHost = endpoint == null ? null : _livePeerFor(endpoint);
     final limit =
@@ -7760,8 +7780,6 @@ class RedPandaLightClient implements RedPandaClient {
     final more = activePeer.protocol24
         ? response.items.isNotEmpty && response.nextCursor > request.cursor
         : limit < fetchBatchLimit && response.items.length >= limit;
-    if (more && !activePeer.protocol24) _fetchSoon(oh);
-
     // The node answered OK — the mailbox was checked, regardless of whether
     // the items can be decrypted below.
     _emitFetchStatus(oh, true);
@@ -7779,12 +7797,6 @@ class RedPandaLightClient implements RedPandaClient {
       );
     }
 
-    // Update cursor for next fetch. The next request asks only for items
-    // after this cursor, so an item of this batch that fails below is not
-    // fetched again — see the ack after the loop.
-    final previousCursor = oh.lastCursor;
-    oh.lastCursor = response.nextCursor.toInt();
-
     // Group OHs (MS08) are registered under channelId = groupId and have no
     // channel encryption key — their items dispatch through the group state.
     final group = oh.channelId != null ? _groups[oh.channelId] : null;
@@ -7801,17 +7813,28 @@ class RedPandaLightClient implements RedPandaClient {
       for (final item in response.items) {
         _diagFetchItem(oh, item, _DiagItem()..drop('no_key'));
       }
+      // Neither moved past nor acknowledged: they come again with the key.
+      if (response.items.isNotEmpty) {
+        state.keylessUntil = _elapsed() + _MailboxFetches.keylessPause;
+      }
       return [];
     }
+    state.keylessUntil = null;
 
-    // Only here on protocol 24: without a key nothing would be read.
-    if (activePeer.protocol24) {
-      if (!more) {
-        state.followUps = 0;
-      } else if (state.followUps < maxFetchFollowUps) {
-        state.followUps++;
-        _fetchSoon(oh);
-      }
+    // Update cursor for next fetch. The next request asks only for items
+    // after this cursor, so an item of this batch that fails below is not
+    // fetched again — see the ack after the loop.
+    final previousCursor = oh.lastCursor;
+    oh.lastCursor = response.nextCursor.toInt();
+
+    // Only here: without a key nothing would be read.
+    if (!activePeer.protocol24) {
+      if (more) _fetchSoon(oh);
+    } else if (!more) {
+      state.followUps = 0;
+    } else if (state.followUps < maxFetchFollowUps) {
+      state.followUps++;
+      _fetchSoon(oh);
     }
 
     // Decrypt each MailItem. The dedup id and sender timestamp come from the
@@ -8437,6 +8460,7 @@ class RedPandaLightClient implements RedPandaClient {
       ],
     );
     _startPolling();
+    _fetchKeyed(registration.groupId);
   }
 
   @override
@@ -10297,6 +10321,10 @@ class _MailboxFetches extends _Unanswered {
 
   /// Follow-ups for more items since an answer that had no more.
   int followUps = 0;
+
+  /// How long a mailbox rests after items came for which no key is known.
+  static const Duration keylessPause = Duration(minutes: 10);
+  Duration? keylessUntil;
 }
 
 /// FIFO matcher for one response command on one connection (the node answers

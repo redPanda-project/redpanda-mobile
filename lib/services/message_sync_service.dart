@@ -91,7 +91,11 @@ class MessageSyncService {
     this.dismissInvite,
     this.onContactRemoved,
     this.pairing,
+    this.restoreGroups,
   });
+
+  /// Registers the persisted groups and returns what may follow the restore.
+  final Future<Future<void> Function()> Function()? restoreGroups;
 
   /// The comparison of words; its steps follow what is written here.
   final PairingService? pairing;
@@ -497,15 +501,17 @@ class MessageSyncService {
     });
   }
 
-  /// Restores channel keys and persisted OH registrations into the network
-  /// client so polling resumes from the persisted cursor after a restart.
+  /// Restores channel keys, groups and persisted OH registrations into the
+  /// network client so polling resumes from the persisted cursor after a restart.
   ///
   /// One of the two callers of [_registerChannel] — see [registerChannel].
   ///
   /// T234: the client adds and moves no mailbox between the two restore
-  /// calls, and everything is read before the first channel is handed over,
-  /// so that channels and mailboxes arrive without a pause in between.
+  /// calls, and the channel and mailbox rows are read before the first channel
+  /// is handed over. The groups come before the mailboxes: what a mailbox
+  /// holds can only be read once its channel or group is known.
   Future<void> restorePersistedState() async {
+    Future<void> Function()? afterGroups;
     _client.beginStateRestore();
     try {
       // T251: before the mailboxes are read. A failure costs only the
@@ -537,6 +543,13 @@ class MessageSyncService {
               tag.tag: tag.createdAt.millisecondsSinceEpoch,
         });
       }
+      try {
+        afterGroups = await restoreGroups?.call();
+      } catch (e) {
+        debugPrint(
+          'MessageSyncService: groups not restored (${e.runtimeType})',
+        );
+      }
       // All started before the first is awaited: they keep their order and
       // none waits for another.
       await Future.wait([
@@ -545,6 +558,11 @@ class MessageSyncService {
       ]);
     } finally {
       _client.completeStateRestore();
+      try {
+        await afterGroups?.call();
+      } catch (e) {
+        debugPrint('MessageSyncService: group follow-up: ${e.runtimeType}');
+      }
     }
 
     // MS06: feed persisted node scores back into the hop selection.
@@ -665,6 +683,8 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     ref.watch(groupRepositoryProvider),
     ref.watch(outboxServiceProvider),
     pairing: ref.watch(pairingServiceProvider),
+    restoreGroups: () =>
+        ref.read(groupServiceProvider).registerPersistedGroups(),
     dismissInvite: (groupId) =>
         ref.read(groupServiceProvider).dismissInvite(groupId),
     onContactRemoved: (id) =>

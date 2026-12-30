@@ -274,7 +274,7 @@ void main() {
     );
   });
 
-  test('replay order is peers, channels, handles, groups, scores', () async {
+  test('replay order is peers, channels, groups, handles, scores', () async {
     final replay = WorkerReplayState()
       ..recordPeer('1.2.3.4:59558')
       ..recordChannelKeys(channelCmd('c1'))
@@ -316,8 +316,8 @@ void main() {
       equals([
         CmdAddPeer,
         CmdAddChannelKeys,
-        CmdRestoreOutboundHandle,
         CmdRegisterGroup,
+        CmdRestoreOutboundHandle,
         CmdRestoreNodeScores,
       ]),
     );

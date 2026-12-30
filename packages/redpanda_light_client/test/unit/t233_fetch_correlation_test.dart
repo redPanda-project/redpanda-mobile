@@ -174,6 +174,7 @@ void main() {
 
   test('an answer of one node does not complete a fetch on another', () async {
     final net = await _network(nodes: 2, fetchTimeout: _twoSeconds);
+    await _partner(net);
     final [first, other] = net.nodes;
     final a = await _mailbox(first);
     final b = await _mailbox(other);
