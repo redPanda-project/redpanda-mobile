@@ -22,6 +22,7 @@ Message _row(
   retryCount: tries,
   lastRetryAt: sinceTry == null ? null : _now.subtract(sinceTry),
   direction: 0,
+  readState: 0,
 );
 
 void main() {

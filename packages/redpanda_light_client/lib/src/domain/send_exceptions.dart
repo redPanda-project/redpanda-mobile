@@ -112,3 +112,24 @@ class GroupNotRegisteredException extends StateError {
 
   GroupNotRegisteredException(this.groupId, super.message);
 }
+
+/// A sign did not go out. With [encrypted] false nothing was encrypted, so
+/// the ratchet has not moved; else it was encrypted and not deposited.
+class SignSendException implements Exception {
+  final String channelId;
+  final String message;
+  final bool encrypted;
+
+  /// Nothing of this chat is sent until a restart.
+  final bool blocked;
+
+  SignSendException(
+    this.channelId,
+    this.message, {
+    this.encrypted = false,
+    this.blocked = false,
+  });
+
+  @override
+  String toString() => 'SignSendException($channelId): $message';
+}

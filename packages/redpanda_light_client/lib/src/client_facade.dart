@@ -1,3 +1,4 @@
+import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
@@ -234,6 +235,18 @@ abstract class RedPandaClient {
   /// [stateUpdates] of it follow. A later [addChannelKeys] of the same id
   /// starts afresh. The mailboxes of a group with the same id are kept.
   Future<void> removeChannel(String channelId);
+
+  /// Sends [sign] to one mailbox of the contact and returns its message id
+  /// (hex). No routing ACK is asked for and no reply path travels. With
+  /// [otherMailbox] another known mailbox than the usual one is taken, if
+  /// there is one. Fails with [SignSendException]; nothing is encrypted more
+  /// than 5 s after the call, or after [deadline].
+  Future<String> sendSign(
+    String conversationId,
+    Sign sign, {
+    required bool otherMailbox,
+    DateTime? deadline,
+  });
 
   /// Admin only (Decision 9): installs a new key epoch for [members] (the
   /// full replacement list), seals one rotation box per other member and

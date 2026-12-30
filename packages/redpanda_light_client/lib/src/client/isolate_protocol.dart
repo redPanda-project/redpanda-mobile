@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
@@ -158,6 +159,27 @@ class CmdSendMessage extends IsolateCommand {
     this.messageId,
     this.sentAtMs,
     this.onlyMemberIds,
+  });
+}
+
+/// Sends a sign; answered like [CmdSendMessage]. Not run after [deadlineMs],
+/// and not repeated after a worker restart.
+class CmdSendSign extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.queuedUntilWorkerReady;
+
+  @override
+  final int requestId;
+  final String conversationId;
+  final Sign sign;
+  final bool otherMailbox;
+  final int deadlineMs;
+  CmdSendSign(
+    this.requestId,
+    this.conversationId,
+    this.sign, {
+    required this.otherMailbox,
+    required this.deadlineMs,
   });
 }
 

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:fixnum/fixnum.dart';
 import 'package:redpanda_light_client/src/crypto/client_proto.dart';
 import 'package:redpanda_light_client/src/domain/picture_reference.dart';
+import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'package:redpanda_light_client/src/generated/client/channel_message.pb.dart'
     as client_pb;
 
@@ -77,6 +78,11 @@ class ChannelMessage {
   /// chat message and is not acknowledged. 1:1 only.
   final PictureReport? pictureReport;
 
+  /// A sign; such a message is never a chat message and is not acknowledged.
+  /// Its [ackMessageId] is its own [messageId]: an app which does not know
+  /// signs takes it for a confirmation of something unknown. 1:1 only.
+  final Sign? sign;
+
   const ChannelMessage({
     required this.messageId,
     required this.timestampMs,
@@ -91,6 +97,7 @@ class ChannelMessage {
     this.senderName,
     this.picture,
     this.pictureReport,
+    this.sign,
   });
 
   /// True when this message is a Channel-ACK (MS06).
@@ -113,6 +120,9 @@ class ChannelMessage {
   /// True when this message is a picture report, also an unusable one.
   bool get isPictureReport => pictureReport != null;
 
+  /// True when this message is a sign. To be asked before [isChannelAck].
+  bool get isSign => sign != null;
+
   /// Encodes this message to its proto3 binary representation.
   Uint8List encode() {
     final pb = client_pb.ChannelMessage();
@@ -129,6 +139,7 @@ class ChannelMessage {
     if (senderName?.isNotEmpty ?? false) pb.senderName = senderName!;
     if (picture != null) pb.picture = picture!.toProto();
     if (pictureReport != null) pb.pictureReport = pictureReport!.toProto();
+    if (sign != null) pb.sign = sign!.toProto();
     return pb.writeToBuffer();
   }
 
@@ -179,6 +190,7 @@ class ChannelMessage {
       pictureReport: pb.hasPictureReport()
           ? PictureReport.fromProto(pb.pictureReport)
           : null,
+      sign: pb.hasSign() ? Sign.fromProto(pb.sign) : null,
     );
   }
 

@@ -62,6 +62,8 @@ export 'src/domain/received_batch.dart';
 export 'src/domain/reverse_garlic_block.dart';
 export 'src/domain/routing_ack.dart';
 export 'src/domain/send_exceptions.dart';
+export 'src/domain/sign.dart';
+export 'src/domain/sign_received.dart';
 export 'src/domain/state_update.dart';
 export 'src/domain/crypto_state_update.dart';
 export 'src/crypto/oh_id.dart';

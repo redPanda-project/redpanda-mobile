@@ -1,3 +1,4 @@
+import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'dart:async';
 import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:io';
@@ -85,6 +86,8 @@ class _RecordingClient implements RedPandaLightClient {
         return Future<GroupChangeResult>.value(GroupChangeResult.done);
       case 'sendMessage':
         return Future<String>.value('sent-direct');
+      case 'sendSign':
+        return Future<String>.value('sent-sign');
       case 'runLoopbackTest':
         return Future<LoopbackResult>.value(
           const LoopbackResult.ok(roundtripMs: 42, hopCount: 2),
@@ -409,6 +412,34 @@ void main() {
           ['conversationId', 'body'],
         );
       }
+
+      const sign = Sign(presence: SignPresence.here, ask: true);
+      final deadline = DateTime.fromMillisecondsSinceEpoch(12345);
+      await answers<CmdSendSign>(
+        client.sendSign(
+          'chan-sign',
+          sign,
+          otherMailbox: true,
+          deadline: deadline,
+        ),
+        'sent-sign',
+      );
+      final signCall = await next('sendSign');
+      final sentSign = signCall.positional[1]! as Sign;
+      check<CmdSendSign>(
+        {
+          'conversationId': 'chan-sign',
+          'sign': (SignPresence.here, true),
+          'otherMailbox': true,
+          'deadlineMs': deadline,
+        },
+        {
+          'conversationId': signCall.positional[0],
+          'sign': (sentSign.presence, sentSign.ask),
+          'otherMailbox': signCall.named['otherMailbox'],
+          'deadlineMs': signCall.named['deadline'],
+        },
+      );
 
       await answers<CmdRunLoopbackTest>(
         client.runLoopbackTest('chan-loop').then((r) => r.roundtripMs),

@@ -163,6 +163,33 @@ class Messages extends Table {
   // When an incoming message was stored here, by the own clock. Null for own
   // messages and for those stored before schema 27.
   DateTimeColumn get arrivedAt => dateTime().nullable()();
+
+  // What was read, 1:1 only; never goes back. Incoming: 1 read and to report,
+  // 2 the report arrived, 3 never to be reported. Outgoing: 1 read by the
+  // contact.
+  IntColumn get readState => integer().withDefault(const Constant(0))();
+}
+
+// What the signs between this device and a contact leave behind; goes with
+// the contact. Times are milliseconds since the epoch.
+@DataClassName('ContactSignRow')
+class ContactSigns extends Table {
+  TextColumn get conversationId => text()();
+  // The latest time the contact's app is known to have been on screen.
+  IntColumn get lastOnlineAt => integer().nullable()();
+  // When the contact last asked, and was last told unasked.
+  IntColumn get askedAt => integer().nullable()();
+  IntColumn get toldAt => integer().nullable()();
+  // When a sign last let waiting messages go.
+  IntColumn get releasedAt => integer().nullable()();
+  // Signs sent since the contact was last heard from.
+  IntColumn get unanswered => integer().withDefault(const Constant(0))();
+  // JSON: the newest sign of theirs and the own signs without a proof yet
+  // (see SignMemory).
+  TextColumn get memory => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {conversationId};
 }
 
 // MS08: one row per group this device is a member of. The crypto state
@@ -419,6 +446,7 @@ class OutboundHandles extends Table {
     KeyBundles,
     UnsentInvites,
     ChatStates,
+    ContactSigns,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -430,7 +458,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 27;
+  static const int currentSchemaVersion = 28;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -754,6 +782,15 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(messages, messages.arrivedAt);
           }
         }
+        if (from < 28 && to >= 28) {
+          // Signs: a new table and a new column on messages, non-destructive.
+          // Below v17 `messages` was just created with the column.
+          await m.createTable(contactSigns);
+          if (from >= 17) {
+            await m.addColumn(messages, messages.readState);
+            await m.database.customStatement(readBeforeSigns);
+          }
+        }
       }),
     );
   }
@@ -762,6 +799,14 @@ class AppDatabase extends _$AppDatabase {
   static const String readAllStored =
       'INSERT INTO chat_states (conversation_id, read_up_to) '
       'SELECT conversation_id, MAX(id) FROM messages GROUP BY conversation_id';
+
+  /// What was read before there were signs is never reported (1:1).
+  static const String readBeforeSigns =
+      'UPDATE messages SET read_state = 3 '
+      'WHERE direction = ${MessageDirection.incoming} '
+      'AND conversation_id IN (SELECT uuid FROM channels) '
+      'AND id <= (SELECT c.read_up_to FROM chat_states c '
+      'WHERE c.conversation_id = messages.conversation_id)';
 
   /// Every name there is was typed, except the placeholder.
   static const String namesByHand =

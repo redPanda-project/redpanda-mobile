@@ -105,6 +105,9 @@ void main() {
         .insert(
           UnsentInvitesCompanion.insert(groupId: 'g', conversationId: id),
         );
+    await db
+        .into(db.contactSigns)
+        .insert(ContactSignsCompanion.insert(conversationId: id));
   }
 
   Future<List<int>> rows() async => [
@@ -117,6 +120,7 @@ void main() {
       db.chatStates,
       db.groupInvites,
       db.unsentInvites,
+      db.contactSigns,
     ])
       (await db.select(table).get()).length,
   ];
@@ -149,7 +153,7 @@ void main() {
     await sync.removeContact(removed);
 
     expect(client.removedChannels, [removed]);
-    expect(await rows(), List.filled(8, 1));
+    expect(await rows(), List.filled(9, 1));
 
     await sync.handleIncomingMessage(
       const DecryptedMessage(
@@ -180,7 +184,7 @@ void main() {
         ],
       ),
     );
-    expect(await rows(), List.filled(8, 1));
+    expect(await rows(), List.filled(9, 1));
   });
 
   test('a late invite over a removed contact is not stored', () async {

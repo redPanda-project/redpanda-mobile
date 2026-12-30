@@ -10,6 +10,7 @@ import 'package:redpanda_light_client/src/client/worker_replay_state.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
+import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'package:redpanda_light_client/src/garlic/node_scorer.dart';
 import 'package:test/test.dart';
 
@@ -85,6 +86,14 @@ void main() {
     'CmdUnregisterGroup': CmdUnregisterGroup('g1'),
     'CmdReleaseOutboundHandle': CmdReleaseOutboundHandle(const [1]),
     'CmdSendPairing': CmdSendPairing(9, 'chan', nonce: const [1]),
+    // Queued: its deadline keeps a late worker from sending it.
+    'CmdSendSign': CmdSendSign(
+      11,
+      'chan',
+      const Sign(presence: SignPresence.here),
+      otherMailbox: false,
+      deadlineMs: 0,
+    ),
     'CmdRemoveChannel': CmdRemoveChannel(9, 'c1'),
     'CmdRotateGroupKey': CmdRotateGroupKey(6, 'g1', const []),
     'CmdRetryPendingRotations': CmdRetryPendingRotations(7, 'g1'),

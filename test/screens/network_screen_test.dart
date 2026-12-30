@@ -29,6 +29,7 @@ void main() {
     retryCount: 1,
     lastRetryAt: DateTime.now(),
     direction: MessageDirection.outgoing,
+    readState: 0,
   );
 
   Future<(List<Channel>, GoRouter)> pump(

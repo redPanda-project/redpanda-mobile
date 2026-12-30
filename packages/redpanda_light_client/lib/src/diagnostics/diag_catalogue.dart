@@ -196,7 +196,7 @@ class DiagKey {
   /// Connections that can carry commands and are NOT the mailbox host.
   static const altPeers = 'alt_peers';
 
-  /// `forward`, `rgb-reply`, `loopback`, `channel-ack`.
+  /// `forward`, `rgb-reply`, `loopback`, `channel-ack`, `sign`.
   static const kind = 'kind';
 
   /// Message id, hex (the id inside the encrypted ChannelMessage).

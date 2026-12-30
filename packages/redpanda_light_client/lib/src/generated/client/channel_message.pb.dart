@@ -38,6 +38,7 @@ class ChannelMessage extends $pb.GeneratedMessage {
     Picture? picture,
     PictureReport? pictureReport,
     $core.String? senderName,
+    Sign? sign,
   }) {
     final result = ChannelMessage._();
     if (messageId != null) result.messageId = messageId;
@@ -53,6 +54,7 @@ class ChannelMessage extends $pb.GeneratedMessage {
     if (picture != null) result.picture = picture;
     if (pictureReport != null) result.pictureReport = pictureReport;
     if (senderName != null) result.senderName = senderName;
+    if (sign != null) result.sign = sign;
     return result;
   }
 
@@ -93,6 +95,8 @@ class ChannelMessage extends $pb.GeneratedMessage {
     ..aOM<PictureReport>(13, _omitFieldNames ? '' : 'pictureReport',
         subBuilder: PictureReport.$_createMessage)
     ..aOS(14, _omitFieldNames ? '' : 'senderName')
+    ..aOM<Sign>(15, _omitFieldNames ? '' : 'sign',
+        subBuilder: Sign.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -240,6 +244,19 @@ class ChannelMessage extends $pb.GeneratedMessage {
   $core.bool hasSenderName() => $_has(12);
   @$pb.TagNumber(14)
   void clearSenderName() => $_clearField(14);
+
+  /// Never a chat message, never acknowledged (1:1 only). ack_message_id is
+  /// then the own message_id, so that an app without this field shows nothing.
+  @$pb.TagNumber(15)
+  Sign get sign => $_getN(13);
+  @$pb.TagNumber(15)
+  set sign(Sign value) => $_setField(15, value);
+  @$pb.TagNumber(15)
+  $core.bool hasSign() => $_has(13);
+  @$pb.TagNumber(15)
+  void clearSign() => $_clearField(15);
+  @$pb.TagNumber(15)
+  Sign ensureSign() => $_ensure(13);
 }
 
 enum Picture_Place { mailbox, notSet }
@@ -598,6 +615,109 @@ class PictureState extends $pb.GeneratedMessage {
   $core.bool hasMissing() => $_has(2);
   @$pb.TagNumber(3)
   void clearMissing() => $_clearField(3);
+}
+
+/// A sign between two contacts: whether the app is on screen, what was read.
+class Sign extends $pb.GeneratedMessage {
+  factory Sign({
+    Sign_Presence? presence,
+    $core.bool? ask,
+    $core.List<$core.int>? lastSeen,
+    $core.Iterable<$core.List<$core.int>>? read,
+    $core.List<$core.int>? pad,
+  }) {
+    final result = Sign._();
+    if (presence != null) result.presence = presence;
+    if (ask != null) result.ask = ask;
+    if (lastSeen != null) result.lastSeen = lastSeen;
+    if (read != null) result.read.addAll(read);
+    if (pad != null) result.pad = pad;
+    return result;
+  }
+
+  Sign._();
+
+  factory Sign.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Sign()..mergeFromBuffer(data, registry);
+  factory Sign.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Sign()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'Sign',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.client.v1'),
+      createEmptyInstance: Sign.$_createMessage)
+    ..aE<Sign_Presence>(1, _omitFieldNames ? '' : 'presence',
+        enumValues: Sign_Presence.values)
+    ..aOB(2, _omitFieldNames ? '' : 'ask')
+    ..a<$core.List<$core.int>>(
+        3, _omitFieldNames ? '' : 'lastSeen', $pb.PbFieldType.OY)
+    ..p<$core.List<$core.int>>(
+        4, _omitFieldNames ? '' : 'read', $pb.PbFieldType.PY)
+    ..a<$core.List<$core.int>>(
+        5, _omitFieldNames ? '' : 'pad', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Sign clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Sign copyWith(void Function(Sign) updates) =>
+      super.copyWith((message) => updates(message as Sign)) as Sign;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use Sign() / Sign.new instead')
+  static Sign create() => Sign._();
+  static $pb.GeneratedMessage $_createMessage() => Sign._();
+  @$core.override
+  Sign createEmptyInstance() => Sign._();
+  @$core.pragma('dart2js:noInline')
+  static Sign getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<Sign>(Sign.$_createMessage);
+  static Sign? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  Sign_Presence get presence => $_getN(0);
+  @$pb.TagNumber(1)
+  set presence(Sign_Presence value) => $_setField(1, value);
+  @$pb.TagNumber(1)
+  $core.bool hasPresence() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearPresence() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.bool get ask => $_getBF(1);
+  @$pb.TagNumber(2)
+  set ask($core.bool value) => $_setBool(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasAsk() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearAsk() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.List<$core.int> get lastSeen => $_getN(2);
+  @$pb.TagNumber(3)
+  set lastSeen($core.List<$core.int> value) => $_setBytes(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasLastSeen() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearLastSeen() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $pb.PbList<$core.List<$core.int>> get read => $_getList(3);
+
+  @$pb.TagNumber(5)
+  $core.List<$core.int> get pad => $_getN(4);
+  @$pb.TagNumber(5)
+  set pad($core.List<$core.int> value) => $_setBytes(4, value);
+  @$pb.TagNumber(5)
+  $core.bool hasPad() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearPad() => $_clearField(5);
 }
 
 const $core.bool _omitFieldNames =

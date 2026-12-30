@@ -9,6 +9,7 @@ import 'package:redpanda_light_client/src/network/seed_pins.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/client/pending_command_queue.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'package:redpanda_light_client/src/client/worker_replay_state.dart';
 import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/crypto/policy/root.dart';
@@ -871,6 +872,39 @@ class RedPandaIsolateClient implements RedPandaClient {
   }
 
   @override
+  Future<String> sendSign(
+    String conversationId,
+    Sign sign, {
+    required bool otherMailbox,
+    DateTime? deadline,
+  }) async {
+    // From the call on, also while no worker is ready.
+    final latest =
+        deadline ?? DateTime.now().add(RedPandaLightClient.signDeadline);
+    await _isolateReady.future;
+    final requestId = _nextRequestId++;
+    final completer = Completer<String>();
+    _pendingSends[requestId] = completer;
+    final cmd = CmdSendSign(
+      requestId,
+      conversationId,
+      sign,
+      otherMailbox: otherMailbox,
+      deadlineMs: latest.millisecondsSinceEpoch,
+    );
+    _send(cmd);
+    const limit = Duration(seconds: 15);
+    return completer.future.timeout(
+      limit,
+      onTimeout: () {
+        _pendingSends.remove(requestId);
+        _pending.remove(cmd);
+        throw TimeoutException('sendSign timed out', limit);
+      },
+    );
+  }
+
+  @override
   Future<void> removeChannel(String channelId) {
     _replay.forgetChannel(channelId);
     _unanswered.removeWhere((_, batch) => batch.channelId == channelId);
@@ -1291,6 +1325,22 @@ void runWorker(
           ),
           change: () => result,
         );
+      } else if (message is CmdSendSign) {
+        try {
+          final id = await client!.sendSign(
+            message.conversationId,
+            message.sign,
+            otherMailbox: message.otherMailbox,
+            deadline: DateTime.fromMillisecondsSinceEpoch(message.deadlineMs),
+          );
+          mainSendPort.send(EventMessageSent(message.requestId, id));
+        } catch (e) {
+          _sendFailure(
+            mainSendPort,
+            e,
+            (error) => EventMessageSendFailed(message.requestId, error),
+          );
+        }
       } else if (message is CmdSendPairing) {
         await _runGroupOp(
           mainSendPort,

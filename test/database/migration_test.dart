@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 27', () {
-      expect(db.schemaVersion, equals(27));
+    test('schema version is 28', () {
+      expect(db.schemaVersion, equals(28));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -782,6 +782,45 @@ void main() {
       );
     },
   );
+
+  // What was read and the signs of contacts since schema 28.
+  test('v27: a stored message has no read state, no contact a row', () async {
+    final db = createTestDatabaseAtVersion(27, [
+      ...ddlForSchemaVersion(27),
+      'INSERT INTO messages (id, conversation_id, content, timestamp, '
+          "status, type, direction) VALUES (1, 'mia', 'x', 0, 0, 0, 1)",
+    ]);
+    addTearDown(db.close);
+
+    expect((await db.select(db.messages).getSingle()).readState, 0);
+    expect(await db.select(db.contactSigns).get(), isEmpty);
+  });
+
+  test('v27: what was read in a 1:1 chat is never reported', () async {
+    String message(int id, String chat, int direction) =>
+        'INSERT INTO messages (id, conversation_id, content, timestamp, '
+        "status, type, direction) VALUES ($id, '$chat', 'x', 0, 0, 0, "
+        '$direction)';
+    final db = createTestDatabaseAtVersion(27, [
+      ...ddlForSchemaVersion(27),
+      'INSERT INTO channels (uuid, label, encryption_key, auth_public_key) '
+          "VALUES ('mia', 'Mia', 'k', 'k')",
+      message(1, 'mia', 1),
+      message(2, 'mia', 0),
+      message(3, 'hike', 1),
+      message(4, 'mia', 1),
+      message(5, 'mia', 1),
+      'INSERT INTO chat_states (conversation_id, read_up_to) '
+          "VALUES ('mia', 4), ('hike', 3)",
+    ]);
+    addTearDown(db.close);
+
+    final rows = await db.select(db.messages).get();
+    expect(
+      {for (final row in rows) row.id: row.readState},
+      {1: 3, 2: 0, 3: 0, 4: 3, 5: 0},
+    );
+  });
 
   // Join answers are kept since schema 25.
   test('v24: stored groups stay, no join answer waits', () async {

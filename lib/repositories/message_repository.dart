@@ -423,6 +423,28 @@ class MessageRepository {
     });
   }
 
+  /// How many such encryptions are counted for [memberId].
+  Future<int> resendCount(String conversationId, String memberId) async =>
+      (await _marks(conversationId, _resends))[memberId] ?? 0;
+
+  /// [memberId] got the encryption counted as number [upTo]: only what came
+  /// after it may still be missing. A count below [upTo] started anew since
+  /// and stays.
+  Future<void> confirmResends(
+    String conversationId,
+    String memberId,
+    int upTo,
+  ) {
+    return _db.transaction(() async {
+      if (await _isRemoved(conversationId)) return;
+      final sent = await resendCount(conversationId, memberId);
+      if (upTo <= 0 || upTo > sent) return;
+      await _setMarks(conversationId, _resends, {
+        memberId: sent == upTo ? null : sent - upTo,
+      });
+    });
+  }
+
   /// Whether one of [members] was heard from after [time].
   Future<bool> heardSince(
     String conversationId,
@@ -445,14 +467,19 @@ class MessageRepository {
           ))
           .go();
 
+  /// Told whenever a 1:1 contact was heard from.
+  void Function(String conversationId)? onHeard;
+
   /// [memberId] is alive.
-  Future<void> noteHeard(String conversationId, String memberId) =>
-      _db.transaction(() async {
-        if (await _isRemoved(conversationId)) return;
-        await _setMarks(conversationId, _heard, {
-          memberId: now().millisecondsSinceEpoch,
-        });
+  Future<void> noteHeard(String conversationId, String memberId) async {
+    await _db.transaction(() async {
+      if (await _isRemoved(conversationId)) return;
+      await _setMarks(conversationId, _heard, {
+        memberId: now().millisecondsSinceEpoch,
       });
+    });
+    if (memberId.isEmpty) onHeard?.call(conversationId);
+  }
 
   /// Marks a message `sent` and stamps [Messages.lastRetryAt] with the
   /// current time (TD002/T51): [requeueStaleSent] uses that stamp as "since
