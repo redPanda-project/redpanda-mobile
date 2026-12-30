@@ -45,6 +45,7 @@ const ChannelMessage$json = {
       '6': '.im.redpanda.client.v1.PictureReport',
       '10': 'pictureReport'
     },
+    {'1': 'sender_name', '3': 14, '4': 1, '5': 9, '10': 'senderName'},
   ],
 };
 
@@ -58,7 +59,8 @@ final $typed_data.Uint8List channelMessageDescriptor = $convert.base64Decode(
     'hVcGRhdGUSJQoOcGFpcmluZ19jb21taXQYCiABKAxSDXBhaXJpbmdDb21taXQSIwoNcGFpcmlu'
     'Z19ub25jZRgLIAEoDFIMcGFpcmluZ05vbmNlEjgKB3BpY3R1cmUYDCABKAsyHi5pbS5yZWRwYW'
     '5kYS5jbGllbnQudjEuUGljdHVyZVIHcGljdHVyZRJLCg5waWN0dXJlX3JlcG9ydBgNIAEoCzIk'
-    'LmltLnJlZHBhbmRhLmNsaWVudC52MS5QaWN0dXJlUmVwb3J0Ug1waWN0dXJlUmVwb3J0');
+    'LmltLnJlZHBhbmRhLmNsaWVudC52MS5QaWN0dXJlUmVwb3J0Ug1waWN0dXJlUmVwb3J0Eh8KC3'
+    'NlbmRlcl9uYW1lGA4gASgJUgpzZW5kZXJOYW1l');
 
 @$core.Deprecated('Use pictureDescriptor instead')
 const Picture$json = {
