@@ -168,7 +168,7 @@ void main() {
 
     startApp();
     await service.restorePersistedGroups();
-    await _until(() async => (await waiting()).isEmpty);
+    await _until(() async => client.intents.isNotEmpty);
 
     expect(client.added, [ann]);
     final intent = client.intents.single.intent as AddMemberIntent;
@@ -202,21 +202,51 @@ void main() {
     await service.workOffJoinAnswers();
 
     expect(client.added, [ann, ann]);
-    expect(await waiting(), isEmpty);
+    expect(await waiting(), [ann]);
+    client.stateController.add(await state([ann]));
+    await _until(() async => (await waiting()).isEmpty);
   });
 
-  test('every definite answer ends the row, queued keeps it', () async {
+  test('a refusal ends the row, else it waits for the stored state', () async {
+    const kept = {
+      GroupChangeResult.done,
+      GroupChangeResult.queued,
+      GroupChangeResult.nothingToDo,
+    };
     for (final result in GroupChangeResult.values) {
       client.changeResult = result;
       final id = result.index.toRadixString(16).padLeft(2, '0') * 32;
       await service.handleHandshake(answer(id));
       expect(
         await waiting(),
-        result == GroupChangeResult.queued ? [id] : isEmpty,
+        kept.contains(result) ? [id] : isEmpty,
         reason: '$result',
       );
       await db.delete(db.joinAnswers).go();
     }
+  });
+
+  test('made but never stored: asked again after a restart', () async {
+    await receive([answer(ann)]);
+    await _until(() async => client.intents.isNotEmpty);
+    await service.workOffJoinAnswers();
+    expect(client.added, [ann]);
+    await endApp();
+
+    startApp();
+    await service.restorePersistedGroups();
+    await _until(() async => client.intents.isNotEmpty);
+    expect(client.added, [ann]);
+
+    client.stateController.add(await state([ann]));
+    await _until(() async => (await waiting()).isEmpty);
+  });
+
+  test('a new answer of the same contact replaces the waiting one', () async {
+    client.changeError = StateError('later');
+    await service.handleHandshake(answer(ann));
+    await service.handleHandshake(answer(ben));
+    expect(await waiting(), [ben]);
   });
 
   test('who is removed right after joining is not added again', () async {
@@ -258,7 +288,7 @@ void main() {
       client.stateController.add(await state(const []));
       // The batch goes into the chain behind both states.
       await receive([answer(ben)]);
-      await _until(() async => (await waiting()).isEmpty);
+      await _until(() async => client.intents.length == 2);
 
       expect(client.added, [ann, ben]);
     },
@@ -266,14 +296,14 @@ void main() {
 
   test('two answers in one batch are added one after the other', () async {
     client.gate = Completer();
-    await receive([answer(ann), answer(ben)]);
+    await receive([answer(ann), answer(ben, from: 'other')]);
     await _until(() async => client.intents.isNotEmpty);
     unawaited(service.workOffJoinAnswers());
     await pumpEventQueue();
     expect(client.added, [ann]);
 
     client.gate!.complete();
-    await _until(() async => (await waiting()).isEmpty);
+    await _until(() async => client.intents.length == 2);
     expect(client.added, [ann, ben]);
   });
 
@@ -330,6 +360,7 @@ void main() {
       isForgotten: (_) => false,
     );
     for (var i = 0; i < 7; i++) {
+      groupId = await service.createGroup('G$i', const []);
       await store(i, 'chat');
     }
     expect(
