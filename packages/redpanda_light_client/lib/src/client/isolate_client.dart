@@ -819,6 +819,12 @@ class RedPandaIsolateClient implements RedPandaClient {
   }
 
   @override
+  void setOwnName(String? name) {
+    _replay.recordOwnName(name);
+    _send(CmdSetOwnName(name));
+  }
+
+  @override
   void restoreNodeScores(List<NodeScore> scores) {
     _replay.recordNodeScores(scores);
     _send(CmdRestoreNodeScores(scores));
@@ -1227,6 +1233,8 @@ void runWorker(
           message.channelId,
           message.mergeStateJson,
         );
+      } else if (message is CmdSetOwnName) {
+        client!.setOwnName(message.name);
       } else if (message is CmdRestoreNodeScores) {
         client!.restoreNodeScores(message.scores);
       } else if (message is CmdRestoreCryptoState) {

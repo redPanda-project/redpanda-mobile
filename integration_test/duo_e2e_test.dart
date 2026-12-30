@@ -22,6 +22,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:hex/hex.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:redpanda/main.dart';
@@ -31,11 +32,9 @@ import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
-const channelLabel = 'Duo E2E';
-
-/// What the chat is called here: Alice names her contact, Bob gets the name
-/// from her code.
-String get chatLabel => role == 'alice' ? channelLabel : 'Alice';
+/// What the chat is called here: the other one's own name, which Bob has from
+/// Alice's code and Alice from the comparison of words.
+String get chatLabel => role == 'alice' ? 'Bob' : 'Alice';
 const aliceMessage = 'Hallo Bob!';
 const bobMessage = 'Hallo Alice!';
 
@@ -236,6 +235,9 @@ Future<void> compareWords(WidgetTester tester) async {
   )) {
     throw StateError('the words never appeared');
   }
+  if (find.text('You and $chatLabel are connected').evaluate().isEmpty) {
+    throw StateError('the words page does not name $chatLabel');
+  }
   final mine = tester.widget<Text>(words).data!;
   writeAtomically('${role}_words', mine);
   final other = role == 'alice' ? 'bob' : 'alice';
@@ -341,27 +343,23 @@ Future<void> runAlice(WidgetTester tester) async {
         ratchetState: row.ratchetState,
       );
 
-  // Somebody used the code: the words, then the question who it was.
+  // Somebody used the code: the words, then the chat, without a question.
   await compareWords(tester);
-  if (!await pumpUntilVisible(
-    tester,
-    find.text('Who scanned your code?'),
-    timeout: const Duration(seconds: 60),
-    what: 'naming the new contact',
-  )) {
-    throw StateError('the code page never noticed the counterpart');
-  }
-  await tester.enterText(find.byType(TextField), channelLabel);
-  await tester.pump();
-  await tester.tap(find.text('Save'));
   if (!await pumpUntilVisible(
     tester,
     find.byTooltip('Send'),
     timeout: const Duration(seconds: 60),
-    what: 'chat after naming',
+    what: 'chat after the words',
   )) {
     throw StateError('chat screen never appeared');
   }
+  if (find.text('Who scanned your code?').evaluate().isNotEmpty) {
+    throw StateError('the name was asked although it had arrived');
+  }
+  // The overview names him too.
+  GoRouter.of(tester.element(find.byTooltip('Send'))).go('/');
+  await pumpFor(tester, const Duration(seconds: 1));
+  await openChat(tester);
   log('Bob OH imported: ${desc.serverEndpoint}');
 
   await sendChatMessage(tester, aliceMessage);

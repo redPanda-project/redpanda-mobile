@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
+import 'package:redpanda_light_client/src/domain/contact_name_update.dart';
 import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
@@ -152,6 +153,7 @@ class ReceivedBatches {
     PairingReceived(:final channelId) => channelId,
     GroupHandshakeEvent(:final channelId) => channelId,
     CounterpartOhUpdate(:final channelId) => channelId,
+    ContactNameUpdate(:final channelId) => channelId,
     OhMailboxUpdate(:final channelId) => channelId,
     OwnOhSetUpdate(:final channelId) => channelId,
     OwnOhRemovedUpdate(:final channelId) => channelId,

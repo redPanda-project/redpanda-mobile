@@ -493,6 +493,44 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('a name that arrives does not take away what is being typed', (
+    tester,
+  ) async {
+    router.go('/code');
+    await pumpApp(tester);
+    await pumpUntil(tester, find.text('New code'));
+    await tester.runAsync(
+      () => db
+          .update(db.channels)
+          .write(
+            const ChannelsCompanion(
+              counterpartOhId: Value('00'),
+              pairing: Value(null),
+            ),
+          ),
+    );
+    await pumpUntil(tester, find.text('Who scanned your code?'));
+    await tester.enterText(find.byType(TextField), 'B');
+    await tester.runAsync(() async {
+      final row = await db.select(db.channels).getSingle();
+      await DriftChannelRepository(
+        db,
+      ).takeContactName(row.conversationId, 'Ben');
+    });
+    // Long enough for the page to go on, if it wrongly did.
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Who scanned your code?'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '');
+    await pumpUntil(tester, find.text('chat'));
+    await unmount(tester);
+  });
+
   testWidgets('a new code that comes after the shown one was used is '
       'dropped; a failed one is said', (tester) async {
     router.go('/code');

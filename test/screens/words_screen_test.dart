@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/router.dart';
@@ -238,6 +239,47 @@ void main() {
     await end(tester);
   });
 
+  Future<void> nameArrives(WidgetTester tester) async {
+    await tester.runAsync(
+      () => container
+          .read(channelRepositoryProvider)
+          .takeContactName('mia', 'Nora'),
+    );
+    await settle(tester);
+  }
+
+  testWidgets('a name which has arrived is shown and not asked for', (
+    tester,
+  ) async {
+    await start(tester, label: 'New contact', creator: true);
+    pairing.view = _words;
+    await open(tester);
+    await nameArrives(tester);
+    expect(find.text('You and Nora are connected'), findsOneWidget);
+    expect(
+      find.text('Does Nora see the same light and these words?'),
+      findsOneWidget,
+    );
+    await tap(tester, find.text('Yes, the same'));
+    expect(find.text('Who scanned your code?'), findsNothing);
+    expect(pageStack(router), ['/', '/chat/mia']);
+    await end(tester);
+  });
+
+  testWidgets('a name which arrives while it is asked for is taken', (
+    tester,
+  ) async {
+    await start(tester, label: 'New contact', creator: true);
+    pairing.view = _words;
+    await open(tester);
+    await tap(tester, find.text('Yes, the same'));
+    expect(find.text('Who scanned your code?'), findsOneWidget);
+    await nameArrives(tester);
+    expect(pageStack(router), ['/', '/chat/mia']);
+    expect(find.text('Nora'), findsOneWidget);
+    await end(tester);
+  });
+
   testWidgets('different words: look again, or remove and start again', (
     tester,
   ) async {
@@ -351,7 +393,9 @@ void main() {
     await useCode(tester);
     expect(pageStack(router), ['/', '/channels/create']);
     await tap(tester, find.text('My code'));
-    expect(find.text('Who scanned your code?'), findsOneWidget);
+    // the words bring the name with them
+    expect(find.text('Who scanned your code?'), findsNothing);
+    expect(pageStack(router).last, endsWith('/words'));
     await end(tester);
   });
 

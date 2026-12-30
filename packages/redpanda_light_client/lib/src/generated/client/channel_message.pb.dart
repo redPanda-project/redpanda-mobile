@@ -37,6 +37,7 @@ class ChannelMessage extends $pb.GeneratedMessage {
     $core.List<$core.int>? pairingNonce,
     Picture? picture,
     PictureReport? pictureReport,
+    $core.String? senderName,
   }) {
     final result = ChannelMessage._();
     if (messageId != null) result.messageId = messageId;
@@ -51,6 +52,7 @@ class ChannelMessage extends $pb.GeneratedMessage {
     if (pairingNonce != null) result.pairingNonce = pairingNonce;
     if (picture != null) result.picture = picture;
     if (pictureReport != null) result.pictureReport = pictureReport;
+    if (senderName != null) result.senderName = senderName;
     return result;
   }
 
@@ -90,6 +92,7 @@ class ChannelMessage extends $pb.GeneratedMessage {
         subBuilder: Picture.$_createMessage)
     ..aOM<PictureReport>(13, _omitFieldNames ? '' : 'pictureReport',
         subBuilder: PictureReport.$_createMessage)
+    ..aOS(14, _omitFieldNames ? '' : 'senderName')
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -226,6 +229,17 @@ class ChannelMessage extends $pb.GeneratedMessage {
   void clearPictureReport() => $_clearField(13);
   @$pb.TagNumber(13)
   PictureReport ensurePictureReport() => $_ensure(11);
+
+  /// The name the sender goes by (1:1 only). Never under the keys of the code
+  /// itself: whoever has seen the code could read it.
+  @$pb.TagNumber(14)
+  $core.String get senderName => $_getSZ(12);
+  @$pb.TagNumber(14)
+  set senderName($core.String value) => $_setString(12, value);
+  @$pb.TagNumber(14)
+  $core.bool hasSenderName() => $_has(12);
+  @$pb.TagNumber(14)
+  void clearSenderName() => $_clearField(14);
 }
 
 enum Picture_Place { mailbox, notSet }

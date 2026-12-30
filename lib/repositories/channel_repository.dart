@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart' as db;
+import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/domain/pairing_record.dart';
 import 'package:drift/drift.dart' as drift;
 import 'package:hex/hex.dart';
@@ -41,8 +43,12 @@ abstract class ChannelRepository {
   /// The stored row of one 1:1 chat; null when there is none.
   Stream<db.ChannelRow?> watchRow(String conversationId);
 
-  /// Names a contact; an open code is a contact from then on.
+  /// Names a contact by hand; an open code is a contact from then on.
   Future<void> setName(String conversationId, String name);
+
+  /// Takes the name a contact gave itself, cleaned. A name given by hand
+  /// stays.
+  Future<void> takeContactName(String conversationId, String name);
 }
 
 /// How long an unused code is shown again.
@@ -70,6 +76,7 @@ class DriftChannelRepository implements ChannelRepository {
       isChannelCreator: isCreator,
     );
     final pairing = PairingRecord.initial(channel.id, isCreator: isCreator);
+    final label = cleanContactName(channel.label);
     return _db.transaction(() async {
       final existing = await (_db.select(
         _db.channels,
@@ -111,7 +118,7 @@ class DriftChannelRepository implements ChannelRepository {
           .insert(
             db.ChannelsCompanion.insert(
               conversationId: channel.id,
-              label: channel.label,
+              label: label.isEmpty ? unnamedContact : label,
               encryptionKey: HEX.encode(channel.encryptionKey),
               channelSecret: drift.Value(HEX.encode(channel.channelSecret)),
               authPrivateKey: drift.Value(
@@ -224,9 +231,28 @@ class DriftChannelRepository implements ChannelRepository {
     )..where((t) => t.conversationId.equals(conversationId))).write(
       db.ChannelsCompanion(
         label: drift.Value(name),
+        nameByHand: const drift.Value(true),
         openCode: const drift.Value(false),
       ),
     );
+  }
+
+  @override
+  Future<void> takeContactName(String conversationId, String name) async {
+    final cleaned = cleanContactName(name);
+    if (cleaned.isEmpty || cleaned == unnamedContact) return;
+    await (_db.update(_db.channels)..where(
+          (t) =>
+              t.conversationId.equals(conversationId) &
+              t.nameByHand.equals(false) &
+              t.label.equals(cleaned).not(),
+        ))
+        .write(
+          db.ChannelsCompanion(
+            label: drift.Value(cleaned),
+            openCode: const drift.Value(false),
+          ),
+        );
   }
 
   Channel _mapToDomain(db.ChannelRow data) {

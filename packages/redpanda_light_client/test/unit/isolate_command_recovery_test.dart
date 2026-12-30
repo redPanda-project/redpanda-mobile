@@ -43,6 +43,7 @@ void main() {
     'CmdLifecyclePause': CmdLifecyclePause(),
     'CmdLifecycleResume': CmdLifecycleResume(),
     'CmdSetDiagnostics': CmdSetDiagnostics(true),
+    'CmdSetOwnName': CmdSetOwnName('name'),
     'CmdSendMessage': CmdSendMessage(1, 'chan', const MessageBody(text: 'hi')),
     'CmdRunLoopbackTest': CmdRunLoopbackTest(2, 'chan'),
     'CmdRunChannelDoctor': CmdRunChannelDoctor(3, 'chan'),
@@ -107,6 +108,7 @@ void main() {
   WorkerReplayState fullyPopulatedProjection() {
     final replay = WorkerReplayState()
       ..recordPeer('10.0.0.1:59558')
+      ..recordOwnName('me')
       ..recordChannelKeys(
         CmdAddChannelKeys(
           'chan',

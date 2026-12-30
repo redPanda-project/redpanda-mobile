@@ -10,6 +10,8 @@ import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/crypto_state_store.dart';
 import 'package:redpanda/services/group_service.dart';
@@ -57,6 +59,7 @@ class MessageSyncService {
   final _overflowController = StreamController<OhMailboxUpdate>.broadcast();
   final _newMessageController = StreamController<NewMessage>.broadcast();
   StreamSubscription<StateUpdate>? _stateSub;
+  StreamSubscription<String?>? _ownNameSub;
   StreamSubscription<List<String>>? _conversationIdsSub;
 
   /// Channel ids already handed to the network worker in this app run (T111).
@@ -137,6 +140,13 @@ class MessageSyncService {
 
   void start() {
     _stopped = false;
+    // At the start and on every change, from the settings or the first start.
+    _ownNameSub ??= ProfileRepository(_db).watchOwnName().distinct().listen((
+      name,
+    ) {
+      final own = limitOwnName(name ?? '');
+      _client.setOwnName(own.isEmpty ? null : own);
+    });
     // ONE subscription for every state change; the dispatch below decides
     // what a given update persists. A new state event costs one `case` here
     // and nothing anywhere else in the isolate/protocol/facade plumbing.
@@ -217,6 +227,10 @@ class MessageSyncService {
       case RatchetStateUpdate():
         await handleRatchetStateUpdate(update);
         return () async => pairing?.onRatchetState(update.channelId);
+      case ContactNameUpdate():
+        await DriftChannelRepository(
+          _db,
+        ).takeContactName(update.channelId, update.name);
       case PairingReceived():
         return () async => pairing?.onReceived(update);
       case GarlicSessionUpdate():
@@ -292,10 +306,11 @@ class MessageSyncService {
               final follow = await _db.transaction(() => _store(update));
               if (follow != null) follows.add(follow);
             } catch (e) {
-              // Only a message or a handshake can be left out: a state that
+              // Only a message, a handshake or a name can be left out: a state that
               // is missing would not fit what is stored beyond it.
               if (update is! DecryptedMessage &&
-                      update is! GroupHandshakeEvent ||
+                      update is! GroupHandshakeEvent &&
+                      update is! ContactNameUpdate ||
                   isStorageError(e)) {
                 rethrow;
               }
@@ -354,8 +369,10 @@ class MessageSyncService {
     // What is already on its way to the listener is still written.
     await Future<void>.value();
     await _stateSub?.cancel();
+    await _ownNameSub?.cancel();
     await _conversationIdsSub?.cancel();
     _stateSub = null;
+    _ownNameSub = null;
     _conversationIdsSub = null;
     // Drain what is still queued: the subscriptions are gone, so no new link
     // can be appended, and callers (tests, app teardown) may close the

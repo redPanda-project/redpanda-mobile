@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 25', () {
-      expect(db.schemaVersion, equals(25));
+    test('schema version is 26', () {
+      expect(db.schemaVersion, equals(26));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -739,6 +739,25 @@ void main() {
           'waiting': true,
           'joiner': false,
         },
+      );
+    },
+  );
+
+  // Where a name comes from, since schema 26.
+  test(
+    'v25: the names there are count as typed, the placeholder not',
+    () async {
+      final db = createTestDatabaseAtVersion(25, [
+        ...ddlForSchemaVersion(25),
+        'INSERT INTO channels (uuid, label, encryption_key, auth_public_key) '
+            "VALUES ('mia', 'Mia', 'k', 'k'), ('new', 'New contact', 'k', 'k')",
+      ]);
+      addTearDown(db.close);
+
+      final rows = await db.select(db.channels).get();
+      expect(
+        {for (final row in rows) row.label: row.nameByHand},
+        {'Mia': true, 'New contact': false},
       );
     },
   );
