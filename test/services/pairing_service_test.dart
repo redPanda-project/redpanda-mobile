@@ -8,6 +8,7 @@ import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/services/pairing_service.dart';
@@ -161,6 +162,38 @@ void main() {
     await until(() => client.sentPairings.last.nonce != null);
     await toContact(chat, sent());
   }
+
+  test(
+    'the own name goes to the client at the start and on a change',
+    () async {
+      final profile = ProfileRepository(db);
+      await until(() => client.ownNames.isNotEmpty);
+      expect(client.ownNames, [null]);
+
+      await profile.setOwnName('Ben');
+      await until(() => client.ownNames.last == 'Ben');
+      await profile.setOwnName('Benno');
+      await until(() => client.ownNames.last == 'Benno');
+    },
+  );
+
+  test('a received name is shown, a later one too, one typed stays', () async {
+    final chat = await newChat(creator: true);
+    void arrives(String name) => client.stateController.add(
+      ContactNameUpdate(channelId: chat.id, name: name),
+    );
+
+    arrives('Nora\n\u202Eb');
+    await until(() async => (await row(chat.id)).label == 'Nora b');
+    arrives('Nore');
+    await until(() async => (await row(chat.id)).label == 'Nore');
+
+    await channels.setName(chat.id, 'Aunt');
+    arrives('Nora');
+    await pumpEventQueue(times: 100);
+    await sync.stop();
+    expect((await row(chat.id)).label, 'Aunt');
+  });
 
   test('a send is stored before it goes out', () async {
     final chat = await newChat();

@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 26', () {
-      expect(db.schemaVersion, equals(26));
+    test('schema version is 27', () {
+      expect(db.schemaVersion, equals(27));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -743,10 +743,29 @@ void main() {
     },
   );
 
-  // What was read and the signs of contacts since schema 26.
-  test('v25: a stored message has no read state, no contact a row', () async {
-    final db = createTestDatabaseAtVersion(25, [
-      ...ddlForSchemaVersion(25),
+  // Where a name comes from, since schema 26.
+  test(
+    'v25: the names there are count as typed, the placeholder not',
+    () async {
+      final db = createTestDatabaseAtVersion(25, [
+        ...ddlForSchemaVersion(25),
+        'INSERT INTO channels (uuid, label, encryption_key, auth_public_key) '
+            "VALUES ('mia', 'Mia', 'k', 'k'), ('new', 'New contact', 'k', 'k')",
+      ]);
+      addTearDown(db.close);
+
+      final rows = await db.select(db.channels).get();
+      expect(
+        {for (final row in rows) row.label: row.nameByHand},
+        {'Mia': true, 'New contact': false},
+      );
+    },
+  );
+
+  // What was read and the signs of contacts since schema 27.
+  test('v26: a stored message has no read state, no contact a row', () async {
+    final db = createTestDatabaseAtVersion(26, [
+      ...ddlForSchemaVersion(26),
       'INSERT INTO messages (id, conversation_id, content, timestamp, '
           "status, type, direction) VALUES (1, 'mia', 'x', 0, 0, 0, 1)",
     ]);

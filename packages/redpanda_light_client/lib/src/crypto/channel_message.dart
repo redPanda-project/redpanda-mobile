@@ -67,6 +67,10 @@ class ChannelMessage {
   final Uint8List? pairingCommit;
   final Uint8List? pairingNonce;
 
+  /// The name the sender goes by. 1:1 only; never under keys the QR code
+  /// gives away (`RatchetSession.sendsBeyondCode`).
+  final String? senderName;
+
   /// The picture of this message; [content] is its caption. 1:1 only.
   final PictureReference? picture;
 
@@ -90,6 +94,7 @@ class ChannelMessage {
     this.ohUpdate,
     this.pairingCommit,
     this.pairingNonce,
+    this.senderName,
     this.picture,
     this.pictureReport,
     this.sign,
@@ -131,6 +136,7 @@ class ChannelMessage {
     if (_isSet(ohUpdate)) pb.ohUpdate = ohUpdate!;
     if (_isSet(pairingCommit)) pb.pairingCommit = pairingCommit!;
     if (_isSet(pairingNonce)) pb.pairingNonce = pairingNonce!;
+    if (senderName?.isNotEmpty ?? false) pb.senderName = senderName!;
     if (picture != null) pb.picture = picture!.toProto();
     if (pictureReport != null) pb.pictureReport = pictureReport!.toProto();
     if (sign != null) pb.sign = sign!.toProto();
@@ -179,6 +185,7 @@ class ChannelMessage {
       pairingNonce: pb.hasPairingNonce()
           ? Uint8List.fromList(pb.pairingNonce)
           : null,
+      senderName: pb.hasSenderName() ? pb.senderName : null,
       picture: pb.hasPicture() ? PictureReference.fromProto(pb.picture) : null,
       pictureReport: pb.hasPictureReport()
           ? PictureReport.fromProto(pb.pictureReport)

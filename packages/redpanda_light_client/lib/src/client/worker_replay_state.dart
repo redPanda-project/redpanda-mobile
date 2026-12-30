@@ -41,6 +41,7 @@ class WorkerReplayState {
   /// [RendezvousStateUpdate] — serialized exactly as the worker exported it.
   final Map<String, String> _rendezvousMergeState = {};
   List<NodeScore>? _nodeScores;
+  String? _ownName;
 
   /// The crypto state as the app holds it: what it handed over, the policy
   /// writes it confirmed since and the bundle changes. Bundles least recently
@@ -183,6 +184,8 @@ class WorkerReplayState {
   }
 
   void recordNodeScores(List<NodeScore> scores) => _nodeScores = scores;
+
+  void recordOwnName(String? name) => _ownName = name;
 
   /// Folds one state update into the cached restore commands.
   void apply(StateUpdate update) {
@@ -327,6 +330,8 @@ class WorkerReplayState {
             bundles: List.of(_bundles.values),
           ),
         ),
+      // before the channels: nothing is sent without it
+      if (_ownName != null) CmdSetOwnName(_ownName),
       for (final address in _peers) CmdAddPeer(address),
       ..._channels.values,
       for (final entry in _rendezvousMergeState.entries)

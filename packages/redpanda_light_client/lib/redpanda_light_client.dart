@@ -38,6 +38,7 @@ export 'src/domain/loopback_result.dart';
 export 'src/domain/message_body.dart';
 export 'src/domain/oh_descriptor.dart';
 export 'src/domain/oh_registration.dart';
+export 'src/domain/contact_name_update.dart';
 export 'src/domain/pairing_received.dart';
 export 'src/domain/picture_reference.dart'
     show

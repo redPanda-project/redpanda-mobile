@@ -21,6 +21,7 @@ void main() {
     ]) {
       final row = ChannelRow(
         openCode: false,
+        nameByHand: false,
         conversationId: 'chan',
         label: 'contact',
         encryptionKey: '',

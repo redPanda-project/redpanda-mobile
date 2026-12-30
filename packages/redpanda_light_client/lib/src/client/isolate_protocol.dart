@@ -129,6 +129,15 @@ class CmdSetDiagnostics extends IsolateCommand {
   CmdSetDiagnostics(this.enabled);
 }
 
+/// See `RedPandaClient.setOwnName`; replayed for a respawned worker.
+class CmdSetOwnName extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+
+  final String? name;
+  CmdSetOwnName(this.name);
+}
+
 class CmdSendMessage extends IsolateCommand {
   @override
   CommandRecovery get recovery => CommandRecovery.queuedUntilWorkerReady;
