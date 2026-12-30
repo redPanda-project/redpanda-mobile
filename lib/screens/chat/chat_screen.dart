@@ -324,15 +324,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // SNAPSHOT of the row; an ACK can land between rendering that button and
     // the tap, in which case the outbox refuses to re-queue a message the
     // recipient already has. Say so instead of claiming a send.
-    final requeued = await ref
-        .read(outboxServiceProvider)
-        .retryNow(messageRowId);
+    final outbox = ref.read(outboxServiceProvider);
+    final requeued = await outbox.retryNow(messageRowId);
+    final heldBack = !requeued && await outbox.isHeldBack(messageRowId);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             requeued
                 ? 'Sending again…'
+                : heldBack
+                ? 'Will be sent when your contact is back'
                 : 'Already confirmed — nothing to send again.',
           ),
         ),

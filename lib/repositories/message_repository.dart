@@ -290,13 +290,23 @@ class MessageRepository {
   static const String _resends = '#resends:';
   static const String _heard = '#heard:';
 
+  /// The rows of [t] whose message id starts with [prefix] (ends in ':'). A
+  /// range, so the primary key serves it.
+  static drift.Expression<bool> _isMark(
+    $MessageReceiptsTable t,
+    String prefix,
+  ) {
+    final end = '${prefix.substring(0, prefix.length - 1)};';
+    return t.messageId.isBiggerOrEqualValue(prefix) &
+        t.messageId.isSmallerThanValue(end);
+  }
+
   /// The number stored under [prefix], per member.
   Future<Map<String, int>> _marks(String conversationId, String prefix) async {
     final rows =
         await (_db.select(_db.messageReceipts)..where(
               (t) =>
-                  t.conversationId.equals(conversationId) &
-                  t.messageId.like('$prefix%'),
+                  t.conversationId.equals(conversationId) & _isMark(t, prefix),
             ))
             .get();
     return {
@@ -305,44 +315,45 @@ class MessageRepository {
     };
   }
 
-  Future<void> _setMark(
+  /// Replaces what is stored under [prefix] for the members of [values].
+  Future<void> _setMarks(
     String conversationId,
-    String memberId,
     String prefix,
-    int? value,
-  ) async {
-    await (_db.delete(_db.messageReceipts)..where(
-          (t) =>
-              t.conversationId.equals(conversationId) &
-              t.memberId.equals(memberId) &
-              t.messageId.like('$prefix%'),
-        ))
-        .go();
-    if (value == null) return;
-    await _db
-        .into(_db.messageReceipts)
-        .insert(
-          MessageReceiptsCompanion.insert(
-            conversationId: conversationId,
-            messageId: '$prefix$value',
-            memberId: memberId,
-          ),
-        );
+    Map<String, int?> values,
+  ) {
+    return _db.batch((b) {
+      b.deleteWhere(
+        _db.messageReceipts,
+        (t) =>
+            t.conversationId.equals(conversationId) &
+            t.memberId.isIn(values.keys) &
+            _isMark(t, prefix),
+      );
+      b.insertAll(_db.messageReceipts, [
+        for (final e in values.entries)
+          if (e.value != null)
+            MessageReceiptsCompanion.insert(
+              conversationId: conversationId,
+              messageId: '$prefix${e.value}',
+              memberId: e.key,
+            ),
+      ]);
+    });
   }
 
-  /// Whether a waiting message may be encrypted once more: under
-  /// [maxUnconfirmedResends] for every one of [members] heard from in the
-  /// last [resendPeriod], or for all of them if none was.
-  Future<bool> mayResend(
+  /// How far the resends of a chat with [members] have gone. Members not
+  /// heard from in the last [resendPeriod] do not limit the chain, unless
+  /// none was.
+  Future<ResendBound> resendBound(
     String conversationId,
     Iterable<String> members,
   ) async {
-    final sent = await _marks(conversationId, _resends);
     final heard = await _marks(conversationId, _heard);
     final since = now().subtract(resendPeriod).millisecondsSinceEpoch;
-    final alive = members.where((m) => (heard[m] ?? 0) > since).toList();
-    return (alive.isEmpty ? members : alive).every(
-      (m) => (sent[m] ?? 0) < maxUnconfirmedResends,
+    return ResendBound(
+      members,
+      members.where((m) => (heard[m] ?? 0) > since),
+      await _marks(conversationId, _resends),
     );
   }
 
@@ -350,26 +361,30 @@ class MessageRepository {
   Future<void> noteResend(String conversationId, Iterable<String> members) {
     return _db.transaction(() async {
       final sent = await _marks(conversationId, _resends);
-      for (final m in members) {
-        await _setMark(conversationId, m, _resends, (sent[m] ?? 0) + 1);
-      }
+      await _setMarks(conversationId, _resends, {
+        for (final m in members) m: (sent[m] ?? 0) + 1,
+      });
     });
   }
 
   /// [memberId] confirmed an own message: what they miss starts anew.
   Future<void> noteConfirmed(String conversationId, String memberId) =>
-      _db.transaction(() => _setMark(conversationId, memberId, _resends, null));
+      _setMarks(conversationId, _resends, {memberId: null});
+
+  /// The own chain of the group starts anew: nothing is missed on it.
+  Future<void> clearResends(String conversationId) =>
+      (_db.delete(_db.messageReceipts)..where(
+            (t) =>
+                t.conversationId.equals(conversationId) & _isMark(t, _resends),
+          ))
+          .go();
 
   /// [memberId] is alive.
-  Future<void> noteHeard(String conversationId, String memberId) =>
-      _db.transaction(
-        () => _setMark(
-          conversationId,
-          memberId,
-          _heard,
-          now().millisecondsSinceEpoch,
-        ),
-      );
+  Future<void> noteHeard(String conversationId, String memberId) => _setMarks(
+    conversationId,
+    _heard,
+    {memberId: now().millisecondsSinceEpoch},
+  );
 
   /// Marks a message `sent` and stamps [Messages.lastRetryAt] with the
   /// current time (TD002/T51): [requeueStaleSent] uses that stamp as "since

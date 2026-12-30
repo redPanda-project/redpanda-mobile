@@ -22,9 +22,39 @@ const Duration resendPeriod = Duration(days: 30);
 const Duration mailboxPeriod = Duration(days: 7);
 
 /// How many encryptions for waiting messages a chat allows without a
-/// confirmation of the partner. A gap of more than 512 counters breaks the
-/// chat for good.
+/// confirmation of the partner before a sign of life lets only one message go.
+/// A gap of more than 512 counters breaks the chat for good.
 const int maxUnconfirmedResends = 100;
+
+/// Where nothing old is sent any more until a confirmation.
+const int resendHardStop = 200;
+
+/// The encryptions for waiting messages of one chat since each member (1:1:
+/// '') last confirmed one.
+class ResendBound {
+  final Map<String, int> _counts;
+
+  /// Those whose count limits the chain: heard from lately, or else all.
+  final List<String> _alive;
+
+  ResendBound(Iterable<String> members, Iterable<String> alive, this._counts)
+    : _alive = (alive.isEmpty ? members : alive).toList(),
+      _members = members.toList();
+
+  final List<String> _members;
+
+  /// Only one message per sign of life goes to [member].
+  bool isOver(String member) => (_counts[member] ?? 0) >= maxUnconfirmedResends;
+
+  bool get stopped => _alive.any((m) => (_counts[m] ?? 0) >= resendHardStop);
+
+  /// One more encryption; it moves the chain for all members.
+  void count() {
+    for (final m in _members) {
+      _counts[m] = (_counts[m] ?? 0) + 1;
+    }
+  }
+}
 
 /// Without a confirmation at most one `routed` message of a chat is sent
 /// again in this time.
@@ -69,6 +99,8 @@ bool _routedAgain(Message row, DateTime now) =>
     !_tooOld(row, now) &&
     _elapsed(row.lastRetryAt ?? row.timestamp, mailboxPeriod, now);
 
+const Duration _reconnectWait = Duration(hours: 1);
+
 /// What to do now with the outgoing rows of ONE conversation.
 class ResendPlan {
   /// Waiting longer than [resendPeriod]: to be given up.
@@ -91,7 +123,8 @@ class ResendPlan {
 /// * [through]: a message just reached a mailbox — the other `pending` ones
 ///   follow.
 /// * Otherwise only new messages and, as a probe, the oldest waiting one at
-///   its time ([probeNow] does not wait for that time), none while one is on
+///   its time ([probeNow], a reconnect, does not wait for that time if the
+///   wait is under an hour or an hour has passed), none while one is on
 ///   its way (`sent`). Apart from that one `routed` message a day.
 /// * [forced] rows (row ids) are tried whatever else holds.
 ResendPlan planResend(
@@ -131,7 +164,9 @@ ResendPlan planResend(
       probed = true;
       take =
           take ||
-          probeNow ||
+          (probeNow &&
+              (backoffFor(row.retryCount) < _reconnectWait ||
+                  _elapsed(row.lastRetryAt, _reconnectWait, now))) ||
           _elapsed(row.lastRetryAt, backoffFor(row.retryCount), now);
     }
     if (take) {

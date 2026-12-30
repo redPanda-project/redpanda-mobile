@@ -242,12 +242,6 @@ class MessageSyncService {
         senderMemberId: msg.senderMemberIdHex,
       );
     });
-    if (stored) {
-      await _outbox.onMessageFrom(
-        conversationId,
-        memberId: msg.senderMemberIdHex,
-      );
-    }
     // After the commit, so the strip never announces a row that rolled back.
     if (stored && !_newMessageController.isClosed) {
       _newMessageController.add(
@@ -256,6 +250,12 @@ class MessageSyncService {
           content: msg.content,
           senderMemberId: msg.senderMemberIdHex,
         ),
+      );
+    }
+    if (stored) {
+      await _outbox.onMessageFrom(
+        conversationId,
+        memberId: msg.senderMemberIdHex,
       );
     }
   }

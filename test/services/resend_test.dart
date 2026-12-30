@@ -7,6 +7,7 @@ import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -487,6 +488,277 @@ void main() {
         ),
       );
 
+  GroupMemberInfo info(String id) => GroupMemberInfo(
+    memberIdHex: id,
+    displayName: id[0],
+    x25519PubHex: '00' * 32,
+    role: GroupMemberInfo.roleMember,
+  );
+
+  GroupStateUpdate state(
+    List<GroupMemberInfo> members, {
+    List<GroupChangeLine> lines = const [],
+    Set<String> lost = const {},
+    int epoch = 1,
+  }) => GroupStateUpdate(
+    groupId: 'c',
+    label: 'group',
+    keyEpoch: epoch,
+    members: members,
+    cryptoStateJson: '{}',
+    pendingItems: const [],
+    pendingRotations: const {},
+    lines: lines,
+    lostIds: lost,
+  );
+
+  Future<StreamController<ConnectionStatus>> live() async {
+    final status = StreamController<ConnectionStatus>.broadcast();
+    addTearDown(status.close);
+    a.client.connectionStatusOverride = status.stream;
+    a.outbox.start();
+    status.add(ConnectionStatus.connected);
+    await pumpEventQueue();
+    await a.outbox.settled;
+    return status;
+  }
+
+  Future<void> reconnect(StreamController<ConnectionStatus> status) async {
+    status.add(ConnectionStatus.disconnected);
+    await pumpEventQueue();
+    status.add(ConnectionStatus.connected);
+    await pumpEventQueue();
+    await a.outbox.settled;
+  }
+
+  test('reconnects stop at 100, then one per sign of life up to 200, where '
+      '"send again" waits for a confirmation', () async {
+    final status = await live();
+    await a.write('m0');
+    await a.write('m1');
+    var answered = 0;
+    Future<void> expire() async {
+      while (answered < a.client.sentMessages.length) {
+        final id = a.client.sentMessages[answered++].messageId!;
+        await a.outbox.onRoutingAck(_rAck(id, RoutingAck.statusHandleExpired));
+        await a.outbox.settled;
+      }
+    }
+
+    await expire();
+    for (var i = 0; i < 200; i++) {
+      _now = _now.add(const Duration(minutes: 144));
+      await reconnect(status);
+      await expire();
+    }
+    // The two first tries are not counted.
+    expect(a.tries, 102);
+
+    Future<void> sign(int i) async {
+      await a.receive(_incoming('partner$i'));
+      await expire();
+    }
+
+    for (var i = 0; i < 5; i++) {
+      final before = a.tries;
+      _now = _now.add(const Duration(days: 1));
+      await sign(i);
+      // The one, and its immediate re-sends after the negative R-ACKs stay
+      // under the bound.
+      expect(a.tries, before + 1);
+    }
+    for (var i = 5; i < 150; i++) {
+      await sign(i);
+    }
+    expect(a.tries, 202);
+
+    final row = (await a.rows()).firstWhere((r) => r.content == 'm0');
+    expect(await a.outbox.retryNow(row.id), isFalse);
+    expect(await a.outbox.isHeldBack(row.id), isTrue);
+    await a.outbox.settled;
+    expect(a.tries, 202);
+
+    await a.write('new');
+    await a.outbox.onChannelAck(
+      ChannelAckUpdate(
+        channelId: 'c',
+        messageIdHex: a.client.sentMessages.last.messageId!,
+      ),
+    );
+    await a.outbox.settled;
+    expect(a.tries, greaterThan(203));
+  });
+
+  test('"send again" passes the first bound', () async {
+    a.down = true;
+    await a.write('m');
+    for (var i = 0; i < 100; i++) {
+      await a.repo.noteResend('c', ['']);
+    }
+    a.down = false;
+    a.tries = 0;
+
+    expect(await a.outbox.retryNow((await a.rows()).single.id), isTrue);
+    await a.outbox.settled;
+
+    expect(a.tries, 1);
+  });
+
+  test('a member over the bound does not hold back the others, a new key '
+      'starts the count anew', () async {
+    final groups = await group();
+    for (var i = 0; i < 150; i++) {
+      await a.repo.noteResend('c', [_one, _two]);
+    }
+    await a.repo.noteConfirmed('c', _one);
+    await a.repo.noteHeard('c', _one);
+    a.down = true;
+    await a.write('w0');
+    await a.write('w1');
+    a.down = false;
+
+    await a.receive(from(_two, 'back'));
+    expect(a.client.groupTargets, [
+      {_two},
+    ]);
+    await a.receive(from(_one, 'one'));
+    expect(a.client.groupTargets.skip(1), [
+      {_one},
+      {_one},
+    ]);
+    expect((await a.repo.resendBound('c', [_one, _two])).isOver(_two), isTrue);
+
+    await groups.applyStateUpdate(
+      state([info(_me), info(_one), info(_two)], epoch: 2),
+    );
+    expect((await a.repo.resendBound('c', [_one, _two])).isOver(_two), isFalse);
+  });
+
+  test(
+    'written before the first key: all who are there with it get it',
+    () async {
+      final groups = GroupRepository(a.db);
+      await groups.insertGroup(
+        groupId: 'c',
+        label: 'group',
+        isAdmin: false,
+        myMemberId: _me,
+        mySignSeed: '00' * 32,
+        myX25519Priv: '00' * 32,
+        keyEpoch: 0,
+        members: [info(_one), info(_me)],
+      );
+      await a.write('hello all');
+      expect(a.tries, 0);
+      await groups.applyStateUpdate(
+        state([info(_one), info(_two), info(_late), info(_me)]),
+      );
+      _now = _now.add(const Duration(minutes: 1));
+      await a.outbox.runPass();
+
+      expect(a.client.groupTargets, [
+        {_one, _two, _late},
+      ]);
+    },
+  );
+
+  test('an add which lost and is made again keeps the message', () async {
+    // The lines are stamped with the real time: the message comes after the
+    // first one.
+    _now = DateTime.now().add(const Duration(minutes: 1));
+    final groups = await group();
+    GroupChangeLine line(String id) => (
+      id: id,
+      signerIdHex: _me,
+      signerName: '',
+      added: [info(_late)],
+      removed: const [],
+      madeAdmin: const [],
+      adminTaken: const [],
+      renamedTo: null,
+      left: false,
+    );
+    final all = [info(_me), info(_one), info(_two), info(_late)];
+    await groups.applyStateUpdate(state(all, lines: [line('x1')]));
+    a.down = true;
+    await a.write('m');
+    await groups.applyStateUpdate(
+      state(all, lines: [line('x2')], lost: {'x1'}),
+    );
+    // The line made again is newer than the message.
+    await (a.db.update(
+      a.db.messages,
+    )..where((t) => t.type.equals(MessageType.groupChange))).write(
+      MessagesCompanion(
+        timestamp: drift.Value(_now.add(const Duration(minutes: 1))),
+      ),
+    );
+    a.down = false;
+    _now = _now.add(const Duration(minutes: 2));
+    await a.outbox.runPass();
+
+    expect(a.client.groupTargets.last, {_one, _two, _late});
+  });
+
+  test('a try cut off by the connection counts', () async {
+    final status = await live();
+    a.client.beforeSend = () async {
+      a.tries++;
+      status.add(ConnectionStatus.disconnected);
+      await pumpEventQueue();
+      throw StateError('gone');
+    };
+    await a.write('m');
+    for (var i = 0; i < 28; i++) {
+      _now = _now.add(const Duration(days: 1));
+      for (var j = 0; j < 20; j++) {
+        await reconnect(status);
+      }
+    }
+    // Early only while the wait is short: then once per hour or less often.
+    expect(a.tries, inInclusiveRange(28, 45));
+    // All but the first are counted.
+    for (var i = a.tries - 1; i < 99; i++) {
+      await a.repo.noteResend('c', ['']);
+    }
+    expect((await a.repo.resendBound('c', [''])).isOver(''), isFalse);
+    await a.repo.noteResend('c', ['']);
+    expect((await a.repo.resendBound('c', [''])).isOver(''), isTrue);
+  });
+
+  test('a run cut off by the connection goes on after it', () async {
+    final status = await live();
+    for (var i = 0; i < 10; i++) {
+      await old('f$i', 12);
+    }
+    a.client.beforeSend = () async {
+      if (++a.tries == 3) {
+        status.add(ConnectionStatus.disconnected);
+        await pumpEventQueue();
+        throw StateError('gone');
+      }
+    };
+    await a.receive(_incoming('hello'));
+    status.add(ConnectionStatus.connected);
+    await pumpEventQueue();
+    await a.outbox.settled;
+
+    expect(a.client.sentMessages.map((m) => m.content).toSet(), {
+      for (var i = 0; i < 10; i++) 'f$i',
+    });
+  });
+
+  test('nothing is taken up again in a group one is out of', () async {
+    await old('m', 12);
+
+    final rows = await a.rows();
+
+    expect(ConversationStats.fromMessages(rows, _now).pendingCount, 1);
+    final out = ConversationStats.fromMessages(rows, _now, isOut: true);
+    expect(out.pendingCount, 0);
+    expect(out.failedCount, 1);
+  });
+
   for (final (name, status) in <(String, int?)>[
     ('expired', RoutingAck.statusHandleExpired),
     ('full', RoutingAck.statusMailboxFull),
@@ -565,17 +837,18 @@ void main() {
     expect(a.tries, inInclusiveRange(4, 5));
   });
 
-  test('without a confirmation a chat allows 100 resends, a confirmation '
-      'opens it again', () async {
+  test('after 100 resends each sign of life lets one go, a confirmation '
+      'frees the rest', () async {
     await routedRows(300);
 
     await a.receive(_incoming('hello'));
-    await a.receive(_incoming('again'));
     expect(a.tries, 100);
+    await a.receive(_incoming('again'));
+    expect(a.tries, 101);
 
     // A new message is not held back.
     await a.write('new');
-    expect(a.tries, 101);
+    expect(a.tries, 102);
 
     await a.outbox.onChannelAck(
       ChannelAckUpdate(
@@ -584,11 +857,11 @@ void main() {
       ),
     );
     await a.outbox.settled;
-    expect(a.tries, 201);
+    expect(a.tries, 202);
   });
 
-  test('a member who is there but confirms nothing holds the group at 100 '
-      'resends', () async {
+  test('members who are there but confirm nothing get one for each sign '
+      'from 100 resends on', () async {
     final groups = await group();
     await routedRows(300);
     for (var i = 0; i < 300; i++) {
@@ -604,7 +877,7 @@ void main() {
     await a.receive(from(_one, 'e1'));
     await a.receive(from(_two, 'e2'));
     await a.receive(from(_one, 'e3'));
-    expect(a.tries, 100);
+    expect(a.tries, 102);
   });
 
   test('a member without a mailbox does not multiply the sends', () async {
@@ -637,8 +910,11 @@ void main() {
     _now = _now.add(const Duration(days: 20));
     await join(_late);
     await addedLine(_late);
-    // Removed and added again: added after it as well.
-    await addedLine(_two);
+    // Removed and added again.
+    await groups.applyStateUpdate(state([info(_me), info(_one), info(_late)]));
+    await groups.applyStateUpdate(
+      state([info(_me), info(_one), info(_two), info(_late)]),
+    );
     a.down = false;
 
     await a.receive(from(_late, 'hi'));

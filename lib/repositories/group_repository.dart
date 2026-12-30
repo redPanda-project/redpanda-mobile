@@ -8,8 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
-import 'package:redpanda/domain/message_direction.dart';
-import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -177,6 +176,25 @@ class GroupRepository {
           ),
         ),
       );
+      // A new key epoch starts a new chain.
+      if (update.keyEpoch > before.keyEpoch) {
+        await MessageRepository(_db).clearResends(update.groupId);
+      }
+      // Whoever is removed gets nothing old, also not when added again.
+      final present = {for (final m in update.members) m.memberIdHex};
+      if (!update.isOut && present.contains(before.myMemberId)) {
+        final gone = [
+          for (final m in await getMembers(update.groupId))
+            if (!present.contains(m.memberId)) m.memberId,
+        ];
+        await (_db.delete(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(update.groupId) &
+                  t.memberId.isIn(gone) &
+                  t.delivered.equals(false),
+            ))
+            .go();
+      }
       await _replaceMembers(update.groupId, update.members);
       await (_db.delete(
         _db.groupPendingItems,
@@ -263,6 +281,8 @@ class GroupRepository {
     required DateTime writtenAt,
   }) {
     return _db.transaction(() async {
+      // Before the first key the member list is not the group's yet.
+      if (((await getGroup(conversationId))?.keyEpoch ?? 0) == 0) return;
       final noted =
           await (_db.select(_db.messageReceipts)..where(
                 (t) =>
@@ -337,8 +357,8 @@ class GroupRepository {
     };
   }
 
-  /// The present members who are to get the message. Where that was not
-  /// noted: all but those added after it was written.
+  /// The present members who are to get the message: those noted for it.
+  /// Where that was not done: all but those added after it was written.
   Future<Set<String>> recipients({
     required String conversationId,
     required String messageId,
@@ -364,10 +384,10 @@ class GroupRepository {
             ))
             .get();
     final noted = {for (final r in receipts) r.memberId};
-    return members
-        .difference(await _addedAfter(conversationId, message.timestamp))
-        .where((m) => !noted.contains(ownMemberId) || noted.contains(m))
-        .toSet();
+    if (noted.contains(ownMemberId)) return members.intersection(noted);
+    return members.difference(
+      await _addedAfter(conversationId, message.timestamp),
+    );
   }
 
   /// Who of the [recipients] has not confirmed the message, and who of those

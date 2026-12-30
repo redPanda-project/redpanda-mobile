@@ -4,6 +4,7 @@ import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/outbox_service.dart';
@@ -89,7 +90,12 @@ class ConversationStats {
     this.lastReceivedAt,
   });
 
-  static ConversationStats fromMessages(List<Message> messages, DateTime now) {
+  /// [isOut]: nothing is taken up again in a group one is out of.
+  static ConversationStats fromMessages(
+    List<Message> messages,
+    DateTime now, {
+    bool isOut = false,
+  }) {
     var pending = 0, sent = 0, failed = 0;
     DateTime? nextRetryAt, lastConfirmedAt, lastReceivedAt;
     for (final msg in messages) {
@@ -104,7 +110,7 @@ class ConversationStats {
           sent++;
         case MessageStatus.failed:
           // Still taken up when the partner shows up: waiting, not lost.
-          if (isRevivable(msg, now)) {
+          if (!isOut && isRevivable(msg, now)) {
             pending++;
           } else {
             failed++;
@@ -135,13 +141,25 @@ class ConversationStats {
 final conversationStatsProvider =
     StreamProvider.family<ConversationStats, String>((ref, conversationId) {
       final db = ref.watch(dbProvider);
+      final isOut =
+          ref
+              .watch(groupsProvider)
+              .value
+              ?.any((g) => g.groupId == conversationId && g.isOut) ??
+          false;
       return (db.select(db.messages)..where(
             (t) =>
                 t.conversationId.equals(conversationId) &
                 t.type.equals(MessageType.text),
           ))
           .watch()
-          .map((rows) => ConversationStats.fromMessages(rows, DateTime.now()));
+          .map(
+            (rows) => ConversationStats.fromMessages(
+              rows,
+              DateTime.now(),
+              isOut: isOut,
+            ),
+          );
     });
 
 /// The newest own Outbound Handle registration for a channel on the running
