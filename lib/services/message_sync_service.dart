@@ -16,6 +16,7 @@ import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/services/pairing_service.dart';
 import 'package:redpanda/services/storage_error.dart';
+import 'package:redpanda/shared/date_from_ms.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -244,7 +245,7 @@ class MessageSyncService {
         final announce = await _groups.storeStateUpdate(update);
         return () async => announce?.call();
       case GroupHandshakeEvent():
-        // Stored by [GroupService]; only one out of a batch gets here.
+        // Handled by [GroupService], which writes what is to be stored.
         return () async => onGroupHandshake?.call(update);
       case PolicyStoreRequest():
         await _cryptoState.storePolicy(update);
@@ -480,7 +481,9 @@ class MessageSyncService {
         messageId: msg.id,
         conversationId: conversationId,
         content: msg.content,
-        timestamp: _placedAt(msg),
+        timestamp: dateFromMs(
+          placedAtMs(sentAtMs: msg.sentAtMs, receivedAtMs: msg.receivedAtMs),
+        ),
         // MS08: group messages carry their authenticated sender; null for 1:1
         // messages, whose author is the counterpart (T143).
         senderMemberId: msg.senderMemberIdHex,
@@ -506,17 +509,6 @@ class MessageSyncService {
     };
   }
 
-  /// By the own clock where the receive time is no date at all.
-  static DateTime _placedAt(DecryptedMessage msg) {
-    final at = placedAtMs(
-      sentAtMs: msg.sentAtMs,
-      receivedAtMs: msg.receivedAtMs,
-    );
-    return at.abs() <= 8640000000000000
-        ? DateTime.fromMillisecondsSinceEpoch(at)
-        : DateTime.now();
-  }
-
   /// Persists cursor/expiry after fetches and renewals; forwards overflow.
   Future<void> handleMailboxUpdate(OhMailboxUpdate update) async {
     await storeMailboxUpdate(update);
@@ -529,7 +521,7 @@ class MessageSyncService {
     await _outboundHandles.updateCursor(ohIdHex, update.lastCursor);
     await _outboundHandles.updateExpiry(
       ohIdHex,
-      DateTime.fromMillisecondsSinceEpoch(update.expiresAtMs),
+      dateFromMs(update.expiresAtMs),
     );
   }
 

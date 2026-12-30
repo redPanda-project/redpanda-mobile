@@ -41,11 +41,11 @@ class ReceivedBatches {
   void add(StateUpdate update) {
     final id = _channelOf(update);
     if (id == null) return _publish(update);
+    // Of a blocked chat only the list of own mailboxes goes out, whose
+    // cursors are the stored ones.
     if (_blocked.contains(id) &&
-        (update is RatchetStateUpdate ||
-            update is GarlicSessionUpdate ||
-            update is GroupStateUpdate ||
-            update is DecryptedMessage)) {
+        update is! OwnOhSetUpdate &&
+        update is! OwnOhRemovedUpdate) {
       return;
     }
     final batch = _open[id] ?? (_sent.containsKey(id) ? _newBatch(id) : null);
@@ -54,10 +54,9 @@ class ReceivedBatches {
   }
 
   /// Opens the batch of [channelId], or joins it, until [release].
-  OpenBatch? hold(String? channelId) {
-    if (!enabled || channelId == null || _blocked.contains(channelId)) {
-      return null;
-    }
+  Hold hold(String? channelId) {
+    if (!enabled || channelId == null) return const NoApp();
+    if (_blocked.contains(channelId)) return const Blocked();
     return (_open[channelId] ?? _newBatch(channelId)).._holders += 1;
   }
 
@@ -161,8 +160,23 @@ class ReceivedBatches {
   };
 }
 
+/// What [ReceivedBatches.hold] gives.
+sealed class Hold {
+  const Hold();
+}
+
+/// Nothing to wait for: what follows from receiving runs at once.
+final class NoApp extends Hold {
+  const NoApp();
+}
+
+/// The chat is blocked: nothing of it may be taken or confirmed.
+final class Blocked extends Hold {
+  const Blocked();
+}
+
 /// A batch which is collected or waits for the answer.
-class OpenBatch {
+final class OpenBatch extends Hold {
   OpenBatch._(this.id, this.channelId);
 
   final String id;

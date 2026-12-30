@@ -228,6 +228,51 @@ void main() {
     expect(announced, ['one']);
   });
 
+  test('times are kept within the range a date can hold', () async {
+    const minInt = -0x8000000000000000;
+    const maxInt = 0x7fffffffffffffff;
+    final keys = await OHKeypair.generate();
+    client.stateController.add(
+      ReceivedBatch(
+        id: 'times',
+        channelId: 'chat',
+        updates: [
+          OwnOhSetUpdate(
+            channelId: 'chat',
+            handles: [
+              OHRegistration(
+                ohId: List.filled(20, 1),
+                keypair: keys,
+                expiresAtMs: maxInt,
+                serverEndpoint: 'node:1',
+                channelId: 'chat',
+              ),
+            ],
+          ),
+          OhMailboxUpdate(
+            ohId: List.filled(20, 1),
+            channelId: 'chat',
+            lastCursor: 7,
+            expiresAtMs: maxInt,
+          ),
+          const DecryptedMessage(
+            id: 'early',
+            content: 'early',
+            receivedAtMs: minInt,
+            channelId: 'chat',
+          ),
+        ],
+      ),
+    );
+    await until(() => client.confirmed.isNotEmpty);
+
+    final (_, stored, left) = client.confirmed.single;
+    expect(stored, isTrue);
+    expect(left, isEmpty);
+    expect((await db.select(db.outboundHandles).getSingle()).lastCursor, 7);
+    expect(await rows(), ['early']);
+  });
+
   test('storage errors are told apart, also from another isolate', () async {
     final isolate = await DriftIsolate.spawn(() {
       ensureSqlite3();

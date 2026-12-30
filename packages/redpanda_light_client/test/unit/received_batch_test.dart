@@ -7,9 +7,11 @@ import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/crypto/oh_id.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/oh_mailbox_update.dart';
+import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/received_batch.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
@@ -34,6 +36,19 @@ Future<ReceivedBatch> nextBatch(Rig rig, [int count = 1]) async {
   );
   return batches(rig)[count - 1];
 }
+
+/// A mailbox of the chat whose id can be renewed.
+Future<OHRegistration> derived(Rig rig) async => OHRegistration(
+  ohId: OhId.derive(rig.ownOh.keypair.publicKeyBytes),
+  keypair: rig.ownOh.keypair,
+  expiresAtMs: rig.ownOh.expiresAtMs,
+  channelId: rig.ownOh.channelId,
+);
+
+void renewed(Rig rig) => rig.socket.replyCommand(
+  151,
+  (RegisterOhResponse()..status = Status.OK).writeToBuffer(),
+);
 
 /// Lets everything run which does not wait for the app.
 Future<void> settle() => pumpEventQueue(times: 200);
@@ -153,6 +168,77 @@ void main() {
     });
   }
 
+  test('not stored while the next fetch is out: nothing moves', () async {
+    final (rig, first, batch) = await waiting();
+    final node = rig.socket.onCommandFrame!;
+    void Function()? held;
+    var hold = false;
+    rig.socket.onCommandFrame = (command, payload) {
+      if (command == 150) {
+        renewed(rig);
+      } else if (command == 152 && hold) {
+        held = () => node(command, payload);
+      } else {
+        node(command, payload);
+      }
+    };
+    // Collects behind the first batch and waits on its own.
+    expect(await rig.client.renewOutboundHandle(await derived(rig)), isTrue);
+    hold = true;
+    rig.batches.add([rig.item(await rig.v4(chat(2, 'two')))]);
+    rig.client.confirmReceived(batch.id);
+    await first;
+    final between = await nextBatch(rig, 2);
+    final second = rig.client.fetchMessages(rig.ownOh);
+    await waitFor(() => held != null && rig.ackFetchRequests.length == 1);
+    final before = rig.states.length;
+    final cursor = rig.ownOh.lastCursor;
+
+    rig.client.confirmReceived(between.id, stored: false);
+    held!();
+    expect(await second, isEmpty);
+    await settle();
+
+    expect(rig.ackFetchRequests, hasLength(1));
+    expect(rig.ownOh.lastCursor, cursor);
+    expect(
+      rig.states
+          .skip(before)
+          .where(
+            (u) =>
+                u is OhMailboxUpdate ||
+                u is DecryptedMessage ||
+                u is RatchetStateUpdate ||
+                u is ReceivedBatch,
+          ),
+      isEmpty,
+    );
+  });
+
+  test('a mailbox lifetime is not longer than the one asked for', () async {
+    final rig = await Rig.create();
+    final node = rig.socket.onCommandFrame!;
+    final year = const Duration(days: 365).inMilliseconds;
+    rig.socket.onCommandFrame = (command, payload) {
+      if (command != 150) return node(command, payload);
+      rig.socket.replyCommand(
+        151,
+        (RegisterOhResponse()
+              ..status = Status.OK
+              ..expiresAtMs = fixnum.Int64(
+                DateTime.now().millisecondsSinceEpoch + year,
+              ))
+            .writeToBuffer(),
+      );
+    };
+    final oh = await derived(rig);
+    expect(await rig.client.renewOutboundHandle(oh), isTrue);
+    expect(
+      oh.expiresAtMs,
+      lessThan(DateTime.now().millisecondsSinceEpoch + year ~/ 2),
+    );
+  });
+
   // The app as a few values: what is committed survives a kill. Every run
   // interrupts somewhere else.
   test('interrupted anywhere, every message arrives exactly once', () async {
@@ -166,12 +252,18 @@ Future<void> _run(int seed) async {
   final random = Random(seed);
   String? ratchet;
   var cursor = 0;
+  // one per message a committed batch reported
   final rows = <String>[];
   final mailbox = <(int, MailItem)>[];
   var sequence = 0;
   var rig = await withApp();
   final partner = rig.partner;
+  var oh = await derived(rig);
   var readDeposits = 0;
+  var nodeAcks = 0;
+  var answered = 0;
+  var over = true;
+  Future<Object?>? fetch;
 
   Future<void> check() async {
     for (; readDeposits < rig.depositsToPartner.length; readDeposits++) {
@@ -188,7 +280,9 @@ Future<void> _run(int seed) async {
   void serve() {
     final other = rig.socket.onCommandFrame!;
     rig.socket.onCommandFrame = (command, payload) {
-      if (command == 152) {
+      if (command == 150) {
+        renewed(rig);
+      } else if (command == 152) {
         final from = FetchRequest.fromBuffer(payload).cursor.toInt();
         // now and then what was handed out before comes along, in any order
         final again = random.nextInt(4) == 0;
@@ -206,6 +300,7 @@ Future<void> _run(int seed) async {
         );
       } else {
         if (command == 156) {
+          nodeAcks++;
           final upTo = AckFetchRequest.fromBuffer(
             payload,
           ).ackedSequenceId.toInt();
@@ -220,14 +315,51 @@ Future<void> _run(int seed) async {
     await check();
     await rig.client.disconnect();
     rig = await withApp(ratchetState: ratchet, partner: partner);
-    rig.ownOh.lastCursor = cursor;
+    oh = await derived(rig)
+      ..lastCursor = cursor;
     readDeposits = 0;
+    answered = 0;
+    over = true;
     serve();
+  }
+
+  void startFetch() {
+    over = false;
+    fetch = rig.client.fetchMessages(oh).whenComplete(() => over = true);
+    fetch!.ignore();
+  }
+
+  // The chat stays blocked for a while: nothing of it may move.
+  Future<void> goOnBlocked() async {
+    await settle();
+    final acks = nodeAcks;
+    final states = rig.states.length;
+    final stood = oh.lastCursor;
+    for (var i = 0; i < 3; i++) {
+      await rig.client.renewOutboundHandle(oh);
+      await rig.client.fetchMessages(oh);
+      await settle();
+    }
+    expect(nodeAcks, acks, reason: 'seed $seed');
+    expect(oh.lastCursor, stood, reason: 'seed $seed');
+    expect(
+      rig.states
+          .skip(states)
+          .where(
+            (u) =>
+                u is ReceivedBatch ||
+                u is OhMailboxUpdate ||
+                u is RatchetStateUpdate ||
+                u is DecryptedMessage,
+          ),
+      isEmpty,
+      reason: 'seed $seed',
+    );
   }
 
   serve();
   var written = 0;
-  for (var step = 0; step < 60; step++) {
+  for (var step = 0; step < 80; step++) {
     if (written < 4 && (random.nextBool() || mailbox.isEmpty)) {
       written++;
       mailbox.add((
@@ -236,28 +368,30 @@ Future<void> _run(int seed) async {
       ));
     }
     if (written == 4 && rows.length == 4) break;
-    final seen = batches(rig).length;
-    var over = false;
-    final fetch = rig.client.fetchMessages(rig.ownOh);
-    fetch.whenComplete(() => over = true).ignore();
-    await waitFor(() => over || batches(rig).length > seen);
-    if (batches(rig).length == seen) continue;
-    final batch = batches(rig).last;
+    if (over) startFetch();
+    await waitFor(() => over || batches(rig).length > answered);
+    if (batches(rig).length == answered) continue;
+    final batch = batches(rig)[answered++];
+    // Something else of the chat, which collects behind the open batch.
+    if (random.nextInt(3) == 0) await rig.client.renewOutboundHandle(oh);
     // 0: killed before the write, 1: a write fails, 2: killed after it
-    final fate = step < 40 ? random.nextInt(8) : 7;
+    final fate = step < 50 ? random.nextInt(8) : 7;
     if (fate == 0) {
       await restart();
       continue;
     }
     if (fate == 1) {
+      await settle();
       rig.client.confirmReceived(batch.id, stored: false);
+      if (seed.isEven) {
+        await fetch;
+        await goOnBlocked();
+      }
       await restart();
       continue;
     }
     for (final update in batch.updates) {
-      if (update is DecryptedMessage && !rows.contains(update.id)) {
-        rows.add(update.id);
-      }
+      if (update is DecryptedMessage) rows.add(update.id);
       if (update is RatchetStateUpdate) ratchet = update.stateJson;
       if (update is OhMailboxUpdate) cursor = update.lastCursor;
     }
@@ -266,10 +400,10 @@ Future<void> _run(int seed) async {
       continue;
     }
     rig.client.confirmReceived(batch.id);
-    await fetch;
     await settle();
     await check();
   }
-  expect(rows.toSet(), hasLength(4), reason: 'seed $seed');
+  expect(rows, hasLength(4), reason: 'seed $seed: lost or stored twice');
+  expect(rows.toSet(), hasLength(4), reason: 'seed $seed: stored twice');
   await rig.client.disconnect();
 }

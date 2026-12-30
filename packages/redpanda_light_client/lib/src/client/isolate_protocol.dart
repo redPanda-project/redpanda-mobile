@@ -323,9 +323,6 @@ class CmdRestoreCryptoState extends IsolateCommand {
   CmdRestoreCryptoState(this.state);
 }
 
-/// See `RedPandaClient.confirmPolicyPersisted`. A confirmed policy is part of
-/// [CmdRestoreCryptoState] for a later worker, and a failed write concerns
-/// only the worker that asked.
 /// What the app did with a [ReceivedBatch].
 class CmdReceivedStored extends IsolateCommand {
   // a new worker does not know the batch
@@ -342,6 +339,9 @@ class CmdReceivedStored extends IsolateCommand {
   });
 }
 
+/// See `RedPandaClient.confirmPolicyPersisted`. A confirmed policy is part of
+/// [CmdRestoreCryptoState] for a later worker, and a failed write concerns
+/// only the worker that asked.
 class CmdPolicyPersisted extends IsolateCommand {
   @override
   CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;

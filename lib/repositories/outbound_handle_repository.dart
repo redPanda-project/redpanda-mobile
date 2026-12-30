@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:redpanda/database/database.dart' as db;
+import 'package:redpanda/shared/date_from_ms.dart';
 import 'package:redpanda/shared/providers.dart';
 
 /// Persists our own Outbound Handle registrations (one per channel) and
@@ -223,9 +224,7 @@ class OutboundHandleRepository {
               ohId: HEX.encode(registration.ohId),
               keypairBytes: registration.keypair.privateKeyBytes,
               serverEndpoint: registration.serverEndpoint!,
-              expiresAt: DateTime.fromMillisecondsSinceEpoch(
-                registration.expiresAtMs,
-              ),
+              expiresAt: dateFromMs(registration.expiresAtMs),
               conversationId: drift.Value(registration.channelId),
             ),
           );
@@ -266,9 +265,7 @@ class OutboundHandleRepository {
                 ohId: ohIdHex,
                 keypairBytes: registration.keypair.privateKeyBytes,
                 serverEndpoint: registration.serverEndpoint!,
-                expiresAt: DateTime.fromMillisecondsSinceEpoch(
-                  registration.expiresAtMs,
-                ),
+                expiresAt: dateFromMs(registration.expiresAtMs),
                 conversationId: drift.Value(conversationId),
                 lastCursor: drift.Value(registration.lastCursor),
                 failedOverAt: drift.Value(failedOverByOhId[ohIdHex]),
