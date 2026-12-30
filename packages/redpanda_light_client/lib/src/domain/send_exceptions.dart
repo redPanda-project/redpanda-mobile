@@ -1,8 +1,7 @@
 /// Typed failures for the send/register paths (MS02b).
 ///
-/// These exceptions carry a plain string so they can cross the isolate
-/// boundary (only primitives travel through the isolate protocol) and be
-/// reconstructed on the main side.
+/// The network worker sends the thrown object itself to the app isolate, so
+/// these hold only fields that can cross: strings, numbers and lists of them.
 library;
 
 /// Status names a [DepositException] can carry, mirroring the proto Status
@@ -78,6 +77,9 @@ class PairingSendException implements Exception {
 /// (or is put back) in the app's pending/retry queue and is sent for real
 /// once the counterpart OH becomes known (e.g. via the partner's next channel
 /// activity) or a garlic route becomes available.
+///
+/// Thrown only before anything is encrypted: the outbox does not count such a
+/// try.
 class UnknownCounterpartException implements Exception {
   /// The channel whose partner OH mailbox id is not (yet) known.
   final String channelId;
