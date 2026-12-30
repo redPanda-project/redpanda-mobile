@@ -16,8 +16,8 @@
 
 * 📄 **main.dart** — App-Einstiegspunkt. Erstellt `MyApp` mit `ProviderScope`,
   verbindet RedPandaClient beim Start, verwaltet App-Lifecycle (Pause/Resume).
-  Material 3 Theme mit Pink-Seed-Color.
+  Farben und Theme: `buildAppTheme` in `shared/app_theme.dart`.
 
-* 📄 **router.dart** — GoRouter-Konfiguration mit 6 Routen: `/onboarding`, `/`
-  (Home), `/chat/:uuid`, `/debug-stats`, `/channels/create`, `/channels/join`.
+* 📄 **router.dart** — GoRouter-Konfiguration, u. a. `/onboarding`, `/` (Home),
+  `/chat/:conversationId`, `/settings`, `/network`, `/channels/…`, `/groups/…`.
   Redirect-Logik: erzwingt Onboarding falls kein User existiert.

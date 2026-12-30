@@ -50,8 +50,11 @@ class MessageList extends StatefulWidget {
 }
 
 class MessageListState extends State<MessageList> {
-  final _center = GlobalKey();
-  final _below = GlobalKey();
+  var _center = GlobalKey();
+  var _below = GlobalKey();
+
+  /// Whether the footer went away during this split.
+  bool _footerHidden = false;
 
   /// Rows and footer of the two lists as last built.
   int _newer = 0;
@@ -133,12 +136,17 @@ class MessageListState extends State<MessageList> {
       }
     }
     final at = read;
-    // Nothing below it: nothing to split off.
+    // Nothing below it and the split already there: nothing to do.
     if (at == null ||
         widget.messages.isEmpty ||
-        widget.messages.first.id == at.id ||
+        (widget.messages.first.id == at.id && anchor.id == at.id) ||
         !widget.messages.any((m) => m.id == at.id)) {
       return;
+    }
+    if (at.id != anchor.id) {
+      // Lists which keep children would keep their old offsets too.
+      _center = GlobalKey();
+      _below = GlobalKey();
     }
     _anchor = (time: at.timestamp, id: at.id, maxId: anchor.maxId);
     position.correctBy(-bottom);
@@ -218,7 +226,13 @@ class MessageListState extends State<MessageList> {
         )
         .length;
     // Not between what is read and what is new below it.
-    final footer = newer == 0 ? widget.footer : null;
+    // Once gone it stays gone for this split, or what is read would move.
+    if (_anchor == null) {
+      _footerHidden = false;
+    } else if (newer > 0) {
+      _footerHidden = true;
+    }
+    final footer = newer == 0 && !_footerHidden ? widget.footer : null;
     final extra = footer == null ? 0 : 1;
     _newer = newer;
     _extra = extra;
