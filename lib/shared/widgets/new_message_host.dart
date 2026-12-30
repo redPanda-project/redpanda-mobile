@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/services/message_sync_service.dart';
+import 'package:redpanda/shared/page_on_top.dart';
 import 'package:redpanda/shared/widgets/message_preview.dart';
 import 'package:redpanda/shared/widgets/new_message_strip.dart';
 
@@ -82,7 +83,7 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
     super.initState();
     _router = ref.read(routerProvider);
     _subscription = ref.read(newMessagesProvider).listen(_onMessage);
-    _background = _isBackground(WidgetsBinding.instance.lifecycleState);
+    _background = isInBackground(WidgetsBinding.instance.lifecycleState);
     WidgetsBinding.instance.addObserver(this);
     _router.routerDelegate.addListener(_onRoute);
   }
@@ -98,15 +99,10 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
     super.dispose();
   }
 
-  static bool _isBackground(AppLifecycleState? state) =>
-      state == AppLifecycleState.paused ||
-      state == AppLifecycleState.hidden ||
-      state == AppLifecycleState.detached;
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final wasBackground = _background;
-    _background = _isBackground(state);
+    _background = isInBackground(state);
     if (!wasBackground && _background && _strip != null) {
       // Nobody sees the strip: show it again on return.
       _pending.insertAll(0, _shown);
@@ -115,17 +111,11 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
     if (wasBackground && !_background) _scheduleFlush();
   }
 
-  /// Locations of the pages in the stack, bottom first.
-  List<String> _stack() => [
-    for (final match in _router.routerDelegate.currentConfiguration.matches)
-      match.matchedLocation,
-  ];
+  List<String> _stack() => pageStack(_router);
 
   /// A chat page only counts as seen while it is the page on top.
-  bool _isOnTop(String conversationId) {
-    final stack = _stack();
-    return stack.isNotEmpty && stack.last == '/chat/$conversationId';
-  }
+  bool _isOnTop(String conversationId) =>
+      isOnTop(_router, '/chat/$conversationId');
 
   /// The strip goes when the chat it stands for comes into view otherwise.
   void _onRoute() {

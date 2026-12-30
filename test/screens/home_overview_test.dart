@@ -1,0 +1,350 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/router.dart';
+import 'package:redpanda/screens/chat/chat_screen.dart';
+import 'package:redpanda/screens/home/chat_time.dart';
+import 'package:redpanda/screens/home/home_screen.dart';
+import 'package:redpanda/services/channel_health.dart';
+import 'package:redpanda/shared/app_theme.dart';
+import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+import '../helpers/fake_redpanda_client.dart';
+import '../helpers/test_database.dart';
+
+void main() {
+  late AppDatabase db;
+  late FakeRedPandaClient client;
+  late GoRouter router;
+
+  setUp(() {
+    db = createTestDatabase();
+    client = FakeRedPandaClient();
+    router = GoRouter(
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const HomeScreen()),
+        GoRoute(
+          path: '/chat/:id',
+          builder: (_, state) =>
+              ChatScreen(conversationId: state.pathParameters['id']!),
+        ),
+        for (final path in [
+          '/channels/join',
+          '/channels/create',
+          '/groups/create',
+          '/debug-stats',
+        ])
+          GoRoute(path: path, builder: (_, _) => Text('page $path')),
+        // Leaves the page below in view, so that one goes on rebuilding.
+        GoRoute(
+          path: '/over',
+          pageBuilder: (_, _) => CustomTransitionPage<void>(
+            opaque: false,
+            child: const Text('page over'),
+            transitionsBuilder: (_, _, _, child) => child,
+          ),
+        ),
+      ],
+    );
+  });
+
+  tearDown(() async {
+    await client.disconnect();
+    await db.close();
+  });
+
+  /// Adds a channel, last added at [minute], and returns its id (derived from
+  /// its key, as in the app).
+  Future<String> channel(
+    WidgetTester tester,
+    String label,
+    int n, {
+    int minute = 0,
+  }) async {
+    return (await tester.runAsync(() async {
+      final channel = await Channel.fromSecret(
+        label,
+        List.filled(32, n),
+        isCreator: true,
+      );
+      await DriftChannelRepository(db).addChannel(channel);
+      await (db.update(
+        db.channels,
+      )..where((t) => t.conversationId.equals(channel.id))).write(
+        ChannelsCompanion(lastSeen: Value(DateTime(2026, 1, 1, 8, minute))),
+      );
+      return channel.id;
+    }))!;
+  }
+
+  Future<void> group(String id, String label, {bool isOut = false}) => db
+      .into(db.groupChannels)
+      .insert(
+        GroupChannelsCompanion.insert(
+          groupId: id,
+          label: label,
+          myMemberId: 'me',
+          mySignSeed: '00' * 32,
+          myX25519Priv: '00' * 32,
+          keyEpoch: const Value(1),
+          createdAt: Value(DateTime(2026, 1, 1, 9)),
+          isOut: Value(isOut),
+        ),
+      );
+
+  Future<void> message(
+    String conversation,
+    String content, {
+    int minute = 0,
+    bool mine = false,
+    int? status,
+    int type = MessageType.text,
+  }) => db
+      .into(db.messages)
+      .insert(
+        MessagesCompanion.insert(
+          conversationId: conversation,
+          content: content,
+          timestamp: DateTime(2026, 1, 1, 12, minute),
+          status:
+              status ?? (mine ? MessageStatus.routed : MessageStatus.received),
+          type: type,
+          direction: Value(
+            mine ? MessageDirection.outgoing : MessageDirection.incoming,
+          ),
+        ),
+      );
+
+  /// Lets the database streams deliver.
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 8; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  Future<void> pump(WidgetTester tester, {double textScale = 1}) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          dbProvider.overrideWithValue(db),
+          redPandaClientProvider.overrideWithValue(client),
+          routerProvider.overrideWithValue(router),
+          channelHealthProvider.overrideWith(
+            (ref, id) => const ChannelHealth(ChannelHealthLevel.healthy, []),
+          ),
+        ],
+        child: MaterialApp.router(
+          theme: buildAppTheme(Brightness.light),
+          routerConfig: router,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+  }
+
+  Future<void> unmount(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 3));
+  }
+
+  for (final (option, path) in [
+    ('Scan a code', '/channels/join'),
+    ('Show my code', '/channels/create'),
+    ('New group', '/groups/create'),
+  ]) {
+    testWidgets('the plus offers "$option"', (tester) async {
+      await pump(tester);
+
+      await tester.tap(find.byTooltip('New chat or group'));
+      await tester.pumpAndSettle();
+      expect(find.text('Start something new'), findsOneWidget);
+      await tester.tap(find.text(option));
+      await tester.pumpAndSettle();
+
+      expect(find.text('page $path'), findsOneWidget);
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('unread messages are counted until the chat was open', (
+    tester,
+  ) async {
+    final mia = await channel(tester, 'Mia', 1);
+    await message(mia, 'one', minute: 1);
+    await message(mia, 'two', minute: 2);
+    await message(mia, 'mine', mine: true);
+    await message(mia, '{"by":"ben"}', type: MessageType.groupChange);
+
+    await pump(tester);
+    expect(find.text('2'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp(r'Mia[\s\S]*2 new messages')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Mia'));
+    await settle(tester);
+    router.pop();
+    await settle(tester);
+
+    expect(find.text('2'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('a message is not read while another page covers its chat or '
+      'the app is in the background', (tester) async {
+    final mia = await channel(tester, 'Mia', 1);
+    await pump(tester);
+    await tester.tap(find.text('Mia'));
+    await settle(tester);
+
+    Future<int> unread() async {
+      final row = await tester.runAsync(
+        () => db.select(db.chatStates).getSingleOrNull(),
+      );
+      final ids = await tester.runAsync(() => db.select(db.messages).get());
+      return ids!.where((m) => m.id > (row?.readUpTo ?? 0)).length;
+    }
+
+    router.push('/over');
+    await settle(tester);
+    await tester.runAsync(() => message(mia, 'covered'));
+    await settle(tester);
+    expect(await unread(), 1);
+    router.pop();
+    await settle(tester);
+    expect(await unread(), 0);
+
+    void lifecycle(List<AppLifecycleState> states) =>
+        states.forEach(tester.binding.handleAppLifecycleStateChanged);
+    lifecycle([
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
+    await tester.runAsync(() => message(mia, 'away'));
+    await settle(tester);
+    expect(await unread(), 1);
+    lifecycle([
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
+    await settle(tester);
+    expect(await unread(), 0);
+    await unmount(tester);
+  });
+
+  testWidgets('groups and contacts are one list, the newest first', (
+    tester,
+  ) async {
+    final mia = await channel(tester, 'Mia', 1, minute: 1);
+    final ben = await channel(tester, 'Ben', 2, minute: 2);
+    await channel(tester, 'Nora', 3, minute: 3);
+    await group('hike', 'Weekend hike');
+    await message(ben, 'earlier', minute: 1);
+    await message('hike', 'later', minute: 5);
+    await message(mia, 'latest', minute: 9);
+
+    await pump(tester);
+
+    final top = [
+      for (final name in ['Mia', 'Weekend hike', 'Ben', 'Nora'])
+        tester.getTopLeft(find.text(name)).dy,
+    ];
+    expect(top, [...top]..sort());
+    await unmount(tester);
+  });
+
+  testWidgets('"Waiting to be sent" only where something hangs', (
+    tester,
+  ) async {
+    final mia = await channel(tester, 'Mia', 1);
+    await group('old', 'Left group', isOut: true);
+    await message(mia, 'new', mine: true, status: MessageStatus.pending);
+    await message('old', 'stuck', mine: true, status: MessageStatus.pending);
+    final states = StreamController<ConnectionStatus>.broadcast();
+    addTearDown(states.close);
+    client.connectionStatusOverride = states.stream;
+    final hint = find.text('Waiting to be sent');
+
+    await pump(tester);
+    states.add(ConnectionStatus.connected);
+    await settle(tester);
+    expect(find.text('Online'), findsOneWidget);
+    expect(hint, findsNothing);
+
+    states.add(ConnectionStatus.disconnected);
+    await settle(tester);
+    expect(find.text('Offline'), findsOneWidget);
+    expect(hint, findsOneWidget);
+    await unmount(tester);
+  });
+
+  for (final scale in [1.3, 2.0]) {
+    testWidgets('list and menu fit 320x568 at text scale $scale', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 568);
+      addTearDown(tester.view.reset);
+      final mia = await channel(
+        tester,
+        'Mia with a rather long name indeed',
+        1,
+      );
+      await group('hike', 'Weekend hike');
+      await message(mia, 'word ' * 30, minute: 1);
+      await message('hike', 'mine', mine: true, status: MessageStatus.pending);
+
+      client.connectionStatusOverride = Stream.value(ConnectionStatus.offline);
+      await pump(tester, textScale: scale);
+      expect(find.text('Waiting to be sent'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('New chat or group'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('New group'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New group'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('page /groups/create'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+  }
+
+  test('the time of a chat', () {
+    String label(DateTime time, DateTime now) =>
+        chatTimeLabel(time, now, clock: (_) => 'clock', date: (_) => 'date');
+    final now = DateTime(2026, 1, 2, 0, 1);
+
+    expect(label(DateTime(2026, 1, 2), now), 'clock');
+    expect(label(DateTime(2026, 1, 1, 23, 59), now), 'Yesterday');
+    expect(label(DateTime(2025, 12, 31), now), 'Wed');
+    expect(label(DateTime(2025, 12, 27), now), 'Sat');
+    expect(label(DateTime(2025, 12, 26), now), 'date');
+    expect(label(DateTime(2026, 1, 2, 23), now), 'clock');
+    expect(label(DateTime(2026, 1, 3), now), 'date');
+  });
+}

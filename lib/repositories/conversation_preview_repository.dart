@@ -3,10 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// The newest message of one conversation, as the overview shows it.
 class LastMessage {
+  /// Row id and time, by which the overview is ordered.
+  final int id;
+  final DateTime time;
   final String content;
   final bool outgoing;
 
@@ -24,6 +30,8 @@ class LastMessage {
   final String? changeOfGroup;
 
   const LastMessage({
+    required this.id,
+    required this.time,
     required this.content,
     required this.outgoing,
     this.senderName,
@@ -56,6 +64,7 @@ class ConversationPreviewRepository {
     return _db
         .customSelect(
           'SELECT m.conversation_id AS conversation_id, m.content AS content, '
+          'm.id AS id, m.timestamp AS timestamp, '
           'm.direction AS direction, m.sender_member_id AS sender_member_id, '
           'm.type AS type, '
           'gm.display_name AS sender_name '
@@ -78,6 +87,8 @@ class ConversationPreviewRepository {
           (rows) => {
             for (final row in rows)
               row.read<String>('conversation_id'): LastMessage(
+                id: row.read<int>('id'),
+                time: row.read<DateTime>('timestamp'),
                 content: row.read<String>('content'),
                 outgoing:
                     row.read<int>('direction') == MessageDirection.outgoing,
@@ -95,6 +106,26 @@ class ConversationPreviewRepository {
               ),
           },
         );
+  }
+
+  /// When each 1:1 channel was added, the place of a chat without messages.
+  Stream<Map<String, DateTime>> watchChannelTimes() => _db
+      .select(_db.channels)
+      .watch()
+      .map(
+        (rows) => {for (final row in rows) row.conversationId: ?row.lastSeen},
+      );
+
+  /// The own messages of all chats which are not handed over yet or given up.
+  Stream<List<Message>> watchWaiting() {
+    final query = _db.select(_db.messages)
+      ..where(
+        (t) =>
+            t.direction.equals(MessageDirection.outgoing) &
+            t.type.equals(MessageType.text) &
+            t.status.isIn([MessageStatus.pending, MessageStatus.failed]),
+      );
+    return query.watch();
   }
 
   /// Name of the conversation, or null when it is gone.
@@ -142,3 +173,25 @@ final conversationPreviewRepositoryProvider =
 final lastMessagesProvider = StreamProvider<Map<String, LastMessage>>(
   (ref) => ref.watch(conversationPreviewRepositoryProvider).watchLastMessages(),
 );
+
+final channelTimesProvider = StreamProvider<Map<String, DateTime>>(
+  (ref) => ref.watch(conversationPreviewRepositoryProvider).watchChannelTimes(),
+);
+
+final _waitingRowsProvider = StreamProvider<List<Message>>(
+  (ref) => ref.watch(conversationPreviewRepositoryProvider).watchWaiting(),
+);
+
+/// The conversations in which an own message hangs.
+final waitingChatsProvider = Provider<Set<String>>((ref) {
+  final rows = ref.watch(_waitingRowsProvider).value ?? const [];
+  // Nothing is claimed before the state of the connection is known.
+  final connection = ref.watch(connectionStatusProvider).value;
+  final offline =
+      connection != null && connection != ConnectionStatus.connected;
+  final now = DateTime.now();
+  return {
+    for (final row in rows)
+      if (isHanging(row, now, offline: offline)) row.conversationId,
+  };
+});

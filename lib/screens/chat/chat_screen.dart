@@ -9,13 +9,16 @@ import 'package:go_router/go_router.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/group/group_actions.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda/router.dart';
 import 'package:redpanda/shared/message_drafts.dart';
+import 'package:redpanda/shared/page_on_top.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/glass_backdrop.dart';
 import 'package:redpanda/shared/widgets/glass_surface.dart';
@@ -135,8 +138,15 @@ class ChatScreen extends ConsumerStatefulWidget {
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends ConsumerState<ChatScreen> {
+class _ChatScreenState extends ConsumerState<ChatScreen>
+    with WidgetsBindingObserver {
   final _messageController = TextEditingController();
+  final _scroll = ScrollController();
+  late final GoRouter _router;
+
+  /// Highest row id in the list, and the highest one already marked as read.
+  int _latestId = 0;
+  int _readId = 0;
   late final StreamSubscription<DeliveryAttempt> _attemptSubscription;
 
   @override
@@ -152,6 +162,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _messageController.text =
         ref.read(messageDraftsProvider)[widget.conversationId] ?? '';
     _messageController.addListener(_saveDraft);
+    _router = ref.read(routerProvider);
+    _router.routerDelegate.addListener(_onRoute);
+    WidgetsBinding.instance.addObserver(this);
+    _scroll.addListener(_markReadIfSeen);
+  }
+
+  void _onRoute() => scheduleMicrotask(_markReadIfSeen);
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) => _markReadIfSeen();
+
+  /// Messages count as read while they are in view: this page on top, the app
+  /// in the foreground and the list at the newest one.
+  void _markReadIfSeen() {
+    if (!mounted || _latestId <= _readId) return;
+    if (isInBackground(WidgetsBinding.instance.lifecycleState)) return;
+    if (!isOnTop(_router, '/chat/${widget.conversationId}')) return;
+    // The list is reversed: the newest message is at offset 0.
+    if (_scroll.hasClients && _scroll.position.pixels > 40) return;
+    _readId = _latestId;
+    unawaited(
+      ref.read(chatStateRepositoryProvider).markRead(widget.conversationId),
+    );
   }
 
   void _saveDraft() => ref
@@ -163,6 +196,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     unawaited(_attemptSubscription.cancel());
     _messageController.removeListener(_saveDraft);
     _messageController.dispose();
+    _router.routerDelegate.removeListener(_onRoute);
+    WidgetsBinding.instance.removeObserver(this);
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -411,6 +447,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       messagesStreamProvider(widget.conversationId),
     );
     final channelAsync = ref.watch(channelProvider(widget.conversationId));
+    _latestId = (messagesAsync.value ?? const []).fold(
+      0,
+      (latest, msg) => max(latest, msg.id),
+    );
+    if (_latestId > _readId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _markReadIfSeen());
+    }
 
     // MS08: this conversation may be a group instead of a 1:1 channel.
     final group = ref
@@ -589,6 +632,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             : const Center(child: Text("Say hi!"));
                       }
                       return ListView.builder(
+                        controller: _scroll,
                         reverse:
                             true, // Show newest at bottom (requires list to be reversed order)
                         padding: EdgeInsets.fromLTRB(

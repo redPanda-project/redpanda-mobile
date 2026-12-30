@@ -7,10 +7,10 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/screens/home/chat_row.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/shared/providers.dart';
-import 'package:redpanda/shared/widgets/glass_surface.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
@@ -81,15 +81,6 @@ void main() {
       );
 
   Future<void> pumpHome(WidgetTester tester) async {
-    // The glass tiles report a debug-only note about their ink; not the
-    // subject here.
-    final report = FlutterError.onError;
-    FlutterError.onError = (details) {
-      if (!'${details.exception}'.contains('ink splashes')) {
-        report?.call(details);
-      }
-    };
-    addTearDown(() => FlutterError.onError = report);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -228,7 +219,7 @@ void main() {
   });
 
   for (final inset in [0.0, 34.0]) {
-    testWidgets('the last row keeps clear of the floating bar with a bottom '
+    testWidgets('the last row keeps clear of the plus with a bottom '
         'inset of $inset', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(400, 800);
@@ -243,18 +234,13 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, -3000));
       await tester.pump();
 
-      final bar = find.ancestor(
-        of: find.byTooltip('Create channel'),
-        matching: find.byType(GlassSurface),
-      );
-      final lastRow = find.ancestor(
-        of: find.text('Chat 11'),
-        matching: find.byType(GlassSurface),
-      );
+      final plus = find.byType(FloatingActionButton);
+      final lastRow = find.byType(ChatRow).last;
       expect(
-        tester.getTopLeft(bar).dy - tester.getBottomLeft(lastRow).dy,
-        inInclusiveRange(8, 40),
+        tester.getTopLeft(plus).dy - tester.getBottomLeft(lastRow).dy,
+        inInclusiveRange(8, 60),
       );
+      expect(tester.getBottomLeft(plus).dy, lessThanOrEqualTo(800 - inset));
       await unmount(tester);
     });
   }
