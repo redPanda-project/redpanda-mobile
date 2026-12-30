@@ -327,12 +327,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final outbox = ref.read(outboxServiceProvider);
     final requeued = await outbox.retryNow(messageRowId);
     final heldBack = !requeued && await outbox.isHeldBack(messageRowId);
+    final heard = heldBack && await outbox.heardSinceLastTry(messageRowId);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             requeued
                 ? 'Sending again…'
+                : heard
+                ? 'Not sent yet. Write a new message to try again.'
                 : heldBack
                 ? 'Will be sent when your contact is back'
                 : 'Already confirmed — nothing to send again.',

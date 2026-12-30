@@ -181,7 +181,7 @@ class MessageSyncService {
           // T164: the client already holds the new set in memory, so the
           // channel's waiting messages are sendable now — even if this
           // write failed. Kicks a pass; does not wait for it.
-          _outbox.onCounterpartOhUpdate(update);
+          await _outbox.onCounterpartOhUpdate(update);
         }
       case GroupStateUpdate():
         await _groups.applyStateUpdate(update);

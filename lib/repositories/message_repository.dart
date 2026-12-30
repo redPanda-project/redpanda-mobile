@@ -238,6 +238,16 @@ class MessageRepository {
     return rows.isNotEmpty;
   }
 
+  /// Marks a message written while there was nobody to send it to: `sent`
+  /// without a time, which is never re-queued.
+  Future<void> markSentToNobody(int id) async {
+    await updateMessageStatus(
+      id,
+      MessageStatus.sent,
+      lastRetryAt: const drift.Value(null),
+    );
+  }
+
   /// Every own message the outbox may still have to do something with:
   /// what waits or is on its way, and what may be sent again by its age.
   Future<List<Message>> getUnsettledMessages() {
@@ -245,7 +255,9 @@ class MessageRepository {
     return (_db.select(_db.messages)..where(
           (t) =>
               t.direction.equals(MessageDirection.outgoing) &
-              (t.status.isIn([MessageStatus.pending, MessageStatus.sent]) |
+              (t.status.equals(MessageStatus.pending) |
+                  (t.status.equals(MessageStatus.sent) &
+                      t.lastRetryAt.isNotNull()) |
                   (t.status.isIn([MessageStatus.routed, MessageStatus.failed]) &
                       t.timestamp.isBiggerThanValue(cutoff))),
         ))
@@ -365,6 +377,27 @@ class MessageRepository {
         for (final m in members) m: (sent[m] ?? 0) + 1,
       });
     });
+  }
+
+  /// Takes back a [noteResend] for a try which encrypted nothing.
+  Future<void> takeBackResend(String conversationId, Iterable<String> members) {
+    return _db.transaction(() async {
+      final sent = await _marks(conversationId, _resends);
+      await _setMarks(conversationId, _resends, {
+        for (final m in members)
+          if ((sent[m] ?? 0) > 0) m: sent[m]! - 1,
+      });
+    });
+  }
+
+  /// Whether one of [members] was heard from after [time].
+  Future<bool> heardSince(
+    String conversationId,
+    Iterable<String> members,
+    DateTime time,
+  ) async {
+    final heard = await _marks(conversationId, _heard);
+    return members.any((m) => (heard[m] ?? 0) > time.millisecondsSinceEpoch);
   }
 
   /// [memberId] confirmed an own message: what they miss starts anew.
@@ -594,11 +627,13 @@ class MessageRepository {
   /// backoff continues instead of restarting.
   /// Returns the number of re-queued messages.
   Future<int> requeueStuckSent() {
-    return (_db.update(
-      _db.messages,
-    )..where((t) => t.status.equals(MessageStatus.sent))).write(
-      const MessagesCompanion(status: drift.Value(MessageStatus.pending)),
-    );
+    return (_db.update(_db.messages)..where(
+          (t) =>
+              t.status.equals(MessageStatus.sent) & t.lastRetryAt.isNotNull(),
+        ))
+        .write(
+          const MessagesCompanion(status: drift.Value(MessageStatus.pending)),
+        );
   }
 
   /// Number of messages still waiting to be sent, as a live stream.

@@ -26,8 +26,11 @@ const Duration mailboxPeriod = Duration(days: 7);
 /// A gap of more than 512 counters breaks the chat for good.
 const int maxUnconfirmedResends = 100;
 
-/// Where nothing old is sent any more until a confirmation.
+/// From here on a member gets one old message for each sign of life of theirs.
 const int resendHardStop = 200;
+
+/// Where nothing old is sent any more until a confirmation.
+const int resendEnd = 400;
 
 /// The encryptions for waiting messages of one chat since each member (1:1:
 /// '') last confirmed one.
@@ -46,7 +49,10 @@ class ResendBound {
   /// Only one message per sign of life goes to [member].
   bool isOver(String member) => (_counts[member] ?? 0) >= maxUnconfirmedResends;
 
-  bool get stopped => _alive.any((m) => (_counts[m] ?? 0) >= resendHardStop);
+  /// Nothing old goes to [member] without a sign of life of their own.
+  bool isStopped(String member) => (_counts[member] ?? 0) >= resendHardStop;
+
+  bool get ended => _alive.any((m) => (_counts[m] ?? 0) >= resendEnd);
 
   /// One more encryption; it moves the chain for all members.
   void count() {

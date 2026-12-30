@@ -6,6 +6,7 @@ import 'package:drift/drift.dart' as drift;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/domain/resend_plan.dart' show longBackoffFrom;
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/message_repository.dart';
@@ -273,8 +274,9 @@ class GroupRepository {
 
   /// Fixes who gets the own message: the members of now, without those added
   /// after [writtenAt]. Kept as receipt rows; the own one says that it is
-  /// done. Does nothing a second time.
-  Future<void> noteRecipients({
+  /// done. Does nothing a second time. True if there is no other member: the
+  /// message is for nobody.
+  Future<bool> noteRecipients({
     required String conversationId,
     required String messageId,
     required String ownMemberId,
@@ -282,7 +284,7 @@ class GroupRepository {
   }) {
     return _db.transaction(() async {
       // Before the first key the member list is not the group's yet.
-      if (((await getGroup(conversationId))?.keyEpoch ?? 0) == 0) return;
+      if (((await getGroup(conversationId))?.keyEpoch ?? 0) == 0) return false;
       final noted =
           await (_db.select(_db.messageReceipts)..where(
                 (t) =>
@@ -291,10 +293,10 @@ class GroupRepository {
                     t.memberId.equals(ownMemberId),
               ))
               .get();
-      if (noted.isNotEmpty) return;
+      if (noted.isNotEmpty) return false;
       final members = await getMembers(conversationId);
       // No member list yet: it is noted once there is one.
-      if (!members.any((m) => m.memberId != ownMemberId)) return;
+      if (members.isEmpty) return false;
       final late = await _addedAfter(conversationId, writtenAt);
       for (final member in members) {
         if (late.contains(member.memberId)) continue;
@@ -319,6 +321,7 @@ class GroupRepository {
               memberId: ownMemberId,
             ),
           );
+      return members.every((m) => m.memberId == ownMemberId);
     });
   }
 
@@ -423,12 +426,16 @@ class GroupRepository {
     );
   }
 
-  /// Gives up what waits to be sent in [groupId].
+  /// Gives up what still could be sent in [groupId].
   Future<void> failWaitingMessages(String groupId) async {
     await (_db.update(_db.messages)..where(
           (t) =>
               t.conversationId.equals(groupId) &
-              t.status.equals(MessageStatus.pending),
+              (t.status.equals(MessageStatus.pending) |
+                  (t.status.equals(MessageStatus.sent) &
+                      t.lastRetryAt.isNotNull()) |
+                  (t.status.equals(MessageStatus.failed) &
+                      t.retryCount.isBiggerOrEqualValue(longBackoffFrom))),
         ))
         .write(
           const MessagesCompanion(

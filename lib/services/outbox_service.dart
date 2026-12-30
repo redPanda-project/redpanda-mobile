@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/resend_plan.dart' as resend;
 import 'package:redpanda/repositories/group_repository.dart';
@@ -97,7 +97,8 @@ class DeliveryAttempt {
 /// first. A message which reached a mailbox (R-ACK `stored`) takes the other
 /// waiting ones with it. After [resend.maxUnconfirmedResends] encryptions for
 /// waiting messages without a confirmation of the partner, a sign of life lets
-/// one message go, and at [resend.resendHardStop] nothing old is sent. Nothing
+/// one message go; from [resend.resendHardStop] on only a sign of life of that
+/// very member does, and at [resend.resendEnd] nothing old is sent. Nothing
 /// is tried while not connected.
 ///
 /// T164: a negative R-ACK or R-ACK timeout ([onRoutingAck]) re-sends a 1:1
@@ -167,6 +168,13 @@ class OutboxService {
   /// Row ids the user asked to send again: not new messages.
   final Set<int> _asked = {};
 
+  /// Per (conversation id, network message id) of a 1:1 message: first sent as
+  /// a new one by this process, so its immediate re-sends pass the bound.
+  final Set<(String, String)> _fresh = {};
+
+  /// How often the connection was lost.
+  int _cuts = 0;
+
   /// T164: (conversation id, network message id) of messages the next pass
   /// attempts regardless of their backoff window (negative R-ACK / timeout).
   final Set<(String, String)> _flushMessages = {};
@@ -235,6 +243,7 @@ class OutboxService {
     _connectionSub ??= _client.connectionStatus.listen((status) {
       final wasConnected = _lastSeenStatus == ConnectionStatus.connected;
       _lastSeenStatus = status;
+      if (wasConnected && status != ConnectionStatus.connected) _cuts++;
       if (status == ConnectionStatus.connected && !wasConnected) {
         unawaited(
           runPass(ignoreBackoff: true).catchError(
@@ -258,13 +267,7 @@ class OutboxService {
   bool get _connected =>
       !_started || _lastSeenStatus == ConnectionStatus.connected;
 
-  static String _newMessageId() {
-    final random = Random.secure();
-    return [
-      for (var i = 0; i < 16; i++)
-        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ].join();
-  }
+  static String _newMessageId() => HEX.encode(crypto.random.bytes(16));
 
   /// Stops the schedule and releases the attempt stream. A pass still in
   /// flight ends after its current attempt and runs no rerun; the returned
@@ -339,13 +342,14 @@ class OutboxService {
       messageId: messageId,
     );
     final group = await _groups.getGroup(conversationId);
-    if (group != null) {
-      await _groups.noteRecipients(
-        conversationId: conversationId,
-        messageId: messageId,
-        ownMemberId: group.myMemberId,
-        writtenAt: _messages.now(),
-      );
+    if (group != null &&
+        await _groups.noteRecipients(
+          conversationId: conversationId,
+          messageId: messageId,
+          ownMemberId: group.myMemberId,
+          writtenAt: _messages.now(),
+        )) {
+      await _messages.markSentToNobody(rowId);
     }
     unawaited(
       runPass().catchError(
@@ -385,8 +389,9 @@ class OutboxService {
     return true;
   }
 
-  /// Whether this old message waits for the partner to confirm something:
-  /// its chat is at [resend.resendHardStop].
+  /// Whether this old message is not sent now because of the bound: the chat
+  /// is at [resend.resendEnd], or all who miss it are at
+  /// [resend.resendHardStop].
   Future<bool> isHeldBack(int messageRowId) async {
     final row = await _messages.getMessage(messageRowId);
     if (row == null || resend.isNew(row)) return false;
@@ -396,8 +401,35 @@ class OutboxService {
     }
     final group = await _groups.getGroup(row.conversationId);
     final chain = await _chain(row.conversationId, group);
-    return (await _messages.resendBound(row.conversationId, chain)).stopped;
+    final bound = await _messages.resendBound(row.conversationId, chain);
+    if (bound.ended) return true;
+    final missing = await _missing(row, group);
+    return missing.isNotEmpty && missing.every(bound.isStopped);
   }
+
+  /// Whether one who misses the message was heard from since its last try.
+  Future<bool> heardSinceLastTry(int messageRowId) async {
+    final row = await _messages.getMessage(messageRowId);
+    if (row == null) return false;
+    final group = await _groups.getGroup(row.conversationId);
+    return _messages.heardSince(
+      row.conversationId,
+      await _missing(row, group),
+      row.lastRetryAt ?? row.timestamp,
+    );
+  }
+
+  /// Who has not confirmed [row] (1:1: '').
+  Future<Iterable<String>> _missing(
+    Message row,
+    GroupChannelRow? group,
+  ) async => group == null
+      ? const ['']
+      : (await _groups.unconfirmedMembers(
+          conversationId: row.conversationId,
+          messageId: row.messageId ?? '',
+          ownMemberId: group.myMemberId,
+        )).all;
 
   /// Whom an encryption of the chat moves the chain for.
   Future<List<String>> _chain(
@@ -473,6 +505,7 @@ class OutboxService {
     final heard = {for (final e in _heard.entries) e.key: Set.of(e.value)};
     final through = {for (final e in _through.entries) e.key: Set.of(e.value)};
     final flushMessages = Set.of(_flushMessages);
+    final cuts = _cuts;
     await _messages.requeueStaleSent(olderThan: staleSentThreshold);
     final rows = await _messages.getUnsettledMessages();
     // Without a connection all of this stays for the pass which has one.
@@ -486,6 +519,8 @@ class OutboxService {
     for (final row in rows) {
       (conversations[row.conversationId] ??= []).add(row);
     }
+    // Per conversation: the members over the bound who got their free message.
+    final spent = <String, Set<String>>{};
     for (final entry in conversations.entries) {
       if (_disposed) return;
       await _passConversation(
@@ -494,11 +529,26 @@ class OutboxService {
         heard: heard[entry.key],
         through: through[entry.key],
         probeNow: ignoreBackoff,
+        spent: spent[entry.key] = {},
         forced: {
           for (final row in entry.value)
             if (flushMessages.contains((entry.key, row.messageId))) row.id,
         },
       );
+    }
+    // A pass the connection was lost in keeps what set it off, except a sign
+    // whose free message is used.
+    if (!_connected || cuts != _cuts) {
+      for (final e in heard.entries) {
+        final used = spent[e.key] ?? const {};
+        final left = used.isEmpty
+            ? e.value
+            : e.value.where((m) => m != null && !used.contains(m)).toSet();
+        if (left.isNotEmpty) (_heard[e.key] ??= {}).addAll(left);
+      }
+      for (final e in through.entries) {
+        (_through[e.key] ??= {}).addAll(e.value);
+      }
     }
   }
 
@@ -519,6 +569,7 @@ class OutboxService {
     required Set<String?>? through,
     required bool probeNow,
     required Set<int> forced,
+    required Set<String> spent,
   }) async {
     final now = _messages.now();
     // Removed from the group or left: nothing is sent there. The removal
@@ -544,29 +595,42 @@ class OutboxService {
       for (final msg in rows) {
         final id = await _messageId(msg);
         if (noted.contains(id)) continue;
-        await _groups.noteRecipients(
-          conversationId: conversationId,
-          messageId: id,
-          ownMemberId: group.myMemberId,
-          writtenAt: msg.timestamp,
-        );
+        if (await _groups.noteRecipients(
+              conversationId: conversationId,
+              messageId: id,
+              ownMemberId: group.myMemberId,
+              writtenAt: msg.timestamp,
+            ) &&
+            msg.status == MessageStatus.pending) {
+          await _messages.markSentToNobody(msg.id);
+        }
       }
     }
     final chain = await _chain(conversationId, group);
     final bound = await _messages.resendBound(conversationId, chain);
-    // Rows only members over the bound still miss.
+    // Rows only members over the bound still miss, up to the first other one:
+    // that one is the probe.
     final held = <int>{};
-    if (group != null && chain.any(bound.isOver)) {
-      for (final msg in rows) {
-        if (msg.status != MessageStatus.pending || resend.isNew(msg)) continue;
+    if (_connected && group != null && chain.any(bound.isOver)) {
+      final waiting =
+          [
+            for (final m in rows)
+              if (m.status == MessageStatus.pending &&
+                  !resend.isNew(m) &&
+                  now.difference(m.timestamp) <= resend.resendPeriod)
+                m,
+          ]..sort((a, b) {
+            final byTime = a.timestamp.compareTo(b.timestamp);
+            return byTime != 0 ? byTime : a.id.compareTo(b.id);
+          });
+      for (final msg in waiting) {
         final missing = await _groups.unconfirmedMembers(
           conversationId: conversationId,
           messageId: await _messageId(msg),
           ownMemberId: group.myMemberId,
         );
-        if (missing.all.isNotEmpty && missing.all.every(bound.isOver)) {
-          held.add(msg.id);
-        }
+        if (missing.all.isEmpty || !missing.all.every(bound.isOver)) break;
+        held.add(msg.id);
       }
     }
     final plan = resend.planResend(
@@ -596,6 +660,11 @@ class OutboxService {
     var failed = false;
     // Over the bound a sign of life lets one message go.
     var oneFree = heard != null;
+    final released = heard == null
+        ? const <String>{}
+        : group == null
+        ? const {''}
+        : heard.nonNulls.toSet();
     // What the user writes during a long run goes before the rest of it.
     Future<void> sendNew() async {
       for (final msg in await _messages.getNewMessages(conversationId)) {
@@ -606,6 +675,7 @@ class OutboxService {
           group,
           bound: bound,
           oneFree: false,
+          released: const {},
           onlyMembers: null,
           forced: true,
         );
@@ -621,6 +691,7 @@ class OutboxService {
           group == null &&
           !oneFree &&
           !_asked.contains(msg.id) &&
+          !forced.contains(msg.id) &&
           bound.isOver('')) {
         continue;
       }
@@ -633,20 +704,19 @@ class OutboxService {
         group,
         bound: bound,
         oneFree: oneFree,
+        released: released,
         onlyMembers: onlyMembers,
         forced: forced.contains(msg.id),
-        onLimited: () => oneFree = false,
+        onLimited: (over) {
+          oneFree = false;
+          spent.addAll(over);
+        },
       );
       if (result == null) continue;
       done.add(msg.id);
       if (probes.contains(msg.id)) probeSent = true;
       // A message too large says nothing about the others.
       if (result == _Outcome.failed) failed = true;
-    }
-    // A run cut off by the connection keeps what set it off.
-    if (!_connected) {
-      if (heard != null) (_heard[conversationId] ??= {}).addAll(heard);
-      if (through != null) (_through[conversationId] ??= {}).addAll(through);
     }
   }
 
@@ -666,9 +736,10 @@ class OutboxService {
     GroupChannelRow? group, {
     required resend.ResendBound bound,
     required bool oneFree,
+    required Set<String> released,
     required Set<String>? onlyMembers,
     required bool forced,
-    void Function()? onLimited,
+    void Function(Iterable<String> over)? onLimited,
   }) async {
     // Without a key nothing can be encrypted.
     if (group != null && group.keyEpoch == 0) return null;
@@ -680,10 +751,17 @@ class OutboxService {
     final conversationId = current.conversationId;
     final asked = _asked.contains(current.id);
     final isNew = resend.isNew(current) && !asked;
-    if (!isNew && bound.stopped) return null;
-    // "Send again" goes past the bound, up to the hard stop.
-    final limited = !isNew && !asked;
+    if (!isNew && bound.ended) return null;
     final messageId = await _messageId(current);
+    final fresh = forced && _fresh.contains((conversationId, messageId));
+    // "Send again" goes past the bound, up to the hard stop.
+    final limited = !isNew && !asked && !fresh;
+    bool stopped(String member) =>
+        !isNew &&
+        !fresh &&
+        bound.isStopped(member) &&
+        !(oneFree && released.contains(member));
+    if (group == null && stopped('')) return null;
     current = current.copyWith(messageId: drift.Value(messageId));
 
     final chain = await _chain(conversationId, group);
@@ -734,6 +812,7 @@ class OutboxService {
             e.key,
       };
       targets = targets.difference(recent);
+      targets = targets.where((m) => !stopped(m)).toSet();
       // A member over the bound does not hold back the others.
       final over = limited && !oneFree
           ? targets.where(bound.isOver).toSet()
@@ -748,7 +827,7 @@ class OutboxService {
     if (limited) {
       if (!oneFree && (members ?? chain).any(bound.isOver)) return null;
       // A run under the bound has used its sign of life as well.
-      onLimited?.call();
+      onLimited?.call((members ?? chain).where(bound.isOver));
     }
     // A routed message keeps its status; one given up earlier waits again.
     if (current.status == MessageStatus.routed) {
@@ -756,6 +835,7 @@ class OutboxService {
     } else if (current.status == MessageStatus.failed) {
       await _messages.updateMessageStatus(current.id, MessageStatus.pending);
     }
+    if (isNew && group == null) _fresh.add((conversationId, messageId));
     final result = await _attempt(
       current,
       chain: chain,
@@ -772,6 +852,7 @@ class OutboxService {
   void _forget(String conversationId, String? messageIdHex) {
     if (messageIdHex == null || messageIdHex.isEmpty) return;
     _immediateAckRetries.remove((conversationId, messageIdHex));
+    _fresh.remove((conversationId, messageIdHex));
     _sentTo.remove((conversationId, messageIdHex));
   }
 
@@ -800,7 +881,10 @@ class OutboxService {
 
   /// A new message of the partner, in a group of [memberId].
   Future<void> onMessageFrom(String conversationId, {String? memberId}) async {
-    if (memberId != null && await _groups.getGroup(conversationId) != null) {
+    final group = await _groups.getGroup(conversationId);
+    if (group == null) {
+      await _messages.noteHeard(conversationId, '');
+    } else if (memberId != null) {
       await _messages.noteHeard(conversationId, memberId);
     }
     onSignOfLife(conversationId, memberId: memberId);
@@ -809,9 +893,10 @@ class OutboxService {
   /// The counterpart's mailbox set changed (first learned via rendezvous, or
   /// moved via in-band `oh_update`). The client emits this only when the set
   /// actually changes, so it cannot drive a loop by itself.
-  void onCounterpartOhUpdate(CounterpartOhUpdate update) {
+  Future<void> onCounterpartOhUpdate(CounterpartOhUpdate update) async {
     if (update.descriptors.isEmpty) return;
     onSignOfLife(update.channelId);
+    await _messages.noteHeard(update.channelId, '');
   }
 
   /// Re-queues a sent message after negative routing feedback and — while
@@ -856,8 +941,13 @@ class OutboxService {
     final attemptNo = msg.retryCount + 1;
     DeliveryFailure? failure;
     var unreached = 0;
-    var encrypted = true;
     final sentTo = <String>{...?members};
+    // Counted before the try: it may encrypt and never return.
+    if (counts) await _messages.noteResend(msg.conversationId, chain);
+    Future<void> takeBack() async {
+      if (counts) await _messages.takeBackResend(msg.conversationId, chain);
+    }
+
     try {
       // The stable network message id of the row makes re-sends deduplicate
       // at the receiver. MS08: rows whose conversation is a group fan out via
@@ -878,8 +968,11 @@ class OutboxService {
           sentAtMs: msg.timestamp.millisecondsSinceEpoch,
         );
       }
-      if (msg.status != MessageStatus.routed && completes) {
-        await _messages.markSent(msg.id);
+      if (msg.status != MessageStatus.routed) {
+        // Without all who miss it the message stays, its turn used.
+        completes
+            ? await _messages.markSent(msg.id)
+            : await _messages.markRetryAttempt(msg.id);
       }
     } on GroupSendException catch (e) {
       // MS08: some members were not reached — normal backoff.
@@ -891,7 +984,8 @@ class OutboxService {
       // Thrown before the chain moves.
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.transport;
-      encrypted = false;
+      // Thrown before the chain moves.
+      await takeBack();
       sentTo.clear();
     } on UnknownCounterpartException catch (e) {
       // The counterpart's OH is still unknown — normal backoff; the message
@@ -904,7 +998,7 @@ class OutboxService {
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.unknownCounterpart;
       // Thrown before the chain moves.
-      encrypted = false;
+      await takeBack();
       sentTo.clear();
     } on DepositException catch (e) {
       sentTo.clear();
@@ -922,13 +1016,9 @@ class OutboxService {
       }
     } catch (_) {
       sentTo.clear();
-      // It may have been encrypted, also when the connection went meanwhile:
-      // the next try counts.
+      // It may have been encrypted, also when the connection went meanwhile.
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.transport;
-    }
-    if (counts && encrypted) {
-      await _messages.noteResend(msg.conversationId, chain);
     }
     if (sentTo.isNotEmpty && failure != DeliveryFailure.tooLarge) {
       final record = _sentTo[(msg.conversationId, msg.messageId!)] ??= {};
@@ -1144,7 +1234,10 @@ class OutboxService {
       update.channelId,
       update.messageIdHex,
     );
-    if (first) onSignOfLife(update.channelId);
+    if (first) {
+      await _messages.noteHeard(update.channelId, '');
+      onSignOfLife(update.channelId);
+    }
   }
 }
 

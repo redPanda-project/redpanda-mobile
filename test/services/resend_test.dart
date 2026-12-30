@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' as drift;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
@@ -531,7 +532,7 @@ void main() {
     await a.outbox.settled;
   }
 
-  test('reconnects stop at 100, then one per sign of life up to 200, where '
+  test('reconnects stop at 100, then one per sign of life up to 400, where '
       '"send again" waits for a confirmation', () async {
     final status = await live();
     await a.write('m0');
@@ -567,16 +568,24 @@ void main() {
       // under the bound.
       expect(a.tries, before + 1);
     }
-    for (var i = 5; i < 150; i++) {
+    for (var i = 5; i < 350; i++) {
       await sign(i);
     }
-    expect(a.tries, 202);
+    expect(a.tries, 402);
+    _now = _now.add(const Duration(days: 1));
+    await sign(999);
+    expect(a.tries, 402);
 
     final row = (await a.rows()).firstWhere((r) => r.content == 'm0');
     expect(await a.outbox.retryNow(row.id), isFalse);
     expect(await a.outbox.isHeldBack(row.id), isTrue);
     await a.outbox.settled;
-    expect(a.tries, 202);
+    expect(a.tries, 402);
+    // Heard from since that message was last tried, or not.
+    expect(await a.outbox.heardSinceLastTry(row.id), isTrue);
+    _now = _now.add(const Duration(days: 1));
+    await a.repo.markRetryAttempt(row.id);
+    expect(await a.outbox.heardSinceLastTry(row.id), isFalse);
 
     await a.write('new');
     await a.outbox.onChannelAck(
@@ -586,7 +595,229 @@ void main() {
       ),
     );
     await a.outbox.settled;
-    expect(a.tries, greaterThan(203));
+    expect(a.tries, greaterThan(403));
+  });
+
+  test('a new message past the bound keeps its immediate re-sends', () async {
+    for (var i = 0; i < 250; i++) {
+      await a.repo.noteResend('c', ['']);
+    }
+    await a.write('new');
+    for (var i = 0; i < 3; i++) {
+      await a.outbox.onRoutingAck(
+        RoutingAckUpdate.timeout(
+          channelId: 'c',
+          messageIdHex: a.client.sentMessages.first.messageId!,
+        ),
+      );
+      await a.outbox.settled;
+    }
+    expect(a.tries, 1 + OutboxService.maxImmediateAckRetries);
+  });
+
+  for (final (name, status) in <(String, int?)>[
+    ('negative', RoutingAck.statusHandleExpired),
+    ('missing', null),
+  ]) {
+    test('one member over the bound, the other R-ACK always $name: a few '
+        'sends a day', () async {
+      await group();
+      a.down = true;
+      await a.write('w');
+      a.down = false;
+      for (var i = 0; i < 100; i++) {
+        await a.repo.noteResend('c', [_two]);
+      }
+      final id = (await a.rows()).single.messageId!;
+      a.tries = 0;
+      var seen = 0;
+      for (var s = 0; s < 24 * 60; s++) {
+        _now = _now.add(const Duration(minutes: 1));
+        await a.outbox.runPass();
+        for (; seen < a.client.groupTargets.length; seen++) {
+          await a.outbox.onRoutingAck(
+            status == null
+                ? RoutingAckUpdate.timeout(
+                    channelId: 'c',
+                    messageIdHex: id,
+                    memberIdHex: _one,
+                  )
+                : RoutingAckUpdate.ack(
+                    channelId: 'c',
+                    messageIdHex: id,
+                    status: status,
+                    latencyMs: 1,
+                    memberIdHex: _one,
+                  ),
+          );
+        }
+      }
+      expect(a.tries, inInclusiveRange(5, 16));
+    });
+  }
+
+  test('ten members, each comes back alone: the ninth gets all 25', () async {
+    final groups = await group();
+    final ids = [for (var i = 0; i < 9; i++) '$i' * 64];
+    await groups.applyStateUpdate(
+      state([info(_me), for (final i in ids) info(i)]),
+    );
+    for (final i in ids) {
+      await a.repo.noteHeard('c', i);
+    }
+    a.client.unreachable.addAll(ids);
+    a.down = true;
+    for (var i = 0; i < 25; i++) {
+      await a.write('w$i');
+    }
+    a.down = false;
+    final got = <int>[];
+    for (final m in ids) {
+      a.client.unreachable.remove(m);
+      final mine = <String>{};
+      for (var k = 0; k < 3; k++) {
+        var n = a.client.groupTargets.length;
+        await a.receive(from(m, 'hi$m$k'));
+        for (; n < a.client.groupTargets.length; n++) {
+          if (!a.client.groupTargets[n]!.contains(m)) continue;
+          final message = a.client.sentGroupMessages[n];
+          mine.add(message.content);
+          await a.outbox.onChannelAck(
+            ChannelAckUpdate(
+              channelId: 'c',
+              messageIdHex: message.messageId!,
+              memberIdHex: m,
+            ),
+          );
+          await a.outbox.settled;
+        }
+        _now = _now.add(const Duration(minutes: 20));
+      }
+      got.add(mine.length);
+    }
+    expect(got, List.filled(9, 25));
+  });
+
+  test('a sign taken by a pass the connection was lost in is kept for every '
+      'chat', () async {
+    final status = await live();
+    for (final c in ['c', 'd', 'e']) {
+      for (var i = 0; i < 3; i++) {
+        await a.db
+            .into(a.db.messages)
+            .insert(
+              MessagesCompanion.insert(
+                conversationId: c,
+                content: '$c$i',
+                timestamp: _now,
+                status: MessageStatus.failed,
+                type: 0,
+                retryCount: const drift.Value(12),
+              ),
+            );
+      }
+    }
+    var cut = false;
+    a.client.beforeSend = () async {
+      if (!cut) {
+        cut = true;
+        status.add(ConnectionStatus.disconnected);
+        await pumpEventQueue();
+        throw StateError('gone');
+      }
+    };
+    for (final c in ['c', 'd', 'e']) {
+      a.outbox.onSignOfLife(c);
+    }
+    await a.outbox.settled;
+    status.add(ConnectionStatus.connected);
+    await pumpEventQueue();
+    await a.outbox.settled;
+
+    expect(a.client.sentMessages.map((m) => m.content).toSet(), {
+      for (final c in ['c', 'd', 'e'])
+        for (var i = 0; i < 3; i++) '$c$i',
+    });
+  });
+
+  test('a free message cut off by the connection is not given again', () async {
+    final status = await live();
+    a.down = true;
+    await a.write('m0');
+    await a.write('m1');
+    a.down = false;
+    for (var i = 0; i < 250; i++) {
+      await a.repo.noteResend('c', ['']);
+    }
+    a.tries = 0;
+    a.client.beforeSend = () async {
+      a.tries++;
+      status.add(ConnectionStatus.disconnected);
+      await pumpEventQueue();
+      throw StateError('gone');
+    };
+    await a.receive(_incoming('hello'));
+    for (var i = 0; i < 20; i++) {
+      _now = _now.add(const Duration(minutes: 1));
+      await reconnect(status);
+    }
+    expect(a.tries, 1);
+  });
+
+  test('a try which encrypted nothing is not counted', () async {
+    a.down = true;
+    await a.write('m');
+    a.down = false;
+    for (var i = 0; i < 99; i++) {
+      await a.repo.noteResend('c', ['']);
+    }
+    a.client.sendError = UnknownCounterpartException('c');
+    _now = _now.add(const Duration(days: 1));
+    await a.outbox.runPass();
+    expect((await a.repo.resendBound('c', [''])).isOver(''), isFalse);
+    a.client.sendError = StateError('unclear');
+    _now = _now.add(const Duration(days: 1));
+    await a.outbox.runPass();
+    expect((await a.repo.resendBound('c', [''])).isOver(''), isTrue);
+  });
+
+  test('an own rejoin makes what could still be sent final', () async {
+    final groups = await group();
+    await a.write('sent');
+    a.down = true;
+    await a.write('pending');
+    await old('given up', 12);
+    await old('routed', 1, status: MessageStatus.routed);
+
+    await groups.failWaitingMessages('c');
+
+    final rows = {for (final r in await a.rows()) r.content: r};
+    for (final name in ['sent', 'pending', 'given up']) {
+      expect(rows[name]!.status, MessageStatus.failed, reason: name);
+      expect(isRevivable(rows[name]!, _now), isFalse, reason: name);
+    }
+    expect(rows['routed']!.status, MessageStatus.routed);
+  });
+
+  test('written while nobody else is there: sent at once, never '
+      'later', () async {
+    final groups = await group();
+    await groups.applyStateUpdate(state([info(_me)]));
+    await a.write('alone');
+    expect((await a.rows()).single.status, MessageStatus.sent);
+    final tries = a.tries;
+
+    await groups.applyStateUpdate(state([info(_me), info(_one)]));
+    for (var i = 0; i < 5; i++) {
+      _now = _now.add(const Duration(days: 2));
+      await a.outbox.runPass(ignoreBackoff: true);
+    }
+    await a.receive(from(_one, 'hi'));
+    await a.outbox.recoverAfterRestart();
+    await a.outbox.runPass();
+
+    expect((await a.rows()).first.status, MessageStatus.sent);
+    expect(a.tries, tries);
   });
 
   test('"send again" passes the first bound', () async {
