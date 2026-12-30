@@ -35,6 +35,7 @@
 * 📄 **pairing_received.dart** — `PairingReceived`: eingegangene Nachricht des Wortvergleichs (nach dem Ratchet-Stand desselben Abrufs).
 
 * 📄 **picture_reference.dart** — `PictureReference`, `PictureReport`: strenge Codecs für Bildverweis und Rückmeldung des Empfängers, mit den Grenzen (`PictureLimits`).
+* 📄 **picture_updates.dart** — `PicturePieceReceived`, `PictureReportReceived`, `MailboxDrained`: was der Abruf der App über Bilder und leere Postfächer meldet.
 
 * 📄 **rendezvous_state_update.dart** — `RendezvousStateUpdate`: T44-Rendezvous-Merge-Zustand eines Kanals.
 

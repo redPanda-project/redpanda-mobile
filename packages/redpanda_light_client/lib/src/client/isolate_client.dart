@@ -10,6 +10,7 @@ import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/client/pending_command_queue.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/sign.dart';
+import 'package:redpanda_light_client/src/domain/picture_reference.dart';
 import 'package:redpanda_light_client/src/client/worker_replay_state.dart';
 import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/crypto/policy/root.dart';
@@ -882,16 +883,62 @@ class RedPandaIsolateClient implements RedPandaClient {
     final latest =
         deadline ?? DateTime.now().add(RedPandaLightClient.signDeadline);
     await _isolateReady.future;
+    return _sendBounded(
+      'sendSign',
+      (requestId) => CmdSendSign(
+        requestId,
+        conversationId,
+        sign,
+        otherMailbox: otherMailbox,
+        deadlineMs: latest.millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  @override
+  Future<void> sendPicturePiece(
+    String conversationId,
+    Uint8List bytes, {
+    required int turn,
+  }) async {
+    await _isolateReady.future;
+    await _sendBounded(
+      'sendPicturePiece',
+      (requestId) =>
+          CmdSendPicturePiece(requestId, conversationId, bytes, turn: turn),
+    );
+  }
+
+  @override
+  Future<void> sendPictureReport(
+    String conversationId,
+    PictureReport report, {
+    DateTime? deadline,
+  }) async {
+    // From the call on, also while no worker is ready.
+    final latest =
+        deadline ?? DateTime.now().add(RedPandaLightClient.signDeadline);
+    await _isolateReady.future;
+    await _sendBounded(
+      'sendPictureReport',
+      (requestId) => CmdSendPictureReport(
+        requestId,
+        conversationId,
+        report,
+        deadlineMs: latest.millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  /// A send which is given up, also in the queue, if no answer comes.
+  Future<String> _sendBounded(
+    String name,
+    IsolateCommand Function(int requestId) command,
+  ) {
     final requestId = _nextRequestId++;
     final completer = Completer<String>();
     _pendingSends[requestId] = completer;
-    final cmd = CmdSendSign(
-      requestId,
-      conversationId,
-      sign,
-      otherMailbox: otherMailbox,
-      deadlineMs: latest.millisecondsSinceEpoch,
-    );
+    final cmd = command(requestId);
     _send(cmd);
     const limit = Duration(seconds: 15);
     return completer.future.timeout(
@@ -899,7 +946,7 @@ class RedPandaIsolateClient implements RedPandaClient {
       onTimeout: () {
         _pendingSends.remove(requestId);
         _pending.remove(cmd);
-        throw TimeoutException('sendSign timed out', limit);
+        throw TimeoutException('$name timed out', limit);
       },
     );
   }
@@ -1334,6 +1381,36 @@ void runWorker(
             deadline: DateTime.fromMillisecondsSinceEpoch(message.deadlineMs),
           );
           mainSendPort.send(EventMessageSent(message.requestId, id));
+        } catch (e) {
+          _sendFailure(
+            mainSendPort,
+            e,
+            (error) => EventMessageSendFailed(message.requestId, error),
+          );
+        }
+      } else if (message is CmdSendPicturePiece) {
+        try {
+          await client!.sendPicturePiece(
+            message.conversationId,
+            message.bytes,
+            turn: message.turn,
+          );
+          mainSendPort.send(EventMessageSent(message.requestId, ''));
+        } catch (e) {
+          _sendFailure(
+            mainSendPort,
+            e,
+            (error) => EventMessageSendFailed(message.requestId, error),
+          );
+        }
+      } else if (message is CmdSendPictureReport) {
+        try {
+          await client!.sendPictureReport(
+            message.conversationId,
+            message.report,
+            deadline: DateTime.fromMillisecondsSinceEpoch(message.deadlineMs),
+          );
+          mainSendPort.send(EventMessageSent(message.requestId, ''));
         } catch (e) {
           _sendFailure(
             mainSendPort,

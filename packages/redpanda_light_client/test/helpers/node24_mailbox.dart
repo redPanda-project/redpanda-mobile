@@ -29,6 +29,9 @@ final class Node24Mailboxes {
 
   final List<Node24Request> requests = [];
 
+  /// Fills an accepted fetch answer.
+  void Function(FetchResponse response)? onFetch;
+
   /// The requests of [command] that were accepted, by mailbox id (hex).
   List<String> accepted(Command24 command) => [
     for (final r in requests)
@@ -85,10 +88,9 @@ final class Node24Mailboxes {
           [..._int(r.limit, 4), ..._int(r.cursor.toInt(), 8)],
           r.authSignature.writeToBuffer(),
         );
-        return _reply(
-          Command24.outboundFetchRes,
-          (FetchResponse()..status = status).writeToBuffer(),
-        );
+        final response = FetchResponse()..status = status;
+        if (status == Status.OK) onFetch?.call(response);
+        return _reply(Command24.outboundFetchRes, response.writeToBuffer());
       case Command24.outboundAckFetchReq:
         final r = AckFetchRequest.fromBuffer(body);
         _noProtocol23Fields([r.hasSignature()]);

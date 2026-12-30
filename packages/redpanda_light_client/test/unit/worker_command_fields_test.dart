@@ -1,6 +1,10 @@
+import 'package:redpanda_light_client/src/domain/picture_reference.dart';
 import 'package:redpanda_light_client/src/domain/sign.dart';
+
 import 'dart:async';
+
 import 'package:redpanda_light_client/src/domain/message_body.dart';
+
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -88,6 +92,9 @@ class _RecordingClient implements RedPandaLightClient {
         return Future<String>.value('sent-direct');
       case 'sendSign':
         return Future<String>.value('sent-sign');
+      case 'sendPicturePiece':
+      case 'sendPictureReport':
+        return Future<void>.value();
       case 'runLoopbackTest':
         return Future<LoopbackResult>.value(
           const LoopbackResult.ok(roundtripMs: 42, hopCount: 2),
@@ -438,6 +445,45 @@ void main() {
           'sign': (sentSign.presence, sentSign.ask),
           'otherMailbox': signCall.named['otherMailbox'],
           'deadlineMs': signCall.named['deadline'],
+        },
+      );
+
+      final piece = Uint8List.fromList([0x07, 1, 2]);
+      await answers<CmdSendPicturePiece>(
+        client.sendPicturePiece('chan-piece', piece, turn: 3).then((_) => true),
+        true,
+      );
+      final pieceCall = await next('sendPicturePiece');
+      check<CmdSendPicturePiece>(
+        {'conversationId': 'chan-piece', 'bytes': piece, 'turn': 3},
+        {
+          'conversationId': pieceCall.positional[0],
+          'bytes': pieceCall.positional[1],
+          'turn': pieceCall.named['turn'],
+        },
+      );
+
+      final report = PictureReport([
+        PictureStatus(id: Uint8List(16), standing: PictureStanding.complete),
+      ]);
+      await answers<CmdSendPictureReport>(
+        client
+            .sendPictureReport('chan-report', report, deadline: deadline)
+            .then((_) => true),
+        true,
+      );
+      final reportCall = await next('sendPictureReport');
+      final sentReport = reportCall.positional[1]! as PictureReport;
+      check<CmdSendPictureReport>(
+        {
+          'conversationId': 'chan-report',
+          'report': PictureStanding.complete,
+          'deadlineMs': deadline,
+        },
+        {
+          'conversationId': reportCall.positional[0],
+          'report': sentReport.pictures.single.standing,
+          'deadlineMs': reportCall.named['deadline'],
         },
       );
 

@@ -1,5 +1,9 @@
+import 'package:redpanda_light_client/src/domain/picture_reference.dart';
+
 import 'dart:io';
+
 import 'package:redpanda_light_client/src/domain/message_body.dart';
+
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
@@ -92,6 +96,18 @@ void main() {
       'chan',
       const Sign(presence: SignPresence.here),
       otherMailbox: false,
+      deadlineMs: 0,
+    ),
+    'CmdSendPicturePiece': CmdSendPicturePiece(
+      12,
+      'chan',
+      Uint8List(3),
+      turn: 0,
+    ),
+    'CmdSendPictureReport': CmdSendPictureReport(
+      13,
+      'chan',
+      PictureReport(const []),
       deadlineMs: 0,
     ),
     'CmdRemoveChannel': CmdRemoveChannel(9, 'c1'),

@@ -14,6 +14,20 @@ class FakeRedPandaClient implements RedPandaClient {
     DateTime? deadline,
   }) async => '00' * 16;
 
+  @override
+  Future<void> sendPicturePiece(
+    String conversationId,
+    Uint8List bytes, {
+    required int turn,
+  }) async {}
+
+  @override
+  Future<void> sendPictureReport(
+    String conversationId,
+    PictureReport report, {
+    DateTime? deadline,
+  }) async {}
+
   late final incomingController = StreamController<DecryptedMessage>.broadcast(
     sync: true,
   )..stream.listen((message) => stateController.add(message));
