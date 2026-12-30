@@ -102,6 +102,15 @@ void main() {
       isTrue,
     );
     expect(hasIcon(tester, Icons.error_outline, colors.error), isTrue);
+
+    // The state is not told by colour and shape alone.
+    for (final (icon, label) in [
+      (Icons.check_circle_outline, 'OK'),
+      (Icons.warning_amber_outlined, 'Limited'),
+      (Icons.error_outline, 'Needs attention'),
+    ]) {
+      expect(tester.widget<Icon>(find.byIcon(icon)).semanticLabel, label);
+    }
   });
 
   testWidgets('runs on open and re-runs on button tap', (tester) async {

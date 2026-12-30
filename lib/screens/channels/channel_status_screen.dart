@@ -111,7 +111,8 @@ class ChannelStatusScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 fetchInfo?.lastError != null
-                    ? 'Last attempt failed: ${fetchInfo!.lastError}'
+                    ? 'Last attempt failed: '
+                          '${fetchReason(fetchInfo!.lastError!)}'
                     : 'Checked automatically every 30 seconds',
               ),
             ),

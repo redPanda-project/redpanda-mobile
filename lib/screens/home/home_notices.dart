@@ -117,7 +117,8 @@ class InviteCard extends ConsumerWidget {
                       .read(groupServiceProvider)
                       .acceptInvite(invite.groupId);
                 } catch (e) {
-                  debugPrint('Joining the group failed: $e');
+                  // The text of a database error carries the names.
+                  debugPrint('Joining the group failed: ${e.runtimeType}');
                   messenger.showSnackBar(
                     const SnackBar(
                       content: Text(

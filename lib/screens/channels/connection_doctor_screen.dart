@@ -83,8 +83,9 @@ class _ConnectionDoctorScreenState
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
-              'Each stage runs one after another. Green means healthy, amber '
-              'means limited, red means it needs attention.',
+              'Each stage runs one after another. A tick means healthy, a '
+              'triangle means limited, an exclamation mark in a circle means '
+              'it needs attention.',
             ),
           ),
           if (report != null)
@@ -124,13 +125,21 @@ class _StageTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final (color, icon) = switch (stage.status) {
-      DoctorStatus.ok => (colors.ok, Icons.check_circle_outline),
-      DoctorStatus.warn => (colors.attention, Icons.warning_amber_outlined),
-      DoctorStatus.fail => (colors.error, Icons.error_outline),
+    final (color, icon, state) = switch (stage.status) {
+      DoctorStatus.ok => (colors.ok, Icons.check_circle_outline, 'OK'),
+      DoctorStatus.warn => (
+        colors.attention,
+        Icons.warning_amber_outlined,
+        'Limited',
+      ),
+      DoctorStatus.fail => (
+        colors.error,
+        Icons.error_outline,
+        'Needs attention',
+      ),
     };
     return ListTile(
-      leading: Icon(icon, color: color),
+      leading: Icon(icon, color: color, semanticLabel: state),
       title: Row(
         children: [
           Expanded(child: Text(stage.name)),

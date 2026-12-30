@@ -59,6 +59,11 @@ ChannelHealth _health({
 }
 
 void main() {
+  test('a missing connection is named in the words of the app', () {
+    expect(fetchReason('no active peer'), 'not connected to a node');
+    expect(fetchReason('timeout'), 'timeout');
+  });
+
   group('computeChannelHealth', () {
     test(
       'healthy when connected, fresh fetch, counterpart mailbox known, outbox empty',

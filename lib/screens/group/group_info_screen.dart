@@ -236,7 +236,8 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
         }
       }
     } catch (e) {
-      debugPrint('Leaving the group failed: $e');
+      // The text of a database error carries the names.
+      debugPrint('Leaving the group failed: ${e.runtimeType}');
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

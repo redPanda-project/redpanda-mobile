@@ -132,7 +132,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
     final channelsAsync = ref.watch(contactsProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('New Group')),
+      appBar: AppBar(title: const Text('New group')),
       body: channelsAsync.when(
         data: (channels) {
           // Invites need a counterpart mailbox to be deposited into.
@@ -240,7 +240,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) {
-          debugPrint('Loading the chats failed: $e');
+          debugPrint('Loading the chats failed: ${e.runtimeType}');
           return const Center(child: Text('Could not load your chats.'));
         },
       ),

@@ -61,7 +61,7 @@ class HomeScreen extends ConsumerWidget {
                 data: (channels) => _ChatList(channels),
                 loading: () => const Center(child: CircularProgressIndicator()),
                 error: (err, stack) {
-                  debugPrint('Loading the chats failed: $err');
+                  debugPrint('Loading the chats failed: ${err.runtimeType}');
                   return Center(
                     child: Text(
                       'Could not load your chats.',

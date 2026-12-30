@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,8 +16,15 @@ import 'package:redpanda/shared/providers.dart';
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
 
-/// A page, and what is tapped on it to open a dialog or a menu.
-typedef _Page = (String name, String location, List<Finder> taps);
+/// A page, what is tapped on it to open a dialog or a menu, what has to be
+/// there then, and what has to be there once scrolled to the end.
+typedef _Page = (
+  String name,
+  String location,
+  List<Finder> taps,
+  Finder here,
+  Finder end,
+);
 
 Future<void> _seed(AppDatabase db) async {
   const name = 'Maximiliane Sophie';
@@ -54,7 +63,7 @@ Future<void> _seed(AppDatabase db) async {
       .insert(
         OutboundHandlesCompanion.insert(
           ohId: 'cc' * 20,
-          keypairBytes: Uint8List(1),
+          keypairBytes: Uint8List(32),
           serverEndpoint: '10.0.0.1:59558',
           expiresAt: DateTime(2100),
           conversationId: const Value('mia'),
@@ -92,37 +101,131 @@ Future<void> _seed(AppDatabase db) async {
 }
 
 final _pages = <_Page>[
-  ('first start', '/onboarding', []),
-  ('overview', '/', []),
-  ('chat', '/chat/mia', []),
+  (
+    'first start',
+    '/onboarding',
+    [],
+    find.text('What is your name?'),
+    find.text('Get Started'),
+  ),
+  (
+    'overview',
+    '/',
+    [],
+    find.text('Weekend hike with everybody'),
+    find.textContaining('Maximiliane'),
+  ),
+  ('chat', '/chat/mia', [], find.text('see you'), find.text('see you')),
   (
     'QR code dialog',
     '/chat/mia',
     [find.byTooltip('More'), find.text('QR code')],
+    find.text('Chat code'),
+    find.text('Close'),
   ),
   (
     'change name',
     '/chat/mia',
     [find.byTooltip('More'), find.text('Change name')],
+    find.text('Name of your contact'),
+    find.text('Save'),
   ),
-  ('message details', '/chat/mia', [find.text('see you')]),
-  ('group chat', '/chat/hike', []),
-  ('settings', '/settings', []),
-  ('name dialog', '/settings', [find.byKey(const Key('own-name'))]),
-  ('network', '/network', []),
-  ('my code', '/channels/create', []),
-  ('scan', '/channels/join', []),
-  ('new group', '/groups/create', []),
-  ('group info', '/groups/hike/info', []),
-  ('rename group', '/groups/hike/info', [find.byTooltip('Rename group')]),
+  (
+    'message details',
+    '/chat/mia',
+    [find.text('see you')],
+    find.textContaining('Sent: '),
+    find.textContaining('Sent: '),
+  ),
+  (
+    'group chat',
+    '/chat/hike',
+    [],
+    find.textContaining('Weekend hike'),
+    find.textContaining('Weekend hike'),
+  ),
+  (
+    'settings',
+    '/settings',
+    [],
+    find.byKey(const Key('own-name')),
+    find.text('Source code'),
+  ),
+  (
+    'name dialog',
+    '/settings',
+    [find.byKey(const Key('own-name'))],
+    find.text('Your name'),
+    find.text('Save'),
+  ),
+  (
+    'network',
+    '/network',
+    [],
+    find.text('Network'),
+    find.text('Test the connection'),
+  ),
+  (
+    'my code',
+    '/channels/create',
+    [],
+    find.text('New contact'),
+    find.text('New code'),
+  ),
+  ('scan', '/channels/join', [], find.text('New contact'), find.text('Scan')),
+  (
+    'new group',
+    '/groups/create',
+    [],
+    find.text('Group name'),
+    find.text('Create group'),
+  ),
+  (
+    'group info',
+    '/groups/hike/info',
+    [],
+    find.text('2 members'),
+    find.text('Leave group'),
+  ),
+  (
+    'rename group',
+    '/groups/hike/info',
+    [find.byTooltip('Rename group')],
+    find.text('Rename group'),
+    find.text('Rename'),
+  ),
   (
     'member menu',
     '/groups/hike/info',
     [find.byType(PopupMenuButton<VoidCallback>)],
+    find.text('Make admin'),
+    find.text('Remove from group'),
   ),
-  ('chat status', '/channels/mia/status', []),
-  ('connection doctor', '/channels/mia/doctor', []),
+  (
+    'chat status',
+    '/channels/mia/status',
+    [],
+    find.text('Network'),
+    find.text('Connection doctor'),
+  ),
+  (
+    'connection doctor',
+    '/channels/mia/doctor',
+    [],
+    find.textContaining('Each stage runs'),
+    find.text('Loopback self-test'),
+  ),
 ];
+
+/// What a page only shows on its way down.
+final _onTheWay = <String, List<Finder>>{
+  'chat status': [
+    find.textContaining('Mailbox on '),
+    find.text('Loopback test'),
+    find.text('Run'),
+  ],
+  'connection doctor': [find.text('Host node reachable')],
+};
 
 void main() {
   setUp(() {
@@ -138,7 +241,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 1.3, 2.0]) {
-      for (final (name, location, taps) in _pages) {
+      for (final (name, location, taps, here, end) in _pages) {
         testWidgets('$name fits 320x568, ${brightness.name}, text $scale', (
           tester,
         ) async {
@@ -150,6 +253,11 @@ void main() {
             ..platformBrightnessTestValue = brightness
             ..textScaleFactorTestValue = scale;
           addTearDown(tester.view.reset);
+          // A tap that hits nothing fails.
+          WidgetController.hitTestWarningShouldBeFatal = true;
+          addTearDown(
+            () => WidgetController.hitTestWarningShouldBeFatal = false,
+          );
           addTearDown(tester.platformDispatcher.clearAllTestValues);
 
           final db = createTestDatabase();
@@ -180,21 +288,45 @@ void main() {
           container.read(routerProvider).go(location);
           await settle();
           for (final target in taps) {
+            await tester.ensureVisible(target.first);
+            await settle();
             await tester.tap(target.first);
             await settle();
           }
-          // Lists build what is further down only when they get there.
-          final lists = find.byType(Scrollable);
-          if (lists.evaluate().isNotEmpty) {
-            for (var i = 0; i < 6; i++) {
-              await tester.drag(
-                lists.last,
-                const Offset(0, -300),
-                warnIfMissed: false,
+          expect(here, findsWidgets);
+          final missing = [...?_onTheWay[name]];
+          void look() => missing.removeWhere((f) => f.evaluate().isNotEmpty);
+          // The scrollable of the page, or of the dialog or menu on top of
+          // it, not the one inside a text.
+          final inText = find.descendant(
+            of: find.byType(EditableText),
+            matching: find.byType(Scrollable),
+          );
+          final inTextElements = inText.evaluate().toSet();
+          final lists = find
+              .byType(Scrollable)
+              .evaluate()
+              .where((e) => !inTextElements.contains(e))
+              .toList();
+          if (lists.isNotEmpty) {
+            final position =
+                ((lists.last as StatefulElement).state as ScrollableState)
+                    .position;
+            look();
+            // In steps: lists build what is further down only on the way.
+            for (var i = 0; position.pixels < position.maxScrollExtent; i++) {
+              expect(i, lessThan(40), reason: 'the end is not reached');
+              position.jumpTo(
+                min(position.pixels + 200, position.maxScrollExtent),
               );
-              await settle();
+              await tester.pump(const Duration(milliseconds: 100));
+              look();
             }
+            await settle();
           }
+          look();
+          expect(missing, isEmpty);
+          expect(end, findsWidgets);
           expect(tester.takeException(), isNull);
 
           await tester.runAsync(container.read(groupServiceProvider).stop);
