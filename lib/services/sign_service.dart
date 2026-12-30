@@ -40,8 +40,9 @@ class _Contact {
   /// Whether a question went since the chat was opened.
   bool asked = false;
 
-  /// The own questions of the last [SignService.onlineFor], by id.
-  final Map<String, Duration> asks = {};
+  /// The own signs of the last [SignService.onlineFor] which said "here", by
+  /// id. A "here" which names one of them shows "online".
+  final Map<String, Duration> recent = {};
 
   Duration? onlineUntil;
   Duration? answerAt;
@@ -238,7 +239,7 @@ class SignService {
         ..answerAt = null
         ..announceAt = null
         ..onlineUntil = null
-        ..asks.clear();
+        ..recent.clear();
       _changed(id);
       final here = c.hereAt;
       if (_showOnline &&
@@ -331,7 +332,7 @@ class SignService {
           ..announceAt = null
           ..onlineUntil = null
           ..hereAt = null
-          ..asks.clear();
+          ..recent.clear();
       }
       _changed(id);
     }
@@ -473,17 +474,19 @@ class SignService {
       c.onlineUntil = null;
     } else if (presence == SignPresence.here) {
       c.hereAt = now;
-      c.asks.removeWhere((_, at) => now - at > onlineFor);
+      c.recent.removeWhere((_, at) => now - at > onlineFor);
       final named = sign.lastSeen;
-      final asked = named == null ? null : c.asks[HEX.encode(named)];
-      if (asked != null) {
+      if (named != null && c.recent.containsKey(HEX.encode(named))) {
         c
           ..onlineUntil = now + onlineFor
           ..open = false
           ..missed = 0
           ..quiet = false
           ..answers = true;
-        if (c.shown && _visible) c.askAt = _later(c.askedAt! + askEvery, now);
+        final last = c.askedAt;
+        if (last != null && c.shown && _visible) {
+          c.askAt = _later(last + askEvery, now);
+        }
       }
     }
     if (sign.ask && _showOnline && _visible) {
@@ -789,7 +792,12 @@ class SignService {
         sign,
         otherMailbox: otherMailbox,
       );
-      if (sign.ask && _visible) c.asks[signId] = at;
+      // Not only a question: what is fetched with it is named by the answer.
+      if (sign.presence == SignPresence.here && _visible) {
+        c.recent
+          ..removeWhere((_, before) => at - before > onlineFor)
+          ..[signId] = at;
+      }
       await _run(
         () => _store.transaction(() async {
           rows.forEach(c.flying.remove);

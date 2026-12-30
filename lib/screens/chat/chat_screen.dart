@@ -80,6 +80,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Timer? _lookTimer;
   final _reported = <String>{};
 
+  /// What was in view at the last look: a bubble counts at the second one in
+  /// a row, so what flies by does not.
+  Set<String> _inView = {};
+
   /// Renews the day in the header.
   Timer? _midnight;
 
@@ -148,7 +152,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _flushDraft();
+    if (state != AppLifecycleState.resumed) {
+      _flushDraft();
+      _inView = {};
+    }
     _markReadIfSeen();
     if (state == AppLifecycleState.resumed) {
       _lookSoon();
@@ -165,6 +172,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         _oneToOne && isOnTop(_router, '/chat/${widget.conversationId}');
     if (shown != _shown) {
       _shown = shown;
+      _inView = {};
       unawaited(
         shown
             ? _signs.chatShown(widget.conversationId)
@@ -186,10 +194,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       return;
     }
     if (!isOnTop(_router, '/chat/${widget.conversationId}')) return;
+    final before = _inView;
+    _inView = {...?_list.currentState?.seenIds()};
     final ids = [
-      for (final id in _list.currentState?.seenIds() ?? const <String>[])
-        if (_reported.add(id)) id,
+      for (final id in _inView)
+        if (before.contains(id) && _reported.add(id)) id,
     ];
+    // What came into view since the last look gets its second one.
+    if (_inView.any((id) => !_reported.contains(id))) _lookSoon();
     if (ids.isNotEmpty) unawaited(_signs.seen(widget.conversationId, ids));
   }
 

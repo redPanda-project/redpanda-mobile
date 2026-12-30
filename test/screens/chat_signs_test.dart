@@ -206,12 +206,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // A bubble counts at the second look.
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
   }
 
   Future<void> look(WidgetTester tester) async {
     await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
   }
@@ -335,6 +338,35 @@ void main() {
         expected.addAll(halfShown(tester));
         expect(signs.seenIds, expected);
       }
+      await unmount(tester);
+    },
+  );
+
+  testWidgets(
+    'what flies by is not seen; what stays is, within half a second',
+    (tester) async {
+      for (var i = 0; i < 60; i++) {
+        await add('message $i\nsecond line\nthird line');
+      }
+      await pump(tester);
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      final before = {...signs.seenIds};
+
+      scroll.jumpTo(1200);
+      await tester.pump();
+      final passed = halfShown(tester).difference(before);
+      await tester.pump(const Duration(milliseconds: 250));
+      scroll.jumpTo(2800);
+      await tester.pump();
+      final stays = halfShown(tester);
+      expect(passed, isNotEmpty);
+      expect(passed.intersection(stays), isEmpty);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 250));
+
+      expect(signs.seenIds, {...before, ...stays});
       await unmount(tester);
     },
   );

@@ -323,6 +323,9 @@ class World {
   bool jitter = false;
   double twice = 0;
 
+  /// With one, mail is fetched only that often, all of it at once.
+  Duration? poll;
+
   /// After every delivery and timer.
   Future<void> Function()? check;
 
@@ -389,7 +392,14 @@ class World {
     final wait = jitter
         ? Duration(milliseconds: random.nextInt(delay.inMilliseconds + 1))
         : delay;
-    mail.add(make(base.add(time).millisecondsSinceEpoch, time + wait));
+    var at = time + wait;
+    final every = poll?.inMicroseconds;
+    if (every != null) {
+      at = Duration(
+        microseconds: (at.inMicroseconds + every - 1) ~/ every * every,
+      );
+    }
+    mail.add(make(base.add(time).millisecondsSinceEpoch, at));
   }
 
   Future<void> settle() async {

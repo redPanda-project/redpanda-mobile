@@ -10,11 +10,22 @@ import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/message_sync_service.dart';
+import 'package:redpanda/services/sign_settings.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/sign_world.dart';
 
 Duration s(int n) => Duration(seconds: n);
+
+/// Takes nothing.
+class _Full implements SharedPreferences {
+  @override
+  Future<bool> setBool(String key, bool value) async => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 int asks(Side side) => side.sent.where((sign) => sign.ask).length;
 
@@ -101,27 +112,39 @@ void main() {
     expect((await w.mia.presence).online, isTrue);
   });
 
-  test('100 texts of a contact who reads but shows no "online" stay under the '
-      'resend bound, and the last is read within a minute', () async {
-    final w = await World.create();
-    w.ben.settings.online = false;
-    await w.ben.restart();
-    await w.ben.service.appVisible(true);
-    await w.mia.show();
+  // Two texts a second apart share one read report. With every text reported
+  // by itself the bound is reached at about the hundredth.
+  test(
+    '100 texts in pairs, one report a pair, of a contact who shows no '
+    '"online": under the resend bound, the last read within a minute',
+    () async {
+      final w = await World.create();
+      w.ben.settings.online = false;
+      await w.ben.restart();
+      await w.ben.service.appVisible(true);
+      await w.mia.show();
 
-    var last = '';
-    for (var burst = 0; burst < 50; burst++) {
-      for (var i = 0; i < 2; i++) {
-        last = await w.ben.write();
-        await w.advance(s(1));
-        await w.mia.see();
+      var last = '';
+      for (var burst = 0; burst < 50; burst++) {
+        for (var i = 0; i < 2; i++) {
+          last = await w.ben.write();
+          await w.advance(s(1));
+          await w.mia.see();
+        }
+        await w.advance(s(43));
       }
-      await w.advance(s(43));
-    }
-    await w.advance(s(60));
+      await w.advance(s(60));
 
-    expect(await w.mia.resends, lessThan(100));
-    expect((await w.ben.message(last)).readState, 1);
+      expect(await w.mia.resends, lessThan(100));
+      expect((await w.ben.message(last)).readState, 1);
+    },
+  );
+
+  test('a switch the platform could not store is a failure', () async {
+    final settings = SignSettings(preferences: () async => _Full());
+
+    await expectLater(settings.setReadReceipts(false), throwsStateError);
+    await expectLater(settings.setShowOnline(false), throwsStateError);
   });
 
   test('a switch for "online" which cannot be stored keeps its state and '
@@ -132,6 +155,27 @@ void main() {
     await expectLater(w.mia.service.setShowOnline(false), throwsStateError);
 
     expect(w.mia.service.showOnline, isTrue);
+  });
+
+  test('an unread message on opening: online within 10 s, though the question '
+      'and the read report are fetched at once', () async {
+    for (var offset = 0; offset < 5; offset++) {
+      final w = await World.create();
+      w
+        ..poll = s(5)
+        ..delay = const Duration(milliseconds: 100);
+      await w.ben.service.appVisible(true);
+      await w.ben.write();
+      await w.advance(s(20 + offset));
+
+      // The question goes at once, the bubbles are looked at just after.
+      await w.mia.show();
+      await w.advance(const Duration(milliseconds: 250));
+      await w.mia.see();
+      await w.advance(s(10));
+
+      expect((await w.mia.presence).online, isTrue, reason: 'offset $offset');
+    }
   });
 
   test('no question without a connection, one when it is back', () async {
