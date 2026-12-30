@@ -2,6 +2,9 @@
     <!-- TCP connections to the peers. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Saving a picture to the gallery, needed up to Android 9 only. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"/>
     <!-- T16: foreground service keeps message reception alive in the
          background. specialUse because dataSync is time-boxed (6 h/day from
          Android 15) and this messenger has no push infrastructure. -->

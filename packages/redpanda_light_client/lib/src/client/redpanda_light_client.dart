@@ -5251,13 +5251,13 @@ class RedPandaLightClient implements RedPandaClient {
     }
   }
 
-  /// The lifetime of a confirmed registration. The node may clamp the
-  /// requested one; a time that is not in the future is not taken over, the
-  /// requested one counts then (T234).
+  /// The lifetime of a confirmed registration, never longer than asked for.
+  /// The node may shorten it; a time that is not in the future is not taken
+  /// over, the requested one counts then (T234).
   static int _grantedExpiry(RegisterOhResponse response, int requestedMs) {
     final granted = response.expiresAtMs.toInt();
     return granted > DateTime.now().millisecondsSinceEpoch
-        ? granted
+        ? min(granted, requestedMs)
         : requestedMs;
   }
 
@@ -7853,9 +7853,28 @@ class RedPandaLightClient implements RedPandaClient {
     // fetched again — see the ack after the loop.
     final previousCursor = oh.lastCursor;
     // From here to the last report of this fetch, the chat reports one batch.
-    final batch = _batches.hold(oh.channelId);
-    batch?.onRejected(() => oh.lastCursor = previousCursor);
-    oh.lastCursor = response.nextCursor.toInt();
+    final hold = _batches.hold(oh.channelId);
+    // Blocked while the answer was out: the cursor stays.
+    if (hold is Blocked) return [];
+    final batch = hold is OpenBatch ? hold : null;
+    final fetchedTo = response.nextCursor.toInt();
+    batch?.onRejected(() {
+      if (oh.lastCursor == fetchedTo) {
+        oh.lastCursor = previousCursor;
+      } else if (oh.lastCursor == 0) {
+        // Reset meanwhile, as the node made the mailbox anew; the report of
+        // that went down with the batch.
+        _emitState(
+          OhMailboxUpdate(
+            ohId: oh.ohId,
+            channelId: oh.channelId,
+            lastCursor: 0,
+            expiresAtMs: oh.expiresAtMs,
+          ),
+        );
+      }
+    });
+    oh.lastCursor = fetchedTo;
 
     // Only here: without a key nothing would be read.
     if (!activePeer.protocol24) {
@@ -9505,9 +9524,11 @@ class RedPandaLightClient implements RedPandaClient {
   /// Retries the buffered unknown-epoch items after a rotation installed
   /// new keys (Decision 10). Still-unknown epochs go back into the buffer.
   Future<void> _drainGroupBuffer(_GroupState group) async {
-    if (group.pendingItems.isEmpty || _batches.isBlocked(group.groupId)) return;
+    if (group.pendingItems.isEmpty) return;
     // Not waited for: the caller may be inside a fetch.
-    final batch = _batches.hold(group.groupId);
+    final hold = _batches.hold(group.groupId);
+    if (hold is Blocked) return;
+    final batch = hold is OpenBatch ? hold : null;
     final before = group.pendingItems.length;
     final ackedMessageIds = <Uint8List>[];
     var opened = false;
