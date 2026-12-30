@@ -29,8 +29,7 @@ class CrashReportCard extends ConsumerWidget {
                 'technical stack trace and basic device details (such as OS '
                 'version, language, time zone and memory) to Sentry, an '
                 'external error reporting service. Reports should not contain '
-                'your chats. You can change this later under Peer Network '
-                'Status.',
+                'your chats. You can change this later in Settings.',
                 style: text.bodySmall,
               ),
               if (state.saveFailed) ...[
