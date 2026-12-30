@@ -24,6 +24,7 @@
 * 📄 **oh_descriptor.dart** — `OHDescriptor`: Endpoint + oh_id + Public Key eines Outbound Handles.
 
 * 📄 **oh_fetch_status.dart** — `OhFetchStatus`: Ergebnis eines Mailbox-Fetch-Versuchs.
+* 📄 **plain_reason.dart** — `plainReason`: Fehlergründe des Clients in Worten für die Oberfläche.
 
 * 📄 **oh_mailbox_update.dart** — `OhMailboxUpdate`: Cursor-/Expiry-Änderung eines eigenen OHs.
 

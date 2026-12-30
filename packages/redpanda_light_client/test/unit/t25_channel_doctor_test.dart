@@ -245,7 +245,7 @@ void main() {
 
       final loopback = stageNamed(report, 'Loopback self-test');
       expect(loopback.status, DoctorStatus.fail);
-      expect(loopback.detail, contains('not received within'));
+      expect(loopback.detail, contains('did not arrive within'));
     });
 
     test('own mailbox expired: mailbox stage is red', () async {

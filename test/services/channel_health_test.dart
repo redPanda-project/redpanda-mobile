@@ -60,8 +60,8 @@ ChannelHealth _health({
 
 void main() {
   test('a missing connection is named in the words of the app', () {
-    expect(fetchReason('no active peer'), 'not connected to a node');
-    expect(fetchReason('timeout'), 'timeout');
+    expect(fetchReason('no active peer'), 'Not connected to a node.');
+    expect(fetchReason('status NOT_FOUND'), isNot(contains('status')));
   });
 
   group('computeChannelHealth', () {
@@ -148,7 +148,7 @@ void main() {
         fetchInfo: const ChannelFetchInfo(lastError: 'timeout'),
       );
       expect(health.level, ChannelHealthLevel.degraded);
-      expect(health.reasons.single, contains('timeout'));
+      expect(health.reasons.single, contains('did not answer in time'));
     });
 
     test('never-checked mailbox without attempts stays healthy (startup)', () {

@@ -51,6 +51,7 @@ export 'src/domain/picture_reference.dart'
         ShownPicture,
         UnshownPicture;
 export 'src/domain/oh_fetch_status.dart';
+export 'src/domain/plain_reason.dart';
 export 'src/domain/oh_mailbox_update.dart';
 export 'src/domain/counterpart_oh_update.dart';
 export 'src/domain/rendezvous_state_update.dart';

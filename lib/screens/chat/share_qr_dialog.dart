@@ -41,13 +41,6 @@ class ShareChannelDialog extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          Text("Chat code", style: Theme.of(context).textTheme.labelSmall),
-          SelectableText(
-            qrData,
-            style: const TextStyle(fontSize: 12),
-            textAlign: TextAlign.center,
-          ),
         ],
       ),
       actions: [

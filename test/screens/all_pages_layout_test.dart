@@ -124,7 +124,7 @@ final _pages = <_Page>[
     'QR code dialog',
     '/chat/mia',
     [find.byTooltip('More'), find.text('QR code')],
-    find.text('Chat code'),
+    find.text('Scan this QR code to join the chat'),
     find.text('Close'),
   ),
   (
