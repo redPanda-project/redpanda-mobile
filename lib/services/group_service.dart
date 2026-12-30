@@ -93,14 +93,12 @@ class GroupService {
   });
 
   void start() {
-    _handshakeSub ??= _client.stateUpdates.of<GroupHandshakeEvent>().listen(
-      (event) => unawaited(
-        _handleHandshake(event).catchError(
-          (Object e) =>
-              debugPrint('GroupService: failed to handle handshake: $e'),
-        ),
-      ),
-    );
+    // Not of<>(): one which is part of a batch comes through [onHandshake],
+    // once the batch is stored.
+    _handshakeSub ??= _client.stateUpdates
+        .where((update) => update is GroupHandshakeEvent)
+        .cast<GroupHandshakeEvent>()
+        .listen(onHandshake);
     _storedSub ??= _groups.stored.listen(
       (update) => unawaited(
         _onStored(update).catchError(
@@ -119,6 +117,12 @@ class GroupService {
       unawaited(retryPendingRotations().catchError(failed));
     });
   }
+
+  void onHandshake(GroupHandshakeEvent event) => unawaited(
+    _handleHandshake(event).catchError(
+      (Object e) => debugPrint('GroupService: failed to handle handshake: $e'),
+    ),
+  );
 
   Future<void> stop() async {
     await _handshakeSub?.cancel();

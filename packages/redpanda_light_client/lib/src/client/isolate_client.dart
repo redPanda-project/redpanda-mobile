@@ -1126,6 +1126,8 @@ void runWorker(
         mainSendPort.send(EventPeerCount(count));
       });
 
+      client!.awaitsStored = true;
+
       // ONE forwarder for every state change (ratchet, garlic, OH mailbox/
       // fetch/own-set/peer-set, ACKs, node scores, group state + handshakes).
       // A new state event needs no new listener here.

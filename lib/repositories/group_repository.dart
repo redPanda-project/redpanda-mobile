@@ -131,7 +131,12 @@ class GroupRepository {
   /// Applies a [GroupStateUpdate] snapshot from the network isolate:
   /// label, epoch, crypto state, pending rotations, member list and the
   /// unknown-epoch item buffer are replaced wholesale.
-  Future<void> applyStateUpdate(GroupStateUpdate update) async {
+  Future<void> applyStateUpdate(GroupStateUpdate update) async =>
+      (await storeStateUpdate(update))?.call();
+
+  /// [applyStateUpdate] without the announcement on [stored], which is
+  /// returned to be run once a surrounding transaction is through.
+  Future<void Function()?> storeStateUpdate(GroupStateUpdate update) async {
     final applied = await _db.transaction(() async {
       final before = await getGroup(update.groupId);
       if (before == null) return false; // the group was left
@@ -213,7 +218,7 @@ class GroupRepository {
       }
       return true;
     });
-    if (applied) _stored.add(update);
+    return applied ? () => _stored.add(update) : null;
   }
 
   /// Keeps the chat lines in step with [update]: one row per change in force,

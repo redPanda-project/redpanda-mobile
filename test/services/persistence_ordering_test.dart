@@ -62,9 +62,9 @@ class _RecordingSyncService extends MessageSyncService {
   }
 
   @override
-  Future<void> handleMailboxUpdate(OhMailboxUpdate update) async {
+  Future<void> storeMailboxUpdate(OhMailboxUpdate update) async {
     order.add('mailbox:start');
-    await super.handleMailboxUpdate(update);
+    await super.storeMailboxUpdate(update);
     order.add('mailbox:done');
   }
 }
