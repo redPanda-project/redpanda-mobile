@@ -98,14 +98,9 @@ class _MyAppState extends ConsumerState<MyApp> {
       ),
     );
 
-    // MS08: handshake handling + restore persisted groups into the client
+    // MS08: handshake handling; the groups are restored with the state above
     final groupService = ref.read(groupServiceProvider);
     groupService.start();
-    unawaited(
-      groupService.restorePersistedGroups().catchError(
-        (Object e) => debugPrint('Failed to restore persisted groups: $e'),
-      ),
-    );
     // Also re-queues what the previous process left `sent` (TD137).
     ref.read(outboxServiceProvider).start();
     // Repeats of the comparison of words.
