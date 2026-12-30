@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:fixnum/fixnum.dart';
 import 'package:redpanda_light_client/src/crypto/client_proto.dart';
+import 'package:redpanda_light_client/src/domain/picture_reference.dart';
 import 'package:redpanda_light_client/src/generated/client/channel_message.pb.dart'
     as client_pb;
 
@@ -65,6 +66,13 @@ class ChannelMessage {
   final Uint8List? pairingCommit;
   final Uint8List? pairingNonce;
 
+  /// The picture of this message; [content] is its caption. 1:1 only.
+  final PictureReference? picture;
+
+  /// The receiver's report about open pictures; such a message is never a
+  /// chat message and is not acknowledged. 1:1 only.
+  final PictureReport? pictureReport;
+
   const ChannelMessage({
     required this.messageId,
     required this.timestampMs,
@@ -76,6 +84,8 @@ class ChannelMessage {
     this.ohUpdate,
     this.pairingCommit,
     this.pairingNonce,
+    this.picture,
+    this.pictureReport,
   });
 
   /// True when this message is a Channel-ACK (MS06).
@@ -95,6 +105,9 @@ class ChannelMessage {
   /// with a field of a wrong length.
   bool get isPairing => pairingCommit != null || pairingNonce != null;
 
+  /// True when this message is a picture report, also an unusable one.
+  bool get isPictureReport => pictureReport != null;
+
   /// Encodes this message to its proto3 binary representation.
   Uint8List encode() {
     final pb = client_pb.ChannelMessage();
@@ -108,6 +121,8 @@ class ChannelMessage {
     if (_isSet(ohUpdate)) pb.ohUpdate = ohUpdate!;
     if (_isSet(pairingCommit)) pb.pairingCommit = pairingCommit!;
     if (_isSet(pairingNonce)) pb.pairingNonce = pairingNonce!;
+    if (picture != null) pb.picture = picture!.toProto();
+    if (pictureReport != null) pb.pictureReport = pictureReport!.toProto();
     return pb.writeToBuffer();
   }
 
@@ -152,6 +167,10 @@ class ChannelMessage {
           : null,
       pairingNonce: pb.hasPairingNonce()
           ? Uint8List.fromList(pb.pairingNonce)
+          : null,
+      picture: pb.hasPicture() ? PictureReference.fromProto(pb.picture) : null,
+      pictureReport: pb.hasPictureReport()
+          ? PictureReport.fromProto(pb.pictureReport)
           : null,
     );
   }
