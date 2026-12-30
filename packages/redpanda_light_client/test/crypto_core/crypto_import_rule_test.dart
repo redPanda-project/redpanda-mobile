@@ -201,6 +201,9 @@ const Map<String, int> directRandomUses = {
   '$_pkg/garlic/hop_selector.dart': 1,
   // The boot id of the diagnostics (`rp.boot_id`).
   'lib/services/field_diagnostics.dart': 1,
+  // Spreads the signs sent at the app start over time (default of an
+  // injectable Random); no id and no key comes from it.
+  'lib/services/sign_service.dart': 1,
 };
 
 /// Whether [target] (see [CryptoImportRule.target]) is a library of the
