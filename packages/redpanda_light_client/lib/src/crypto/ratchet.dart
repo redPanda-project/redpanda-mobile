@@ -68,6 +68,12 @@ class RatchetStateUpdate extends StateUpdate {
 /// per advance, at most [maxSkippedKeys] are retained per channel (oldest
 /// evicted first) and entries expire after [skippedKeyLifetime].
 ///
+/// For comparing words after pairing (`pairing.dart`) a session remembers
+/// the *binding*: a value derived from the first root key which the QR code
+/// does not give away, captured at the first DH step and never changed. The
+/// receiving chain before that step is the *opening chain*; whoever holds
+/// the QR code can derive its keys. Only [toStored] carries both.
+///
 /// Key deletion is best-effort: Dart cannot zeroize GC-managed memory, so
 /// "deletion" means the state object and its persisted row only ever contain
 /// the *current* keys (plus the bounded skipped-key store).
@@ -89,6 +95,11 @@ class RatchetSession {
   static const String _infoRoot = 'redpanda-fs-root';
   static const String _infoMessageKey = 'redpanda-fs-msg';
   static const String _infoChainStep = 'redpanda-fs-step';
+  static const String _infoBinding = 'redpanda-pairing-binding';
+
+  /// Null for a session which can never be compared: one stored before this
+  /// existed, or a stand-in for an unreadable state.
+  _Pairing? _pairing;
 
   Uint8List _rootKey;
   Uint8List _ownPrivateKey;
@@ -116,6 +127,7 @@ class RatchetSession {
     required this._recvCount,
     required this._prevSendCount,
     required this._skipped,
+    required this._pairing,
   });
 
   /// Initializes a fresh ratchet for a channel from its 32-byte `K_enc`.
@@ -123,10 +135,12 @@ class RatchetSession {
   /// [isChannelCreator] decides the role (see class docs); both sides must
   /// use their true role or their chains will not line up. In the app the
   /// creator is the device holding the channel auth private key; a device
-  /// that imported the channel via QR is the joiner.
+  /// that imported the channel via QR is the joiner. A session which is not
+  /// [pairable] never has a binding.
   static Future<RatchetSession> create({
     required List<int> channelKey,
     required bool isChannelCreator,
+    bool pairable = true,
   }) async {
     final suite = crypto.e2e;
     if (channelKey.length != suite.aead.keyLength) {
@@ -168,6 +182,7 @@ class RatchetSession {
         recvCount: 0,
         prevSendCount: 0,
         skipped: [],
+        pairing: pairable ? const _Pairing() : null,
       );
     }
 
@@ -185,6 +200,7 @@ class RatchetSession {
       recvCount: 0,
       prevSendCount: 0,
       skipped: [],
+      pairing: pairable ? _Pairing(openingKey: boot.publicKey.bytes) : null,
     );
   }
 
@@ -286,9 +302,58 @@ class RatchetSession {
     });
   }
 
+  /// Whether [payload] belongs to the opening chain, whose keys the QR code
+  /// gives away. Also true while the session cannot tell.
+  bool isOpening(List<int> payload) {
+    final opening = _pairing?.openingKey;
+    return opening == null ||
+        constantTimeEquals(
+          opening,
+          MessageCryptoV4.parseHeader(payload).ratchetPublicKey,
+        );
+  }
+
+  /// Drops the retained keys of the opening chain: its messages can no longer
+  /// be read, and nobody can inject one.
+  Future<void> forgetOpeningKeys() {
+    return _synchronized(() async {
+      final opening = _pairing?.openingKey;
+      if (opening == null) return;
+      _skipped.removeWhere(
+        (s) => constantTimeEquals(s.ratchetPublicKey, opening),
+      );
+    });
+  }
+
+  /// The binding held by a state persisted with [toStored]; null when there
+  /// is none or the state cannot be read.
+  static Uint8List? bindingOf(String? stored) {
+    if (stored == null) return null;
+    try {
+      return RatchetSession.fromJson(stored)._pairing?.binding;
+    } on FormatException {
+      return null;
+    }
+  }
+
   // -----------------------------------------------------------------------
   // Persistence
   // -----------------------------------------------------------------------
+
+  /// What the device persists: [toJson] and, for a session which can be
+  /// compared, the binding and the opening chain.
+  String toStored() {
+    final pairing = _pairing;
+    if (pairing == null) return toJson();
+    String? hex(Uint8List? bytes) => bytes == null ? null : HEX.encode(bytes);
+    return jsonEncode(<String, dynamic>{
+      ...jsonDecode(toJson()) as Map<String, dynamic>,
+      'pairing': {
+        'open': hex(pairing.openingKey),
+        'binding': hex(pairing.binding),
+      },
+    });
+  }
 
   /// Serializes the full session (including skipped message keys) to JSON
   /// for on-device persistence. Treat the result as key material.
@@ -318,8 +383,8 @@ class RatchetSession {
     });
   }
 
-  /// Restores a session persisted with [toJson]. Throws [FormatException]
-  /// on malformed input.
+  /// Restores a session persisted with [toStored] or [toJson]. Throws
+  /// [FormatException] on malformed input.
   factory RatchetSession.fromJson(String json) {
     try {
       final Object? decoded = jsonDecode(json);
@@ -332,7 +397,28 @@ class RatchetSession {
           ? Uint8List.fromList(HEX.decode(decoded[field] as String))
           : null;
 
+      final Object? pairing = decoded['pairing'];
+      Uint8List? pairingBytes(String field) {
+        final hex = (pairing as Map<String, dynamic>)[field] as String?;
+        if (hex == null) return null;
+        final value = Uint8List.fromList(HEX.decode(hex));
+        if (value.length != 32) {
+          throw const FormatException('malformed ratchet state');
+        }
+        return value;
+      }
+
       return RatchetSession._(
+        // A creator who has not heard from the joiner yet has its first step
+        // ahead, whenever its state was written.
+        pairing: pairing != null
+            ? _Pairing(
+                openingKey: pairingBytes('open'),
+                binding: pairingBytes('binding'),
+              )
+            : decoded['remotePub'] == null
+            ? const _Pairing()
+            : null,
         rootKey: bytes('rk'),
         ownPrivateKey: bytes('ownPriv'),
         ownPublicKey: bytes('ownPub'),
@@ -438,6 +524,7 @@ class _Mutation {
   Uint8List? recvChainKey;
   int recvCount;
   int prevSendCount;
+  _Pairing? pairing;
   final List<_SkippedKey> newSkipped = [];
 
   _Mutation(RatchetSession s)
@@ -449,7 +536,8 @@ class _Mutation {
       sendCount = s._sendCount,
       recvChainKey = s._recvChainKey,
       recvCount = s._recvCount,
-      prevSendCount = s._prevSendCount;
+      prevSendCount = s._prevSendCount,
+      pairing = s._pairing;
 
   /// Advances the receiving chain to [until], storing the skipped message
   /// keys so late deliveries remain decryptable.
@@ -485,6 +573,8 @@ class _Mutation {
   /// the receiving chain, generates a new own keypair and re-keys the
   /// sending chain (post-compromise security).
   Future<void> dhRatchetStep(Uint8List newRemotePublicKey) async {
+    final previousRemote = remotePublicKey;
+    final previousOwnPublicKey = ownPublicKey;
     prevSendCount = sendCount;
     sendCount = 0;
     recvCount = 0;
@@ -512,6 +602,48 @@ class _Mutation {
     );
     rootKey = rootAfterSend;
     sendChainKey = sendChain;
+
+    final before = pairing;
+    if (before == null || before.binding != null) return;
+    // The first step. R2, the first root key the QR code does not give away,
+    // is the creator's sending root and the joiner's receiving root.
+    if (previousRemote == null) {
+      pairing = _Pairing(
+        openingKey: Uint8List.fromList(newRemotePublicKey),
+        binding: await _binding(
+          rootAfterSend,
+          newRemotePublicKey,
+          ownPublicKey,
+        ),
+      );
+    } else if (before.openingKey != null &&
+        constantTimeEquals(previousRemote, before.openingKey!)) {
+      pairing = _Pairing(
+        openingKey: before.openingKey,
+        binding: await _binding(
+          rootAfterRecv,
+          previousOwnPublicKey,
+          newRemotePublicKey,
+        ),
+      );
+    }
+  }
+
+  static Future<Uint8List> _binding(
+    Uint8List root,
+    List<int> joinerKey,
+    List<int> creatorKey,
+  ) {
+    return crypto.e2e.kdf.derive(
+      ikm: root,
+      salt: const [],
+      info: [
+        ...latin1Bytes(RatchetSession._infoBinding),
+        ...joinerKey,
+        ...creatorKey,
+      ],
+      length: 32,
+    );
   }
 
   void commit(RatchetSession s) {
@@ -525,7 +657,16 @@ class _Mutation {
     s._recvCount = recvCount;
     s._prevSendCount = prevSendCount;
     s._skipped.addAll(newSkipped);
+    s._pairing = pairing;
   }
+}
+
+class _Pairing {
+  /// The sender key of the opening chain; null until the creator has one.
+  final Uint8List? openingKey;
+  final Uint8List? binding;
+
+  const _Pairing({this.openingKey, this.binding});
 }
 
 /// A message key retained for a message that was skipped over (out-of-order
