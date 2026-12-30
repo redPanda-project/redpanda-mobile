@@ -33,6 +33,7 @@ void main() {
               encryptionKey: '',
               authPublicKey: '',
               openCode: false,
+              nameByHand: false,
             ),
           ),
         ),

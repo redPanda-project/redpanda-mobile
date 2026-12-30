@@ -156,13 +156,7 @@ class RatchetSession {
       info: latin1Bytes(_infoRootInit),
       length: _chainKeyLength,
     );
-    final bootSeed = await suite.kdf.derive(
-      ikm: channelKey,
-      salt: const [],
-      info: latin1Bytes(_infoBootRatchet),
-      length: suite.dh.privateKeyLength,
-    );
-    final boot = await suite.dh.deriveKeyPair(bootSeed, '');
+    final boot = await _bootKeyPair(channelKey);
     final bootChain = await suite.kdf.derive(
       ikm: channelKey,
       salt: const [],
@@ -299,6 +293,20 @@ class RatchetSession {
       next.commit(this);
       _pruneSkipped();
       return ChannelMessage.decode(plaintext);
+    });
+  }
+
+  /// Whether something was received and the next [encrypt] therefore uses a
+  /// chain which [channelKey] alone, the content of the QR code, does not
+  /// open. False in every doubt.
+  Future<bool> sendsBeyondCode(List<int> channelKey) {
+    return _synchronized(() async {
+      final remote = _remotePublicKey;
+      if (remote == null || _recvCount == 0) return false;
+      // The joiner's chains rest on the bootstrap key until the creator has
+      // answered with a key of its own.
+      final boot = await _bootKeyPair(channelKey);
+      return !constantTimeEquals(remote, boot.publicKey.bytes);
     });
   }
 
@@ -452,6 +460,17 @@ class RatchetSession {
   // -----------------------------------------------------------------------
   // Internals
   // -----------------------------------------------------------------------
+
+  static Future<CryptoKeyPair> _bootKeyPair(List<int> channelKey) async {
+    final suite = crypto.e2e;
+    final seed = await suite.kdf.derive(
+      ikm: channelKey,
+      salt: const [],
+      info: latin1Bytes(_infoBootRatchet),
+      length: suite.dh.privateKeyLength,
+    );
+    return suite.dh.deriveKeyPair(seed, '');
+  }
 
   Future<T> _synchronized<T>(Future<T> Function() action) {
     final result = _pending.then((_) => action());

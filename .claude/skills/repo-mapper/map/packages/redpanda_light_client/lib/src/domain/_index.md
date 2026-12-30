@@ -29,6 +29,7 @@
 * 📄 **oh_mailbox_update.dart** — `OhMailboxUpdate`: Cursor-/Expiry-Änderung eines eigenen OHs.
 
 * 📄 **oh_registration.dart** — `OHRegistration`: registrierter eigener Outbound Handle.
+* 📄 **contact_name_update.dart** — `ContactNameUpdate`: der Name, den sich ein Einzelkontakt selbst gibt (roh, die App bereinigt ihn), vor der Nachricht oder Kopplungszahl, die ihn brachte.
 * 📄 **pairing_received.dart** — `PairingReceived`: eingegangene Nachricht des Wortvergleichs (nach dem Ratchet-Stand desselben Abrufs).
 
 * 📄 **picture_reference.dart** — `PictureReference`, `PictureReport`: strenge Codecs für Bildverweis und Rückmeldung des Empfängers, mit den Grenzen (`PictureLimits`).

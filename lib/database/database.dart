@@ -82,6 +82,9 @@ class Channels extends Table {
   // Made by "My code" and not yet named: reused while nobody has used it.
   BoolColumn get openCode => boolean().withDefault(const Constant(false))();
 
+  // Given by the user, so a name the contact sends does not replace it.
+  BoolColumn get nameByHand => boolean().withDefault(const Constant(false))();
+
   // The comparison of words after pairing (`PairingRecord`). Null: this chat
   // cannot be compared.
   TextColumn get pairing => text().nullable()();
@@ -406,7 +409,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 24;
+  static const int currentSchemaVersion = 25;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -711,6 +714,14 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(channels, channels.pairing);
           }
         }
+        if (from < 25 && to >= 25) {
+          // Where a name comes from — non-destructive. Below v17 `channels`
+          // was just created with it, and is empty.
+          if (from >= 17) {
+            await m.addColumn(channels, channels.nameByHand);
+            await m.database.customStatement(namesByHand);
+          }
+        }
       }),
     );
   }
@@ -719,6 +730,10 @@ class AppDatabase extends _$AppDatabase {
   static const String readAllStored =
       'INSERT INTO chat_states (conversation_id, read_up_to) '
       'SELECT conversation_id, MAX(id) FROM messages GROUP BY conversation_id';
+
+  /// Every name there is was typed, except the placeholder.
+  static const String namesByHand =
+      "UPDATE channels SET name_by_hand = 1 WHERE label <> 'New contact'";
 
   /// Sets `is_admin` from the own member entry, in groups with a key.
   static const String adminFromOwnEntry =

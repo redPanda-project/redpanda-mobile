@@ -479,6 +479,21 @@ class $ChannelsTable extends Channels
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _nameByHandMeta = const VerificationMeta(
+    'nameByHand',
+  );
+  @override
+  late final GeneratedColumn<bool> nameByHand = GeneratedColumn<bool>(
+    'name_by_hand',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("name_by_hand" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   static const VerificationMeta _pairingMeta = const VerificationMeta(
     'pairing',
   );
@@ -506,6 +521,7 @@ class $ChannelsTable extends Channels
     ratchetState,
     pendingRgb,
     openCode,
+    nameByHand,
     pairing,
   ];
   @override
@@ -642,6 +658,15 @@ class $ChannelsTable extends Channels
         openCode.isAcceptableOrUnknown(data['open_code']!, _openCodeMeta),
       );
     }
+    if (data.containsKey('name_by_hand')) {
+      context.handle(
+        _nameByHandMeta,
+        nameByHand.isAcceptableOrUnknown(
+          data['name_by_hand']!,
+          _nameByHandMeta,
+        ),
+      );
+    }
     if (data.containsKey('pairing')) {
       context.handle(
         _pairingMeta,
@@ -713,6 +738,10 @@ class $ChannelsTable extends Channels
         DriftSqlType.bool,
         data['${effectivePrefix}open_code'],
       )!,
+      nameByHand: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}name_by_hand'],
+      )!,
       pairing: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}pairing'],
@@ -748,6 +777,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
   final String? ratchetState;
   final String? pendingRgb;
   final bool openCode;
+  final bool nameByHand;
   final String? pairing;
   const ChannelRow({
     required this.conversationId,
@@ -764,6 +794,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
     this.ratchetState,
     this.pendingRgb,
     required this.openCode,
+    required this.nameByHand,
     this.pairing,
   });
   @override
@@ -801,6 +832,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
       map['pending_rgb'] = Variable<String>(pendingRgb);
     }
     map['open_code'] = Variable<bool>(openCode);
+    map['name_by_hand'] = Variable<bool>(nameByHand);
     if (!nullToAbsent || pairing != null) {
       map['pairing'] = Variable<String>(pairing);
     }
@@ -841,6 +873,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
           ? const Value.absent()
           : Value(pendingRgb),
       openCode: Value(openCode),
+      nameByHand: Value(nameByHand),
       pairing: pairing == null && nullToAbsent
           ? const Value.absent()
           : Value(pairing),
@@ -871,6 +904,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
       ratchetState: serializer.fromJson<String?>(json['ratchetState']),
       pendingRgb: serializer.fromJson<String?>(json['pendingRgb']),
       openCode: serializer.fromJson<bool>(json['openCode']),
+      nameByHand: serializer.fromJson<bool>(json['nameByHand']),
       pairing: serializer.fromJson<String?>(json['pairing']),
     );
   }
@@ -896,6 +930,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
       'ratchetState': serializer.toJson<String?>(ratchetState),
       'pendingRgb': serializer.toJson<String?>(pendingRgb),
       'openCode': serializer.toJson<bool>(openCode),
+      'nameByHand': serializer.toJson<bool>(nameByHand),
       'pairing': serializer.toJson<String?>(pairing),
     };
   }
@@ -915,6 +950,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
     Value<String?> ratchetState = const Value.absent(),
     Value<String?> pendingRgb = const Value.absent(),
     bool? openCode,
+    bool? nameByHand,
     Value<String?> pairing = const Value.absent(),
   }) => ChannelRow(
     conversationId: conversationId ?? this.conversationId,
@@ -943,6 +979,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
     ratchetState: ratchetState.present ? ratchetState.value : this.ratchetState,
     pendingRgb: pendingRgb.present ? pendingRgb.value : this.pendingRgb,
     openCode: openCode ?? this.openCode,
+    nameByHand: nameByHand ?? this.nameByHand,
     pairing: pairing.present ? pairing.value : this.pairing,
   );
   ChannelRow copyWithCompanion(ChannelsCompanion data) {
@@ -983,6 +1020,9 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
           ? data.pendingRgb.value
           : this.pendingRgb,
       openCode: data.openCode.present ? data.openCode.value : this.openCode,
+      nameByHand: data.nameByHand.present
+          ? data.nameByHand.value
+          : this.nameByHand,
       pairing: data.pairing.present ? data.pairing.value : this.pairing,
     );
   }
@@ -1004,6 +1044,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
           ..write('ratchetState: $ratchetState, ')
           ..write('pendingRgb: $pendingRgb, ')
           ..write('openCode: $openCode, ')
+          ..write('nameByHand: $nameByHand, ')
           ..write('pairing: $pairing')
           ..write(')'))
         .toString();
@@ -1025,6 +1066,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
     ratchetState,
     pendingRgb,
     openCode,
+    nameByHand,
     pairing,
   );
   @override
@@ -1045,6 +1087,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
           other.ratchetState == this.ratchetState &&
           other.pendingRgb == this.pendingRgb &&
           other.openCode == this.openCode &&
+          other.nameByHand == this.nameByHand &&
           other.pairing == this.pairing);
 }
 
@@ -1063,6 +1106,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
   final Value<String?> ratchetState;
   final Value<String?> pendingRgb;
   final Value<bool> openCode;
+  final Value<bool> nameByHand;
   final Value<String?> pairing;
   final Value<int> rowid;
   const ChannelsCompanion({
@@ -1080,6 +1124,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     this.ratchetState = const Value.absent(),
     this.pendingRgb = const Value.absent(),
     this.openCode = const Value.absent(),
+    this.nameByHand = const Value.absent(),
     this.pairing = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -1098,6 +1143,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     this.ratchetState = const Value.absent(),
     this.pendingRgb = const Value.absent(),
     this.openCode = const Value.absent(),
+    this.nameByHand = const Value.absent(),
     this.pairing = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : conversationId = Value(conversationId),
@@ -1119,6 +1165,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     Expression<String>? ratchetState,
     Expression<String>? pendingRgb,
     Expression<bool>? openCode,
+    Expression<bool>? nameByHand,
     Expression<String>? pairing,
     Expression<int>? rowid,
   }) {
@@ -1139,6 +1186,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
       if (ratchetState != null) 'ratchet_state': ratchetState,
       if (pendingRgb != null) 'pending_rgb': pendingRgb,
       if (openCode != null) 'open_code': openCode,
+      if (nameByHand != null) 'name_by_hand': nameByHand,
       if (pairing != null) 'pairing': pairing,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1159,6 +1207,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     Value<String?>? ratchetState,
     Value<String?>? pendingRgb,
     Value<bool>? openCode,
+    Value<bool>? nameByHand,
     Value<String?>? pairing,
     Value<int>? rowid,
   }) {
@@ -1179,6 +1228,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
       ratchetState: ratchetState ?? this.ratchetState,
       pendingRgb: pendingRgb ?? this.pendingRgb,
       openCode: openCode ?? this.openCode,
+      nameByHand: nameByHand ?? this.nameByHand,
       pairing: pairing ?? this.pairing,
       rowid: rowid ?? this.rowid,
     );
@@ -1231,6 +1281,9 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     if (openCode.present) {
       map['open_code'] = Variable<bool>(openCode.value);
     }
+    if (nameByHand.present) {
+      map['name_by_hand'] = Variable<bool>(nameByHand.value);
+    }
     if (pairing.present) {
       map['pairing'] = Variable<String>(pairing.value);
     }
@@ -1257,6 +1310,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
           ..write('ratchetState: $ratchetState, ')
           ..write('pendingRgb: $pendingRgb, ')
           ..write('openCode: $openCode, ')
+          ..write('nameByHand: $nameByHand, ')
           ..write('pairing: $pairing, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -7488,6 +7542,7 @@ typedef $$ChannelsTableCreateCompanionBuilder =
       Value<String?> ratchetState,
       Value<String?> pendingRgb,
       Value<bool> openCode,
+      Value<bool> nameByHand,
       Value<String?> pairing,
       Value<int> rowid,
     });
@@ -7507,6 +7562,7 @@ typedef $$ChannelsTableUpdateCompanionBuilder =
       Value<String?> ratchetState,
       Value<String?> pendingRgb,
       Value<bool> openCode,
+      Value<bool> nameByHand,
       Value<String?> pairing,
       Value<int> rowid,
     });
@@ -7638,6 +7694,11 @@ class $$ChannelsTableFilterComposer
 
   ColumnFilters<bool> get openCode => $composableBuilder(
     column: $table.openCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get nameByHand => $composableBuilder(
+    column: $table.nameByHand,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -7776,6 +7837,11 @@ class $$ChannelsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get nameByHand => $composableBuilder(
+    column: $table.nameByHand,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get pairing => $composableBuilder(
     column: $table.pairing,
     builder: (column) => ColumnOrderings(column),
@@ -7854,6 +7920,11 @@ class $$ChannelsTableAnnotationComposer
 
   GeneratedColumn<bool> get openCode =>
       $composableBuilder(column: $table.openCode, builder: (column) => column);
+
+  GeneratedColumn<bool> get nameByHand => $composableBuilder(
+    column: $table.nameByHand,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<String> get pairing =>
       $composableBuilder(column: $table.pairing, builder: (column) => column);
@@ -7951,6 +8022,7 @@ class $$ChannelsTableTableManager
                 Value<String?> ratchetState = const Value.absent(),
                 Value<String?> pendingRgb = const Value.absent(),
                 Value<bool> openCode = const Value.absent(),
+                Value<bool> nameByHand = const Value.absent(),
                 Value<String?> pairing = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChannelsCompanion(
@@ -7968,6 +8040,7 @@ class $$ChannelsTableTableManager
                 ratchetState: ratchetState,
                 pendingRgb: pendingRgb,
                 openCode: openCode,
+                nameByHand: nameByHand,
                 pairing: pairing,
                 rowid: rowid,
               ),
@@ -7987,6 +8060,7 @@ class $$ChannelsTableTableManager
                 Value<String?> ratchetState = const Value.absent(),
                 Value<String?> pendingRgb = const Value.absent(),
                 Value<bool> openCode = const Value.absent(),
+                Value<bool> nameByHand = const Value.absent(),
                 Value<String?> pairing = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChannelsCompanion.insert(
@@ -8004,6 +8078,7 @@ class $$ChannelsTableTableManager
                 ratchetState: ratchetState,
                 pendingRgb: pendingRgb,
                 openCode: openCode,
+                nameByHand: nameByHand,
                 pairing: pairing,
                 rowid: rowid,
               ),

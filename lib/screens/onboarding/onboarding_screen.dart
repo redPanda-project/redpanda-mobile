@@ -73,7 +73,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'People who scan your code see this name.',
+            'Your contacts see this name.',
             style: TextStyle(fontSize: 14, color: AppColors.of(context).soft),
           ),
           const SizedBox(height: 16),

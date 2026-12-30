@@ -10,6 +10,8 @@ import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/crypto_state_store.dart';
 import 'package:redpanda/services/group_service.dart';
@@ -53,6 +55,7 @@ class MessageSyncService {
   final _newMessageController = StreamController<NewMessage>.broadcast();
   StreamSubscription<DecryptedMessage>? _messageSub;
   StreamSubscription<StateUpdate>? _stateSub;
+  StreamSubscription<String?>? _ownNameSub;
   StreamSubscription<List<String>>? _conversationIdsSub;
 
   /// Channel ids already handed to the network worker in this app run (T111).
@@ -132,6 +135,13 @@ class MessageSyncService {
         ),
       ),
     );
+    // At the start and on every change, from the settings or the first start.
+    _ownNameSub ??= ProfileRepository(_db).watchOwnName().distinct().listen((
+      name,
+    ) {
+      final own = limitOwnName(name ?? '');
+      _client.setOwnName(own.isEmpty ? null : own);
+    });
     // ONE subscription for every state change; the dispatch below decides
     // what a given update persists. A new state event costs one `case` here
     // and nothing anywhere else in the isolate/protocol/facade plumbing.
@@ -185,6 +195,10 @@ class MessageSyncService {
       case RatchetStateUpdate():
         await handleRatchetStateUpdate(update);
         await pairing?.onRatchetState(update.channelId);
+      case ContactNameUpdate():
+        await DriftChannelRepository(
+          _db,
+        ).takeContactName(update.channelId, update.name);
       case PairingReceived():
         await pairing?.onReceived(update);
       case GarlicSessionUpdate():
@@ -232,9 +246,11 @@ class MessageSyncService {
     disposeCryptoState();
     await _messageSub?.cancel();
     await _stateSub?.cancel();
+    await _ownNameSub?.cancel();
     await _conversationIdsSub?.cancel();
     _messageSub = null;
     _stateSub = null;
+    _ownNameSub = null;
     _conversationIdsSub = null;
     // Drain what is still queued: the subscriptions are gone, so no new link
     // can be appended, and callers (tests, app teardown) may close the

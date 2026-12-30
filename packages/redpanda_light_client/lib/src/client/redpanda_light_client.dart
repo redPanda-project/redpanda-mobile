@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:collection';
 import 'dart:io';
 import 'dart:math';
@@ -21,6 +22,7 @@ import 'package:redpanda_light_client/src/client/mailbox_requests.dart';
 import 'package:redpanda_light_client/src/crypto/identity/bundle_verifier.dart';
 import 'package:redpanda_light_client/src/crypto/identity/fingerprint.dart';
 import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
+import 'package:redpanda_light_client/src/domain/contact_name_update.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
@@ -3330,6 +3332,7 @@ class RedPandaLightClient implements RedPandaClient {
     }
     // A live session is always at least as advanced as any persisted state,
     // so re-registrations never replace it.
+    if (!isChannelCreator) _scannedChannels.add(channelId);
     _ratchetSessions.putIfAbsent(channelId, () async {
       if (ratchetState != null) {
         try {
@@ -3563,6 +3566,30 @@ class RedPandaLightClient implements RedPandaClient {
     return true;
   }
 
+  String? _ownName;
+
+  /// Channels whose QR code this device scanned.
+  final Set<String> _scannedChannels = {};
+
+  @override
+  void setOwnName(String? name) => _ownName = name;
+
+  /// The own name, if the message [session] encrypts next may carry it.
+  Future<String?> _nameToAttach(
+    String channelId,
+    RatchetSession session,
+  ) async {
+    final name = _ownName;
+    final key = _channelEncryptionKeys[channelId];
+    if (name == null ||
+        name.isEmpty ||
+        utf8.encode(name).length > maxSenderNameBytes ||
+        key == null) {
+      return null;
+    }
+    return await session.sendsBeyondCode(key) ? name : null;
+  }
+
   @override
   Future<String> sendMessage(
     String channelId,
@@ -3635,12 +3662,14 @@ class RedPandaLightClient implements RedPandaClient {
     }
     _dropSunsetReplyBlock(channelId);
     final timestampMs = sentAtMs ?? DateTime.now().millisecondsSinceEpoch;
-    ChannelMessage messageWith(ReverseGarlicBlock? reply) => ChannelMessage(
-      messageId: messageIdBytes,
-      timestampMs: timestampMs,
-      content: content,
-      replyPath: reply?.serialize(),
-    );
+    ChannelMessage messageWith(ReverseGarlicBlock? reply, [String? name]) =>
+        ChannelMessage(
+          messageId: messageIdBytes,
+          timestampMs: timestampMs,
+          content: content,
+          replyPath: reply?.serialize(),
+          senderName: name,
+        );
     final rgb = _fitOwnRgb(channelId, _buildOwnRgb(channelId), messageWith);
     if (rgb != null) _commitOwnRgb(channelId, rgb);
     lastOwnRgbShape = rgb == null
@@ -3648,8 +3677,19 @@ class RedPandaLightClient implements RedPandaClient {
         : _endsAtOwnHost(channelId, rgb.hops)
         ? OwnReplyPathShape.hostClosed
         : OwnReplyPathShape.open;
-    final channelMessage = messageWith(rgb);
+    var channelMessage = messageWith(rgb);
     final session = await _ratchetSessions[channelId]!;
+    final name = await _nameToAttach(channelId, session);
+    if (name != null) {
+      ({_RouteKind kind, bool acked}) routeOf(ChannelMessage message) =>
+          _routeFor(
+            channelId,
+            MessageCryptoV4.minPayloadLength + message.encode().length,
+          );
+      // The name costs a message neither its place in one cell nor the R-ACK.
+      final named = messageWith(rgb, name);
+      if (routeOf(named) == routeOf(channelMessage)) channelMessage = named;
+    }
     final payload = await session.encrypt(channelMessage, channelId);
     if (_unregistrations[channelId] != removals) {
       throw StateError('sendMessage: channel $channelId was removed');
@@ -7857,6 +7897,17 @@ class RedPandaLightClient implements RedPandaClient {
     final pairings = <PairingReceived>[];
     final ackedMessageIds = <Uint8List>[];
     final ackedGroupMessageIds = <Uint8List>[];
+    // The name of the newest accepted message of this batch that has one.
+    String? peerName;
+    void takeName(ChannelMessage message) {
+      final name = message.senderName;
+      if (name != null &&
+          name.isNotEmpty &&
+          utf8.encode(name).length <= maxSenderNameBytes) {
+        peerName = name;
+      }
+    }
+
     RatchetSession? session;
     var ratchetAdvanced = false;
     var garlicStateChanged = false;
@@ -8022,6 +8073,7 @@ class RedPandaLightClient implements RedPandaClient {
               diag.drop('pairing_refused');
               continue;
             }
+            if (pairing.nonce != null) takeName(channelMessage);
             pairings.add(
               PairingReceived(
                 channelId: oh.channelId!,
@@ -8097,6 +8149,7 @@ class RedPandaLightClient implements RedPandaClient {
           if (_storeReplyPath(oh.channelId!, channelMessage.replyPath)) {
             garlicStateChanged = true;
           }
+          takeName(channelMessage);
           messages.add(
             DecryptedMessage(
               id: _hexEncode(channelMessage.messageId),
@@ -8124,6 +8177,10 @@ class RedPandaLightClient implements RedPandaClient {
     if (gone()) return [];
     if (ratchetAdvanced && session != null) {
       _emitRatchetState(oh.channelId!, session);
+    }
+    // Before what brought it: the app shows the contact by this name.
+    if (peerName case final name?) {
+      _emitState(ContactNameUpdate(channelId: oh.channelId!, name: name));
     }
     // After the ratchet state: the receiver reads the binding from it.
     if (pairings.isNotEmpty) _notePollActivity();
@@ -8502,6 +8559,7 @@ class RedPandaLightClient implements RedPandaClient {
     _channelCounterpartOhIds.remove(channelId);
     _channelCounterpartOhEndpoints.remove(channelId);
     _ratchetSessions.remove(channelId);
+    _scannedChannels.remove(channelId);
     _pendingRgbs.remove(channelId);
     _sessionTagStore.removeChannel(channelId);
     _ackTagStore.removeChannel(channelId);
@@ -9090,14 +9148,19 @@ class RedPandaLightClient implements RedPandaClient {
     }
     // the answer is expected soon
     _notePollActivity();
+    final messageId = crypto.random.bytes(16);
+    final session = await sessionFuture;
     final message = ChannelMessage(
-      messageId: crypto.random.bytes(16),
+      messageId: messageId,
       timestampMs: DateTime.now().millisecondsSinceEpoch,
       content: '',
       pairingCommit: pairing.commit,
       pairingNonce: pairing.nonce,
+      // Only the scanner's number carries it; with it still far below a cell.
+      senderName: pairing.nonce != null && _scannedChannels.contains(channelId)
+          ? await _nameToAttach(channelId, session)
+          : null,
     );
-    final session = await sessionFuture;
     final payload = await session.encrypt(message, channelId);
     if (_unregistrations[channelId] != removals) {
       throw PairingSendException(channelId, 'removed', encrypted: true);

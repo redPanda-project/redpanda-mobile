@@ -559,6 +559,13 @@ void main() {
           field == 'privateKeyBytes' ? 'keypair' : field,
       };
 
+      client.setOwnName('own-name');
+      await reaches<CmdSetOwnName>(
+        'setOwnName',
+        {'name': 'own-name'},
+        ['name'],
+      );
+
       client.restoreNodeScores(const [
         NodeScore(
           nodeIdHex: 'ab',

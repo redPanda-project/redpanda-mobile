@@ -301,6 +301,27 @@ void main() {
       );
     });
 
+    test('a name a contact sends replaces only one nobody typed', () async {
+      final channel = await Channel.generate('New contact');
+      await repo.addOpenCode(channel);
+      Future<ChannelRow> row() => db.select(db.channels).getSingle();
+
+      for (final none in ['\u200B', 'New contact', ' New\ncontact ']) {
+        await repo.takeContactName(channel.id, none);
+      }
+      expect((await row()).openCode, isTrue);
+
+      await repo.takeContactName(channel.id, 'Nora');
+      expect((await row()).label, 'Nora');
+      expect((await row()).openCode, isFalse);
+      expect((await row()).nameByHand, isFalse);
+
+      await repo.setName(channel.id, 'Aunt');
+      expect((await row()).nameByHand, isTrue);
+      await repo.takeContactName(channel.id, 'Nora');
+      expect((await row()).label, 'Aunt');
+    });
+
     test('watchChannels emits the current channel list', () async {
       await repo.addChannel(await Channel.generate('Streamed'));
 

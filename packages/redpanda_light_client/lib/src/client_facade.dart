@@ -62,6 +62,12 @@ abstract class RedPandaClient {
     int? sentAtMs,
   });
 
+  /// The name this user goes by, or null. From then on it goes along with
+  /// every 1:1 chat message and with the scanner's pairing number, once the
+  /// ratchet of the chat no longer rests on the QR code; a message with no
+  /// room for it goes without. A received one is a [ContactNameUpdate].
+  void setOwnName(String? name);
+
   /// Adds a peer address (host:port) to the connection pool.
   Future<void> addPeer(String address);
 

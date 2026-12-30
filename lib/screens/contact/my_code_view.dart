@@ -33,6 +33,9 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
   bool _ready = false;
   bool _used = false;
   bool _askName = false;
+
+  /// The code was used while something else was looked at.
+  bool _toWords = false;
   bool _failed = false;
   StreamSubscription<bool>? _usedSubscription;
   StreamSubscription<bool>? _readySubscription;
@@ -105,13 +108,14 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
       debugPrint('Reading the comparison failed (${e.runtimeType})');
     }
     if (!mounted) return;
-    if (compare &&
-        widget.shown &&
-        (ModalRoute.of(context)?.isCurrent ?? true)) {
-      context.pushReplacement('/channels/$id/words');
-    } else {
-      setState(() => _askName = true);
-    }
+    // The words bring the name; it is asked there if none has come.
+    setState(() {
+      if (compare) {
+        _toWords = true;
+      } else {
+        _askName = true;
+      }
+    });
   }
 
   @override
@@ -132,9 +136,20 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
     });
     final colors = AppColors.of(context);
     final data = _qrData;
+    if (_toWords &&
+        widget.shown &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      _toWords = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          context.pushReplacement('/channels/${_channel!.id}/words');
+        }
+      });
+    }
     if (_askName) {
       return ContactNamePrompt(
         conversationId: _channel!.id,
+        shown: widget.shown,
         onSaved: () => context.pushReplacement('/chat/${_channel!.id}'),
       );
     }

@@ -45,6 +45,7 @@
 /// | 22 | —         | several admins: six columns on group_channels        |
 /// | 23 | —         | chat_states, channels.open_code, indexes on messages |
 /// | 24 | —         | channels.pairing                                    |
+/// | 25 | —         | channels.name_by_hand                               |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -319,6 +320,10 @@ const _steps = <int, List<String>>{
     'CREATE INDEX idx_messages_status ON messages (status)',
   ],
   24: <String>['ALTER TABLE channels ADD COLUMN pairing TEXT NULL'],
+  25: <String>[
+    'ALTER TABLE channels ADD COLUMN name_by_hand INTEGER NOT NULL DEFAULT 0 '
+        'CHECK (name_by_hand IN (0, 1))',
+  ],
 };
 
 /// The lowest schema version a real database can have (see the library doc).

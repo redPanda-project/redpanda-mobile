@@ -153,7 +153,7 @@ class _NameCard extends ConsumerWidget {
             color: colors.ink,
           ),
         ),
-        subtitle: const Text('People who scan your code see this name'),
+        subtitle: const Text('Your contacts see this name'),
         onTap: () => _change(context, ref, name),
       ),
     );

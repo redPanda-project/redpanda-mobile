@@ -179,6 +179,12 @@ class FakeRedPandaClient implements RedPandaClient {
   @override
   Stream<StateUpdate> get stateUpdates => stateController.stream;
 
+  /// The names handed over, in order.
+  final List<String?> ownNames = [];
+
+  @override
+  void setOwnName(String? name) => ownNames.add(name);
+
   @override
   void restoreNodeScores(List<NodeScore> scores) {
     restoredNodeScores.addAll(scores);
