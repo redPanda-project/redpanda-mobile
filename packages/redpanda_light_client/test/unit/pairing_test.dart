@@ -174,6 +174,9 @@ Future<void> disturb(
   }
 }
 
+/// Hundreds of seeds with real key steps take a while on a slow machine.
+const manySeeds = Timeout(Duration(minutes: 3));
+
 void main() {
   test('both sides end with the same words', () async {
     final joiner = await Side.create(isCreator: false);
@@ -202,6 +205,7 @@ void main() {
         expect(joiner.state.failed || creator.state.failed, isFalse);
       }
     },
+    timeout: manySeeds,
   );
 
   test('messages sent but not stored never lead to different words', () async {
@@ -218,7 +222,7 @@ void main() {
       }
     }
     expect(both, greaterThan(100));
-  });
+  }, timeout: manySeeds);
 
   test(
     'somebody in between, holding the QR secret, gives different words',
