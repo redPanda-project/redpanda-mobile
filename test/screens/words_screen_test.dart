@@ -29,6 +29,9 @@ class _Pairing extends PairingService {
   final _changes = StreamController<PairingView>.broadcast();
   final confirmed = <String>[];
 
+  /// Holds back the saving of "Yes".
+  Completer<void>? saving;
+
   void show(PairingView next) => _changes.add(view = next);
 
   @override
@@ -42,8 +45,21 @@ class _Pairing extends PairingService {
   });
 
   @override
-  Future<void> confirmCompared(String conversationId) async =>
-      confirmed.add(conversationId);
+  Future<void> confirmCompared(String conversationId) async {
+    await saving?.future;
+    confirmed.add(conversationId);
+  }
+}
+
+/// Holds back the removal of a chat.
+class _Client extends FakeRedPandaClient {
+  Completer<void>? removing;
+
+  @override
+  Future<void> removeChannel(String channelId) async {
+    await removing?.future;
+    await super.removeChannel(channelId);
+  }
 }
 
 final _words = PairingWords(
@@ -54,7 +70,7 @@ final _words = PairingWords(
 
 void main() {
   late AppDatabase db;
-  late FakeRedPandaClient client;
+  late _Client client;
   late _Pairing pairing;
   late ProviderContainer container;
   late GoRouter router;
@@ -95,7 +111,7 @@ void main() {
     bool creator = false,
   }) async {
     db = createTestDatabase();
-    client = FakeRedPandaClient();
+    client = _Client();
     await db
         .into(db.users)
         .insert(UsersCompanion.insert(uuid: 'me', username: 'Ben'));
@@ -236,6 +252,15 @@ void main() {
     expect(find.text('Yes, the same'), findsOneWidget);
     await tap(tester, find.text('No, it is different'));
     await tap(tester, find.text('Remove and start again'));
+    expect(find.text('Remove Mia?'), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+    expect(find.text('Do not write anything yet'), findsOneWidget);
+    expect(
+      (await tester.runAsync(() => db.select(db.channels).get()))!,
+      hasLength(1),
+    );
+    await tap(tester, find.text('Remove and start again'));
+    await tap(tester, find.text('Remove'));
     expect(pageStack(router), ['/', '/channels/join']);
     expect(
       (await tester.runAsync(() => db.select(db.channels).get()))!,
@@ -327,6 +352,113 @@ void main() {
     expect(pageStack(router), ['/', '/channels/create']);
     await tap(tester, find.text('My code'));
     expect(find.text('Who scanned your code?'), findsOneWidget);
+    await end(tester);
+  });
+
+  for (final second in ['No, it is different', 'Yes, the same']) {
+    testWidgets('a second tap at the place of "$second" does nothing', (
+      tester,
+    ) async {
+      await start(tester);
+      pairing.view = _words;
+      await open(tester);
+      final first = tester.getCenter(find.text('No, it is different'));
+      final next = tester.getCenter(find.text(second));
+      await tester.tapAt(first);
+      await tester.pump(const Duration(milliseconds: 100));
+      // There is a button of the red page under the finger now.
+      expect(
+        find
+            .byType(OutlinedButton)
+            .evaluate()
+            .any((e) => tester.getRect(find.byWidget(e.widget)).contains(next)),
+        isTrue,
+      );
+      await tester.tapAt(next);
+      await settle(tester);
+      expect(find.text('Do not write anything yet'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        (await tester.runAsync(() => db.select(db.channels).get()))!,
+        hasLength(1),
+      );
+      await end(tester);
+    });
+  }
+
+  testWidgets('while "Yes" is saved, "No" does nothing', (tester) async {
+    await start(tester);
+    pairing
+      ..view = _words
+      ..saving = Completer<void>();
+    await open(tester);
+    await tap(tester, find.text('Yes, the same'));
+    await tap(tester, find.text('No, it is different'));
+    expect(find.text('Do not write anything yet'), findsNothing);
+    pairing.saving!.complete();
+    await settle(tester);
+    expect(pageStack(router), ['/', '/chat/mia']);
+    await end(tester);
+  });
+
+  for (final system in [false, true]) {
+    testWidgets('leaving while removing opens nothing later '
+        '(${system ? 'system back' : 'button'})', (tester) async {
+      await start(tester);
+      pairing.view = const PairingFailed();
+      unawaited(router.push('/chat/mia'));
+      await settle(tester);
+      await open(tester);
+      client.removing = Completer<void>();
+      await tap(tester, find.text('Remove and start again'));
+      await tap(tester, find.text('Remove'));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      for (final button in tester.widgetList<OutlinedButton>(
+        find.byType(OutlinedButton),
+      )) {
+        expect(button.onPressed, isNull);
+      }
+      if (system) {
+        await tester.binding.handlePopRoute();
+        await settle(tester);
+      } else {
+        await tap(tester, find.byTooltip('Back'));
+      }
+      client.removing!.complete();
+      await settle(tester);
+      expect(pageStack(router), ['/']);
+      await end(tester);
+    });
+  }
+
+  testWidgets('the words lie on the veil, the sky stands still when covered', (
+    tester,
+  ) async {
+    await start(tester);
+    pairing.view = _words;
+    await open(tester);
+    // The light takes two seconds to rise.
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    final words = find.byKey(const Key('pairing-words'));
+    expect(
+      find.ancestor(
+        of: words,
+        matching: find.byWidgetPredicate(
+          (w) => w is ColoredBox && w.color == PairingColors.veil,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.binding.transientCallbackCount, 1);
+    unawaited(
+      showDialog<void>(
+        context: tester.element(words),
+        builder: (_) => const AlertDialog(title: Text('over it')),
+      ),
+    );
+    await settle(tester);
+    expect(tester.binding.transientCallbackCount, 0);
     await end(tester);
   });
 

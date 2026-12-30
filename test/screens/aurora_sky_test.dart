@@ -1,3 +1,5 @@
+import 'dart:ui' show FragmentProgram;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/domain/aurora_look.dart';
@@ -28,6 +30,13 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
   }
+
+  testWidgets('the program loads', (tester) async {
+    await tester.runAsync(
+      () => FragmentProgram.fromAsset('shaders/aurora.frag'),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('it moves, and stops when told to and in the background', (
     tester,

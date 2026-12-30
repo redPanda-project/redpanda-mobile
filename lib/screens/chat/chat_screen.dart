@@ -20,6 +20,7 @@ import 'package:redpanda/screens/chat/message_bubble.dart';
 import 'package:redpanda/screens/chat/message_list.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/screens/contact/change_name_dialog.dart';
+import 'package:redpanda/screens/contact/remove_contact_dialog.dart';
 import 'package:redpanda/screens/group/group_actions.dart';
 import 'package:redpanda/screens/pairing/words_screen.dart';
 import 'package:redpanda/services/contact_code_service.dart';
@@ -242,28 +243,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   Future<void> _removeContact(String name) async {
     if (_removingContact) return;
-    final remove = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text('Remove $name?'),
-        content: const Text(
-          'All messages with this contact are deleted from this phone. To '
-          'chat again, one of you has to scan a new code.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
-    );
-    if (remove != true || !mounted) return;
+    final remove = await confirmRemoveContact(context, name);
+    if (!remove || !mounted) return;
     // This page is left while the removal ends.
     final messenger = ScaffoldMessenger.of(context);
     _removingContact = true;

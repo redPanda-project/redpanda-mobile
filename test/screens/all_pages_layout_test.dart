@@ -12,6 +12,7 @@ import 'package:redpanda/main.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/screens/pairing/aurora_sky.dart';
 import 'package:redpanda/screens/pairing/words_screen.dart';
+import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/services/pairing_service.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -155,6 +156,27 @@ final _pages = <_Page>[
     find.text('Look again'),
   ),
   (
+    'words waiting',
+    '/channels/mia/words',
+    [],
+    find.text('Code scanned'),
+    find.text('Go to my chats'),
+  ),
+  (
+    'words failed',
+    '/channels/mia/words',
+    [],
+    find.text('The words could not be compared'),
+    find.text('Go to my chats'),
+  ),
+  (
+    'name after the words',
+    '/channels/mia/words',
+    [find.text('Yes, the same')],
+    find.text('Who scanned your code?'),
+    find.text('Save'),
+  ),
+  (
     'group chat',
     '/chat/hike',
     [],
@@ -283,6 +305,15 @@ void main() {
           final db = createTestDatabase();
           final client = FakeRedPandaClient();
           await _seed(db);
+          // The one who showed the code asks who used it.
+          if (name == 'name after the words') {
+            await (db.update(db.channels)).write(
+              ChannelsCompanion(
+                label: const Value(unnamedContact),
+                authPrivateKey: Value('00' * 32),
+              ),
+            );
+          }
           // The first start is shown without a name only.
           if (location == '/onboarding') await db.delete(db.users).go();
 
@@ -292,13 +323,15 @@ void main() {
                 dbProvider.overrideWithValue(db),
                 redPandaClientProvider.overrideWithValue(client),
                 pairingViewProvider('mia').overrideWith(
-                  (_) => Stream.value(
-                    PairingWords(
+                  (_) => Stream.value(switch (name) {
+                    'words waiting' => const PairingWaiting(),
+                    'words failed' => const PairingFailed(),
+                    _ => PairingWords(
                       const ['umbrella', 'blanket', 'sandwich', 'mountain'],
                       Uint8List(16),
                       compared: false,
                     ),
-                  ),
+                  }),
                 ),
               ],
               child: const MyApp(),

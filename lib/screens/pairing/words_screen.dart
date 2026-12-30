@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/screens/contact/contact_name_prompt.dart';
+import 'package:redpanda/screens/contact/remove_contact_dialog.dart';
 import 'package:redpanda/screens/pairing/aurora_sky.dart';
 import 'package:redpanda/domain/aurora_look.dart';
 import 'package:redpanda/services/contact_code_service.dart';
@@ -51,6 +52,18 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
   bool _busy = false;
   bool _onTop = true;
 
+  /// The removal under way, of a chat whose comparison had [_hadFailed].
+  bool _removing = false;
+  bool _hadFailed = false;
+
+  /// The user has left this page.
+  bool _left = false;
+
+  /// What the page shows. For a moment after it changes, its buttons do not
+  /// answer: a second tap would land on whatever is there now.
+  (Type, bool)? _shown;
+  Timer? _unlock;
+
   String get _chat => '/chat/${widget.conversationId}';
 
   @override
@@ -65,6 +78,7 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
   @override
   void dispose() {
     _longTimer.cancel();
+    _unlock?.cancel();
     super.dispose();
   }
 
@@ -79,7 +93,7 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
 
   /// [askName]: we showed the code and do not know who used it.
   Future<void> _same(bool askName) async {
-    if (_busy) return;
+    if (_busy || _different) return;
     _busy = true;
     try {
       await ref
@@ -100,25 +114,35 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
     }
   }
 
-  Future<void> _removeAndRestart() async {
+  VoidCallback _unlessJustChanged(VoidCallback action) => () {
+    if (!(_unlock?.isActive ?? false)) action();
+  };
+
+  Future<void> _removeAndRestart(String name, {required bool failed}) async {
     if (_busy) return;
     _busy = true;
     final router = GoRouter.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final here = '/channels/${widget.conversationId}/words';
+    final sync = ref.read(messageSyncServiceProvider);
     try {
-      await ref
-          .read(messageSyncServiceProvider)
-          .removeContact(widget.conversationId);
+      if (!await confirmRemoveContact(context, name) || !mounted) return;
+      setState(() {
+        _removing = true;
+        _hadFailed = failed;
+      });
+      await sync.removeContact(widget.conversationId);
     } catch (e) {
       debugPrint('Removing the contact failed (${e.runtimeType})');
       messenger.showSnackBar(
         const SnackBar(content: Text('Could not remove the contact.')),
       );
+      if (mounted) setState(() => _removing = false);
       return;
     } finally {
       _busy = false;
     }
+    if (_left) return;
     // A chat below this page leaves for the overview by itself.
     if (isOnTop(router, here) || isOnTop(router, '/')) {
       _openNewContact(router);
@@ -170,9 +194,21 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
     final name = channel == null || unnamed ? null : channel.label;
     // Only the one who showed the code may not know who this is.
     final askName = unnamed && channel?.authPrivateKey != null;
-    final red = view is PairingFailed || view is PairingWords && _different;
+    // While removing, the chat goes away under the red page, which stays.
+    final failed = _removing ? _hadFailed : view is PairingFailed;
+    final red = _removing || failed || view is PairingWords && _different;
+    final shown = view == null
+        ? null
+        : (red ? PairingFailed : view.runtimeType, failed);
+    if (shown != null && shown != _shown) {
+      if (_shown != null) {
+        _unlock?.cancel();
+        _unlock = Timer(const Duration(milliseconds: 500), () {});
+      }
+      _shown = shown;
+    }
 
-    return Theme(
+    final page = Theme(
       data: buildAppTheme(Brightness.dark),
       child: Scaffold(
         backgroundColor: red ? PairingColors.red : PairingColors.ground,
@@ -201,15 +237,17 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
                         foregroundColor: PairingColors.text,
                       ),
                       icon: const Icon(Icons.arrow_back),
-                      onPressed: () =>
-                          context.canPop() ? context.pop() : context.go('/'),
+                      onPressed: () {
+                        _left = true;
+                        context.canPop() ? context.pop() : context.go('/');
+                      },
                     ),
                   ),
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, constraints) => SingleChildScrollView(
                         // A new one for each state, from its top.
-                        key: ValueKey((view.runtimeType, _different)),
+                        key: ValueKey(shown),
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
                             minHeight: constraints.maxHeight,
@@ -221,7 +259,7 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
                                 : MainAxisAlignment.end,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: red
-                                ? _redPage(view)
+                                ? _redPage(channel?.label ?? '', failed: failed)
                                 : _overLight(
                                     view,
                                     name,
@@ -237,6 +275,22 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _left = true;
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Semantics(
+          scopesRoute: true,
+          namesRoute: true,
+          explicitChildNodes: true,
+          label: 'Compare words',
+          child: page,
         ),
       ),
     );
@@ -265,7 +319,10 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
             ),
           ],
           SizedBox(height: roomy ? 140 : 32),
-          _Button('Go to my chats', onPressed: () => context.go('/')),
+          _Button(
+            'Go to my chats',
+            onPressed: _unlessJustChanged(() => context.go('/')),
+          ),
         ];
       case PairingWords(:final words):
         content = [
@@ -294,11 +351,17 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
             ),
           ),
           const SizedBox(height: 32),
-          _Button('Yes, the same', main: true, onPressed: () => _same(askName)),
+          _Button(
+            'Yes, the same',
+            main: true,
+            onPressed: _unlessJustChanged(() => _same(askName)),
+          ),
           const SizedBox(height: 10),
           _Button(
             'No, it is different',
-            onPressed: () => setState(() => _different = true),
+            onPressed: _unlessJustChanged(() {
+              if (!_busy) setState(() => _different = true);
+            }),
           ),
         ];
       default:
@@ -331,8 +394,7 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
     ];
   }
 
-  List<Widget> _redPage(PairingView? view) {
-    final failed = view is PairingFailed;
+  List<Widget> _redPage(String name, {required bool failed}) {
     return [
       Padding(
         padding: const EdgeInsets.fromLTRB(24, 32, 24, 48),
@@ -378,19 +440,42 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_removing) ...const [
+              Center(
+                child: SizedBox.square(
+                  dimension: 24,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 3,
+                    color: PairingColors.text,
+                    semanticsLabel: 'Removing the contact',
+                  ),
+                ),
+              ),
+              SizedBox(height: 16),
+            ],
             _Button(
               'Remove and start again',
               main: true,
               ink: PairingColors.red,
-              onPressed: _removeAndRestart,
+              onPressed: _removing
+                  ? null
+                  : _unlessJustChanged(
+                      () => _removeAndRestart(name, failed: failed),
+                    ),
             ),
             const SizedBox(height: 10),
-            failed
-                ? _Button('Go to my chats', onPressed: () => context.go('/'))
-                : _Button(
-                    'Look again',
-                    onPressed: () => setState(() => _different = false),
-                  ),
+            _Button(
+              failed ? 'Go to my chats' : 'Look again',
+              onPressed: _removing
+                  ? null
+                  : _unlessJustChanged(
+                      failed
+                          ? () => context.go('/')
+                          : () {
+                              if (!_busy) setState(() => _different = false);
+                            },
+                    ),
+            ),
           ],
         ),
       ),
@@ -407,6 +492,8 @@ class _Title extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     header: true,
+    // Said when it changes, as when the words have arrived.
+    liveRegion: true,
     child: Text(
       text,
       textAlign: align,
@@ -445,7 +532,7 @@ class _Button extends StatelessWidget {
   final String label;
   final bool main;
   final Color ink;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   const _Button(
     this.label, {

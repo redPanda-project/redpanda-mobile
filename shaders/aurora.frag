@@ -53,7 +53,7 @@ void main() {
 
   vec2 grid = vec2(pixel.x, uSize.y - pixel.y) / uSize.x * 46.0;
   float star = hash(floor(grid));
-  col += step(0.982, star) * smoothstep(0.16, 0.0, length(fract(grid) - 0.5)) *
+  col += step(0.982, star) * (1.0 - smoothstep(0.0, 0.16, length(fract(grid) - 0.5))) *
          (0.35 + 0.35 * sin(uTime * 1.3 + star * 900.0)) * u.y;
 
   vec3 light = curtain(u, uSecond, 0.0, 0.70, 1.0) +
