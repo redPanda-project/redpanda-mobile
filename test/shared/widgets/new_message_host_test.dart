@@ -9,6 +9,7 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda/shared/widgets/chat_avatar.dart';
 import 'package:redpanda/shared/widgets/new_message_host.dart';
 import 'package:redpanda/shared/widgets/new_message_strip.dart';
 
@@ -186,6 +187,22 @@ void main() {
     ]);
 
     expect(find.text('Admin: hello'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('the picture is that of the one chat, none of several', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await arrive(tester, [hello]);
+    expect(find.byType(ChatAvatar), findsOneWidget);
+    expect(find.text('M'), findsOneWidget);
+
+    await arrive(tester, [
+      const NewMessage(conversationId: groupId, content: 'Bring a towel'),
+    ]);
+    expect(find.byType(ChatAvatar), findsNothing);
+    expect(find.byIcon(Icons.forum_outlined), findsOneWidget);
     await unmount(tester);
   });
 
