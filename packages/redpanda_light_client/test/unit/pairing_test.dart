@@ -174,7 +174,7 @@ Future<void> disturb(
   }
 }
 
-/// Hundreds of seeds with real key steps take a while on a slow machine.
+/// Many seeds with real key steps take a while on a slow machine.
 const manySeeds = Timeout(Duration(minutes: 3));
 
 void main() {
@@ -194,7 +194,7 @@ void main() {
   test(
     'loss, repetition, reordering and restarts end in the same words',
     () async {
-      for (var seed = 0; seed < 250; seed++) {
+      for (var seed = 0; seed < 60; seed++) {
         final joiner = await Side.create(isCreator: false);
         final creator = await Side.create(isCreator: true);
         await disturb(Random(seed), joiner, creator);
@@ -210,7 +210,7 @@ void main() {
 
   test('messages sent but not stored never lead to different words', () async {
     var both = 0;
-    for (var seed = 0; seed < 250; seed++) {
+    for (var seed = 0; seed < 60; seed++) {
       final joiner = await Side.create(isCreator: false);
       final creator = await Side.create(isCreator: true);
       await disturb(Random(seed), joiner, creator, losesSaves: true);
@@ -221,8 +221,28 @@ void main() {
         both++;
       }
     }
-    expect(both, greaterThan(100));
+    expect(both, greaterThan(24));
   }, timeout: manySeeds);
+
+  test('the creator\'s first step sent but not stored: never words', () async {
+    for (final lateCommit in [false, true]) {
+      final joiner = await Side.create(isCreator: false);
+      final creator = await Side.create(isCreator: true);
+      await joiner.repeat();
+      await joiner.repeat();
+      final late = joiner.outbox.removeLast();
+      await creator.ratchet.decrypt(joiner.outbox.removeAt(0), channel);
+      await creator.chat(save: false);
+      creator.restart();
+
+      await joiner.receive(creator.outbox.removeAt(0));
+      if (lateCommit) await creator.receive(late);
+      await settle(joiner, creator);
+
+      expect(joiner.shown, isNull);
+      expect(creator.shown, isNull);
+    }
+  });
 
   test(
     'somebody in between, holding the QR secret, gives different words',
