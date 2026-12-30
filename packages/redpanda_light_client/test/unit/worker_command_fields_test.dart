@@ -534,6 +534,17 @@ void main() {
           },
         );
       }
+
+      await client.releaseOutboundHandle(
+        OHRegistration(ohId: [25], keypair: ohKeys, expiresAtMs: 26),
+      );
+      final released = await next('releaseOwnHandle');
+      check<CmdReleaseOutboundHandle>(
+        {
+          'ohId': [25],
+        },
+        {'ohId': released.positional.single},
+      );
       // The command carries the key pair as its private key bytes.
       checked['OHRegistration'] = {
         for (final field in checked['CmdRestoreOutboundHandle']!)
