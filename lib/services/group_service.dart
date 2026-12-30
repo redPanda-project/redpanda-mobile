@@ -813,7 +813,10 @@ class GroupService {
       if (await _channelLabel(event.groupIdHex) != null) return;
       await _groups.database.transaction(() async {
         // The contact may have been removed meanwhile.
-        if (await _channelLabel(event.channelId) == null) return;
+        if (_outboundHandles.isForgotten(event.channelId) &&
+            await _channelLabel(event.channelId) == null) {
+          return;
+        }
         await _groups.insertInvite(
           groupId: event.groupIdHex,
           groupName: event.groupName ?? 'Group',

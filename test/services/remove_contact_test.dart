@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
+import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -176,6 +177,29 @@ void main() {
       ),
     );
     expect(await rows(), List.filled(8, 1));
+  });
+
+  test('a late invite over a removed contact is not stored', () async {
+    await addChannel(removed);
+    final providers = container();
+    addTearDown(providers.dispose);
+    final sync = providers.read(messageSyncServiceProvider)..start();
+    addTearDown(sync.stop);
+    final groups = providers.read(groupServiceProvider)..start();
+    addTearDown(groups.stop);
+    await sync.removeContact(removed);
+
+    client.stateController.add(
+      GroupHandshakeEvent(
+        channelId: removed,
+        isProposal: true,
+        groupIdHex: 'c' * 64,
+        adminMemberIdHex: 'b' * 64,
+      ),
+    );
+    await pumpEventQueue(times: 50);
+
+    expect(await db.select(db.groupInvites).get(), isEmpty);
   });
 
   test('a late ratchet state does not reach the chat scanned again', () async {
