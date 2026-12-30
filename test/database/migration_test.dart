@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 25', () {
-      expect(db.schemaVersion, equals(25));
+    test('schema version is 26', () {
+      expect(db.schemaVersion, equals(26));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -742,6 +742,19 @@ void main() {
       );
     },
   );
+
+  // What was read and the signs of contacts since schema 26.
+  test('v25: a stored message has no read state, no contact a row', () async {
+    final db = createTestDatabaseAtVersion(25, [
+      ...ddlForSchemaVersion(25),
+      'INSERT INTO messages (id, conversation_id, content, timestamp, '
+          "status, type, direction) VALUES (1, 'mia', 'x', 0, 0, 0, 1)",
+    ]);
+    addTearDown(db.close);
+
+    expect((await db.select(db.messages).getSingle()).readState, 0);
+    expect(await db.select(db.contactSigns).get(), isEmpty);
+  });
 
   // Join answers are kept since schema 25.
   test('v24: stored groups stay, no join answer waits', () async {

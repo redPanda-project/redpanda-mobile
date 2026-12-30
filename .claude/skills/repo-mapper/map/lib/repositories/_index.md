@@ -15,3 +15,4 @@
 * 📄 **message_repository.dart** — `MessageRepository`: Nachrichten, Pending-Queries, Retry-Buchhaltung.
 
 * 📄 **outbound_handle_repository.dart** — `OutboundHandleRepository`: eigene OH-Registrierungen je Kanal.
+* 📄 **sign_repository.dart** — `SignRepository`, `SignMemory`, `ReadState`: `contact_signs` und `messages.read_state`.

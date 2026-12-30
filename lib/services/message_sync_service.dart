@@ -15,6 +15,7 @@ import 'package:redpanda/services/crypto_state_store.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/services/pairing_service.dart';
+import 'package:redpanda/services/sign_service.dart';
 import 'package:redpanda/services/storage_error.dart';
 import 'package:redpanda/shared/date_from_ms.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -95,6 +96,7 @@ class MessageSyncService {
     this.dismissInvite,
     this.onContactRemoved,
     this.pairing,
+    this.signs,
     this.restoreGroups,
     this.onJoinAnswer,
     this.firstRetry = const Duration(seconds: 1),
@@ -112,6 +114,9 @@ class MessageSyncService {
 
   /// Registers the persisted groups and returns what may follow the restore.
   final Future<Future<void> Function()> Function()? restoreGroups;
+
+  /// The signs between contacts; it writes what a received one changes.
+  final SignService? signs;
 
   /// The comparison of words; its steps follow what is written here.
   final PairingService? pairing;
@@ -217,6 +222,8 @@ class MessageSyncService {
       case RatchetStateUpdate():
         await handleRatchetStateUpdate(update);
         return () async => pairing?.onRatchetState(update.channelId);
+      case SignReceived():
+        return signs?.store(update);
       case PairingReceived():
         return () async => pairing?.onReceived(update);
       case GarlicSessionUpdate():
@@ -292,10 +299,11 @@ class MessageSyncService {
               final follow = await _db.transaction(() => _store(update));
               if (follow != null) follows.add(follow);
             } catch (e) {
-              // Only a message or a handshake can be left out: a state that
-              // is missing would not fit what is stored beyond it.
+              // Only a message, a handshake or a sign can be left out: a
+              // state that is missing would not fit what is stored beyond it.
               if (update is! DecryptedMessage &&
-                      update is! GroupHandshakeEvent ||
+                      update is! GroupHandshakeEvent &&
+                      update is! SignReceived ||
                   isStorageError(e)) {
                 rethrow;
               }
@@ -448,6 +456,9 @@ class MessageSyncService {
           _db.chatStates,
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
+          _db.contactSigns,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
           _db.groupInvites,
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
@@ -464,6 +475,7 @@ class MessageSyncService {
     );
     _outbox.forgetConversation(id);
     pairing?.forgetConversation(id);
+    signs?.forget(id);
     _registeredChannelIds.remove(id);
     return invitedTo;
   }
@@ -826,6 +838,7 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     ref.watch(groupRepositoryProvider),
     ref.watch(outboxServiceProvider),
     pairing: ref.watch(pairingServiceProvider),
+    signs: ref.watch(signServiceProvider),
     restoreGroups: () =>
         ref.read(groupServiceProvider).registerPersistedGroups(),
     onJoinAnswer: (groupId) =>

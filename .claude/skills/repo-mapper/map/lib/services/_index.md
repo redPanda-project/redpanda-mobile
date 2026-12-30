@@ -27,3 +27,5 @@
 * 📄 **picture_picker.dart** — `PicturePicker`: Kamera oder Galerie, räumt danach die temporären Kopien des Plugins weg.
 
 * 📄 **gallery_saver.dart** — `GallerySaver`: Bild in die Galerie speichern (nur Hinzufügen-Recht).
+* 📄 **sign_service.dart** — `SignService`: die Zeichen zwischen zwei Kontakten (online, zuletzt online, gelesen) — wann eines geht, was ein empfangenes bewirkt, ein Timer, Obergrenze 20.
+* 📄 **sign_settings.dart** — `SignSettings`: die zwei Schalter (Lesebestätigungen, online zeigen).

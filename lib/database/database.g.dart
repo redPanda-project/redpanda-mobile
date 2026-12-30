@@ -1393,6 +1393,18 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
     requiredDuringInsert: false,
     defaultValue: const Constant(MessageDirection.outgoing),
   );
+  static const VerificationMeta _readStateMeta = const VerificationMeta(
+    'readState',
+  );
+  @override
+  late final GeneratedColumn<int> readState = GeneratedColumn<int>(
+    'read_state',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1406,6 +1418,7 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
     lastRetryAt,
     senderMemberId,
     direction,
+    readState,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1501,6 +1514,12 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         direction.isAcceptableOrUnknown(data['direction']!, _directionMeta),
       );
     }
+    if (data.containsKey('read_state')) {
+      context.handle(
+        _readStateMeta,
+        readState.isAcceptableOrUnknown(data['read_state']!, _readStateMeta),
+      );
+    }
     return context;
   }
 
@@ -1554,6 +1573,10 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         DriftSqlType.int,
         data['${effectivePrefix}direction'],
       )!,
+      readState: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}read_state'],
+      )!,
     );
   }
 
@@ -1575,6 +1598,7 @@ class Message extends DataClass implements Insertable<Message> {
   final DateTime? lastRetryAt;
   final String? senderMemberId;
   final int direction;
+  final int readState;
   const Message({
     required this.id,
     required this.conversationId,
@@ -1587,6 +1611,7 @@ class Message extends DataClass implements Insertable<Message> {
     this.lastRetryAt,
     this.senderMemberId,
     required this.direction,
+    required this.readState,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1608,6 +1633,7 @@ class Message extends DataClass implements Insertable<Message> {
       map['sender_member_id'] = Variable<String>(senderMemberId);
     }
     map['direction'] = Variable<int>(direction);
+    map['read_state'] = Variable<int>(readState);
     return map;
   }
 
@@ -1630,6 +1656,7 @@ class Message extends DataClass implements Insertable<Message> {
           ? const Value.absent()
           : Value(senderMemberId),
       direction: Value(direction),
+      readState: Value(readState),
     );
   }
 
@@ -1650,6 +1677,7 @@ class Message extends DataClass implements Insertable<Message> {
       lastRetryAt: serializer.fromJson<DateTime?>(json['lastRetryAt']),
       senderMemberId: serializer.fromJson<String?>(json['senderMemberId']),
       direction: serializer.fromJson<int>(json['direction']),
+      readState: serializer.fromJson<int>(json['readState']),
     );
   }
   @override
@@ -1667,6 +1695,7 @@ class Message extends DataClass implements Insertable<Message> {
       'lastRetryAt': serializer.toJson<DateTime?>(lastRetryAt),
       'senderMemberId': serializer.toJson<String?>(senderMemberId),
       'direction': serializer.toJson<int>(direction),
+      'readState': serializer.toJson<int>(readState),
     };
   }
 
@@ -1682,6 +1711,7 @@ class Message extends DataClass implements Insertable<Message> {
     Value<DateTime?> lastRetryAt = const Value.absent(),
     Value<String?> senderMemberId = const Value.absent(),
     int? direction,
+    int? readState,
   }) => Message(
     id: id ?? this.id,
     conversationId: conversationId ?? this.conversationId,
@@ -1696,6 +1726,7 @@ class Message extends DataClass implements Insertable<Message> {
         ? senderMemberId.value
         : this.senderMemberId,
     direction: direction ?? this.direction,
+    readState: readState ?? this.readState,
   );
   Message copyWithCompanion(MessagesCompanion data) {
     return Message(
@@ -1718,6 +1749,7 @@ class Message extends DataClass implements Insertable<Message> {
           ? data.senderMemberId.value
           : this.senderMemberId,
       direction: data.direction.present ? data.direction.value : this.direction,
+      readState: data.readState.present ? data.readState.value : this.readState,
     );
   }
 
@@ -1734,7 +1766,8 @@ class Message extends DataClass implements Insertable<Message> {
           ..write('retryCount: $retryCount, ')
           ..write('lastRetryAt: $lastRetryAt, ')
           ..write('senderMemberId: $senderMemberId, ')
-          ..write('direction: $direction')
+          ..write('direction: $direction, ')
+          ..write('readState: $readState')
           ..write(')'))
         .toString();
   }
@@ -1752,6 +1785,7 @@ class Message extends DataClass implements Insertable<Message> {
     lastRetryAt,
     senderMemberId,
     direction,
+    readState,
   );
   @override
   bool operator ==(Object other) =>
@@ -1767,7 +1801,8 @@ class Message extends DataClass implements Insertable<Message> {
           other.retryCount == this.retryCount &&
           other.lastRetryAt == this.lastRetryAt &&
           other.senderMemberId == this.senderMemberId &&
-          other.direction == this.direction);
+          other.direction == this.direction &&
+          other.readState == this.readState);
 }
 
 class MessagesCompanion extends UpdateCompanion<Message> {
@@ -1782,6 +1817,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
   final Value<DateTime?> lastRetryAt;
   final Value<String?> senderMemberId;
   final Value<int> direction;
+  final Value<int> readState;
   const MessagesCompanion({
     this.id = const Value.absent(),
     this.conversationId = const Value.absent(),
@@ -1794,6 +1830,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.lastRetryAt = const Value.absent(),
     this.senderMemberId = const Value.absent(),
     this.direction = const Value.absent(),
+    this.readState = const Value.absent(),
   });
   MessagesCompanion.insert({
     this.id = const Value.absent(),
@@ -1807,6 +1844,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.lastRetryAt = const Value.absent(),
     this.senderMemberId = const Value.absent(),
     this.direction = const Value.absent(),
+    this.readState = const Value.absent(),
   }) : conversationId = Value(conversationId),
        content = Value(content),
        timestamp = Value(timestamp),
@@ -1824,6 +1862,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Expression<DateTime>? lastRetryAt,
     Expression<String>? senderMemberId,
     Expression<int>? direction,
+    Expression<int>? readState,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -1837,6 +1876,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       if (lastRetryAt != null) 'last_retry_at': lastRetryAt,
       if (senderMemberId != null) 'sender_member_id': senderMemberId,
       if (direction != null) 'direction': direction,
+      if (readState != null) 'read_state': readState,
     });
   }
 
@@ -1852,6 +1892,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Value<DateTime?>? lastRetryAt,
     Value<String?>? senderMemberId,
     Value<int>? direction,
+    Value<int>? readState,
   }) {
     return MessagesCompanion(
       id: id ?? this.id,
@@ -1865,6 +1906,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       lastRetryAt: lastRetryAt ?? this.lastRetryAt,
       senderMemberId: senderMemberId ?? this.senderMemberId,
       direction: direction ?? this.direction,
+      readState: readState ?? this.readState,
     );
   }
 
@@ -1904,6 +1946,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     if (direction.present) {
       map['direction'] = Variable<int>(direction.value);
     }
+    if (readState.present) {
+      map['read_state'] = Variable<int>(readState.value);
+    }
     return map;
   }
 
@@ -1920,7 +1965,8 @@ class MessagesCompanion extends UpdateCompanion<Message> {
           ..write('retryCount: $retryCount, ')
           ..write('lastRetryAt: $lastRetryAt, ')
           ..write('senderMemberId: $senderMemberId, ')
-          ..write('direction: $direction')
+          ..write('direction: $direction, ')
+          ..write('readState: $readState')
           ..write(')'))
         .toString();
   }
@@ -7615,6 +7661,488 @@ class ChatStatesCompanion extends UpdateCompanion<ChatStateRow> {
   }
 }
 
+class $ContactSignsTable extends ContactSigns
+    with TableInfo<$ContactSignsTable, ContactSignRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ContactSignsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastOnlineAtMeta = const VerificationMeta(
+    'lastOnlineAt',
+  );
+  @override
+  late final GeneratedColumn<int> lastOnlineAt = GeneratedColumn<int>(
+    'last_online_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _askedAtMeta = const VerificationMeta(
+    'askedAt',
+  );
+  @override
+  late final GeneratedColumn<int> askedAt = GeneratedColumn<int>(
+    'asked_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _toldAtMeta = const VerificationMeta('toldAt');
+  @override
+  late final GeneratedColumn<int> toldAt = GeneratedColumn<int>(
+    'told_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _releasedAtMeta = const VerificationMeta(
+    'releasedAt',
+  );
+  @override
+  late final GeneratedColumn<int> releasedAt = GeneratedColumn<int>(
+    'released_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _unansweredMeta = const VerificationMeta(
+    'unanswered',
+  );
+  @override
+  late final GeneratedColumn<int> unanswered = GeneratedColumn<int>(
+    'unanswered',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _memoryMeta = const VerificationMeta('memory');
+  @override
+  late final GeneratedColumn<String> memory = GeneratedColumn<String>(
+    'memory',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    conversationId,
+    lastOnlineAt,
+    askedAt,
+    toldAt,
+    releasedAt,
+    unanswered,
+    memory,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'contact_signs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ContactSignRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('last_online_at')) {
+      context.handle(
+        _lastOnlineAtMeta,
+        lastOnlineAt.isAcceptableOrUnknown(
+          data['last_online_at']!,
+          _lastOnlineAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('asked_at')) {
+      context.handle(
+        _askedAtMeta,
+        askedAt.isAcceptableOrUnknown(data['asked_at']!, _askedAtMeta),
+      );
+    }
+    if (data.containsKey('told_at')) {
+      context.handle(
+        _toldAtMeta,
+        toldAt.isAcceptableOrUnknown(data['told_at']!, _toldAtMeta),
+      );
+    }
+    if (data.containsKey('released_at')) {
+      context.handle(
+        _releasedAtMeta,
+        releasedAt.isAcceptableOrUnknown(data['released_at']!, _releasedAtMeta),
+      );
+    }
+    if (data.containsKey('unanswered')) {
+      context.handle(
+        _unansweredMeta,
+        unanswered.isAcceptableOrUnknown(data['unanswered']!, _unansweredMeta),
+      );
+    }
+    if (data.containsKey('memory')) {
+      context.handle(
+        _memoryMeta,
+        memory.isAcceptableOrUnknown(data['memory']!, _memoryMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {conversationId};
+  @override
+  ContactSignRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ContactSignRow(
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      lastOnlineAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_online_at'],
+      ),
+      askedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}asked_at'],
+      ),
+      toldAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}told_at'],
+      ),
+      releasedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}released_at'],
+      ),
+      unanswered: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}unanswered'],
+      )!,
+      memory: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}memory'],
+      ),
+    );
+  }
+
+  @override
+  $ContactSignsTable createAlias(String alias) {
+    return $ContactSignsTable(attachedDatabase, alias);
+  }
+}
+
+class ContactSignRow extends DataClass implements Insertable<ContactSignRow> {
+  final String conversationId;
+  final int? lastOnlineAt;
+  final int? askedAt;
+  final int? toldAt;
+  final int? releasedAt;
+  final int unanswered;
+  final String? memory;
+  const ContactSignRow({
+    required this.conversationId,
+    this.lastOnlineAt,
+    this.askedAt,
+    this.toldAt,
+    this.releasedAt,
+    required this.unanswered,
+    this.memory,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['conversation_id'] = Variable<String>(conversationId);
+    if (!nullToAbsent || lastOnlineAt != null) {
+      map['last_online_at'] = Variable<int>(lastOnlineAt);
+    }
+    if (!nullToAbsent || askedAt != null) {
+      map['asked_at'] = Variable<int>(askedAt);
+    }
+    if (!nullToAbsent || toldAt != null) {
+      map['told_at'] = Variable<int>(toldAt);
+    }
+    if (!nullToAbsent || releasedAt != null) {
+      map['released_at'] = Variable<int>(releasedAt);
+    }
+    map['unanswered'] = Variable<int>(unanswered);
+    if (!nullToAbsent || memory != null) {
+      map['memory'] = Variable<String>(memory);
+    }
+    return map;
+  }
+
+  ContactSignsCompanion toCompanion(bool nullToAbsent) {
+    return ContactSignsCompanion(
+      conversationId: Value(conversationId),
+      lastOnlineAt: lastOnlineAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastOnlineAt),
+      askedAt: askedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(askedAt),
+      toldAt: toldAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(toldAt),
+      releasedAt: releasedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(releasedAt),
+      unanswered: Value(unanswered),
+      memory: memory == null && nullToAbsent
+          ? const Value.absent()
+          : Value(memory),
+    );
+  }
+
+  factory ContactSignRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ContactSignRow(
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      lastOnlineAt: serializer.fromJson<int?>(json['lastOnlineAt']),
+      askedAt: serializer.fromJson<int?>(json['askedAt']),
+      toldAt: serializer.fromJson<int?>(json['toldAt']),
+      releasedAt: serializer.fromJson<int?>(json['releasedAt']),
+      unanswered: serializer.fromJson<int>(json['unanswered']),
+      memory: serializer.fromJson<String?>(json['memory']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'conversationId': serializer.toJson<String>(conversationId),
+      'lastOnlineAt': serializer.toJson<int?>(lastOnlineAt),
+      'askedAt': serializer.toJson<int?>(askedAt),
+      'toldAt': serializer.toJson<int?>(toldAt),
+      'releasedAt': serializer.toJson<int?>(releasedAt),
+      'unanswered': serializer.toJson<int>(unanswered),
+      'memory': serializer.toJson<String?>(memory),
+    };
+  }
+
+  ContactSignRow copyWith({
+    String? conversationId,
+    Value<int?> lastOnlineAt = const Value.absent(),
+    Value<int?> askedAt = const Value.absent(),
+    Value<int?> toldAt = const Value.absent(),
+    Value<int?> releasedAt = const Value.absent(),
+    int? unanswered,
+    Value<String?> memory = const Value.absent(),
+  }) => ContactSignRow(
+    conversationId: conversationId ?? this.conversationId,
+    lastOnlineAt: lastOnlineAt.present ? lastOnlineAt.value : this.lastOnlineAt,
+    askedAt: askedAt.present ? askedAt.value : this.askedAt,
+    toldAt: toldAt.present ? toldAt.value : this.toldAt,
+    releasedAt: releasedAt.present ? releasedAt.value : this.releasedAt,
+    unanswered: unanswered ?? this.unanswered,
+    memory: memory.present ? memory.value : this.memory,
+  );
+  ContactSignRow copyWithCompanion(ContactSignsCompanion data) {
+    return ContactSignRow(
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      lastOnlineAt: data.lastOnlineAt.present
+          ? data.lastOnlineAt.value
+          : this.lastOnlineAt,
+      askedAt: data.askedAt.present ? data.askedAt.value : this.askedAt,
+      toldAt: data.toldAt.present ? data.toldAt.value : this.toldAt,
+      releasedAt: data.releasedAt.present
+          ? data.releasedAt.value
+          : this.releasedAt,
+      unanswered: data.unanswered.present
+          ? data.unanswered.value
+          : this.unanswered,
+      memory: data.memory.present ? data.memory.value : this.memory,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ContactSignRow(')
+          ..write('conversationId: $conversationId, ')
+          ..write('lastOnlineAt: $lastOnlineAt, ')
+          ..write('askedAt: $askedAt, ')
+          ..write('toldAt: $toldAt, ')
+          ..write('releasedAt: $releasedAt, ')
+          ..write('unanswered: $unanswered, ')
+          ..write('memory: $memory')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    conversationId,
+    lastOnlineAt,
+    askedAt,
+    toldAt,
+    releasedAt,
+    unanswered,
+    memory,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ContactSignRow &&
+          other.conversationId == this.conversationId &&
+          other.lastOnlineAt == this.lastOnlineAt &&
+          other.askedAt == this.askedAt &&
+          other.toldAt == this.toldAt &&
+          other.releasedAt == this.releasedAt &&
+          other.unanswered == this.unanswered &&
+          other.memory == this.memory);
+}
+
+class ContactSignsCompanion extends UpdateCompanion<ContactSignRow> {
+  final Value<String> conversationId;
+  final Value<int?> lastOnlineAt;
+  final Value<int?> askedAt;
+  final Value<int?> toldAt;
+  final Value<int?> releasedAt;
+  final Value<int> unanswered;
+  final Value<String?> memory;
+  final Value<int> rowid;
+  const ContactSignsCompanion({
+    this.conversationId = const Value.absent(),
+    this.lastOnlineAt = const Value.absent(),
+    this.askedAt = const Value.absent(),
+    this.toldAt = const Value.absent(),
+    this.releasedAt = const Value.absent(),
+    this.unanswered = const Value.absent(),
+    this.memory = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ContactSignsCompanion.insert({
+    required String conversationId,
+    this.lastOnlineAt = const Value.absent(),
+    this.askedAt = const Value.absent(),
+    this.toldAt = const Value.absent(),
+    this.releasedAt = const Value.absent(),
+    this.unanswered = const Value.absent(),
+    this.memory = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : conversationId = Value(conversationId);
+  static Insertable<ContactSignRow> custom({
+    Expression<String>? conversationId,
+    Expression<int>? lastOnlineAt,
+    Expression<int>? askedAt,
+    Expression<int>? toldAt,
+    Expression<int>? releasedAt,
+    Expression<int>? unanswered,
+    Expression<String>? memory,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (lastOnlineAt != null) 'last_online_at': lastOnlineAt,
+      if (askedAt != null) 'asked_at': askedAt,
+      if (toldAt != null) 'told_at': toldAt,
+      if (releasedAt != null) 'released_at': releasedAt,
+      if (unanswered != null) 'unanswered': unanswered,
+      if (memory != null) 'memory': memory,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ContactSignsCompanion copyWith({
+    Value<String>? conversationId,
+    Value<int?>? lastOnlineAt,
+    Value<int?>? askedAt,
+    Value<int?>? toldAt,
+    Value<int?>? releasedAt,
+    Value<int>? unanswered,
+    Value<String?>? memory,
+    Value<int>? rowid,
+  }) {
+    return ContactSignsCompanion(
+      conversationId: conversationId ?? this.conversationId,
+      lastOnlineAt: lastOnlineAt ?? this.lastOnlineAt,
+      askedAt: askedAt ?? this.askedAt,
+      toldAt: toldAt ?? this.toldAt,
+      releasedAt: releasedAt ?? this.releasedAt,
+      unanswered: unanswered ?? this.unanswered,
+      memory: memory ?? this.memory,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (lastOnlineAt.present) {
+      map['last_online_at'] = Variable<int>(lastOnlineAt.value);
+    }
+    if (askedAt.present) {
+      map['asked_at'] = Variable<int>(askedAt.value);
+    }
+    if (toldAt.present) {
+      map['told_at'] = Variable<int>(toldAt.value);
+    }
+    if (releasedAt.present) {
+      map['released_at'] = Variable<int>(releasedAt.value);
+    }
+    if (unanswered.present) {
+      map['unanswered'] = Variable<int>(unanswered.value);
+    }
+    if (memory.present) {
+      map['memory'] = Variable<String>(memory.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ContactSignsCompanion(')
+          ..write('conversationId: $conversationId, ')
+          ..write('lastOnlineAt: $lastOnlineAt, ')
+          ..write('askedAt: $askedAt, ')
+          ..write('toldAt: $toldAt, ')
+          ..write('releasedAt: $releasedAt, ')
+          ..write('unanswered: $unanswered, ')
+          ..write('memory: $memory, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -7640,6 +8168,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $KeyBundlesTable keyBundles = $KeyBundlesTable(this);
   late final $UnsentInvitesTable unsentInvites = $UnsentInvitesTable(this);
   late final $ChatStatesTable chatStates = $ChatStatesTable(this);
+  late final $ContactSignsTable contactSigns = $ContactSignsTable(this);
   late final Index idxMessagesConvMessageId = Index(
     'idx_messages_conv_message_id',
     'CREATE UNIQUE INDEX idx_messages_conv_message_id ON messages (conversation_id, message_id)',
@@ -7674,6 +8203,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     keyBundles,
     unsentInvites,
     chatStates,
+    contactSigns,
     idxMessagesConvMessageId,
     idxMessagesConversationId,
     idxMessagesStatus,
@@ -8485,6 +9015,7 @@ typedef $$MessagesTableCreateCompanionBuilder =
       Value<DateTime?> lastRetryAt,
       Value<String?> senderMemberId,
       Value<int> direction,
+      Value<int> readState,
     });
 typedef $$MessagesTableUpdateCompanionBuilder =
     MessagesCompanion Function({
@@ -8499,6 +9030,7 @@ typedef $$MessagesTableUpdateCompanionBuilder =
       Value<DateTime?> lastRetryAt,
       Value<String?> senderMemberId,
       Value<int> direction,
+      Value<int> readState,
     });
 
 final class $$MessagesTableReferences
@@ -8587,6 +9119,11 @@ class $$MessagesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get readState => $composableBuilder(
+    column: $table.readState,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$ChannelsTableFilterComposer get conversationId {
     final $$ChannelsTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -8670,6 +9207,11 @@ class $$MessagesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get readState => $composableBuilder(
+    column: $table.readState,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ChannelsTableOrderingComposer get conversationId {
     final $$ChannelsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -8739,6 +9281,9 @@ class $$MessagesTableAnnotationComposer
   GeneratedColumn<int> get direction =>
       $composableBuilder(column: $table.direction, builder: (column) => column);
 
+  GeneratedColumn<int> get readState =>
+      $composableBuilder(column: $table.readState, builder: (column) => column);
+
   $$ChannelsTableAnnotationComposer get conversationId {
     final $$ChannelsTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -8802,6 +9347,7 @@ class $$MessagesTableTableManager
                 Value<DateTime?> lastRetryAt = const Value.absent(),
                 Value<String?> senderMemberId = const Value.absent(),
                 Value<int> direction = const Value.absent(),
+                Value<int> readState = const Value.absent(),
               }) => MessagesCompanion(
                 id: id,
                 conversationId: conversationId,
@@ -8814,6 +9360,7 @@ class $$MessagesTableTableManager
                 lastRetryAt: lastRetryAt,
                 senderMemberId: senderMemberId,
                 direction: direction,
+                readState: readState,
               ),
           createCompanionCallback:
               ({
@@ -8828,6 +9375,7 @@ class $$MessagesTableTableManager
                 Value<DateTime?> lastRetryAt = const Value.absent(),
                 Value<String?> senderMemberId = const Value.absent(),
                 Value<int> direction = const Value.absent(),
+                Value<int> readState = const Value.absent(),
               }) => MessagesCompanion.insert(
                 id: id,
                 conversationId: conversationId,
@@ -8840,6 +9388,7 @@ class $$MessagesTableTableManager
                 lastRetryAt: lastRetryAt,
                 senderMemberId: senderMemberId,
                 direction: direction,
+                readState: readState,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -12519,6 +13068,252 @@ typedef $$ChatStatesTableProcessedTableManager =
       ChatStateRow,
       PrefetchHooks Function()
     >;
+typedef $$ContactSignsTableCreateCompanionBuilder =
+    ContactSignsCompanion Function({
+      required String conversationId,
+      Value<int?> lastOnlineAt,
+      Value<int?> askedAt,
+      Value<int?> toldAt,
+      Value<int?> releasedAt,
+      Value<int> unanswered,
+      Value<String?> memory,
+      Value<int> rowid,
+    });
+typedef $$ContactSignsTableUpdateCompanionBuilder =
+    ContactSignsCompanion Function({
+      Value<String> conversationId,
+      Value<int?> lastOnlineAt,
+      Value<int?> askedAt,
+      Value<int?> toldAt,
+      Value<int?> releasedAt,
+      Value<int> unanswered,
+      Value<String?> memory,
+      Value<int> rowid,
+    });
+
+class $$ContactSignsTableFilterComposer
+    extends Composer<_$AppDatabase, $ContactSignsTable> {
+  $$ContactSignsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastOnlineAt => $composableBuilder(
+    column: $table.lastOnlineAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get askedAt => $composableBuilder(
+    column: $table.askedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get toldAt => $composableBuilder(
+    column: $table.toldAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get releasedAt => $composableBuilder(
+    column: $table.releasedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get unanswered => $composableBuilder(
+    column: $table.unanswered,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get memory => $composableBuilder(
+    column: $table.memory,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ContactSignsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ContactSignsTable> {
+  $$ContactSignsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastOnlineAt => $composableBuilder(
+    column: $table.lastOnlineAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get askedAt => $composableBuilder(
+    column: $table.askedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get toldAt => $composableBuilder(
+    column: $table.toldAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get releasedAt => $composableBuilder(
+    column: $table.releasedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get unanswered => $composableBuilder(
+    column: $table.unanswered,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get memory => $composableBuilder(
+    column: $table.memory,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ContactSignsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ContactSignsTable> {
+  $$ContactSignsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastOnlineAt => $composableBuilder(
+    column: $table.lastOnlineAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get askedAt =>
+      $composableBuilder(column: $table.askedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get toldAt =>
+      $composableBuilder(column: $table.toldAt, builder: (column) => column);
+
+  GeneratedColumn<int> get releasedAt => $composableBuilder(
+    column: $table.releasedAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get unanswered => $composableBuilder(
+    column: $table.unanswered,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get memory =>
+      $composableBuilder(column: $table.memory, builder: (column) => column);
+}
+
+class $$ContactSignsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ContactSignsTable,
+          ContactSignRow,
+          $$ContactSignsTableFilterComposer,
+          $$ContactSignsTableOrderingComposer,
+          $$ContactSignsTableAnnotationComposer,
+          $$ContactSignsTableCreateCompanionBuilder,
+          $$ContactSignsTableUpdateCompanionBuilder,
+          (
+            ContactSignRow,
+            BaseReferences<_$AppDatabase, $ContactSignsTable, ContactSignRow>,
+          ),
+          ContactSignRow,
+          PrefetchHooks Function()
+        > {
+  $$ContactSignsTableTableManager(_$AppDatabase db, $ContactSignsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ContactSignsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ContactSignsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ContactSignsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> conversationId = const Value.absent(),
+                Value<int?> lastOnlineAt = const Value.absent(),
+                Value<int?> askedAt = const Value.absent(),
+                Value<int?> toldAt = const Value.absent(),
+                Value<int?> releasedAt = const Value.absent(),
+                Value<int> unanswered = const Value.absent(),
+                Value<String?> memory = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ContactSignsCompanion(
+                conversationId: conversationId,
+                lastOnlineAt: lastOnlineAt,
+                askedAt: askedAt,
+                toldAt: toldAt,
+                releasedAt: releasedAt,
+                unanswered: unanswered,
+                memory: memory,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String conversationId,
+                Value<int?> lastOnlineAt = const Value.absent(),
+                Value<int?> askedAt = const Value.absent(),
+                Value<int?> toldAt = const Value.absent(),
+                Value<int?> releasedAt = const Value.absent(),
+                Value<int> unanswered = const Value.absent(),
+                Value<String?> memory = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ContactSignsCompanion.insert(
+                conversationId: conversationId,
+                lastOnlineAt: lastOnlineAt,
+                askedAt: askedAt,
+                toldAt: toldAt,
+                releasedAt: releasedAt,
+                unanswered: unanswered,
+                memory: memory,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ContactSignsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ContactSignsTable,
+      ContactSignRow,
+      $$ContactSignsTableFilterComposer,
+      $$ContactSignsTableOrderingComposer,
+      $$ContactSignsTableAnnotationComposer,
+      $$ContactSignsTableCreateCompanionBuilder,
+      $$ContactSignsTableUpdateCompanionBuilder,
+      (
+        ContactSignRow,
+        BaseReferences<_$AppDatabase, $ContactSignsTable, ContactSignRow>,
+      ),
+      ContactSignRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -12557,4 +13352,6 @@ class $AppDatabaseManager {
       $$UnsentInvitesTableTableManager(_db, _db.unsentInvites);
   $$ChatStatesTableTableManager get chatStates =>
       $$ChatStatesTableTableManager(_db, _db.chatStates);
+  $$ContactSignsTableTableManager get contactSigns =>
+      $$ContactSignsTableTableManager(_db, _db.contactSigns);
 }

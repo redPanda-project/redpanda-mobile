@@ -24,6 +24,7 @@ Message _message({
     status: status,
     type: 0,
     direction: MessageDirection.outgoing,
+    readState: 0,
     retryCount: retryCount,
   ).copyWith(lastRetryAt: Value(lastRetryAt));
 }

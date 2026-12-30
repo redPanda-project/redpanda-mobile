@@ -46,6 +46,7 @@
 /// | 23 | —         | chat_states, channels.open_code, indexes on messages |
 /// | 24 | —         | channels.pairing                                    |
 /// | 25 | —         | join_answers                                        |
+/// | 26 | —         | contact_signs, messages.read_state                  |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -326,6 +327,14 @@ const _steps = <int, List<String>>{
         'conversation_id TEXT NOT NULL, handshake BLOB NOT NULL, '
         'received_at INTEGER NOT NULL, '
         'PRIMARY KEY (group_id, member_id))',
+  ],
+  26: <String>[
+    'CREATE TABLE contact_signs ('
+        'conversation_id TEXT NOT NULL, last_online_at INTEGER NULL, '
+        'asked_at INTEGER NULL, told_at INTEGER NULL, '
+        'released_at INTEGER NULL, unanswered INTEGER NOT NULL DEFAULT 0, '
+        'memory TEXT NULL, PRIMARY KEY (conversation_id))',
+    'ALTER TABLE messages ADD COLUMN read_state INTEGER NOT NULL DEFAULT 0',
   ],
 };
 

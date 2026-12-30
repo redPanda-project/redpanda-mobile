@@ -443,14 +443,19 @@ class MessageRepository {
           ))
           .go();
 
+  /// Told whenever a 1:1 contact was heard from.
+  void Function(String conversationId)? onHeard;
+
   /// [memberId] is alive.
-  Future<void> noteHeard(String conversationId, String memberId) =>
-      _db.transaction(() async {
-        if (await _isRemoved(conversationId)) return;
-        await _setMarks(conversationId, _heard, {
-          memberId: now().millisecondsSinceEpoch,
-        });
+  Future<void> noteHeard(String conversationId, String memberId) async {
+    await _db.transaction(() async {
+      if (await _isRemoved(conversationId)) return;
+      await _setMarks(conversationId, _heard, {
+        memberId: now().millisecondsSinceEpoch,
       });
+    });
+    if (memberId.isEmpty) onHeard?.call(conversationId);
+  }
 
   /// Marks a message `sent` and stamps [Messages.lastRetryAt] with the
   /// current time (TD002/T51): [requeueStaleSent] uses that stamp as "since
