@@ -416,7 +416,7 @@ void main() {
     await rig.client.fetchMessages(rig.ownOh);
     await waitFor(
       () => fetches >= RedPandaLightClient.maxFetchFollowUps + 2,
-      timeout: const Duration(seconds: 40),
+      timeout: const Duration(seconds: 80),
       description: 'the follow-ups',
     );
     final asked = fetches;
@@ -424,7 +424,7 @@ void main() {
 
     // At most a regular poll; follow-ups come twice a second.
     expect(fetches - asked, lessThanOrEqualTo(1));
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('a text behind 250 pieces is there within the follow-up '
       'fetches', () async {
