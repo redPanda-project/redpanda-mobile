@@ -312,9 +312,13 @@ class RatchetSession {
 
   /// Whether [payload] belongs to the opening chain, whose keys the QR code
   /// gives away. Also true while the session cannot tell.
-  bool isOpening(List<int> payload) {
+  bool isOpening(List<int> payload) =>
+      _pairing?.openingKey == null || isKnownOpening(payload);
+
+  /// As [isOpening], but false while the session cannot tell.
+  bool isKnownOpening(List<int> payload) {
     final opening = _pairing?.openingKey;
-    return opening == null ||
+    return opening != null &&
         constantTimeEquals(
           opening,
           MessageCryptoV4.parseHeader(payload).ratchetPublicKey,

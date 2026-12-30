@@ -8,8 +8,6 @@ import 'dart:typed_data';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:meta/meta.dart';
 
-import 'dart:convert' show jsonDecode, jsonEncode, utf8;
-
 import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
@@ -8243,7 +8241,10 @@ class RedPandaLightClient implements RedPandaClient {
         if (_storeReplyPath(oh.channelId!, channelMessage.replyPath)) {
           run.garlicStateChanged = true;
         }
-        run.takeName(channelMessage);
+        // Nobody sends a name in the opening chain, see [sendsBeyondCode].
+        if (!run.session!.isKnownOpening(item.payload)) {
+          run.takeName(channelMessage);
+        }
         messages.add(
           _incoming(
             channelMessage,

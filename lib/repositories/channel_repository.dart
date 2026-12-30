@@ -76,6 +76,7 @@ class DriftChannelRepository implements ChannelRepository {
       isChannelCreator: isCreator,
     );
     final pairing = PairingRecord.initial(channel.id, isCreator: isCreator);
+    final label = cleanContactName(channel.label);
     return _db.transaction(() async {
       final existing = await (_db.select(
         _db.channels,
@@ -117,7 +118,7 @@ class DriftChannelRepository implements ChannelRepository {
           .insert(
             db.ChannelsCompanion.insert(
               conversationId: channel.id,
-              label: channel.label,
+              label: label.isEmpty ? unnamedContact : label,
               encryptionKey: HEX.encode(channel.encryptionKey),
               channelSecret: drift.Value(HEX.encode(channel.channelSecret)),
               authPrivateKey: drift.Value(

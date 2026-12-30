@@ -246,6 +246,34 @@ void main() {
     expect(rig.states.whereType<ContactNameUpdate>(), isEmpty);
   });
 
+  test('a name counts from the first answer on', () async {
+    final rig = await Rig.create();
+    rig.batches.add([rig.item(await rig.v4(named(2, 'Ann')))]);
+    final early = await rig.client.fetchMessages(rig.ownOh);
+    await settle();
+    expect(early.map((m) => m.body.text), ['hi']);
+    expect(rig.states.whereType<ContactNameUpdate>(), isEmpty);
+
+    await answer(rig);
+    rig.batches.add([rig.item(await rig.v4(named(3, 'Bea')))]);
+    await rig.client.fetchMessages(rig.ownOh);
+    await settle();
+    expect(rig.states.whereType<ContactNameUpdate>().single.name, 'Bea');
+  });
+
+  test('a chat older than the comparison of words takes names', () async {
+    final old = await RatchetSession.create(
+      channelKey: channelKey,
+      isChannelCreator: false,
+      pairable: false,
+    );
+    final rig = await Rig.create(ratchetState: old.toStored());
+    rig.batches.add([rig.item(await rig.v4(named(2, 'Ann')))]);
+    await rig.client.fetchMessages(rig.ownOh);
+    await settle();
+    expect(rig.states.whereType<ContactNameUpdate>().single.name, 'Ann');
+  });
+
   test('a name in a group message is ignored', () async {
     final f = await Fixture.start(asAdmin: false);
     final updates = <ContactNameUpdate>[];

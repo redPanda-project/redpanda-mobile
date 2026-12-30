@@ -6,6 +6,8 @@ import 'package:hex/hex.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/test_database.dart';
@@ -299,6 +301,14 @@ void main() {
           );
         },
       );
+    });
+
+    test('a name from a code is cleaned like a sent one', () async {
+      final name = 'No\u202Era\n${'x' * 40}';
+      await repo.addChannel(await Channel.generate(name));
+      await repo.addChannel(await Channel.generate('\u200B'));
+      final labels = {for (final c in await repo.getChannels()) c.label};
+      expect(labels, {cleanContactName(name), unnamedContact});
     });
 
     test('a name a contact sends replaces only one nobody typed', () async {

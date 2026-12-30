@@ -30,6 +30,12 @@ class _ContactNamePromptState extends ConsumerState<ContactNamePrompt> {
   final _name = TextEditingController();
   bool _done = false;
 
+  @override
+  void initState() {
+    super.initState();
+    _name.addListener(() => setState(() {}));
+  }
+
   void _finish() {
     if (_done || !mounted) return;
     _done = true;
@@ -68,9 +74,11 @@ class _ContactNamePromptState extends ConsumerState<ContactNamePrompt> {
         .watch(channelRowProvider(widget.conversationId))
         .value
         ?.label;
-    // It came by itself: on as if saved, once nothing lies over this page.
+    // It came by itself: on as if saved, once nothing lies over this page and
+    // nothing is typed.
     if (label != null &&
         label != unnamedContact &&
+        _name.text.trim().isEmpty &&
         widget.shown &&
         (ModalRoute.of(context)?.isCurrent ?? true)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
@@ -93,12 +101,9 @@ class _ContactNamePromptState extends ConsumerState<ContactNamePrompt> {
             onSubmitted: (_) => _save(),
           ),
           const SizedBox(height: 12),
-          ValueListenableBuilder(
-            valueListenable: _name,
-            builder: (_, value, _) => FilledButton(
-              onPressed: value.text.trim().isEmpty ? null : _save,
-              child: const Text('Save'),
-            ),
+          FilledButton(
+            onPressed: _name.text.trim().isEmpty ? null : _save,
+            child: const Text('Save'),
           ),
         ],
       ),
