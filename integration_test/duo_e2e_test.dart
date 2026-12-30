@@ -27,10 +27,15 @@ import 'package:integration_test/integration_test.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 const channelLabel = 'Duo E2E';
+
+/// What the chat is called here: Alice names her contact, Bob gets the name
+/// from her code.
+String get chatLabel => role == 'alice' ? channelLabel : 'Alice';
 const aliceMessage = 'Hallo Bob!';
 const bobMessage = 'Hallo Alice!';
 
@@ -154,7 +159,7 @@ Future<void> completeOnboarding(WidgetTester tester, String name) async {
   await tester.pump();
   // Retry the tap until the home screen actually shows up.
   final deadline = DateTime.now().add(const Duration(seconds: 60));
-  while (find.text('No chats yet').evaluate().isEmpty) {
+  while (find.text('Add your first contact').evaluate().isEmpty) {
     if (!DateTime.now().isBefore(deadline)) {
       dumpVisibleTexts(tester);
       throw StateError('home screen never appeared after onboarding');
@@ -165,7 +170,7 @@ Future<void> completeOnboarding(WidgetTester tester, String name) async {
     for (var i = 0; i < 8; i++) {
       await tester.pump();
       await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (find.text('No chats yet').evaluate().isNotEmpty) break;
+      if (find.text('Add your first contact').evaluate().isNotEmpty) break;
     }
   }
   log('onboarding done as "$name"');
@@ -175,7 +180,7 @@ Future<void> openChat(WidgetTester tester) async {
   // Wait for the HOME screen's channel tile specifically — plain
   // find.text(label) also matches the headline on the create-channel
   // success view during the exit transition.
-  final tile = find.byKey(const ValueKey('chat-row-$channelLabel'));
+  final tile = find.byKey(ValueKey('chat-row-$chatLabel'));
   if (!await pumpUntilVisible(
     tester,
     tile,
@@ -222,33 +227,14 @@ ProviderContainer containerOf(WidgetTester tester) {
 Future<void> runAlice(WidgetTester tester) async {
   await completeOnboarding(tester, 'Alice');
 
-  // Create the channel through the UI.
-  await tester.tap(find.byTooltip('New chat or group'));
-  await pumpUntilVisible(
-    tester,
-    find.text('Show my code'),
-    timeout: const Duration(seconds: 30),
-    what: 'plus menu',
-  );
-  // Let the sheet finish sliding in before tapping into it.
-  await tester.pump(const Duration(seconds: 1));
+  // Show our code through the UI (no chats yet: the empty overview).
   await tester.tap(find.text('Show my code'));
-  await pumpUntilVisible(
-    tester,
-    find.text('Generate Secure Channel'),
-    timeout: const Duration(seconds: 30),
-    what: 'create-channel screen',
-  );
-  await tester.enterText(find.byType(TextField), channelLabel);
-  await tester.pump();
-  await tester.tap(find.text('Generate Secure Channel'));
-
   // Wait until the OWN outbound handle is registered on the testnet — only
   // then does the QR contain the `oh` field Bob needs to send to us. The
   // exact string below is shown only in the registered state.
   if (!await pumpUntilVisible(
     tester,
-    find.text('Scan this code on another device to join.'),
+    find.text('Let your contact scan this'),
     timeout: const Duration(minutes: 4),
     what: 'OH registration (QR upgrade)',
   )) {
@@ -260,7 +246,7 @@ Future<void> runAlice(WidgetTester tester) async {
   final aliceContainer = containerOf(tester);
   final myChannel =
       (await aliceContainer.read(channelRepositoryProvider).getChannels())
-          .singleWhere((c) => c.label == channelLabel);
+          .single;
   final ownDesc = await aliceContainer
       .read(outboundHandleRepositoryProvider)
       .ensureOwnDescriptor(
@@ -272,13 +258,10 @@ Future<void> runAlice(WidgetTester tester) async {
   }
   // QR v4 carries only the channel secret; the OH is exchanged out of band
   // (in production over the rendezvous DHT — here alongside the QR file).
-  final qrData = myChannel.toJson();
+  final qrData = contactCode('Alice', HEX.encode(myChannel.channelSecret));
   writeAtomically('alice_qr.json', qrData);
   writeAtomically('alice_oh.json', ownDesc.toJson());
   log('channel created, QR + OH exported (${qrData.length} chars)');
-
-  await tester.tap(find.text('Done'));
-  await openChat(tester);
 
   // Wait for Bob's channel secret + OH so we know where to send.
   final bobQr = await waitForFile(
@@ -326,6 +309,27 @@ Future<void> runAlice(WidgetTester tester) async {
         isChannelCreator: row.authPrivateKey != null,
         ratchetState: row.ratchetState,
       );
+
+  // Somebody used the code: the page asks who it was.
+  if (!await pumpUntilVisible(
+    tester,
+    find.text('Who scanned your code?'),
+    timeout: const Duration(seconds: 60),
+    what: 'naming the new contact',
+  )) {
+    throw StateError('the code page never noticed the counterpart');
+  }
+  await tester.enterText(find.byType(TextField), channelLabel);
+  await tester.pump();
+  await tester.tap(find.text('Save'));
+  if (!await pumpUntilVisible(
+    tester,
+    find.byIcon(Icons.send),
+    timeout: const Duration(seconds: 60),
+    what: 'chat after naming',
+  )) {
+    throw StateError('chat screen never appeared');
+  }
   log('Bob OH imported: ${desc.serverEndpoint}');
 
   await sendChatMessage(tester, aliceMessage);

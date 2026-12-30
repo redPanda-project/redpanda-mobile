@@ -174,6 +174,8 @@ void main() {
     ('New group', '/groups/create'),
   ]) {
     testWidgets('the plus offers "$option"', (tester) async {
+      // Without any chat the two ways stand in the page itself.
+      await channel(tester, 'Mia', 1);
       await pump(tester);
 
       await tester.tap(find.byTooltip('New chat or group'));

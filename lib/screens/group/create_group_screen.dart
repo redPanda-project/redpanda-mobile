@@ -126,7 +126,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final channelsAsync = ref.watch(channelsProvider);
+    final channelsAsync = ref.watch(contactsProvider);
     final nameError = GroupService.nameError(_nameController.text.trim());
 
     return Scaffold(

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
@@ -223,9 +224,12 @@ class GroupService {
       );
     }
 
+    final ownName = limitOwnName(
+      await ProfileRepository(_groups.database).ownName() ?? '',
+    );
     final me = GroupMemberInfo(
       memberIdHex: myMemberId,
-      displayName: 'Me',
+      displayName: ownName.isEmpty ? 'Me' : ownName,
       ohId: ownDescriptor.handleId,
       ohEndpoint: ownDescriptor.serverEndpoint,
       x25519PubHex: HEX.encode(x25519Keys.publicKey.bytes),

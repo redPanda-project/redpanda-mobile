@@ -95,6 +95,11 @@ class AppColors extends ThemeExtension<AppColors> {
   ];
   static const onContact = Color(0xFFFFFFFF);
 
+  /// The scan page, dark in both modes.
+  static const scanBackground = Color(0xFF241A15);
+  static const scanBox = Color(0xFF3A2C25);
+  static const onScanSoft = Color(0xFFD9C6BA);
+
   /// The colours of the theme in effect; by brightness where a page is shown
   /// without [buildAppTheme].
   static AppColors of(BuildContext context) {

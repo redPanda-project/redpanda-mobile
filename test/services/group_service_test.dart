@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
@@ -371,6 +372,12 @@ void main() {
     ohId: List.filled(20, 0xee),
     ohEndpoint: 'localhost:59700',
   );
+
+  test('the creator of a group is listed with the own name', () async {
+    await ProfileRepository(db).setOwnName('Nora');
+    await service.createGroup('Runde', const []);
+    expect(client.rotations.single.members.single.displayName, 'Nora');
+  });
 
   test('createGroup admits at most maxNewGroupMembers members', () async {
     await expectLater(

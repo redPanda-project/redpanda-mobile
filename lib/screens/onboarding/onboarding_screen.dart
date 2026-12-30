@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:redpanda/database/database.dart';
-import 'package:redpanda/shared/providers.dart';
-import 'package:uuid/uuid.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/shared/widgets/panda_page.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
   const OnboardingScreen({super.key});
@@ -22,29 +21,25 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     super.dispose();
   }
 
+  String get _name => _nameController.text.trim();
+
+  bool get _tooLong => limitOwnName(_name) != _name;
+
   Future<void> _completeOnboarding() async {
-    final name = _nameController.text.trim();
-    if (name.isEmpty) return;
+    final name = _name;
+    if (name.isEmpty || _tooLong || _isLoading) return;
 
     setState(() => _isLoading = true);
 
     try {
-      final db = ref.read(dbProvider);
-
-      await db
-          .into(db.users)
-          .insert(
-            UsersCompanion.insert(uuid: const Uuid().v4(), username: name),
-          );
-
-      if (mounted) {
-        GoRouter.of(context).go('/');
-      }
+      await ref.read(profileRepositoryProvider).setOwnName(name);
+      if (mounted) GoRouter.of(context).go('/');
     } catch (e) {
+      debugPrint('Saving the name failed: $e');
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save your name.')),
+        );
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -54,60 +49,30 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.pets, size: 64, color: Color(0xFFE91E63)),
-              const SizedBox(height: 24),
-              Text(
-                "Welcome to RedPanda",
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: const Color(0xFFE91E63),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                "Your private, local chat.",
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyLarge?.copyWith(color: Colors.grey[600]),
-              ),
-              const SizedBox(height: 48),
-              TextField(
-                controller: _nameController,
-                decoration: InputDecoration(
-                  labelText: "Choose a Display Name",
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  prefixIcon: const Icon(Icons.person),
-                ),
-              ),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: FilledButton(
-                  onPressed: _isLoading ? null : _completeOnboarding,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFE91E63),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  child: _isLoading
-                      ? const CircularProgressIndicator(color: Colors.white)
-                      : const Text("Get Started"),
-                ),
-              ),
-            ],
+      body: PandaPage(
+        children: [
+          const SheetTitle('What is your name?'),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _nameController,
+            textCapitalization: TextCapitalization.words,
+            decoration: InputDecoration(
+              labelText: 'Your name',
+              errorText: _tooLong
+                  ? 'Too long: at most $maxOwnNameCharacters characters, '
+                        'fewer with emoji.'
+                  : null,
+              errorMaxLines: 3,
+            ),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _completeOnboarding(),
           ),
-        ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _isLoading || _tooLong ? null : _completeOnboarding,
+            child: const Text('Get Started'),
+          ),
+        ],
       ),
     );
   }

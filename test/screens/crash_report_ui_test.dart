@@ -47,6 +47,7 @@ void main() {
           crashReportServiceProvider.overrideWithValue(service),
           redPandaClientProvider.overrideWithValue(client),
           channelsProvider.overrideWith((ref) => Stream.value(channels)),
+          unusedCodesProvider.overrideWith((ref) => Stream.value(const {})),
           lastMessagesProvider.overrideWith((ref) => Stream.value(const {})),
           groupsProvider.overrideWith((ref) => Stream.value(const [])),
           groupInvitesProvider.overrideWith((ref) => Stream.value(const [])),
@@ -80,7 +81,7 @@ void main() {
   ) async {
     await pump(tester, newService());
     expect(card, findsOneWidget);
-    expect(find.text('No chats yet'), findsOneWidget);
+    expect(find.text('Add your first contact'), findsOneWidget);
     expect(tester.widget(accept), isA<OutlinedButton>());
     expect(tester.widget(decline), isA<OutlinedButton>());
     expect(tester.getSize(accept), tester.getSize(decline));

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:redpanda/database/database.dart';
-import 'package:redpanda/screens/channels/join_channel_screen.dart';
+import 'package:redpanda/screens/contact/new_contact_screen.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -28,7 +28,7 @@ void main() {
         GoRoute(
           path: '/channels/join',
           builder: (_, state) =>
-              JoinChannelScreen(injectedCode: state.extra as String?),
+              NewContactScreen(injectedCode: state.extra as String?),
         ),
       ],
     );
@@ -113,11 +113,14 @@ void main() {
 
     await pumpUntil(
       tester,
-      () => find.textContaining('Invalid Channel Code').evaluate().isNotEmpty,
+      () => find
+          .textContaining('This is not a redPanda code.')
+          .evaluate()
+          .isNotEmpty,
       'error snackbar shown',
     );
 
-    expect(find.textContaining('Invalid Channel Code'), findsOneWidget);
+    expect(find.textContaining('This is not a redPanda code.'), findsOneWidget);
     expect(find.text('home'), findsNothing);
     final rows = (await tester.runAsync(() => db.select(db.channels).get()))!;
     expect(rows, isEmpty);
