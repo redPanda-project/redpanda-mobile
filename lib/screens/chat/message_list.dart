@@ -1,0 +1,329 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/screens/home/chat_time.dart';
+import 'package:redpanda/shared/app_theme.dart';
+
+/// How far from the newest message still counts as being at it.
+const double _atNewest = 40;
+
+/// The messages of a chat, newest at the bottom, with a button back down.
+///
+/// Whoever reads further up keeps the place: what arrives from then on goes
+/// into a list of its own which grows downwards, so nothing above it moves.
+class MessageList extends StatefulWidget {
+  final ScrollController controller;
+
+  /// Newest first.
+  final List<Message> messages;
+  final GroupNames groupNames;
+
+  /// Below the newest message.
+  final Widget? footer;
+
+  /// The bubble of `messages[index]`.
+  final Widget Function(int index) bubble;
+
+  /// Called once the list stands at the newest after a jump.
+  final VoidCallback onJumped;
+
+  const MessageList({
+    super.key,
+    required this.controller,
+    required this.messages,
+    required this.groupNames,
+    required this.bubble,
+    required this.onJumped,
+    this.footer,
+  });
+
+  /// Whether the newest message is in view.
+  static bool isAtNewest(ScrollController controller) =>
+      !controller.hasClients ||
+      controller.position.pixels - controller.position.minScrollExtent <=
+          _atNewest;
+
+  @override
+  State<MessageList> createState() => MessageListState();
+}
+
+class MessageListState extends State<MessageList> {
+  var _center = GlobalKey();
+  var _below = GlobalKey();
+
+  /// Whether the footer went away during this split.
+  bool _footerHidden = false;
+
+  /// Rows and footer of the two lists as last built.
+  int _newer = 0;
+  int _extra = 0;
+
+  /// The newest message when the reader left the bottom, and the highest row
+  /// id then; null while at the bottom.
+  ({DateTime time, int id, int maxId})? _anchor;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  void _onScroll() {
+    final atNewest = MessageList.isAtNewest(widget.controller);
+    if (!atNewest && _anchor == null && widget.messages.isNotEmpty) {
+      final newest = widget.messages.first;
+      setState(() {
+        _anchor = (
+          time: newest.timestamp,
+          id: newest.id,
+          maxId: widget.messages.fold(0, (m, r) => r.id > m ? r.id : m),
+        );
+      });
+    } else if (atNewest && _anchor != null) {
+      final position = widget.controller.position;
+      // Both lists become one again; the view stays where it is.
+      position.correctBy(-position.minScrollExtent);
+      setState(() => _anchor = null);
+      _afterFrame();
+    }
+  }
+
+  void _afterFrame() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) widget.onJumped();
+  });
+
+  /// Whatever changes may lie below the reading place: the lists are split
+  /// anew at the lowest message in view, which then stays where it is.
+  @override
+  void didUpdateWidget(MessageList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final anchor = _anchor;
+    if (anchor == null || !widget.controller.hasClients) return;
+    final position = widget.controller.position;
+    Message? read;
+    var bottom = double.infinity;
+    for (final (key, below) in [(_center, false), (_below, true)]) {
+      final list = key.currentContext?.findRenderObject();
+      if (list is! RenderSliverList) continue;
+      var child = list.firstChild;
+      while (child != null) {
+        final data = child.parentData! as SliverMultiBoxAdaptorParentData;
+        final offset = data.layoutOffset;
+        final index = below
+            ? _newer - 1 - data.index!
+            : _newer + data.index! - _extra;
+        if (offset != null && (below || data.index! >= _extra)) {
+          final height = child.size.height;
+          final edge = below ? -(offset + height) : offset;
+          if (edge + height > position.pixels &&
+              edge < position.pixels + position.viewportDimension &&
+              edge < bottom &&
+              index >= 0 &&
+              index < oldWidget.messages.length) {
+            read = oldWidget.messages[index];
+            bottom = edge;
+          }
+        }
+        child = list.childAfter(child);
+      }
+    }
+    final at = read;
+    // Nothing below it and the split already there: nothing to do.
+    if (at == null ||
+        widget.messages.isEmpty ||
+        (widget.messages.first.id == at.id && anchor.id == at.id) ||
+        !widget.messages.any((m) => m.id == at.id)) {
+      return;
+    }
+    if (at.id != anchor.id) {
+      // Lists which keep children would keep their old offsets too.
+      _center = GlobalKey();
+      _below = GlobalKey();
+    }
+    _anchor = (time: at.timestamp, id: at.id, maxId: anchor.maxId);
+    position.correctBy(-bottom);
+  }
+
+  void jumpToNewest() {
+    if (!widget.controller.hasClients) return;
+    // Until the next layout the extents still tell of two lists, which would
+    // read as being further up.
+    widget.controller.removeListener(_onScroll);
+    setState(() => _anchor = null);
+    widget.controller.jumpTo(0);
+    widget.controller.addListener(_onScroll);
+    _afterFrame();
+  }
+
+  bool _isNewer(Message row) {
+    final anchor = _anchor;
+    if (anchor == null) return false;
+    final byTime = row.timestamp.compareTo(anchor.time);
+    return byTime > 0 || (byTime == 0 && row.id > anchor.id);
+  }
+
+  Widget _item(BuildContext context, int index) {
+    final messages = widget.messages;
+    final message = messages[index];
+    final colors = AppColors.of(context);
+    final localizations = MaterialLocalizations.of(context);
+    final day = DateUtils.dateOnly(message.timestamp);
+    final firstOfDay =
+        index == messages.length - 1 ||
+        DateUtils.dateOnly(messages[index + 1].timestamp) != day;
+    Widget line(String text) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 13, color: colors.soft),
+      ),
+    );
+    return Column(
+      key: ValueKey(message.id),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (firstOfDay)
+          line(
+            chatDayLabel(
+              message.timestamp,
+              DateTime.now(),
+              monthDay: localizations.formatShortMonthDay,
+              date: localizations.formatShortDate,
+            ),
+          ),
+        if (message.type == MessageType.groupChange)
+          line(groupLineText(message.content, widget.groupNames))
+        else
+          widget.bubble(index),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final messages = widget.messages;
+    var newer = 0;
+    while (newer < messages.length && _isNewer(messages[newer])) {
+      newer++;
+    }
+    // Late messages sorted further up are not among them.
+    final arrived = messages
+        .take(newer)
+        .where(
+          (m) =>
+              m.id > _anchor!.maxId &&
+              m.type == MessageType.text &&
+              m.direction == MessageDirection.incoming,
+        )
+        .length;
+    // Not between what is read and what is new below it.
+    // Once gone it stays gone for this split, or what is read would move.
+    if (_anchor == null) {
+      _footerHidden = false;
+    } else if (newer > 0) {
+      _footerHidden = true;
+    }
+    final footer = newer == 0 && !_footerHidden ? widget.footer : null;
+    final extra = footer == null ? 0 : 1;
+    _newer = newer;
+    _extra = extra;
+
+    int? indexOf(Key key, int Function(int) toChild) {
+      final id = (key as ValueKey<int>).value;
+      final index = messages.indexWhere((m) => m.id == id);
+      return index < 0 ? null : toChild(index);
+    }
+
+    return Stack(
+      children: [
+        // A viewport that grows moves the reader without a scroll.
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: (_) {
+            _onScroll();
+            return false;
+          },
+          child: CustomScrollView(
+            controller: widget.controller,
+            reverse: true,
+            center: _center,
+            slivers: [
+              // Before the centre: child 0 is the one next to it.
+              SliverList(
+                key: _below,
+                delegate: SliverChildBuilderDelegate(
+                  (context, i) => _item(context, newer - 1 - i),
+                  childCount: newer,
+                  findChildIndexCallback: (key) {
+                    final child = indexOf(key, (i) => newer - 1 - i);
+                    return child != null && child >= 0 ? child : null;
+                  },
+                ),
+              ),
+              SliverList(
+                key: _center,
+                delegate: SliverChildBuilderDelegate(
+                  (context, i) =>
+                      i < extra ? footer! : _item(context, newer + i - extra),
+                  childCount: messages.length - newer + extra,
+                  findChildIndexCallback: (key) {
+                    if (key is! ValueKey<int>) return null;
+                    final child = indexOf(key, (i) => i - newer + extra);
+                    return child != null && child >= extra ? child : null;
+                  },
+                ),
+              ),
+              const SliverPadding(padding: EdgeInsets.only(top: 8)),
+            ],
+          ),
+        ),
+        if (_anchor != null)
+          Positioned(
+            right: 12,
+            bottom: 8,
+            child: _JumpDown(count: arrived, onTap: jumpToNewest),
+          ),
+      ],
+    );
+  }
+}
+
+class _JumpDown extends StatelessWidget {
+  final int count;
+  final VoidCallback onTap;
+
+  const _JumpDown({required this.count, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Badge(
+      isLabelVisible: count > 0,
+      backgroundColor: colors.accent,
+      textColor: colors.onAccent,
+      label: Text(
+        count > 99 ? '99+' : '$count',
+        semanticsLabel: count == 1 ? '1 new message' : '$count new messages',
+      ),
+      child: IconButton(
+        tooltip: 'Jump to the newest message',
+        style: IconButton.styleFrom(
+          backgroundColor: colors.theirs,
+          foregroundColor: colors.ink,
+          minimumSize: const Size(48, 48),
+          side: BorderSide(color: colors.line),
+        ),
+        icon: const Icon(Icons.keyboard_arrow_down),
+        onPressed: onTap,
+      ),
+    );
+  }
+}

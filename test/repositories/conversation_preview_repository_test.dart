@@ -162,4 +162,55 @@ void main() {
     expect(last['chan-a']!.content, 'm4999');
     expect(clock.elapsedMilliseconds, lessThan(500));
   });
+
+  test('watchWaiting: what is not handed over or tried again', () async {
+    Future<void> own(String content, int status, {int tries = 0}) => db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: 'chan-a',
+            content: content,
+            timestamp: DateTime(2026),
+            status: status,
+            type: 0,
+            retryCount: Value(tries),
+            lastRetryAt: Value(tries > 0 ? DateTime(2026) : null),
+          ),
+        );
+    final seen = <List<String>>[];
+    final subscription = repository.watchWaiting().listen(
+      (rows) => seen.add([for (final row in rows) row.content]..sort()),
+    );
+    await own('sent first', MessageStatus.sent);
+    await own('pending', MessageStatus.pending, tries: 1);
+    await own('sent again', MessageStatus.sent, tries: 1);
+    await own('routed', MessageStatus.routed, tries: 1);
+    await pumpEventQueue();
+
+    expect(seen.last, ['pending', 'sent again']);
+    await subscription.cancel();
+  });
+
+  test('an inviter not named yet is not "New contact" in the group', () async {
+    await (db.update(
+      db.channels,
+    )..where((t) => t.conversationId.equals('chan-a'))).write(
+      const ChannelsCompanion(
+        label: Value('New contact'),
+        openCode: Value(true),
+      ),
+    );
+    await db
+        .update(db.groupChannels)
+        .write(
+          const GroupChannelsCompanion(
+            inviterChannel: Value('chan-a'),
+            inviterId: Value('them'),
+          ),
+        );
+    expect(
+      await repository.memberName('group-1', 'them'),
+      isNot('New contact'),
+    );
+  });
 }

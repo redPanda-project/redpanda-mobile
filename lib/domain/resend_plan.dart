@@ -102,7 +102,9 @@ bool isRevivable(Message row, DateTime now) =>
 /// it still waits.
 bool isHanging(Message row, DateTime now, {required bool offline}) =>
     (row.status == MessageStatus.pending && (offline || !isNew(row))) ||
-    (row.status == MessageStatus.sent && row.retryCount > 0) ||
+    (row.status == MessageStatus.sent &&
+        row.retryCount > 0 &&
+        row.lastRetryAt != null) ||
     isRevivable(row, now);
 
 /// A last try in the future means the clock was set back: due.

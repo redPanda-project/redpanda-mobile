@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/domain/resend_plan.dart';
+import 'package:redpanda/domain/waiting_text.dart';
 
 final _now = DateTime(2030, 6, 30, 12);
 
@@ -136,6 +137,66 @@ void main() {
     expect([for (final m in plan.routedProbes) m.id], [1, 2]);
   });
 
+  test('what a waiting message says', () {
+    Message sent(int tries, {Duration? since = Duration.zero}) =>
+        _row(1, status: MessageStatus.sent, tries: tries, sinceTry: since);
+    const offline = 'Will be sent when you are online';
+    const again = 'Not sent yet, trying again';
+    const tom = 'Will be sent when Tom is back';
+    final cases = <(String, Message, bool, String?, bool, String?)>[
+      ('new', fresh(1), true, 'Tom', false, 'Sending…'),
+      ('new, offline', fresh(1), false, 'Tom', false, offline),
+      ('tried once', _row(1), true, 'Tom', false, again),
+      ('tried twice, in flight', sent(2), true, 'Tom', false, again),
+      ('tried often', _row(1, tries: 3), true, 'Tom', false, tom),
+      (
+        'in a group',
+        _row(1, tries: 3),
+        true,
+        null,
+        false,
+        'Will be sent when the others are back',
+      ),
+      ('given up', givenUp(1), true, 'Tom', false, tom),
+      ('first time on its way', sent(0), true, 'Tom', false, null),
+      ('sent to nobody', sent(3, since: null), true, 'Tom', false, null),
+      ('too large', givenUp(1, tries: tooLargeCount), true, 'Tom', false, null),
+      ('routed', routed(1, day), false, 'Tom', false, null),
+      ('out of the group', _row(1), true, null, true, null),
+    ];
+    for (final (name, row, connected, contact, isOut, text) in cases) {
+      expect(
+        waitingText(
+          row,
+          now: _now,
+          connected: connected,
+          contact: contact,
+          isOut: isOut,
+        ),
+        text,
+        reason: name,
+      );
+    }
+    String? unknown(Message row, {required bool showedCode}) => waitingText(
+      row,
+      now: _now,
+      connected: true,
+      contact: 'Mia',
+      mailboxUnknown: true,
+      showedCode: showedCode,
+    );
+    final tried = _row(1, tries: 5);
+    expect(
+      unknown(tried, showedCode: true),
+      'Will be sent when Mia has scanned your code',
+    );
+    expect(unknown(tried, showedCode: false), again);
+    expect(
+      unknown(_row(1, tries: 0), showedCode: true),
+      'Not confirmed yet, trying again',
+    );
+  });
+
   test('which own messages hang', () {
     final never = fresh(1);
     Message sent(int tries) =>
@@ -145,6 +206,12 @@ void main() {
       ('tried once', _row(1), false, true),
       ('on its way for the first time', sent(0), false, false),
       ('on its way again', sent(3), false, true),
+      (
+        'sent to nobody',
+        _row(1, status: MessageStatus.sent, tries: 3, sinceTry: null),
+        false,
+        false,
+      ),
       ('given up, recent', givenUp(1), false, true),
       ('given up, old', givenUp(1, age: day * 31), false, false),
       ('too large', givenUp(1, tries: tooLargeCount), false, false),

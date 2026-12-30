@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/screens/contact/new_contact_screen.dart';
@@ -265,7 +268,7 @@ void main() {
     await pumpApp(tester);
     await pumpUntil(tester, find.text('Getting your code ready…'));
     client.ohRegistrationFactory = registration;
-    await tester.pump(const Duration(seconds: 11));
+    await tester.pump(const Duration(seconds: 31));
     await pumpUntil(tester, find.text('Let your contact scan this'));
     await unmount(tester);
   });
@@ -367,4 +370,114 @@ void main() {
     expect(named.single.openCode, isFalse);
     await unmount(tester);
   });
+
+  testWidgets('a new code that comes after the shown one was used is '
+      'dropped; a failed one is said', (tester) async {
+    router.go('/code');
+    late _SlowCodes codes;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          dbProvider.overrideWithValue(db),
+          redPandaClientProvider.overrideWithValue(client),
+          contactCodeServiceProvider.overrideWith(
+            (ref) => codes = _SlowCodes(
+              ref.watch(channelRepositoryProvider),
+              (_) async {},
+              ref.watch(outboundHandleRepositoryProvider),
+              client,
+            ),
+          ),
+        ],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await pumpUntil(tester, find.text('New code'));
+    final first = (await tester.runAsync(
+      () => db.select(db.channels).getSingle(),
+    ))!;
+
+    Future<void> tapNewCode() async {
+      await tester.ensureVisible(find.text('New code'));
+      await tester.pump();
+      await tester.tap(find.text('New code'));
+    }
+
+    await tapNewCode();
+    codes.next.completeError(StateError('no'));
+    await pumpUntil(tester, find.text('Could not make a new code.'));
+
+    codes.next = Completer<Channel>();
+    // Out of the way of the button.
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
+    await tester.pumpAndSettle();
+    final asked = codes.asked;
+    await tapNewCode();
+    expect(codes.asked, asked + 1);
+    await tester.runAsync(
+      () => db
+          .update(db.channels)
+          .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+    );
+    await pumpUntil(tester, find.text('Who scanned your code?'));
+    final other = (await tester.runAsync(
+      () => Channel.fromSecret('x', List.filled(32, 7), isCreator: true),
+    ))!;
+    await tester.runAsync(() => DriftChannelRepository(db).addOpenCode(other));
+    codes.next.complete(other);
+    // Long enough for the page to take the new code, if it wrongly did.
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.enterText(find.byType(TextField), 'Ben');
+    await tester.pump();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await pumpUntil(tester, find.text('chat'));
+    final rows = (await tester.runAsync(() => db.select(db.channels).get()))!;
+    expect(
+      rows.singleWhere((r) => r.label == 'Ben').conversationId,
+      first.conversationId,
+    );
+    await unmount(tester);
+  });
+
+  test('the code made last is shown again, whatever its date says', () async {
+    final channels = DriftChannelRepository(db);
+    final first = await Channel.fromSecret(
+      'a',
+      List.filled(32, 1),
+      isCreator: true,
+    );
+    final second = await Channel.fromSecret(
+      'b',
+      List.filled(32, 2),
+      isCreator: true,
+    );
+    await channels.addOpenCode(first);
+    await (db.update(
+      db.channels,
+    )).write(ChannelsCompanion(lastSeen: Value(DateTime(2999))));
+    await channels.addOpenCode(second);
+    expect((await channels.unusedCode())!.id, second.id);
+  });
+}
+
+class _SlowCodes extends ContactCodeService {
+  _SlowCodes(super.channels, super.register, super.handles, super.client);
+
+  Completer<Channel> next = Completer<Channel>();
+  int asked = 0;
+
+  @override
+  Future<Channel> newCode() {
+    asked++;
+    return next.future;
+  }
 }

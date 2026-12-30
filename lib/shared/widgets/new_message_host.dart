@@ -245,7 +245,7 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
   /// Opens the chat on top of the open pages, so they stay as they are; a chat
   /// that is already open further down is returned to, never opened twice.
   /// What was typed in a chat page that is left is kept by
-  /// [messageDraftsProvider].
+  /// the stored draft.
   void _openChat(String conversationId) {
     final target = '/chat/$conversationId';
     final index = _stack().lastIndexOf(target);

@@ -225,6 +225,7 @@ ThemeData buildAppTheme(Brightness brightness) {
       titleTextStyle: titleStyle,
     ),
     snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
       backgroundColor: c.strip,
       contentTextStyle: text.bodyMedium!.copyWith(
         color: c.onStrip,

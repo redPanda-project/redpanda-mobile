@@ -192,7 +192,7 @@ Future<void> openChat(WidgetTester tester) async {
   // Retry the tap: during route transitions the first tap can land on a
   // fading, non-interactive copy of the tile.
   final deadline = DateTime.now().add(const Duration(seconds: 60));
-  while (find.byIcon(Icons.send).evaluate().isEmpty) {
+  while (find.byTooltip('Send').evaluate().isEmpty) {
     if (!DateTime.now().isBefore(deadline)) {
       dumpVisibleTexts(tester);
       throw StateError('chat screen never appeared');
@@ -203,7 +203,7 @@ Future<void> openChat(WidgetTester tester) async {
     for (var i = 0; i < 8; i++) {
       await tester.pump();
       await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (find.byIcon(Icons.send).evaluate().isNotEmpty) break;
+      if (find.byTooltip('Send').evaluate().isNotEmpty) break;
     }
   }
   log('chat screen open');
@@ -212,7 +212,7 @@ Future<void> openChat(WidgetTester tester) async {
 Future<void> sendChatMessage(WidgetTester tester, String text) async {
   await tester.enterText(find.byType(TextField), text);
   await tester.pump();
-  await tester.tap(find.byIcon(Icons.send));
+  await tester.tap(find.byTooltip('Send'));
   await tester.pump();
   log('sent message: "$text"');
 }
@@ -324,7 +324,7 @@ Future<void> runAlice(WidgetTester tester) async {
   await tester.tap(find.text('Save'));
   if (!await pumpUntilVisible(
     tester,
-    find.byIcon(Icons.send),
+    find.byTooltip('Send'),
     timeout: const Duration(seconds: 60),
     what: 'chat after naming',
   )) {

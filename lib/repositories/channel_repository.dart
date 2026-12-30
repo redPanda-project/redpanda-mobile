@@ -37,6 +37,9 @@ abstract class ChannelRepository {
   /// Whether [conversationId] is a code this device shows and nobody has used.
   Future<bool> isOwnUnusedCode(String conversationId);
 
+  /// The stored row of one 1:1 chat; null when there is none.
+  Stream<db.ChannelRow?> watchRow(String conversationId);
+
   /// Names a contact; an open code is a contact from then on.
   Future<void> setName(String conversationId, String name);
 }
@@ -128,6 +131,11 @@ class DriftChannelRepository implements ChannelRepository {
   }
 
   @override
+  Stream<db.ChannelRow?> watchRow(String conversationId) => (_db.select(
+    _db.channels,
+  )..where((t) => t.conversationId.equals(conversationId))).watchSingleOrNull();
+
+  @override
   Stream<List<Channel>> watchChannels() {
     return _db.select(_db.channels).watch().map((rows) {
       return rows.map(_mapToDomain).toList();
@@ -159,9 +167,8 @@ class DriftChannelRepository implements ChannelRepository {
   @override
   Future<Channel?> unusedCode() async {
     final query = _unusedCodes()
+      // By row, not by time: a clock set back must not revive an older one.
       ..orderBy([
-        (t) => drift.OrderingTerm.desc(t.lastSeen),
-        // Several can be made within the second the time is stored in.
         (t) => drift.OrderingTerm.desc(const drift.CustomExpression('rowid')),
       ])
       ..limit(1);
@@ -271,3 +278,8 @@ final contactsProvider = Provider<AsyncValue<List<Channel>>>((ref) {
       ? AsyncError(unused.error!, unused.stackTrace!)
       : const AsyncLoading();
 });
+
+final channelRowProvider = StreamProvider.family<db.ChannelRow?, String>(
+  (ref, conversationId) =>
+      ref.watch(channelRepositoryProvider).watchRow(conversationId),
+);

@@ -637,6 +637,17 @@ class MessageRepository {
         );
   }
 
+  /// The messages of one chat, newest first.
+  Stream<List<Message>> watchConversation(String conversationId) =>
+      (_db.select(_db.messages)
+            ..where((t) => t.conversationId.equals(conversationId))
+            ..orderBy([
+              (t) => drift.OrderingTerm.desc(t.timestamp),
+              // Times are stored in seconds; several lines can share one.
+              (t) => drift.OrderingTerm.desc(t.id),
+            ]))
+          .watch();
+
   /// Number of messages still waiting to be sent, as a live stream.
   Stream<int> watchPendingCount() {
     final countExp = _db.messages.id.count();
@@ -680,3 +691,8 @@ final messageRepositoryProvider = Provider<MessageRepository>((ref) {
 final pendingMessageCountProvider = StreamProvider<int>((ref) {
   return ref.watch(messageRepositoryProvider).watchPendingCount();
 });
+
+final messagesStreamProvider = StreamProvider.family<List<Message>, String>(
+  (ref, conversationId) =>
+      ref.watch(messageRepositoryProvider).watchConversation(conversationId),
+);

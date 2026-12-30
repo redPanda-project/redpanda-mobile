@@ -39,7 +39,7 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
     super.initState();
     unawaited(_open(ref.read(contactCodeServiceProvider).openCode));
     // A failed registration says nothing and no event may follow.
-    _retry = Timer.periodic(const Duration(seconds: 10), (_) {
+    _retry = Timer.periodic(const Duration(seconds: 30), (_) {
       if (ref.read(connectionStatusProvider).value ==
           ConnectionStatus.connected) {
         unawaited(_ensureMailbox());
@@ -55,7 +55,8 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
     try {
       final channel = await make();
       final ownName = await profile.ownName();
-      if (!mounted) return;
+      // The code shown so far was used meanwhile: the name asked for is its.
+      if (!mounted || _used) return;
       unawaited(_usedSubscription?.cancel());
       unawaited(_readySubscription?.cancel());
       setState(() {
@@ -72,7 +73,14 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
       await _ensureMailbox();
     } catch (e) {
       debugPrint('Making the code failed (${e.runtimeType})');
-      if (mounted) setState(() => _failed = true);
+      if (!mounted || _used) return;
+      if (_channel == null) {
+        setState(() => _failed = true);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not make a new code.')),
+        );
+      }
     }
   }
 
@@ -195,6 +203,13 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
               ),
               const SizedBox(height: 12),
               Text(
+                'Show it only to the person you want to chat with. '
+                'The code is for one contact.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 15, color: colors.soft),
+              ),
+              const SizedBox(height: 10),
+              Text(
                 'Already shown it to someone else?',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 15, color: colors.soft),
@@ -204,13 +219,6 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
                   _open(ref.read(contactCodeServiceProvider).newCode),
                 ),
                 child: const Text('New code'),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Show it only to the person you want to chat with. '
-                'The code is for one contact.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 15, color: colors.soft),
               ),
             ],
           ),

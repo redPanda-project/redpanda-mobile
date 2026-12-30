@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' show Random, max;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,11 +10,12 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
+import 'package:redpanda/screens/chat/message_bubble.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
-import 'package:redpanda/shared/message_drafts.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/shared/providers.dart';
-import 'package:redpanda/shared/widgets/glass_surface.dart';
+import 'package:redpanda/screens/chat/chat_composer.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
@@ -32,6 +36,16 @@ class _RecordingOutbox extends OutboxService {
     enqueued.add((conversationId: conversationId, content: content));
     return enqueued.length;
   }
+}
+
+/// Hands out the stored draft when the test says so.
+class _LateDrafts extends ChatStateRepository {
+  _LateDrafts(super.db);
+
+  final stored = Completer<String?>();
+
+  @override
+  Future<String?> draftOf(String conversationId) => stored.future;
 }
 
 void main() {
@@ -120,13 +134,23 @@ void main() {
         of: find.text('newest'),
         matching: find.byType(GestureDetector),
       );
-      final composer = find.ancestor(
-        of: find.byType(TextField),
-        matching: find.byType(GlassSurface),
-      );
+      final composer = find.byType(ChatComposer);
       expect(
         tester.getTopLeft(composer).dy - tester.getBottomLeft(bubble.first).dy,
-        inInclusiveRange(16, 40),
+        inInclusiveRange(4, 24),
+      );
+      expect(
+        tester.view.physicalSize.height - tester.getBottomLeft(composer).dy,
+        max(inset, 8),
+      );
+
+      // The keyboard takes the place of the home indicator.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      tester.view.padding = FakeViewPadding.zero;
+      await tester.pump();
+      expect(
+        tester.view.physicalSize.height - tester.getBottomLeft(composer).dy,
+        308,
       );
 
       await unmount(tester);
@@ -158,7 +182,7 @@ void main() {
       await tester.pumpWidget(app());
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'sent text');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
 
       await reopen(tester);
@@ -170,80 +194,124 @@ void main() {
       await unmount(tester);
     });
 
-    testWidgets('another chat has its own draft', (tester) async {
+    Future<String?> stored(WidgetTester tester) =>
+        ChatStateRepository(db).draftOf(conversationUuid);
+
+    testWidgets('the draft is stored after a pause and survives a restart', (
+      tester,
+    ) async {
       await tester.pumpWidget(app());
       await tester.pump();
-      await tester.enterText(find.byType(TextField), 'for channel-1');
-      final container = ProviderScope.containerOf(
-        tester.element(find.byType(ChatScreen)),
-      );
+      await tester.enterText(find.byType(TextField), 'half a sentence');
+      expect(await stored(tester), isNull);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(await stored(tester), 'half a sentence');
 
-      expect(container.read(messageDraftsProvider), {
-        conversationUuid: 'for channel-1',
-      });
       await unmount(tester);
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      expect(find.text('half a sentence'), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('a sent text leaves no stored draft behind', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'gone');
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(await stored(tester), 'gone');
+
+      await tester.enterText(find.byType(TextField), 'gone now');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await unmount(tester);
+
+      expect(await stored(tester), isNull);
     });
   });
 
   group('ChatScreen message status icons (MS06 lifecycle)', () {
-    testWidgets('pending message shows a clock icon', (tester) async {
+    testWidgets('a new pending message says so, without a clock', (
+      tester,
+    ) async {
       await insertMessage('pending msg', MessageStatus.pending);
 
       await tester.pumpWidget(app());
       await tester.pump();
 
       expect(find.text('pending msg'), findsOneWidget);
-      expect(find.byIcon(Icons.access_time), findsOneWidget);
+      expect(find.text('Sending…'), findsOneWidget);
+      expect(find.byIcon(Icons.access_time), findsNothing);
 
       await unmount(tester);
     });
 
-    testWidgets('sent message shows an upward arrow icon', (tester) async {
-      await insertMessage('sent msg', MessageStatus.sent);
+    for (final (status, icon, label) in [
+      (MessageStatus.sent, Icons.arrow_upward, 'Sent'),
+      (MessageStatus.routed, Icons.check, 'In the mailbox'),
+      (MessageStatus.delivered, Icons.done_all, 'Delivered'),
+    ]) {
+      testWidgets('the mark "$label" and what it says aloud', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await insertMessage('a message', status);
 
-      await tester.pumpWidget(app());
-      await tester.pump();
+        await tester.pumpWidget(app());
+        await tester.pump();
 
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+        expect(find.byIcon(icon), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(label)), findsOneWidget);
 
-      await unmount(tester);
-    });
+        await unmount(tester);
+        semantics.dispose();
+      });
+    }
 
-    testWidgets('routed message (R-ACK) shows a single checkmark', (
+    testWidgets('a failed message shows an error icon and says so', (
       tester,
     ) async {
-      await insertMessage('routed msg', MessageStatus.routed);
-
-      await tester.pumpWidget(app());
-      await tester.pump();
-
-      expect(find.byIcon(Icons.check), findsOneWidget);
-
-      await unmount(tester);
-    });
-
-    testWidgets('delivered message (Channel-ACK) shows a blue double check', (
-      tester,
-    ) async {
-      await insertMessage('delivered msg', MessageStatus.delivered);
-
-      await tester.pumpWidget(app());
-      await tester.pump();
-
-      final icon = tester.widget<Icon>(find.byIcon(Icons.done_all));
-      expect(icon.color, equals(Colors.blue));
-
-      await unmount(tester);
-    });
-
-    testWidgets('failed message shows a red X icon', (tester) async {
       await insertMessage('failed msg', MessageStatus.failed);
 
       await tester.pumpWidget(app());
       await tester.pump();
 
-      final icon = tester.widget<Icon>(find.byIcon(Icons.close));
-      expect(icon.color, equals(Colors.red));
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Not sent'), findsOneWidget);
+
+      await unmount(tester);
+    });
+
+    testWidgets('a run of waiting messages says it once, a retry in flight '
+        'keeps it', (tester) async {
+      await MessageRepository(db).insertIncomingIfNew(
+        messageId: 'bb' * 8,
+        conversationId: conversationUuid,
+        content: 'hello',
+        timestamp: DateTime.now().subtract(const Duration(hours: 1)),
+      );
+      for (final status in [MessageStatus.sent, MessageStatus.pending]) {
+        await db
+            .into(db.messages)
+            .insert(
+              MessagesCompanion.insert(
+                conversationId: conversationUuid,
+                content: 'waiting $status',
+                timestamp: DateTime.now(),
+                status: status,
+                type: 0,
+                retryCount: const Value(4),
+                lastRetryAt: Value(DateTime.now()),
+              ),
+            );
+      }
+
+      await tester.pumpWidget(app());
+      await tester.pump();
+
+      expect(
+        find.text('Will be sent when Test Channel is back'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.arrow_upward), findsNothing);
 
       await unmount(tester);
     });
@@ -313,6 +381,374 @@ void main() {
       );
       expect(_alignmentOf(tester, 'still mine'), equals(Alignment.centerRight));
 
+      await unmount(tester);
+    });
+  });
+
+  for (final (status, mark) in [
+    (MessageStatus.delivered, find.byIcon(Icons.done_all)),
+    (MessageStatus.failed, find.text('Not sent')),
+  ]) {
+    testWidgets('time and mark of a short message share a line ($status)', (
+      tester,
+    ) async {
+      await insertMessage('ok', status);
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      final time = find.textContaining(RegExp(r'^\d{1,2}:\d\d'));
+      expect(
+        tester.getCenter(mark).dy,
+        moreOrLessEquals(tester.getCenter(time).dy, epsilon: 1),
+      );
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('a long draft leaves the header and a snack bar free', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'a\nb\nc\nd\ne');
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getTopLeft(find.byType(ChatComposer)).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(find.byType(AppBar)).dy),
+    );
+    ScaffoldMessenger.of(
+      tester.element(find.byType(TextField)),
+    ).showSnackBar(const SnackBar(content: Text('Too large')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Too large').hitTestable(), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('typed text wins over a stored draft that arrives late', (
+    tester,
+  ) async {
+    final chats = _LateDrafts(db);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          dbProvider.overrideWithValue(db),
+          redPandaClientProvider.overrideWithValue(client),
+          chatStateRepositoryProvider.overrideWithValue(chats),
+        ],
+        child: const MaterialApp(
+          home: ChatScreen(conversationId: conversationUuid),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'typed');
+    chats.stored.complete('old draft');
+    await tester.pump();
+    expect(find.text('typed'), findsOneWidget);
+    expect(find.text('old draft'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('pausing the app stores the draft at once', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'before pause');
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(
+      await ChatStateRepository(db).draftOf(conversationUuid),
+      'before pause',
+    );
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await unmount(tester);
+  });
+
+  testWidgets('the menu of a contact', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+
+    for (final entry in [
+      'QR code',
+      'Change name',
+      'Status',
+      'Connection doctor',
+    ]) {
+      expect(find.text(entry), findsOneWidget);
+    }
+    expect(find.text('Group info'), findsNothing);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a narrow phone with very large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await insertMessage('a longer message ' * 5, MessageStatus.delivered);
+    await insertMessage('waits', MessageStatus.pending);
+
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('waits'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await unmount(tester);
+  });
+
+  group('reading further up', () {
+    Future<void> add(
+      String content, {
+      required Duration ago,
+      int direction = MessageDirection.incoming,
+    }) => db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: conversationUuid,
+            content: content,
+            timestamp: DateTime.now().subtract(ago),
+            status: MessageStatus.received,
+            type: 0,
+            direction: Value(direction),
+          ),
+        );
+
+    /// Bubbles of different height.
+    Future<void> fill() async {
+      for (var i = 0; i < 40; i++) {
+        await add('line $i${'\nmore' * (i % 3)}', ago: Duration(hours: 40 - i));
+      }
+    }
+
+    final jump = find.byTooltip('Jump to the newest message');
+
+    /// The distance from the newest message, set and laid out.
+    Future<void> scrollTo(WidgetTester tester, double distance) async {
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      position.jumpTo(position.minScrollExtent + distance);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('new messages do not move it and are counted; the button '
+        'goes down', (tester) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      expect(jump, findsNothing);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(jump, findsOneWidget);
+      final read = find.textContaining('line 3').hitTestable().first;
+      final before = tester.getTopLeft(read);
+      final text = tester.widget<Text>(read).data!;
+
+      await add('one\ntwo\nthree', ago: Duration.zero);
+      await add('four', ago: Duration.zero);
+      // Arrives late and belongs far up.
+      await add('late', ago: const Duration(hours: 100));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(find.text(text)), before);
+      expect(find.text('2'), findsOneWidget);
+
+      await tester.tap(jump);
+      await tester.pumpAndSettle();
+      expect(find.text('four'), findsOneWidget);
+      expect(jump, findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('at the bottom a new message just appears', (tester) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await add('fresh', ago: Duration.zero);
+      await tester.pumpAndSettle();
+      expect(find.text('fresh').hitTestable(), findsOneWidget);
+      expect(jump, findsNothing);
+      await unmount(tester);
+    });
+
+    for (final count in [1, 3]) {
+      testWidgets('$count replies stamped before the newest own message move '
+          'nothing and are counted', (tester) async {
+        await fill();
+        await add(
+          'mine',
+          ago: Duration.zero,
+          direction: MessageDirection.outgoing,
+        );
+        await tester.pumpWidget(app());
+        await tester.pumpAndSettle();
+        await scrollTo(tester, 400);
+        final read = find.textContaining('line 3').hitTestable().first;
+        final text = find.text(tester.widget<Text>(read).data!);
+        final before = tester.getTopLeft(text);
+
+        for (var i = 0; i < count; i++) {
+          await add('reply $i', ago: const Duration(seconds: 3));
+          await tester.pumpAndSettle();
+        }
+
+        expect(tester.getTopLeft(text), before);
+        expect(find.text('$count'), findsOneWidget);
+
+        // Back down in steps: where both lists become one nothing jumps.
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        await scrollTo(tester, 150);
+        final last = find.text('reply 0');
+        for (var i = 0; i < 30 && jump.evaluate().isNotEmpty; i++) {
+          final top = tester.getTopLeft(last);
+          position.jumpTo(position.pixels - 10);
+          await tester.pumpAndSettle();
+          expect(tester.getTopLeft(last), top - const Offset(0, 10));
+        }
+        expect(jump, findsNothing);
+        await unmount(tester);
+      });
+    }
+
+    testWidgets('a viewport that grows until all fits ends the split', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 500);
+      addTearDown(tester.view.reset);
+      for (var i = 0; i < 8; i++) {
+        await add('row $i', ago: Duration(hours: 8 - i));
+      }
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 200);
+      expect(jump, findsOneWidget);
+
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pumpAndSettle();
+      expect(jump, findsNothing);
+      await add('fresh', ago: Duration.zero);
+      await tester.pumpAndSettle();
+      expect(find.text('fresh').hitTestable(), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('a reply stamped before a tall newest message partly in view '
+        'leaves it where it is', (tester) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 600);
+      await add('tall${'\nmore' * 12}', ago: Duration.zero);
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 100);
+      final tall = find.textContaining('tall');
+      final before = tester.getTopLeft(tall);
+
+      await add('reply', ago: const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(tall), before);
+      await unmount(tester);
+    });
+
+    testWidgets('rows arriving anywhere never move the lowest message in '
+        'view', (tester) async {
+      final random = Random(7);
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final bubbles = find.byType(MessageBubble);
+
+      /// The bubble of [id], or the lowest one in view.
+      (int, Rect)? inView([int? id]) {
+        final view = tester.getRect(find.byType(CustomScrollView));
+        (int, Rect)? found;
+        for (final element in bubbles.evaluate()) {
+          final message = (element.widget as MessageBubble).message;
+          final box = element.renderObject! as RenderBox;
+          final rect = box.localToGlobal(Offset.zero) & box.size;
+          if (id != null) {
+            if (message.id == id) return (id, rect);
+          } else if (rect.overlaps(view) &&
+              (found == null || rect.bottom > found.$2.bottom)) {
+            found = (message.id, rect);
+          }
+        }
+        return found;
+      }
+
+      var checked = 0;
+      for (var step = 0; step < 100; step++) {
+        final range = position.maxScrollExtent - position.minScrollExtent;
+        // Mostly short moves, now and then a long one.
+        final distance = random.nextInt(5) == 0
+            ? random.nextDouble() * range
+            : (position.pixels -
+                      position.minScrollExtent +
+                      random.nextInt(600) -
+                      300)
+                  .clamp(0.0, range);
+        await scrollTo(tester, distance);
+        final read = jump.evaluate().isEmpty ? null : inView();
+        final minutes = random.nextInt(4) == 0
+            ? random.nextInt(2400)
+            : random.nextInt(90);
+        await add(
+          'r$step${'\nmore' * random.nextInt(6)}',
+          ago: Duration(minutes: minutes, seconds: random.nextInt(60)),
+        );
+        await tester.pumpAndSettle();
+        if (read == null) continue;
+        checked++;
+        expect(inView(read.$1)?.$2, read.$2, reason: 'step $step');
+      }
+      expect(checked, greaterThan(60));
+      await unmount(tester);
+    });
+
+    testWidgets('sending goes down', (tester) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'mine now');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(find.text('mine now').hitTestable(), findsOneWidget);
+      expect(jump, findsNothing);
       await unmount(tester);
     });
   });
@@ -439,7 +875,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'Hello!');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -461,7 +897,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'Will retry');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -508,7 +944,7 @@ void main() {
       container.read(messageSyncServiceProvider).start();
 
       await tester.enterText(find.byType(TextField), 'Mailbox full');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
       expect(find.byType(SnackBar), findsNothing);
@@ -544,7 +980,7 @@ void main() {
       ).read(messageSyncServiceProvider).start();
 
       await tester.enterText(find.byType(TextField), 'Mailbox full later');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -578,7 +1014,7 @@ void main() {
       container.read(messageSyncServiceProvider).start();
 
       await tester.enterText(find.byType(TextField), 'Try once more');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
       await receiveMailboxFull(tester);
@@ -635,7 +1071,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'Too large');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -671,7 +1107,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'enqueue me');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -794,7 +1230,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'no registration needed');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
