@@ -321,6 +321,10 @@ class RedPandaLightClient implements RedPandaClient {
   /// Cleared by [disconnect] together with the state it guards.
   final Set<String> _restoredChannels = {};
 
+  @visibleForTesting
+  Map<String, int> sessionTagsForTesting(String channelId) =>
+      _sessionTagStore.tagsForChannel(channelId);
+
   /// Whether this worker already holds live state for [channelId] (T111) —
   /// i.e. whether a further [addChannelKeys] would be a re-registration.
   bool knowsChannel(String channelId) => _restoredChannels.contains(channelId);
@@ -383,7 +387,8 @@ class RedPandaLightClient implements RedPandaClient {
   /// Mailboxes given up with their group; a running pass may still hold one.
   final Expando<bool> _givenUp = Expando();
 
-  /// How often [unregisterGroup] was called, by group id.
+  /// How often [unregisterGroup] or [removeChannel] was called, by id. Work
+  /// which awaits compares it to tell whether what it works for is gone.
   final Map<String, int> _unregistrations = {};
 
   /// Whether [group] was unregistered while something was working on it.
@@ -3461,6 +3466,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// Reports the outcome of one fetch attempt (success AND failure — unlike
   /// [OhMailboxUpdate], which only fires on state changes).
   void _emitFetchStatus(OHRegistration oh, bool success, [String? detail]) {
+    if (_givenUp[oh] == true) return;
     if (RpDiag.enabled) {
       _diagFetchStats.polls++;
       if (success) {
@@ -3567,6 +3573,7 @@ class RedPandaLightClient implements RedPandaClient {
       );
     }
     final messageIdHex = _hexEncode(messageIdBytes);
+    final removals = _unregistrations[channelId];
 
     final encKey = _channelEncryptionKeys[channelId];
     if (encKey == null) {
@@ -3631,6 +3638,9 @@ class RedPandaLightClient implements RedPandaClient {
     final channelMessage = messageWith(rgb);
     final session = await _ratchetSessions[channelId]!;
     final payload = await session.encrypt(channelMessage, channelId);
+    if (_unregistrations[channelId] != removals) {
+      throw StateError('sendMessage: channel $channelId was removed');
+    }
     // Persist immediately: the sending chain has advanced even if the
     // deposit below fails — a retry re-encrypts with the next message key.
     _emitRatchetState(channelId, session);
@@ -3667,8 +3677,10 @@ class RedPandaLightClient implements RedPandaClient {
           channelId,
           messageIdHex: messageIdHex,
         );
-        _pendingRgbs.remove(channelId); // single-use
-        _emitGarlicSession(channelId);
+        if (_unregistrations[channelId] == removals) {
+          _pendingRgbs.remove(channelId); // single-use
+          _emitGarlicSession(channelId);
+        }
         return messageIdHex;
       } else {
         RpLog.info(
@@ -5326,7 +5338,7 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> reregisterLostHandle(OHRegistration oh) async {
     // T234: a mailbox of an earlier app version is never registered again; the fetch
     // answers decide when it goes ([_noteEarlierRefused]).
-    if (!oh.isDerived) return;
+    if (!oh.isDerived || _givenUp[oh] == true) return;
     final key = _hexEncode(oh.ohId);
     // Once per [_refusalPause], whatever comes of it.
     final last = _reregisteredAt[key];
@@ -5575,6 +5587,7 @@ class RedPandaLightClient implements RedPandaClient {
     final channelId = oldOh.channelId;
     if (channelId == null) return;
     if (!_failoversInProgress.add(channelId)) return;
+    final removals = _unregistrations[channelId];
     if (RpDiag.enabled) {
       RpDiag.emit(DiagEvt.ohFailover, {
         DiagKey.phase: 'start',
@@ -5612,7 +5625,7 @@ class RedPandaLightClient implements RedPandaClient {
       var putOff = false;
       final refusedNodes = <String>{};
       // A node that refuses or does not answer is passed over for the next one.
-      while (replacement == null) {
+      while (replacement == null && _unregistrations[channelId] == removals) {
         final refusing = {
           ..._nodesRefusingSince(_now().subtract(_refusalPause)),
           ...refusedNodes,
@@ -5681,6 +5694,10 @@ class RedPandaLightClient implements RedPandaClient {
           diagResult = 'rejected';
           refused = true;
         }
+      }
+      if (_unregistrations[channelId] != removals) {
+        diagResult = 'obsolete';
+        return;
       }
       if (replacement == null || !_registeredOHs.contains(replacement)) {
         // Nothing took over — the old mailbox stays, and so does its failure
@@ -5872,6 +5889,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// first round asks yesterday's key too — on its own route, a moment
   /// later — so a creator that last published before UTC midnight is found.
   Future<void> _publishAfterRead(String channelId) async {
+    final removals = _unregistrations[channelId];
     final hold = _PrePublishHold();
     _prePublishHolds[channelId] = hold;
     var sent = 0;
@@ -5890,6 +5908,7 @@ class RedPandaLightClient implements RedPandaClient {
         includeYesterday: wantsPairing,
         hold: hold,
       );
+      if (_unregistrations[channelId] != removals) return;
       if (wantsPairing && sent > 0 && _pairingSequenceStarted.add(channelId)) {
         _schedulePairingLookup(channelId);
       }
@@ -5908,6 +5927,7 @@ class RedPandaLightClient implements RedPandaClient {
           // route that avoids the node asked last, before writing.
           var heard = await within(hold.any);
           for (var i = 0; i < 2 && !heard; i++) {
+            if (_unregistrations[channelId] != removals) return;
             final again = await _sendRendezvousLookup(
               channelId,
               force: true,
@@ -5932,9 +5952,11 @@ class RedPandaLightClient implements RedPandaClient {
         'failed: $e',
       );
     } finally {
-      _prePublishHolds.remove(channelId);
+      if (identical(_prePublishHolds[channelId], hold)) {
+        _prePublishHolds.remove(channelId);
+      }
     }
-    if (_disconnected) return;
+    if (_disconnected || _unregistrations[channelId] != removals) return;
     if (sent == 0) {
       _endSearch(channelId);
       // Nothing was read, so nothing may be written. The stamp stays as it
@@ -5948,6 +5970,7 @@ class RedPandaLightClient implements RedPandaClient {
     }
     _lastRendezvousPublish.remove(channelId);
     await _publishRendezvousNow(channelId);
+    if (_unregistrations[channelId] != removals) return;
     // Read and published: the slow steps that follow need no place. A quick
     // answer keeps it a little longer, or many chats would start as one burst.
     if (hold.done.isCompleted && _searching.contains(channelId)) {
@@ -5975,6 +5998,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// `record_store` garlic packet routed to a REMOTE node (the connected node
   /// never sees the query interest). Best-effort, no response.
   Future<bool> _publishRendezvousNow(String channelId) async {
+    final removals = _unregistrations[channelId];
     try {
       final submitVia = _sendablePeers.firstOrNull;
       if (submitVia == null) return false;
@@ -5993,6 +6017,7 @@ class RedPandaLightClient implements RedPandaClient {
       final store = await _rendezvous.buildSignedStore(channelId, now);
       if (store == null) return false;
       final packet = await _onion.recordStore(path: path, kademliaStore: store);
+      if (_unregistrations[channelId] != removals) return false;
       _submit(submitVia, packet);
       // Mark as published only on an actual send with hops — otherwise the
       // poll cycle keeps retrying until garlic hops become available (the
@@ -6030,12 +6055,15 @@ class RedPandaLightClient implements RedPandaClient {
     bool includeYesterday = false,
     _PrePublishHold? hold,
   }) async {
+    final removals = _unregistrations[channelId];
     final sent = await _sendRendezvousLookup(
       channelId,
       force: force,
       hold: hold,
     );
-    if (sent > 0 && includeYesterday) {
+    if (sent > 0 &&
+        includeYesterday &&
+        _unregistrations[channelId] == removals) {
       final avoid = _lastLookupExit[channelId];
       _yesterdayLookupTimers[channelId]?.cancel();
       _yesterdayLookupTimers[channelId] = Timer(
@@ -6102,6 +6130,7 @@ class RedPandaLightClient implements RedPandaClient {
     required _PrePublishHold? hold,
     required String? avoidExitNodeId,
   }) async {
+    final removals = _unregistrations[channelId];
     if (!_hasRendezvousRelays) return 0;
     if (!_rendezvous.knows(channelId)) return 0;
     // Throttle first (before any peer scan / key derivation): recovery fires
@@ -6203,6 +6232,7 @@ class RedPandaLightClient implements RedPandaClient {
     );
     final now = _now().millisecondsSinceEpoch;
     final addresses = await _rendezvous.lookupAddresses(channelId, now);
+    if (_unregistrations[channelId] != removals) return 0;
     final askedAtMs = now - day * Duration.millisecondsPerDay;
     var sent = 0;
     for (final address in [addresses[day]]) {
@@ -6227,6 +6257,11 @@ class RedPandaLightClient implements RedPandaClient {
             path: back,
           ),
         );
+        if (_unregistrations[channelId] != removals) {
+          _recordLookupTags.remove(ackTagHex);
+          _recordLookupTagCreatedAt.remove(ackTagHex);
+          break;
+        }
         _submit(submitVia, packet);
         sent++;
         RpLog.debug(
@@ -6302,6 +6337,7 @@ class RedPandaLightClient implements RedPandaClient {
           return;
         }
         _pairingLookupAttempts[channelId] = attempt + 1;
+        final removals = _unregistrations[channelId];
         unawaited(
           // Review 2/Q4: a hold still waiting (its first answer lost) is
           // released by the found answer of this step as well.
@@ -6317,7 +6353,11 @@ class RedPandaLightClient implements RedPandaClient {
                 );
                 return 0;
               })
-              .whenComplete(() => _schedulePairingLookup(channelId)),
+              .whenComplete(() {
+                if (_unregistrations[channelId] == removals) {
+                  _schedulePairingLookup(channelId);
+                }
+              }),
         );
       },
     );
@@ -6361,6 +6401,7 @@ class RedPandaLightClient implements RedPandaClient {
         return;
       }
       final now = _now().millisecondsSinceEpoch;
+      final removals = _unregistrations[channelId];
       final mergeStateBefore = _rendezvous.exportMergeState(channelId);
       final resolved = await _rendezvous.applyStore(
         channelId,
@@ -6368,6 +6409,7 @@ class RedPandaLightClient implements RedPandaClient {
         askedAtMs: askedAtMs,
         nowMs: now,
       );
+      if (_unregistrations[channelId] != removals) return;
       final counterpartOhs = _contactMailboxes(
         resolved?.counterpartOhs ?? const [],
       );
@@ -6554,6 +6596,8 @@ class RedPandaLightClient implements RedPandaClient {
         }
       }
       for (final channelId in _restoredChannels.toList()) {
+        // removed during this sweep
+        if (!_restoredChannels.contains(channelId)) continue;
         if (_registeredOHs.any((oh) => oh.channelId == channelId)) {
           _channelsWithoutMailbox.remove(channelId);
         } else if (_channelsWithoutMailbox.add(channelId)) {
@@ -6945,6 +6989,7 @@ class RedPandaLightClient implements RedPandaClient {
     if (_groups.containsKey(channelId)) return;
     if (_ratchetSessions[channelId] == null) return;
     if (_restorePending) return;
+    final removals = _unregistrations[channelId];
     // A node that refused during this sweep (or this call) is left out.
     final since = _redundancySweepInProgress ? _lastRedundancySweep! : _now();
     final refused = _redundancySweepInProgress ? _refusedInSweep : <String>{};
@@ -6997,7 +7042,8 @@ class RedPandaLightClient implements RedPandaClient {
     }
 
     var changed = false;
-    while (own.length < ohRedundancy) {
+    while (own.length < ohRedundancy &&
+        _unregistrations[channelId] == removals) {
       // A disjoint node must be verified, on a new address AND expose a new,
       // KNOWN node id. When none exists (e.g. the single-node gate) redundancy
       // gracefully degrades to the single reachable mailbox.
@@ -7055,7 +7101,7 @@ class RedPandaLightClient implements RedPandaClient {
       own = counted();
       changed = true;
     }
-    if (!changed) return;
+    if (!changed || _unregistrations[channelId] != removals) return;
     if (movesFromPrevious) {
       RpLog.info(
         'RedPandaLightClient: channel $channelId moved to new mailboxes',
@@ -7118,6 +7164,7 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> _sendPendingOhUpdateOnce(String channelId) async {
     final pending = _pendingOhUpdates[channelId];
     if (pending == null) return;
+    final removals = _unregistrations[channelId];
     final sessionFuture = _ratchetSessions[channelId];
     if (sessionFuture == null) {
       // The channel has no ratchet session any more (disconnect/reset) —
@@ -7148,6 +7195,7 @@ class RedPandaLightClient implements RedPandaClient {
     );
     final session = await sessionFuture;
     final payload = await session.encrypt(message, channelId);
+    if (_unregistrations[channelId] != removals) return;
     _emitRatchetState(channelId, session);
 
     // T45/T47d: deposit the announce into EVERY known counterpart OH over garlic (one
@@ -7490,6 +7538,10 @@ class RedPandaLightClient implements RedPandaClient {
 
   Future<List<DecryptedMessage>> _fetchMessagesInTurn(OHRegistration oh) async {
     if (_disconnected || _givenUp[oh] == true) return [];
+    // Also a removal which did not find the mailbox here counts.
+    final removals = _unregistrations[oh.channelId];
+    bool gone() =>
+        _givenUp[oh] == true || _unregistrations[oh.channelId] != removals;
     // Phase telemetry (T27): durations only, logged at the end.
     final fetchStarted = DateTime.now();
     Duration sinceStart() => DateTime.now().difference(fetchStarted);
@@ -7780,7 +7832,7 @@ class RedPandaLightClient implements RedPandaClient {
     var garlicStateChanged = false;
     if (RpDiag.enabled) _diagFetchStats.items += response.items.length;
     for (final item in response.items) {
-      if (_givenUp[oh] == true) break;
+      if (gone()) break;
       // T180: exactly one `fetch.item` per item, emitted once its handler
       // returned (or threw) — see [_DiagItem].
       final diag = _DiagItem();
@@ -7868,6 +7920,8 @@ class RedPandaLightClient implements RedPandaClient {
             // an authentication failure is harmless.
             ratchetAdvanced = true;
             channelMessage = await session.decrypt(item.payload, oh.channelId!);
+            // removed meanwhile: nothing of this item is applied
+            if (gone()) break;
           } else {
             // T20: v3 envelopes are accepted only for the loopback self-test
             // — an untagged item whose message id has a pending loopback
@@ -8027,6 +8081,9 @@ class RedPandaLightClient implements RedPandaClient {
         _diagFetchItem(oh, item, diag);
       }
     }
+    // The group or channel may have been removed while its items were
+    // processed.
+    if (gone()) return [];
     if (ratchetAdvanced && session != null) {
       _emitRatchetState(oh.channelId!, session);
     }
@@ -8057,9 +8114,6 @@ class RedPandaLightClient implements RedPandaClient {
         );
       }
     }
-
-    // The group may have been left while its items were processed.
-    if (_givenUp[oh] == true) return [];
 
     final decryptedAt = sinceStart();
 
@@ -8277,6 +8331,7 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> _sendChannelAck(String channelId, Uint8List ackedId) async {
     final sessionFuture = _ratchetSessions[channelId];
     if (sessionFuture == null) return;
+    final removals = _unregistrations[channelId];
 
     // Resolve the destination BEFORE encrypting — a channel-ACK with no
     // forward path must not advance the ratchet or deposit into a void.
@@ -8304,6 +8359,7 @@ class RedPandaLightClient implements RedPandaClient {
     );
     final session = await sessionFuture;
     final payload = await session.encrypt(ackMessage, channelId);
+    if (_unregistrations[channelId] != removals) return;
     _emitRatchetState(channelId, session);
 
     // T45: the channel ACK travels over garlic like any other deposit — never
@@ -8391,11 +8447,61 @@ class RedPandaLightClient implements RedPandaClient {
     // Also without the group: a join that did not finish may have left a
     // mailbox behind.
     _unregistrations.update(groupId, (n) => n + 1, ifAbsent: () => 1);
-    _channelsWithoutMailbox.remove(groupId);
-    _lastFetchOkAtMs.remove(groupId);
-    _inactiveOHs.removeWhere((oh) => oh.channelId == groupId);
+    _giveUpMailboxes(groupId);
+  }
+
+  @override
+  Future<void> removeChannel(String channelId) async {
+    _unregistrations.update(channelId, (n) => n + 1, ifAbsent: () => 1);
+    _restoredChannels.remove(channelId);
+    _channelEncryptionKeys.remove(channelId);
+    for (final target
+        in _channelCounterpartOhSet.remove(channelId) ??
+            const <_CounterpartOh>[]) {
+      _expiredTargets.remove(_hexEncode(target.ohId));
+    }
+    _channelCounterpartOhIds.remove(channelId);
+    _channelCounterpartOhEndpoints.remove(channelId);
+    _ratchetSessions.remove(channelId);
+    _pendingRgbs.remove(channelId);
+    _sessionTagStore.removeChannel(channelId);
+    _ackTagStore.removeChannel(channelId);
+    _recordLookupTags.removeWhere((tag, lookup) {
+      if (lookup.channelId != channelId) return false;
+      _recordLookupTagCreatedAt.remove(tag);
+      return true;
+    });
+    _rendezvous.forget(channelId);
+    _contactLost.remove(channelId);
+    _pairingLookupTimers.remove(channelId)?.cancel();
+    _pairingLookupAttempts.remove(channelId);
+    _pairingSequenceStarted.remove(channelId);
+    _yesterdayLookupTimers.remove(channelId)?.cancel();
+    _lastLookupExit.remove(channelId);
+    _lastYesterdayExit.remove(channelId);
+    _lastRecoveryAttempt.remove(channelId);
+    _prePublishHolds.remove(channelId);
+    _lastRendezvousPublish.remove(channelId);
+    _creatorFirstPublish.remove(channelId);
+    _creatorFirstPublishUsed.remove(channelId);
+    _rendezvousPublishedOnce.remove(channelId);
+    _pendingOhUpdates.remove(channelId);
+    _ohUpdateSendRequested.remove(channelId);
+    _announcedAfterSwitch.remove(channelId);
+    _failoversPutOff.remove(channelId);
+    _failoverRefusedAt.remove(channelId);
+    _endSearch(channelId);
+    // Mailboxes under the id of a group are the group's.
+    if (!_groups.containsKey(channelId)) _giveUpMailboxes(channelId);
+  }
+
+  /// Gives up all own mailboxes of the group or channel [id].
+  void _giveUpMailboxes(String id) {
+    _channelsWithoutMailbox.remove(id);
+    _lastFetchOkAtMs.remove(id);
+    _inactiveOHs.removeWhere((oh) => oh.channelId == id);
     for (final oh in List.of(_registeredOHs)) {
-      if (oh.channelId != groupId) continue;
+      if (oh.channelId != id) continue;
       _registeredOHs.remove(oh);
       _givenUp[oh] = true;
       final key = _hexEncode(oh.ohId);
@@ -8966,6 +9072,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// (Decision 8), ratchet-encrypted like any other 1:1 message.
   @override
   Future<void> sendGroupHandshake(String channelId, List<int> handshake) async {
+    final removals = _unregistrations[channelId];
     final sessionFuture = _ratchetSessions[channelId];
     if (sessionFuture == null) {
       throw StateError(
@@ -9008,6 +9115,9 @@ class RedPandaLightClient implements RedPandaClient {
       throw DepositException(DepositStatus.badRequest);
     }
     final payload = await session.encrypt(message, channelId);
+    if (_unregistrations[channelId] != removals) {
+      throw StateError('sendGroupHandshake: channel $channelId was removed');
+    }
     _emitRatchetState(channelId, session);
     final packet = await _onion.deliver(
       path: route.path,

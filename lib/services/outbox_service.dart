@@ -199,6 +199,16 @@ class OutboxService {
 
   OutboxService(this._messages, this._client, this._groups);
 
+  /// Drops what is remembered about a removed conversation.
+  void forgetConversation(String conversationId) {
+    _heard.remove(conversationId);
+    _through.remove(conversationId);
+    _sentTo.removeWhere((key, _) => key.$1 == conversationId);
+    _fresh.removeWhere((key) => key.$1 == conversationId);
+    _flushMessages.removeWhere((key) => key.$1 == conversationId);
+    _immediateAckRetries.removeWhere((key, _) => key.$1 == conversationId);
+  }
+
   /// Number of messages this outbox keeps immediate-retry bookkeeping for
   /// (T164 review L2: must not grow with every message ever sent).
   @visibleForTesting

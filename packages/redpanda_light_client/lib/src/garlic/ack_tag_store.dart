@@ -42,6 +42,10 @@ class AckTagStore {
   /// when the tag is unknown or already consumed.
   AckTagEntry? consume(String tagHex) => _entries.remove(tagHex);
 
+  /// Drops all entries of [channelId], without blaming a hop.
+  void removeChannel(String channelId) =>
+      _entries.removeWhere((_, entry) => entry.channelId == channelId);
+
   /// Number of outstanding entries (for tests/diagnostics).
   int get outstanding => _entries.length;
 

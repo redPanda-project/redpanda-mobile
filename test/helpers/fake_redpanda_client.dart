@@ -290,6 +290,12 @@ class FakeRedPandaClient implements RedPandaClient {
   }
 
   @override
+  Future<void> removeChannel(String channelId) async =>
+      removedChannels.add(channelId);
+
+  final removedChannels = <String>[];
+
+  @override
   void unregisterGroup(String groupId) {
     unregisteredGroups.add(groupId);
   }

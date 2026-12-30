@@ -374,6 +374,18 @@ class CmdUnregisterGroup extends IsolateCommand {
   CmdUnregisterGroup(this.groupId);
 }
 
+/// Forgets a 1:1 channel; answered with [EventChannelRemoved]. Without a
+/// worker nothing is sent: the next one is not told about the channel, and a
+/// queued copy would remove a channel added again meanwhile.
+class CmdRemoveChannel extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+
+  final int removalId;
+  final String channelId;
+  CmdRemoveChannel(this.removalId, this.channelId);
+}
+
 /// Sends a group message (MS08); answered with [EventMessageSent] /
 /// [EventMessageSendFailed] like a 1:1 send.
 class CmdSendGroupMessage extends IsolateCommand {
@@ -681,4 +693,10 @@ class EventGroupOpDone extends IsolateEvent {
 class EventStateUpdate extends IsolateEvent {
   final StateUpdate update;
   EventStateUpdate(this.update);
+}
+
+/// The state of the channel of [CmdRemoveChannel] is gone.
+class EventChannelRemoved extends IsolateEvent {
+  final int removalId;
+  EventChannelRemoved(this.removalId);
 }
