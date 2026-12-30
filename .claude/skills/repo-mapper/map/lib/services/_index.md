@@ -23,3 +23,7 @@
 * 📄 **outbox_service.dart** — `OutboxService`: einziger Send-Pfad mit Retry/Backoff, Fehler-Policy und ACK-Übergängen (T112; ersetzt `SendRetryQueue`).
 
 * 📄 **picture_preparation.dart** — `preparePicture`: neues JPEG bis `maxPictureBytes` aus den nackten Bildpunkten (ohne Metadaten).
+
+* 📄 **picture_picker.dart** — `PicturePicker`: Kamera oder Galerie, löscht die temporäre Kopie des Plugins.
+
+* 📄 **gallery_saver.dart** — `GallerySaver`: Bild in die Galerie speichern (nur Hinzufügen-Recht).

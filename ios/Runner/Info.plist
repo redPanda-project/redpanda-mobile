@@ -27,7 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Camera access is needed to scan channel QR codes.</string>
+	<string>The camera is used to scan QR codes and to take photos for your chats.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a photo to send in a chat.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save pictures from your chats to your photos.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
