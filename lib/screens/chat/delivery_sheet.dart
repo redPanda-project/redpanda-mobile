@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/domain/resend_plan.dart';

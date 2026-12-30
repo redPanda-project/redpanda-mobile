@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
 /// The colour of a chat, the same on every start and device: it follows from

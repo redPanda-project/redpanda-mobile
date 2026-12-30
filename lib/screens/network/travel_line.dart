@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
 /// You - relays - mailbox - Contact. Without a number of relays: how many a

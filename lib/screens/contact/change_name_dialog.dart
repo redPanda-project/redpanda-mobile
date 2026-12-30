@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 
 const maxContactNameLength = 40;

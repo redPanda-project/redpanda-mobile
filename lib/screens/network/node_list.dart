@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/domain/network_view.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/widgets/section_title.dart';

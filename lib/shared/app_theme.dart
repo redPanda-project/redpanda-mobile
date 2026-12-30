@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Every colour of the app, light and dark. Read it with [AppColors.of].
 @immutable

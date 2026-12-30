@@ -1,6 +1,6 @@
 import 'dart:math' show max, min;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/shared/app_theme.dart';

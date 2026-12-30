@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/screens/settings/text_dialog.dart';
 import 'package:redpanda/screens/settings/value_row.dart';

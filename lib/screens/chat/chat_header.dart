@@ -1,6 +1,6 @@
 import 'dart:math' show max;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/widgets/chat_avatar.dart';
 
