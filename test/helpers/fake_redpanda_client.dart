@@ -6,6 +6,14 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 /// Test double for [RedPandaClient] with scriptable send behaviour and
 /// manually controllable incoming/update streams.
 class FakeRedPandaClient implements RedPandaClient {
+  @override
+  Future<String> sendSign(
+    String conversationId,
+    Sign sign, {
+    required bool otherMailbox,
+    DateTime? deadline,
+  }) async => '00' * 16;
+
   late final incomingController = StreamController<DecryptedMessage>.broadcast(
     sync: true,
   )..stream.listen((message) => stateController.add(message));

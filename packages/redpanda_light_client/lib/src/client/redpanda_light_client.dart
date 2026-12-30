@@ -53,6 +53,8 @@ import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
 import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
 import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
+import 'package:redpanda_light_client/src/domain/sign.dart';
+import 'package:redpanda_light_client/src/domain/sign_received.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/garlic/ack_tag_store.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
@@ -3245,6 +3247,9 @@ class RedPandaLightClient implements RedPandaClient {
 
   bool _primaryEndsAtHost(String channelId) =>
       _endsAtHost(_channelCounterpartOhSet[channelId]?.firstOrNull);
+
+  /// How long after the call a sign may still be encrypted.
+  static const Duration signDeadline = Duration(seconds: 5);
 
   /// Channel ratchet sessions (MS03b), keyed by channel id. Stored as
   /// futures because session initialization is async while [addChannelKeys]
@@ -8161,6 +8166,22 @@ class RedPandaLightClient implements RedPandaClient {
           diag.accept();
           return;
         }
+        // A sign: never a chat message, never channel-ACKed. Before the
+        // Channel-ACK, which it looks like to an app without signs.
+        if (channelMessage.isSign) {
+          diag.kind = 'sign';
+          _emitState(
+            SignReceived(
+              conversationId: oh.channelId!,
+              id: _hexEncode(channelMessage.messageId),
+              receivedAtMs: item.receivedAtMs.toInt(),
+              sentAtMs: channelMessage.timestampMs,
+              sign: channelMessage.sign!,
+            ),
+          );
+          diag.accept();
+          return;
+        }
         // MS06: a Channel-ACK confirms the partner received our message —
         // surface it as a status update, never as a chat message.
         if (channelMessage.isChannelAck) {
@@ -8565,6 +8586,110 @@ class RedPandaLightClient implements RedPandaClient {
       messageIdHex: _hexEncode(ackedId),
       targetHost: _channelCounterpartOhEndpoints[channelId],
     );
+  }
+
+  @override
+  Future<String> sendSign(
+    String conversationId,
+    Sign sign, {
+    required bool otherMailbox,
+    DateTime? deadline,
+  }) async {
+    final latest = deadline ?? _now().add(signDeadline);
+    var encrypted = false;
+    SignSendException failed(String why) => SignSendException(
+      conversationId,
+      why,
+      encrypted: encrypted,
+      blocked: _batches.isBlocked(conversationId),
+    );
+    try {
+      final sessionFuture = _ratchetSessions[conversationId];
+      if (sessionFuture == null) throw failed('no keys');
+      final removals = _unregistrations[conversationId];
+      final activePeer = _sendablePeers.firstOrNull;
+      if (activePeer == null) throw failed('no active peer');
+
+      // The usual mailbox, or with [otherMailbox] the next known one.
+      var ohId = _channelCounterpartOhIds[conversationId];
+      var endpoint = _channelCounterpartOhEndpoints[conversationId];
+      var atHost = _primaryEndsAtHost(conversationId);
+      if (otherMailbox) {
+        final usual = ohId == null ? null : _hexEncode(ohId);
+        final other = _channelCounterpartOhSet[conversationId]
+            ?.where(
+              (t) =>
+                  t.ohId.length == GarlicHop.nodeIdLength &&
+                  _hexEncode(t.ohId) != usual,
+            )
+            .firstOrNull;
+        if (other != null) {
+          ohId = other.ohId;
+          endpoint = other.endpoint;
+          atHost = _endsAtHost(other);
+        }
+      }
+      if (ohId == null || ohId.length != GarlicHop.nodeIdLength) {
+        throw failed('no mailbox');
+      }
+      // Before encrypting: nothing is encrypted for what cannot leave.
+      final route = _garlicRoute(
+        activePeer,
+        ohEndpoint: endpoint,
+        endAtHost: atHost,
+      );
+      if (route == null) throw failed('no route');
+
+      final id = crypto.random.bytes(Sign.idLength);
+      final message = ChannelMessage(
+        messageId: id,
+        timestampMs: _now().millisecondsSinceEpoch,
+        content: '',
+        ackMessageId: id,
+        sign: sign,
+      );
+      final session = await sessionFuture;
+      final payload = await _batches.whenStored(conversationId, () {
+        if (_unregistrations[conversationId] != removals) {
+          throw failed('chat removed');
+        }
+        // A clock set back ends it as well.
+        final left = latest.difference(_now());
+        if (left.isNegative || left > signDeadline) throw failed('too late');
+        encrypted = true;
+        return session.encrypt(message, conversationId);
+      });
+      if (_unregistrations[conversationId] != removals) {
+        throw failed('chat removed');
+      }
+      _emitRatchetState(conversationId, session);
+      if (payload.length >
+          _onion.maxPayload(route.path.length, suite: route.path.suite)) {
+        throw failed('too large for the route');
+      }
+      final packet = await _onion.deliver(
+        path: route.path,
+        ohId: ohId,
+        payload: payload,
+      );
+      _submit(activePeer, packet);
+      // The other side is asked for an answer: fetch at the fast pace.
+      if (sign.ask) _notePollActivity();
+      _diagSendAttempt(
+        kind: 'sign',
+        submitVia: activePeer,
+        hops: route.path.hops,
+        targetOhId: ohId,
+        packet: packet,
+        channelId: conversationId,
+        targetHost: endpoint,
+      );
+      return _hexEncode(id);
+    } on SignSendException {
+      rethrow;
+    } catch (e) {
+      throw failed('${e.runtimeType}');
+    }
   }
 
   // =========================================================================
@@ -9387,6 +9512,11 @@ class RedPandaLightClient implements RedPandaClient {
       }
       _noteSender(group, result, channelMessage);
 
+      // Signs are between two contacts only.
+      if (channelMessage.isSign) {
+        _emitGroupState(group);
+        return;
+      }
       if (channelMessage.isChannelAck) {
         _emitState(
           ChannelAckUpdate(
@@ -9584,6 +9714,7 @@ class RedPandaLightClient implements RedPandaClient {
         group.pendingItems.remove(payload);
         final channelMessage = ChannelMessage.decode(result.plaintext);
         _noteSender(group, result, channelMessage);
+        if (channelMessage.isSign) continue;
         if (channelMessage.isChannelAck) {
           _emitState(
             ChannelAckUpdate(

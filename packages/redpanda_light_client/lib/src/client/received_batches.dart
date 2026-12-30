@@ -12,6 +12,7 @@ import 'package:redpanda_light_client/src/domain/received_batch.dart';
 import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
 import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
+import 'package:redpanda_light_client/src/domain/sign_received.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 
 /// The batches of a client whose app says when it has stored them.
@@ -158,6 +159,7 @@ class ReceivedBatches {
     RendezvousStateUpdate(:final channelId) => channelId,
     GroupStateUpdate(:final groupId) => groupId,
     DecryptedMessage(:final channelId) => channelId,
+    SignReceived(:final conversationId) => conversationId,
     _ => null,
   };
 }

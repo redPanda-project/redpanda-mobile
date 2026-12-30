@@ -44,3 +44,5 @@
 * 📄 **send_exceptions.dart** — `DepositException`, `RateLimitException`, `UnknownCounterpartException` (MS02b), `PairingSendException`.
 
 * 📄 **state_update.dart** — `StateUpdate`-Basistyp des einen State-Kanals (`stateUpdates`), dazu `NodeScoreUpdate`, `OwnOhSetUpdate`.
+* 📄 **sign.dart** — `Sign`, `SignPresence`: Wert und Kodierung eines Zeichens, strikte Grenzen, immer gleich lang.
+* 📄 **sign_received.dart** — `SignReceived`: ein abgeholtes Zeichen eines Kontakts.
