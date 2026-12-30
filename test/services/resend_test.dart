@@ -797,6 +797,13 @@ void main() {
       expect(isRevivable(rows[name]!, _now), isFalse, reason: name);
     }
     expect(rows['routed']!.status, MessageStatus.routed);
+
+    a.down = false;
+    a.tries = 0;
+    _now = _now.add(const Duration(days: 8));
+    await a.receive(from(_one, 'hi'));
+    await a.outbox.runPass();
+    expect(a.tries, 0);
   });
 
   test('written while nobody else is there: sent at once, never '
