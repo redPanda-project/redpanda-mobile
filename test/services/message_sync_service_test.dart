@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
@@ -192,6 +193,55 @@ void main() {
         expect(seen, isEmpty);
       },
     );
+
+    test('reports nothing for a change line of a group', () async {
+      await db
+          .into(db.groupChannels)
+          .insert(
+            GroupChannelsCompanion.insert(
+              groupId: 'group-1',
+              label: 'Hikers',
+              myMemberId: 'me',
+              mySignSeed: '00' * 32,
+              myX25519Priv: '00' * 32,
+            ),
+          );
+      final seen = <NewMessage>[];
+      final sub = service.newMessages.listen(seen.add);
+      addTearDown(sub.cancel);
+      service.start();
+
+      client.stateController.add(
+        const GroupStateUpdate(
+          groupId: 'group-1',
+          label: 'Hikers',
+          keyEpoch: 1,
+          members: [],
+          cryptoStateJson: '{}',
+          pendingItems: [],
+          pendingRotations: {},
+          lines: [
+            (
+              id: 'r1',
+              signerIdHex: 'me',
+              signerName: 'Me',
+              added: [],
+              removed: [],
+              madeAdmin: [],
+              adminTaken: [],
+              renamedTo: 'Climbers',
+              left: false,
+            ),
+          ],
+        ),
+      );
+      await pumpEventQueue();
+      await service.stop();
+
+      final row = await db.select(db.messages).getSingle();
+      expect(row.type, MessageType.groupChange);
+      expect(seen, isEmpty);
+    });
 
     test('drops messages without channel association', () async {
       await service.handleIncomingMessage(

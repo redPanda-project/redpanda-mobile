@@ -120,6 +120,9 @@ class OutboxService {
   /// (~3 h) ballpark despite the much faster early retries.
   static const int maxRetries = 12;
 
+  /// How long a change of a group can still lose.
+  static const Duration removalCanLose = Duration(days: 7);
+
   /// Periodic tick. Lowered from 60s to 10s to match the 10s first backoff —
   /// a 60s tick would make the first fast retry no faster than one full
   /// minute. Each pass is a cheap indexed DB query (getPendingMessages on
@@ -453,6 +456,15 @@ class OutboxService {
           flushConversations.contains(msg.conversationId) ||
           (msg.messageId != null &&
               flushMessages.contains((msg.conversationId, msg.messageId!)));
+      // Removed from the group or left: nothing is sent there. The removal
+      // may still lose, so the message waits as long as that can happen.
+      if ((await _groups.getGroup(msg.conversationId))?.isOut ?? false) {
+        if (now.difference(msg.timestamp) > removalCanLose) {
+          await _messages.markFailed(msg.id);
+          _forget(msg.conversationId, msg.messageId);
+        }
+        continue;
+      }
       if (!forced && !isDue(msg, now)) continue;
       // T164 review L3: the snapshot above may be seconds old by now (an
       // earlier attempt of this pass blocked on the network) — an ACK that

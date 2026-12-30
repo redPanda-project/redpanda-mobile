@@ -72,7 +72,6 @@ void main() {
       groups,
       OutboundHandleRepository(db),
       retryInterval: retryInterval ?? GroupService.rotationRetryInterval,
-      storeWait: const Duration(milliseconds: 100),
     );
     services.add(service);
     return service;

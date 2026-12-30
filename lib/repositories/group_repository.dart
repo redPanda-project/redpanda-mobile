@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' as drift;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -14,7 +19,24 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 class GroupRepository {
   final AppDatabase _db;
 
-  GroupRepository(this._db);
+  /// What a group change may measure, as the network client judges it.
+  final GroupBudgets Function() _budgets;
+
+  GroupRepository(this._db, {GroupBudgets Function()? budgets})
+    : _budgets = budgets ?? _protocolBudgets;
+
+  // The sizes of the protocol in use, see `providers.dart`.
+  static const OnionBudgets _onion = bool.fromEnvironment('RP_PROTOCOL24')
+      ? OnionBudgets24()
+      : OnionBudgets23();
+
+  static GroupBudgets _protocolBudgets() =>
+      RedPandaLightClient.groupBudgets(_onion);
+
+  final _stored = StreamController<GroupStateUpdate>.broadcast();
+
+  /// Every state update once it is stored.
+  Stream<GroupStateUpdate> get stored => _stored.stream;
 
   /// The underlying database, for callers that need adjacent tables
   /// (e.g. resolving a 1:1 channel label for a joining member).
@@ -70,6 +92,8 @@ class GroupRepository {
     required int keyEpoch,
     required List<GroupMemberInfo> members,
     List<String> inviteOver = const [],
+    String? inviterId,
+    String? inviterChannel,
   }) async {
     await _db.transaction(() async {
       await _db
@@ -84,6 +108,8 @@ class GroupRepository {
               myX25519Priv: myX25519Priv,
               keyEpoch: drift.Value(keyEpoch),
               createdAt: drift.Value(DateTime.now()),
+              inviterId: drift.Value(inviterId),
+              inviterChannel: drift.Value(inviterChannel),
             ),
             mode: drift.InsertMode.insertOrReplace,
           );
@@ -106,26 +132,51 @@ class GroupRepository {
   /// label, epoch, crypto state, pending rotations, member list and the
   /// unknown-epoch item buffer are replaced wholesale.
   Future<void> applyStateUpdate(GroupStateUpdate update) async {
-    await _db.transaction(() async {
-      final updated =
-          await (_db.update(
-            _db.groupChannels,
-          )..where((t) => t.groupId.equals(update.groupId))).write(
-            GroupChannelsCompanion(
-              label: drift.Value(update.label),
-              keyEpoch: drift.Value(update.keyEpoch),
-              cryptoState: drift.Value(update.cryptoStateJson),
-              pendingRotations: drift.Value(
-                update.pendingRotations.isEmpty
-                    ? null
-                    : jsonEncode({
-                        for (final entry in update.pendingRotations.entries)
-                          entry.key: HEX.encode(entry.value),
-                      }),
-              ),
-            ),
-          );
-      if (updated == 0) return; // the group was left: nothing to restore
+    final applied = await _db.transaction(() async {
+      final before = await getGroup(update.groupId);
+      if (before == null) return false; // the group was left
+      // Of the membership which a new join replaced.
+      if (update.myMemberIdHex.isNotEmpty &&
+          update.myMemberIdHex != before.myMemberId) {
+        return false;
+      }
+      await _storeLines(before, update);
+      final own = update.members
+          .where((m) => m.memberIdHex == before.myMemberId)
+          .firstOrNull;
+      // From the own entry as well, so that an update which leaves the flag
+      // unset takes nothing away.
+      // Null keeps what is stored.
+      final bool? isAdmin = update.isAdmin
+          ? true
+          : update.isOut
+          ? false
+          : own?.isAdmin;
+      await (_db.update(
+        _db.groupChannels,
+      )..where((t) => t.groupId.equals(update.groupId))).write(
+        GroupChannelsCompanion(
+          label: drift.Value(update.label),
+          keyEpoch: drift.Value(update.keyEpoch),
+          cryptoState: drift.Value(update.cryptoStateJson),
+          isAdmin: isAdmin == null
+              ? const drift.Value.absent()
+              : drift.Value(isAdmin),
+          isOut: drift.Value(update.isOut),
+          hasQueued: drift.Value(update.hasQueued),
+          behind: drift.Value(
+            update.behind.isEmpty ? null : jsonEncode(update.behind.toList()),
+          ),
+          pendingRotations: drift.Value(
+            update.pendingRotations.isEmpty
+                ? null
+                : jsonEncode({
+                    for (final entry in update.pendingRotations.entries)
+                      entry.key: HEX.encode(entry.value),
+                  }),
+          ),
+        ),
+      );
       await _replaceMembers(update.groupId, update.members);
       await (_db.delete(
         _db.groupPendingItems,
@@ -141,8 +192,176 @@ class GroupRepository {
               ),
             );
       }
+      return true;
     });
+    if (applied) _stored.add(update);
   }
+
+  /// Keeps the chat lines in step with [update]: one row per change in force,
+  /// none for those which lost. Lines the update does not name stay, a client
+  /// forgets old ones.
+  Future<void> _storeLines(
+    GroupChannelRow before,
+    GroupStateUpdate update,
+  ) async {
+    final groupId = update.groupId;
+    if (update.lostIds.isNotEmpty) {
+      await (_db.delete(_db.messages)..where(
+            (t) =>
+                t.conversationId.equals(groupId) &
+                t.type.equals(MessageType.groupChange) &
+                t.messageId.isIn(update.lostIds.map(groupLineMessageId)),
+          ))
+          .go();
+    }
+    for (final line in update.lines) {
+      final id = groupLineMessageId(line.id);
+      final known =
+          await (_db.select(_db.messages)..where(
+                (t) =>
+                    t.conversationId.equals(groupId) & t.messageId.equals(id),
+              ))
+              .getSingleOrNull();
+      if (known != null) continue;
+      final content = encodeGroupLine(
+        line,
+        signerName: line.signerName.isEmpty ? null : line.signerName,
+        // A name which came by message has its line; the next change repeats
+        // it, and after a restart the client no longer knows that.
+        renamedTo: line.renamedTo == before.label ? null : line.renamedTo,
+      );
+      if (content == null) continue;
+      await _insertLine(groupId, content, id);
+    }
+  }
+
+  Future<void> _insertLine(String groupId, String content, String messageId) {
+    return _db
+        .into(_db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: groupId,
+            content: content,
+            timestamp: DateTime.now(),
+            // Outside the send lifecycle: never sent, acknowledged or retried.
+            status: MessageStatus.received,
+            type: MessageType.groupChange,
+            direction: const drift.Value(MessageDirection.incoming),
+            messageId: drift.Value(messageId),
+          ),
+          mode: drift.InsertMode.insertOrIgnore,
+        );
+  }
+
+  /// Gives up what waits to be sent in [groupId].
+  Future<void> failWaitingMessages(String groupId) async {
+    await (_db.update(_db.messages)..where(
+          (t) =>
+              t.conversationId.equals(groupId) &
+              t.status.equals(MessageStatus.pending),
+        ))
+        .write(
+          const MessagesCompanion(status: drift.Value(MessageStatus.failed)),
+        );
+  }
+
+  Future<GroupLedger> _storedLedger(GroupChannelRow row) async =>
+      GroupLedger.open(
+        await toRegistration(row),
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
+
+  /// Whether an own leave is asked for or under way, by the stored state.
+  Future<bool> isLeaving(GroupChannelRow row) async =>
+      (await _storedLedger(row)).leaving;
+
+  /// Whether the own leave was through, by the stored state.
+  Future<bool> isLeftDone(GroupChannelRow row) async =>
+      (await _storedLedger(row)).leftDone;
+
+  /// Whether making another member admin still fits a change. True where the
+  /// stored state cannot tell.
+  Future<bool> handOverFits(GroupChannelRow row) async {
+    try {
+      // Row and members of one moment, for the key and the measurement.
+      final state = await _db.transaction(
+        () async => toRegistration(await getGroup(row.groupId) ?? row),
+      );
+      // Measured anew only when the members, the name, the key or the budgets
+      // change, not with every state stored.
+      final of = jsonEncode([
+        _budgets().plain,
+        state.myMemberIdHex,
+        state.label,
+        state.keyEpoch,
+        for (final m in state.members)
+          [
+            m.memberIdHex,
+            m.displayName,
+            m.ohId,
+            m.ohEndpoint,
+            m.x25519PubHex,
+            m.role,
+          ],
+      ]);
+      final known = _handOver[row.groupId];
+      if (known != null && known.$1 == of) return await known.$2;
+      handOverMeasured++;
+      final answer = Future(
+        () => GroupLedger.open(
+          state,
+          nowMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ).then((ledger) => ledger.handOverFits(_budgets));
+      _handOver[row.groupId] = (of, answer);
+      try {
+        return await answer;
+      } catch (_) {
+        _handOver.remove(row.groupId);
+        rethrow;
+      }
+    } catch (e) {
+      debugPrint('GroupRepository: size of ${row.groupId} not known: $e');
+      return true;
+    }
+  }
+
+  /// By group id: what [handOverFits] last measured, and for what.
+  final Map<String, (String, Future<bool>)> _handOver = {};
+
+  @visibleForTesting
+  int handOverMeasured = 0;
+
+  /// Whether the second-admin suggestion is due: three or more members, this
+  /// device the only admin, not shown before, and a change can still be made.
+  Future<bool> suggestSecondAdmin(String groupId) async {
+    final group = await getGroup(groupId);
+    if (group == null ||
+        !group.isAdmin ||
+        group.isOut ||
+        group.secondAdminSuggested) {
+      return false;
+    }
+    final members = await getMembers(groupId);
+    return members.length >= 3 &&
+        members.where((m) => memberToInfo(m).isAdmin).length == 1 &&
+        !isKeyChangeStuck(group) &&
+        await handOverFits(group);
+  }
+
+  Future<void> noteSecondAdminSuggested(String groupId) async {
+    await (_db.update(
+      _db.groupChannels,
+    )..where((t) => t.groupId.equals(groupId))).write(
+      const GroupChannelsCompanion(secondAdminSuggested: drift.Value(true)),
+    );
+  }
+
+  /// Sets the admin flag from the own member entry, in groups with a key.
+  Future<void> adminFromOwnEntry() => _db.customUpdate(
+    AppDatabase.adminFromOwnEntry,
+    updates: {_db.groupChannels},
+  );
 
   Future<void> updateMemberMailbox(
     String groupId,
@@ -223,16 +442,9 @@ class GroupRepository {
 
   /// Whether the group is too large for its last key change: the other
   /// members did not get the key and cannot read new messages (T236).
-  static bool isKeyChangeStuck(GroupChannelRow row) =>
-      _pendingRotations(row).values.any(
-        (box) => isOversizeRotationBox(
-          box,
-          // the sizes of the protocol in use, see `providers.dart`
-          const bool.fromEnvironment('RP_PROTOCOL24')
-              ? const OnionBudgets24()
-              : const OnionBudgets23(),
-        ),
-      );
+  static bool isKeyChangeStuck(GroupChannelRow row) => _pendingRotations(
+    row,
+  ).values.any((box) => isOversizeRotationBox(box, _onion));
 
   static GroupMemberInfo memberToInfo(GroupMemberRow row) {
     return GroupMemberInfo(
@@ -421,6 +633,50 @@ class GroupRepository {
 
 final groupRepositoryProvider = Provider<GroupRepository>((ref) {
   return GroupRepository(ref.watch(dbProvider));
+});
+
+/// The names shown in one group.
+final groupNamesProvider = FutureProvider.family<GroupNames, String>((
+  ref,
+  groupId,
+) async {
+  final members = await ref.watch(groupMembersProvider(groupId).future);
+  final groups = await ref.watch(groupsProvider.future);
+  final group = groups.where((g) => g.groupId == groupId).firstOrNull;
+  final db = ref.watch(dbProvider);
+  final channel = group?.inviterChannel;
+  final inviter = channel == null
+      ? null
+      : await (db.select(
+          db.channels,
+        )..where((t) => t.conversationId.equals(channel))).getSingleOrNull();
+  return GroupNames(
+    myMemberId: group?.myMemberId ?? '',
+    inviterId: group?.inviterId,
+    inviterLabel: inviter?.label,
+    members: {for (final m in members) m.memberId: m.displayName},
+  );
+});
+
+/// See [GroupRepository.suggestSecondAdmin].
+final suggestSecondAdminProvider = FutureProvider.family<bool, String>((
+  ref,
+  groupId,
+) {
+  ref.watch(groupsProvider);
+  ref.watch(groupMembersProvider(groupId));
+  return ref.watch(groupRepositoryProvider).suggestSecondAdmin(groupId);
+});
+
+/// Whether an own leave of a group is asked for or has not been confirmed.
+final groupLeavingProvider = FutureProvider.family<bool, String>((
+  ref,
+  groupId,
+) async {
+  ref.watch(groupsProvider);
+  final repository = ref.watch(groupRepositoryProvider);
+  final group = await repository.getGroup(groupId);
+  return group != null && await repository.isLeaving(group);
 });
 
 /// All groups this device is a member of, as a live stream.

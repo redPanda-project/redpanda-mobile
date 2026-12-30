@@ -23,6 +23,7 @@ export 'src/garlic/ack_tag_store.dart';
 export 'src/garlic/garlic_builder.dart';
 export 'src/garlic/hop_selector.dart';
 export 'src/garlic/node_scorer.dart';
+export 'src/garlic/onion_router.dart' show OnionBudgets;
 export 'src/garlic/onion_router_v24.dart' show OnionBudgets24;
 export 'src/garlic/onion_router_v23.dart' show OnionBudgets23;
 export 'src/garlic/return_path.dart';
@@ -52,7 +53,7 @@ export 'src/crypto/group_control.dart';
 export 'src/crypto/group_crypto.dart';
 export 'src/crypto/group_intents.dart';
 export 'src/crypto/group_ledger.dart'
-    show GroupBox, GroupBudgets, GroupIntentOutcome, GroupReceipt;
+    show GroupBox, GroupBudgets, GroupIntentOutcome, GroupLedger, GroupReceipt;
 export 'src/crypto/group_lines.dart';
 export 'src/crypto/message_crypto_v3.dart';
 export 'src/crypto/message_crypto_v4.dart';

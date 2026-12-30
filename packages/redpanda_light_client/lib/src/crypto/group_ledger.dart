@@ -86,6 +86,9 @@ class GroupLedger {
 
   Future<void> _pending = Future.value();
 
+  /// Counted for tests.
+  int boxesSealed = 0;
+
   GroupLedger._(
     this.groupId,
     this.myMemberIdHex,
@@ -368,9 +371,12 @@ class GroupLedger {
       var outcome = GroupIntentOutcome.made;
       if (next == null) {
         intents.drop();
-        outcome = isAdmin && _wouldOrphan(intent)
-            ? GroupIntentOutcome.lastAdmin
-            : GroupIntentOutcome.nothingToDo;
+        outcome = !(isAdmin && _wouldOrphan(intent))
+            ? GroupIntentOutcome.nothingToDo
+            // Naming a successor would not help where no change fits.
+            : intent is LeaveIntent && !await _handOverFits(budgets)
+            ? GroupIntentOutcome.tooLarge
+            : GroupIntentOutcome.lastAdmin;
       } else {
         try {
           if (next.members.length > maxGroupMembers) {
@@ -419,6 +425,78 @@ class GroupLedger {
     return results;
   });
 
+  /// Whether a change making another member admin still fits, without which a
+  /// sole admin cannot hand the group over.
+  Future<bool> handOverFits(GroupBudgets Function() budgets) =>
+      _synchronized(() => _handOverFits(budgets));
+
+  /// Measures only: one box of the shortest form such a change can take, which
+  /// every member's box is as long as. Nothing is drawn from the group.
+  Future<bool> _handOverFits(GroupBudgets Function() budgets) async {
+    final head = _live(history.head);
+    for (final m in head.members) {
+      if (!usableX25519Pub(m.x25519PubHex)) continue;
+      final next = applyIntent(
+        head,
+        GroupIntent.setAdmin(m.memberIdHex, true),
+        myMemberIdHex,
+      );
+      if (next == null) continue;
+      if (next.members.length > maxGroupMembers) return false;
+      final wire = _withoutEndpoints(_sealable(next.members));
+      final signed = await _sign(
+        _rotation(
+          wire,
+          next.name,
+          Uint8List(GroupCryptoSession.secretLength),
+          history.highestEpoch + 1,
+        ),
+      );
+      final one = wire.firstWhere((w) => w.memberIdHex == m.memberIdHex);
+      final box = (await _sealFor(signed, [one]))[one.memberIdHex]!;
+      // Never more than the plain size, see [_seal].
+      return box.length <= budgets().plain;
+    }
+    return false;
+  }
+
+  /// Who cannot be sealed to is left out, or no change would ever go out.
+  List<GroupMemberInfo> _sealable(List<GroupMemberInfo> list) => [
+    for (final m in list)
+      if (usableX25519Pub(m.x25519PubHex)) _view.forRotation(m),
+  ];
+
+  /// The own entry keeps its endpoint.
+  List<GroupMemberInfo> _withoutEndpoints(List<GroupMemberInfo> members) => [
+    for (final m in members)
+      m.memberIdHex == myMemberIdHex ? m : GroupView.withoutEndpoint(m),
+  ];
+
+  /// Whether a change on the head has to name it.
+  bool get _namesParent {
+    final parent = history.head;
+    return !parent.id.startsWith('base:') &&
+        (parent.adminIds.length > 1 || parent.parentId != null);
+  }
+
+  Uint8List _rotation(
+    List<GroupMemberInfo> wire,
+    String name,
+    Uint8List secret,
+    int epoch,
+  ) => GroupControl.rotation(
+    KeyRotation(
+      groupSecret: secret,
+      keyEpoch: epoch,
+      members: wire,
+      groupName: name,
+      parentId: _namesParent ? history.head.id : null,
+      signerIdHex: wire.any((m) => m.memberIdHex == myMemberIdHex)
+          ? null
+          : myMemberIdHex,
+    ),
+  ).encode();
+
   static bool _namesTwice(List<GroupMemberInfo> members) =>
       {for (final m in members) m.memberIdHex}.length != members.length;
 
@@ -445,6 +523,66 @@ class GroupLedger {
     };
   }
 
+  /// A change to [list] and [name] in boxes which fit, nothing stored yet.
+  /// Throws [GroupTooLargeException] where none do.
+  Future<
+    ({
+      List<GroupMemberInfo> members,
+      List<GroupMemberInfo> wire,
+      Uint8List secret,
+      int epoch,
+      bool named,
+      Uint8List control,
+      Map<String, Uint8List> boxes,
+      int plain,
+    })
+  >
+  _seal(
+    List<GroupMemberInfo> list,
+    String name,
+    GroupBudgets Function() budgets,
+  ) async {
+    var members = _sealable(list);
+    final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
+    final epoch = history.highestEpoch + 1;
+    final named = _namesParent;
+    var wire = members;
+    Future<(Uint8List, Uint8List, Map<String, Uint8List>)> seal() async {
+      final control = _rotation(wire, name, secret, epoch);
+      final signed = await _sign(control);
+      return (control, signed, await _sealFor(signed, wire));
+    }
+
+    bool fits(Map<String, Uint8List> boxes, int budget) =>
+        boxes.values.every((b) => b.length <= budget);
+    var sealed = await seal();
+    final (:plain, :acked) = budgets();
+    if (!fits(sealed.$3, acked)) {
+      final full = wire;
+      wire = _withoutEndpoints(members);
+      final shorter = await seal();
+      if (fits(shorter.$3, acked) || !fits(sealed.$3, plain)) {
+        sealed = shorter;
+      } else {
+        wire = full;
+      }
+      if (!fits(sealed.$3, plain)) {
+        throw GroupTooLargeException(members.length);
+      }
+    }
+    final (control, _, boxes) = sealed;
+    return (
+      members: members,
+      wire: wire,
+      secret: secret,
+      epoch: epoch,
+      named: named,
+      control: control,
+      boxes: boxes,
+      plain: plain,
+    );
+  }
+
   /// The draws are those of a key rotation so far: the secret, then one box
   /// per listed member, again without endpoints if too large; notices last.
   Future<String> _make(
@@ -456,55 +594,9 @@ class GroupLedger {
     Future<void> Function()? sealed0,
   }) async {
     final parent = history.head;
-    // Who cannot be sealed to is left out, or no change would ever go out.
-    var members = [
-      for (final m in list)
-        if (usableX25519Pub(m.x25519PubHex)) _view.forRotation(m),
-    ];
-    final secret = crypto.random.bytes(GroupCryptoSession.secretLength);
-    final epoch = history.highestEpoch + 1;
-    final named =
-        !parent.id.startsWith('base:') &&
-        (parent.adminIds.length > 1 || parent.parentId != null);
-    final listed = members.any((m) => m.memberIdHex == myMemberIdHex);
-    var wire = members;
-    Future<(Uint8List, Uint8List, Map<String, Uint8List>)> seal() async {
-      final control = GroupControl.rotation(
-        KeyRotation(
-          groupSecret: secret,
-          keyEpoch: epoch,
-          members: wire,
-          groupName: name,
-          parentId: named ? parent.id : null,
-          signerIdHex: listed ? null : myMemberIdHex,
-        ),
-      ).encode();
-      final signed = await _sign(control);
-      return (control, signed, await _sealFor(signed, wire));
-    }
-
-    bool fits(Map<String, Uint8List> boxes, int budget) =>
-        boxes.values.every((b) => b.length <= budget);
-    var sealed = await seal();
-    final (:plain, :acked) = budgets();
-    if (!fits(sealed.$3, acked)) {
-      final full = wire;
-      wire = [
-        for (final m in members)
-          m.memberIdHex == myMemberIdHex ? m : GroupView.withoutEndpoint(m),
-      ];
-      final shorter = await seal();
-      if (fits(shorter.$3, acked) || !fits(sealed.$3, plain)) {
-        sealed = shorter;
-      } else {
-        wire = full;
-      }
-      if (!fits(sealed.$3, plain)) {
-        throw GroupTooLargeException(members.length);
-      }
-    }
+    final (:members, :wire, :secret, :epoch, :named, :control, :boxes, :plain) =
+        await _seal(list, name, budgets);
     await sealed0?.call();
-    final (control, _, boxes) = sealed;
     final id = GroupRecord.idOf(groupId, control);
 
     final removed = [
@@ -579,7 +671,16 @@ class GroupLedger {
   Future<Map<String, Uint8List>> _sealFor(
     Uint8List signed,
     Iterable<GroupMemberInfo> to,
-  ) => sealGroupControl(signed, to, me: myMemberIdHex, groupId: groupId);
+  ) async {
+    final boxes = await sealGroupControl(
+      signed,
+      to,
+      me: myMemberIdHex,
+      groupId: groupId,
+    );
+    boxesSealed += boxes.length;
+    return boxes;
+  }
 
   /// Boxes of what nobody here has asked for: a member whose key is unusable
   /// is left out instead of stopping the rest.

@@ -3626,6 +3626,79 @@ class $GroupChannelsTable extends GroupChannels
     type: DriftSqlType.dateTime,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _secondAdminSuggestedMeta =
+      const VerificationMeta('secondAdminSuggested');
+  @override
+  late final GeneratedColumn<bool> secondAdminSuggested = GeneratedColumn<bool>(
+    'second_admin_suggested',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("second_admin_suggested" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _isOutMeta = const VerificationMeta('isOut');
+  @override
+  late final GeneratedColumn<bool> isOut = GeneratedColumn<bool>(
+    'is_out',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_out" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _hasQueuedMeta = const VerificationMeta(
+    'hasQueued',
+  );
+  @override
+  late final GeneratedColumn<bool> hasQueued = GeneratedColumn<bool>(
+    'has_queued',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("has_queued" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _behindMeta = const VerificationMeta('behind');
+  @override
+  late final GeneratedColumn<String> behind = GeneratedColumn<String>(
+    'behind',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _inviterIdMeta = const VerificationMeta(
+    'inviterId',
+  );
+  @override
+  late final GeneratedColumn<String> inviterId = GeneratedColumn<String>(
+    'inviter_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _inviterChannelMeta = const VerificationMeta(
+    'inviterChannel',
+  );
+  @override
+  late final GeneratedColumn<String> inviterChannel = GeneratedColumn<String>(
+    'inviter_channel',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     groupId,
@@ -3638,6 +3711,12 @@ class $GroupChannelsTable extends GroupChannels
     cryptoState,
     pendingRotations,
     createdAt,
+    secondAdminSuggested,
+    isOut,
+    hasQueued,
+    behind,
+    inviterId,
+    inviterChannel,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3736,6 +3815,48 @@ class $GroupChannelsTable extends GroupChannels
         createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
       );
     }
+    if (data.containsKey('second_admin_suggested')) {
+      context.handle(
+        _secondAdminSuggestedMeta,
+        secondAdminSuggested.isAcceptableOrUnknown(
+          data['second_admin_suggested']!,
+          _secondAdminSuggestedMeta,
+        ),
+      );
+    }
+    if (data.containsKey('is_out')) {
+      context.handle(
+        _isOutMeta,
+        isOut.isAcceptableOrUnknown(data['is_out']!, _isOutMeta),
+      );
+    }
+    if (data.containsKey('has_queued')) {
+      context.handle(
+        _hasQueuedMeta,
+        hasQueued.isAcceptableOrUnknown(data['has_queued']!, _hasQueuedMeta),
+      );
+    }
+    if (data.containsKey('behind')) {
+      context.handle(
+        _behindMeta,
+        behind.isAcceptableOrUnknown(data['behind']!, _behindMeta),
+      );
+    }
+    if (data.containsKey('inviter_id')) {
+      context.handle(
+        _inviterIdMeta,
+        inviterId.isAcceptableOrUnknown(data['inviter_id']!, _inviterIdMeta),
+      );
+    }
+    if (data.containsKey('inviter_channel')) {
+      context.handle(
+        _inviterChannelMeta,
+        inviterChannel.isAcceptableOrUnknown(
+          data['inviter_channel']!,
+          _inviterChannelMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -3785,6 +3906,30 @@ class $GroupChannelsTable extends GroupChannels
         DriftSqlType.dateTime,
         data['${effectivePrefix}created_at'],
       ),
+      secondAdminSuggested: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}second_admin_suggested'],
+      )!,
+      isOut: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_out'],
+      )!,
+      hasQueued: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}has_queued'],
+      )!,
+      behind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}behind'],
+      ),
+      inviterId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}inviter_id'],
+      ),
+      inviterChannel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}inviter_channel'],
+      ),
     );
   }
 
@@ -3805,6 +3950,12 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
   final String? cryptoState;
   final String? pendingRotations;
   final DateTime? createdAt;
+  final bool secondAdminSuggested;
+  final bool isOut;
+  final bool hasQueued;
+  final String? behind;
+  final String? inviterId;
+  final String? inviterChannel;
   const GroupChannelRow({
     required this.groupId,
     required this.label,
@@ -3816,6 +3967,12 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
     this.cryptoState,
     this.pendingRotations,
     this.createdAt,
+    required this.secondAdminSuggested,
+    required this.isOut,
+    required this.hasQueued,
+    this.behind,
+    this.inviterId,
+    this.inviterChannel,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3835,6 +3992,18 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
     }
     if (!nullToAbsent || createdAt != null) {
       map['created_at'] = Variable<DateTime>(createdAt);
+    }
+    map['second_admin_suggested'] = Variable<bool>(secondAdminSuggested);
+    map['is_out'] = Variable<bool>(isOut);
+    map['has_queued'] = Variable<bool>(hasQueued);
+    if (!nullToAbsent || behind != null) {
+      map['behind'] = Variable<String>(behind);
+    }
+    if (!nullToAbsent || inviterId != null) {
+      map['inviter_id'] = Variable<String>(inviterId);
+    }
+    if (!nullToAbsent || inviterChannel != null) {
+      map['inviter_channel'] = Variable<String>(inviterChannel);
     }
     return map;
   }
@@ -3857,6 +4026,18 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
       createdAt: createdAt == null && nullToAbsent
           ? const Value.absent()
           : Value(createdAt),
+      secondAdminSuggested: Value(secondAdminSuggested),
+      isOut: Value(isOut),
+      hasQueued: Value(hasQueued),
+      behind: behind == null && nullToAbsent
+          ? const Value.absent()
+          : Value(behind),
+      inviterId: inviterId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(inviterId),
+      inviterChannel: inviterChannel == null && nullToAbsent
+          ? const Value.absent()
+          : Value(inviterChannel),
     );
   }
 
@@ -3876,6 +4057,14 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
       cryptoState: serializer.fromJson<String?>(json['cryptoState']),
       pendingRotations: serializer.fromJson<String?>(json['pendingRotations']),
       createdAt: serializer.fromJson<DateTime?>(json['createdAt']),
+      secondAdminSuggested: serializer.fromJson<bool>(
+        json['secondAdminSuggested'],
+      ),
+      isOut: serializer.fromJson<bool>(json['isOut']),
+      hasQueued: serializer.fromJson<bool>(json['hasQueued']),
+      behind: serializer.fromJson<String?>(json['behind']),
+      inviterId: serializer.fromJson<String?>(json['inviterId']),
+      inviterChannel: serializer.fromJson<String?>(json['inviterChannel']),
     );
   }
   @override
@@ -3892,6 +4081,12 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
       'cryptoState': serializer.toJson<String?>(cryptoState),
       'pendingRotations': serializer.toJson<String?>(pendingRotations),
       'createdAt': serializer.toJson<DateTime?>(createdAt),
+      'secondAdminSuggested': serializer.toJson<bool>(secondAdminSuggested),
+      'isOut': serializer.toJson<bool>(isOut),
+      'hasQueued': serializer.toJson<bool>(hasQueued),
+      'behind': serializer.toJson<String?>(behind),
+      'inviterId': serializer.toJson<String?>(inviterId),
+      'inviterChannel': serializer.toJson<String?>(inviterChannel),
     };
   }
 
@@ -3906,6 +4101,12 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
     Value<String?> cryptoState = const Value.absent(),
     Value<String?> pendingRotations = const Value.absent(),
     Value<DateTime?> createdAt = const Value.absent(),
+    bool? secondAdminSuggested,
+    bool? isOut,
+    bool? hasQueued,
+    Value<String?> behind = const Value.absent(),
+    Value<String?> inviterId = const Value.absent(),
+    Value<String?> inviterChannel = const Value.absent(),
   }) => GroupChannelRow(
     groupId: groupId ?? this.groupId,
     label: label ?? this.label,
@@ -3919,6 +4120,14 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
         ? pendingRotations.value
         : this.pendingRotations,
     createdAt: createdAt.present ? createdAt.value : this.createdAt,
+    secondAdminSuggested: secondAdminSuggested ?? this.secondAdminSuggested,
+    isOut: isOut ?? this.isOut,
+    hasQueued: hasQueued ?? this.hasQueued,
+    behind: behind.present ? behind.value : this.behind,
+    inviterId: inviterId.present ? inviterId.value : this.inviterId,
+    inviterChannel: inviterChannel.present
+        ? inviterChannel.value
+        : this.inviterChannel,
   );
   GroupChannelRow copyWithCompanion(GroupChannelsCompanion data) {
     return GroupChannelRow(
@@ -3942,6 +4151,16 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
           ? data.pendingRotations.value
           : this.pendingRotations,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      secondAdminSuggested: data.secondAdminSuggested.present
+          ? data.secondAdminSuggested.value
+          : this.secondAdminSuggested,
+      isOut: data.isOut.present ? data.isOut.value : this.isOut,
+      hasQueued: data.hasQueued.present ? data.hasQueued.value : this.hasQueued,
+      behind: data.behind.present ? data.behind.value : this.behind,
+      inviterId: data.inviterId.present ? data.inviterId.value : this.inviterId,
+      inviterChannel: data.inviterChannel.present
+          ? data.inviterChannel.value
+          : this.inviterChannel,
     );
   }
 
@@ -3957,7 +4176,13 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
           ..write('keyEpoch: $keyEpoch, ')
           ..write('cryptoState: $cryptoState, ')
           ..write('pendingRotations: $pendingRotations, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('secondAdminSuggested: $secondAdminSuggested, ')
+          ..write('isOut: $isOut, ')
+          ..write('hasQueued: $hasQueued, ')
+          ..write('behind: $behind, ')
+          ..write('inviterId: $inviterId, ')
+          ..write('inviterChannel: $inviterChannel')
           ..write(')'))
         .toString();
   }
@@ -3974,6 +4199,12 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
     cryptoState,
     pendingRotations,
     createdAt,
+    secondAdminSuggested,
+    isOut,
+    hasQueued,
+    behind,
+    inviterId,
+    inviterChannel,
   );
   @override
   bool operator ==(Object other) =>
@@ -3988,7 +4219,13 @@ class GroupChannelRow extends DataClass implements Insertable<GroupChannelRow> {
           other.keyEpoch == this.keyEpoch &&
           other.cryptoState == this.cryptoState &&
           other.pendingRotations == this.pendingRotations &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.secondAdminSuggested == this.secondAdminSuggested &&
+          other.isOut == this.isOut &&
+          other.hasQueued == this.hasQueued &&
+          other.behind == this.behind &&
+          other.inviterId == this.inviterId &&
+          other.inviterChannel == this.inviterChannel);
 }
 
 class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
@@ -4002,6 +4239,12 @@ class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
   final Value<String?> cryptoState;
   final Value<String?> pendingRotations;
   final Value<DateTime?> createdAt;
+  final Value<bool> secondAdminSuggested;
+  final Value<bool> isOut;
+  final Value<bool> hasQueued;
+  final Value<String?> behind;
+  final Value<String?> inviterId;
+  final Value<String?> inviterChannel;
   final Value<int> rowid;
   const GroupChannelsCompanion({
     this.groupId = const Value.absent(),
@@ -4014,6 +4257,12 @@ class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
     this.cryptoState = const Value.absent(),
     this.pendingRotations = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.secondAdminSuggested = const Value.absent(),
+    this.isOut = const Value.absent(),
+    this.hasQueued = const Value.absent(),
+    this.behind = const Value.absent(),
+    this.inviterId = const Value.absent(),
+    this.inviterChannel = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   GroupChannelsCompanion.insert({
@@ -4027,6 +4276,12 @@ class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
     this.cryptoState = const Value.absent(),
     this.pendingRotations = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.secondAdminSuggested = const Value.absent(),
+    this.isOut = const Value.absent(),
+    this.hasQueued = const Value.absent(),
+    this.behind = const Value.absent(),
+    this.inviterId = const Value.absent(),
+    this.inviterChannel = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : groupId = Value(groupId),
        label = Value(label),
@@ -4044,6 +4299,12 @@ class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
     Expression<String>? cryptoState,
     Expression<String>? pendingRotations,
     Expression<DateTime>? createdAt,
+    Expression<bool>? secondAdminSuggested,
+    Expression<bool>? isOut,
+    Expression<bool>? hasQueued,
+    Expression<String>? behind,
+    Expression<String>? inviterId,
+    Expression<String>? inviterChannel,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -4057,6 +4318,13 @@ class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
       if (cryptoState != null) 'crypto_state': cryptoState,
       if (pendingRotations != null) 'pending_rotations': pendingRotations,
       if (createdAt != null) 'created_at': createdAt,
+      if (secondAdminSuggested != null)
+        'second_admin_suggested': secondAdminSuggested,
+      if (isOut != null) 'is_out': isOut,
+      if (hasQueued != null) 'has_queued': hasQueued,
+      if (behind != null) 'behind': behind,
+      if (inviterId != null) 'inviter_id': inviterId,
+      if (inviterChannel != null) 'inviter_channel': inviterChannel,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -4072,6 +4340,12 @@ class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
     Value<String?>? cryptoState,
     Value<String?>? pendingRotations,
     Value<DateTime?>? createdAt,
+    Value<bool>? secondAdminSuggested,
+    Value<bool>? isOut,
+    Value<bool>? hasQueued,
+    Value<String?>? behind,
+    Value<String?>? inviterId,
+    Value<String?>? inviterChannel,
     Value<int>? rowid,
   }) {
     return GroupChannelsCompanion(
@@ -4085,6 +4359,12 @@ class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
       cryptoState: cryptoState ?? this.cryptoState,
       pendingRotations: pendingRotations ?? this.pendingRotations,
       createdAt: createdAt ?? this.createdAt,
+      secondAdminSuggested: secondAdminSuggested ?? this.secondAdminSuggested,
+      isOut: isOut ?? this.isOut,
+      hasQueued: hasQueued ?? this.hasQueued,
+      behind: behind ?? this.behind,
+      inviterId: inviterId ?? this.inviterId,
+      inviterChannel: inviterChannel ?? this.inviterChannel,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -4122,6 +4402,26 @@ class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
+    if (secondAdminSuggested.present) {
+      map['second_admin_suggested'] = Variable<bool>(
+        secondAdminSuggested.value,
+      );
+    }
+    if (isOut.present) {
+      map['is_out'] = Variable<bool>(isOut.value);
+    }
+    if (hasQueued.present) {
+      map['has_queued'] = Variable<bool>(hasQueued.value);
+    }
+    if (behind.present) {
+      map['behind'] = Variable<String>(behind.value);
+    }
+    if (inviterId.present) {
+      map['inviter_id'] = Variable<String>(inviterId.value);
+    }
+    if (inviterChannel.present) {
+      map['inviter_channel'] = Variable<String>(inviterChannel.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -4141,6 +4441,12 @@ class GroupChannelsCompanion extends UpdateCompanion<GroupChannelRow> {
           ..write('cryptoState: $cryptoState, ')
           ..write('pendingRotations: $pendingRotations, ')
           ..write('createdAt: $createdAt, ')
+          ..write('secondAdminSuggested: $secondAdminSuggested, ')
+          ..write('isOut: $isOut, ')
+          ..write('hasQueued: $hasQueued, ')
+          ..write('behind: $behind, ')
+          ..write('inviterId: $inviterId, ')
+          ..write('inviterChannel: $inviterChannel, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -8807,6 +9113,12 @@ typedef $$GroupChannelsTableCreateCompanionBuilder =
       Value<String?> cryptoState,
       Value<String?> pendingRotations,
       Value<DateTime?> createdAt,
+      Value<bool> secondAdminSuggested,
+      Value<bool> isOut,
+      Value<bool> hasQueued,
+      Value<String?> behind,
+      Value<String?> inviterId,
+      Value<String?> inviterChannel,
       Value<int> rowid,
     });
 typedef $$GroupChannelsTableUpdateCompanionBuilder =
@@ -8821,6 +9133,12 @@ typedef $$GroupChannelsTableUpdateCompanionBuilder =
       Value<String?> cryptoState,
       Value<String?> pendingRotations,
       Value<DateTime?> createdAt,
+      Value<bool> secondAdminSuggested,
+      Value<bool> isOut,
+      Value<bool> hasQueued,
+      Value<String?> behind,
+      Value<String?> inviterId,
+      Value<String?> inviterChannel,
       Value<int> rowid,
     });
 
@@ -8941,6 +9259,36 @@ class $$GroupChannelsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<bool> get secondAdminSuggested => $composableBuilder(
+    column: $table.secondAdminSuggested,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isOut => $composableBuilder(
+    column: $table.isOut,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get hasQueued => $composableBuilder(
+    column: $table.hasQueued,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get behind => $composableBuilder(
+    column: $table.behind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get inviterId => $composableBuilder(
+    column: $table.inviterId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get inviterChannel => $composableBuilder(
+    column: $table.inviterChannel,
+    builder: (column) => ColumnFilters(column),
+  );
+
   Expression<bool> groupMembersRefs(
     Expression<bool> Function($$GroupMembersTableFilterComposer f) f,
   ) {
@@ -9050,6 +9398,36 @@ class $$GroupChannelsTableOrderingComposer
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get secondAdminSuggested => $composableBuilder(
+    column: $table.secondAdminSuggested,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isOut => $composableBuilder(
+    column: $table.isOut,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get hasQueued => $composableBuilder(
+    column: $table.hasQueued,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get behind => $composableBuilder(
+    column: $table.behind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get inviterId => $composableBuilder(
+    column: $table.inviterId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get inviterChannel => $composableBuilder(
+    column: $table.inviterChannel,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$GroupChannelsTableAnnotationComposer
@@ -9100,6 +9478,28 @@ class $$GroupChannelsTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get secondAdminSuggested => $composableBuilder(
+    column: $table.secondAdminSuggested,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get isOut =>
+      $composableBuilder(column: $table.isOut, builder: (column) => column);
+
+  GeneratedColumn<bool> get hasQueued =>
+      $composableBuilder(column: $table.hasQueued, builder: (column) => column);
+
+  GeneratedColumn<String> get behind =>
+      $composableBuilder(column: $table.behind, builder: (column) => column);
+
+  GeneratedColumn<String> get inviterId =>
+      $composableBuilder(column: $table.inviterId, builder: (column) => column);
+
+  GeneratedColumn<String> get inviterChannel => $composableBuilder(
+    column: $table.inviterChannel,
+    builder: (column) => column,
+  );
 
   Expression<T> groupMembersRefs<T extends Object>(
     Expression<T> Function($$GroupMembersTableAnnotationComposer a) f,
@@ -9194,6 +9594,12 @@ class $$GroupChannelsTableTableManager
                 Value<String?> cryptoState = const Value.absent(),
                 Value<String?> pendingRotations = const Value.absent(),
                 Value<DateTime?> createdAt = const Value.absent(),
+                Value<bool> secondAdminSuggested = const Value.absent(),
+                Value<bool> isOut = const Value.absent(),
+                Value<bool> hasQueued = const Value.absent(),
+                Value<String?> behind = const Value.absent(),
+                Value<String?> inviterId = const Value.absent(),
+                Value<String?> inviterChannel = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => GroupChannelsCompanion(
                 groupId: groupId,
@@ -9206,6 +9612,12 @@ class $$GroupChannelsTableTableManager
                 cryptoState: cryptoState,
                 pendingRotations: pendingRotations,
                 createdAt: createdAt,
+                secondAdminSuggested: secondAdminSuggested,
+                isOut: isOut,
+                hasQueued: hasQueued,
+                behind: behind,
+                inviterId: inviterId,
+                inviterChannel: inviterChannel,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -9220,6 +9632,12 @@ class $$GroupChannelsTableTableManager
                 Value<String?> cryptoState = const Value.absent(),
                 Value<String?> pendingRotations = const Value.absent(),
                 Value<DateTime?> createdAt = const Value.absent(),
+                Value<bool> secondAdminSuggested = const Value.absent(),
+                Value<bool> isOut = const Value.absent(),
+                Value<bool> hasQueued = const Value.absent(),
+                Value<String?> behind = const Value.absent(),
+                Value<String?> inviterId = const Value.absent(),
+                Value<String?> inviterChannel = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => GroupChannelsCompanion.insert(
                 groupId: groupId,
@@ -9232,6 +9650,12 @@ class $$GroupChannelsTableTableManager
                 cryptoState: cryptoState,
                 pendingRotations: pendingRotations,
                 createdAt: createdAt,
+                secondAdminSuggested: secondAdminSuggested,
+                isOut: isOut,
+                hasQueued: hasQueued,
+                behind: behind,
+                inviterId: inviterId,
+                inviterChannel: inviterChannel,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

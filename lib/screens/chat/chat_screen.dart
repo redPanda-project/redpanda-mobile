@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
@@ -374,9 +375,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ? ref.watch(groupMembersProvider(widget.conversationId)).value ??
               const []
         : const <GroupMemberRow>[];
-    final memberNames = {
-      for (final member in groupMembers) member.memberId: member.displayName,
-    };
+    final groupNames =
+        (group != null
+            ? ref.watch(groupNamesProvider(widget.conversationId)).value
+            : null) ??
+        GroupNames(
+          myMemberId: group?.myMemberId ?? '',
+          members: {
+            for (final member in groupMembers)
+              member.memberId: member.displayName,
+          },
+        );
 
     // Warn when the Full Node evicted messages from our mailbox.
     ref.listen(mailboxOverflowProvider, (_, next) {
@@ -522,6 +531,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   itemCount: messages.length,
                   itemBuilder: (context, index) {
                     final msg = messages[index];
+                    if (msg.type == MessageType.groupChange) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                          vertical: 4,
+                        ),
+                        child: Text(
+                          groupLineText(msg.content, groupNames),
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      );
+                    }
                     // T114: the message says which way it went. This used
                     // to be two heuristics (status for groups, `senderId !=
                     // conversationId` for 1:1) over a field that meant three
@@ -531,7 +553,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     final statusIcon = isMe ? _statusIcon(msg.status) : null;
                     // MS08: authenticated sender name for group messages.
                     final senderName = !isMe && msg.senderMemberId != null
-                        ? memberNames[msg.senderMemberId] ?? 'Unknown member'
+                        ? groupNames.of(msg.senderMemberId!)
                         : null;
 
                     return Align(
@@ -614,10 +636,8 @@ final messagesStreamProvider = StreamProvider.family<List<Message>, String>((
             expression: t.timestamp,
             mode: drift.OrderingMode.desc,
           ),
-          (t) => drift.OrderingTerm(
-            expression: t.id,
-            mode: drift.OrderingMode.desc,
-          ),
+          // Times are stored in seconds; several lines can share one.
+          (t) => drift.OrderingTerm.desc(t.id),
         ]))
       .watch();
 });

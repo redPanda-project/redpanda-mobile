@@ -21,8 +21,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 21', () {
-      expect(db.schemaVersion, equals(21));
+    test('schema version is 22', () {
+      expect(db.schemaVersion, equals(22));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -691,4 +691,50 @@ void main() {
       });
     }
   });
+
+  // The admin flag follows the own member entry since schema 22.
+  test(
+    'v21 groups: the first admin stays admin, members stay members',
+    () async {
+      String group(String id, int isAdmin, int epoch) =>
+          'INSERT INTO group_channels (group_id, label, is_admin, '
+          'my_member_id, my_sign_seed, my_x25519_priv, key_epoch) '
+          "VALUES ('$id', 'g', $isAdmin, 'me', 's', 'x', $epoch)";
+      String own(String id, int role) =>
+          'INSERT INTO group_members (group_id, member_id, display_name, '
+          "x25519_pub, role) VALUES ('$id', 'me', 'Me', '', $role)";
+      final db = createTestDatabaseAtVersion(21, [
+        ...ddlForSchemaVersion(21),
+        group('first', 1, 3),
+        own('first', 0),
+        // A flag that was lost comes back from the own entry.
+        group('lost', 0, 3),
+        own('lost', 0),
+        group('member', 0, 3),
+        own('member', 1),
+        group('further', 0, 3),
+        own('further', 2),
+        // Not yet through: the flag stays.
+        group('waiting', 1, 0),
+        own('waiting', 1),
+        // Joined, no key yet.
+        group('joiner', 0, 0),
+        own('joiner', 1),
+      ]);
+      addTearDown(db.close);
+
+      final rows = await db.select(db.groupChannels).get();
+      expect(
+        {for (final row in rows) row.groupId: row.isAdmin},
+        {
+          'first': true,
+          'lost': true,
+          'member': false,
+          'further': true,
+          'waiting': true,
+          'joiner': false,
+        },
+      );
+    },
+  );
 }

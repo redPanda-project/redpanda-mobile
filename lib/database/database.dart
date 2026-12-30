@@ -174,6 +174,23 @@ class GroupChannels extends Table {
 
   DateTimeColumn get createdAt => dateTime().nullable()();
 
+  // Whether "name a second admin" has been suggested once.
+  BoolColumn get secondAdminSuggested =>
+      boolean().withDefault(const Constant(false))();
+
+  // Removed or left: the group is read, nothing is sent.
+  BoolColumn get isOut => boolean().withDefault(const Constant(false))();
+
+  // Changes asked for which wait to be made.
+  BoolColumn get hasQueued => boolean().withDefault(const Constant(false))();
+
+  // Member ids still writing under an older change (JSON list).
+  TextColumn get behind => text().nullable()();
+
+  // Who invited this device and over which 1:1 chat; for the shown name.
+  TextColumn get inviterId => text().nullable()();
+  TextColumn get inviterChannel => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {groupId};
 }
@@ -189,7 +206,8 @@ class GroupMembers extends Table {
   TextColumn get ohId => text().nullable()(); // 20-byte mailbox id, hex
   TextColumn get ohEndpoint => text().nullable()();
   TextColumn get x25519Pub => text()();
-  IntColumn get role => integer()(); // 0 = admin, 1 = member
+  // 0 = first admin, 1 = member, 2 = further admin
+  IntColumn get role => integer()();
 
   @override
   Set<Column> get primaryKey => {groupId, memberId};
@@ -360,7 +378,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 21;
+  static const int currentSchemaVersion = 22;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -628,9 +646,36 @@ class AppDatabase extends _$AppDatabase {
           // non-destructive.
           await m.createTable(unsentInvites);
         }
+        if (from < 22 && to >= 22) {
+          // Several admins: new columns on group_channels, non-destructive.
+          // Below v14 the table was just created with them.
+          if (from >= 14) {
+            for (final column in [
+              groupChannels.secondAdminSuggested,
+              groupChannels.isOut,
+              groupChannels.hasQueued,
+              groupChannels.behind,
+              groupChannels.inviterId,
+              groupChannels.inviterChannel,
+            ]) {
+              await m.addColumn(groupChannels, column);
+            }
+          }
+          // The admin flag follows the own entry from now on.
+          await m.database.customStatement(adminFromOwnEntry);
+        }
       }),
     );
   }
+
+  /// Sets `is_admin` from the own member entry, in groups with a key.
+  static const String adminFromOwnEntry =
+      'UPDATE group_channels SET is_admin = (SELECT m.role IN (0, 2) '
+      'FROM group_members m WHERE m.group_id = group_channels.group_id '
+      'AND m.member_id = group_channels.my_member_id) '
+      'WHERE key_epoch > 0 AND is_out = 0 AND EXISTS (SELECT 1 '
+      'FROM group_members m WHERE m.group_id = group_channels.group_id '
+      'AND m.member_id = group_channels.my_member_id)';
 
   /// Runs [body] and the `user_version` bump in ONE transaction (T143).
   ///

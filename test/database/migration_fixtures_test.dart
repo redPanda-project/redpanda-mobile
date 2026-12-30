@@ -4,6 +4,8 @@
 /// `schema_v20.sqlite` is a copy of `schema_v19.sqlite` that the `AppDatabase`
 /// of schema 20 opened (which migrated it) and then inserted one stored policy
 /// and two key bundles into, through drift, in a throwaway `flutter test`.
+/// `schema_v21.sqlite` is that copy with the `unsent_invites` table of schema
+/// 21 and one row in it.
 library;
 
 import 'dart:io';
@@ -21,7 +23,23 @@ const _fixtures = [
   // twelve tables and sqlite_sequence
   (19, 13, {'stored_policies', 'key_bundles', 'unsent_invites'}),
   (20, 15, {'unsent_invites'}),
+  (21, 16, <String>{}),
 ];
+
+/// Columns of `group_channels` added by schema 22, with their value in rows
+/// of an earlier one.
+const _newGroupColumns = {
+  'second_admin_suggested': 0,
+  'is_out': 0,
+  'has_queued': 0,
+  'behind': null,
+  'inviter_id': null,
+  'inviter_channel': null,
+};
+
+/// The new tables, the columns, the admin flag, the version and the commit.
+int _steps(Set<String> newTables) =>
+    newTables.length + _newGroupColumns.length + 1 + 2;
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 
@@ -151,6 +169,12 @@ void _migrationTests(int schema, int tableCount, Set<String> newTables) {
     for (final table in newTables) {
       expect(dump.remove(table), isEmpty, reason: table);
     }
+    for (final row in dump['group_channels']!) {
+      for (final MapEntry(:key, :value) in _newGroupColumns.entries) {
+        expect(row.containsKey(key), isTrue, reason: key);
+        expect(row.remove(key), value, reason: key);
+      }
+    }
     expect(dump, before);
   }
 
@@ -171,8 +195,7 @@ void _migrationTests(int schema, int tableCount, Set<String> newTables) {
       'start migrates', () async {
     final dry = _Upgrade();
     await open(file, interceptor: dry);
-    // the new tables, the version, the commit
-    expect(dry.steps, hasLength(newTables.length + 2));
+    expect(dry.steps, hasLength(_steps(newTables)));
 
     for (var failAt = 1; failAt <= dry.steps.length; failAt++) {
       file.deleteSync();
@@ -220,7 +243,7 @@ void _migrationTests(int schema, int tableCount, Set<String> newTables) {
           },
         );
 
-        expect(lost, hasLength(newTables.length + 2));
+        expect(lost, hasLength(_steps(newTables)));
         expect(
           journals,
           greaterThan(0),

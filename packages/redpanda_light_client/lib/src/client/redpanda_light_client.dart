@@ -3512,6 +3512,20 @@ class RedPandaLightClient implements RedPandaClient {
     _startPolling();
   }
 
+  @override
+  Future<void> releaseOutboundHandle(OHRegistration registration) async =>
+      releaseOwnHandle(registration.ohId);
+
+  /// See [releaseOutboundHandle]; by id, as the worker is told.
+  void releaseOwnHandle(List<int> ohId) {
+    _inactiveOHs.removeWhere((oh) => _sameBytes(oh.ohId, ohId));
+    for (final oh in List.of(_registeredOHs)) {
+      if (!_sameBytes(oh.ohId, ohId)) continue;
+      _givenUp[oh] = true;
+      _dropOwnHandle(oh, 'not needed');
+    }
+  }
+
   /// Byte-wise equality (OH ids, channel keys).
   static bool _sameBytes(List<int> a, List<int> b) {
     if (a.length != b.length) return false;
@@ -8364,6 +8378,7 @@ class RedPandaLightClient implements RedPandaClient {
     _emitState(
       GroupStateUpdate(
         groupId: group.groupId,
+        myMemberIdHex: group.myMemberIdHex,
         label: group.label,
         keyEpoch: group.session.epoch,
         members: List.unmodifiable(group.members),
@@ -8588,9 +8603,12 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> Function()? rotationSealedForTesting;
 
   /// The budgets [_buildReturnPath] applies, without the closing host.
-  GroupBudgets _groupBudgets() => (
-    plain: _onion.maxPayload(defaultHopCount),
-    acked: _onion.maxAckedPayload(
+  GroupBudgets _groupBudgets() => groupBudgets(_onion);
+
+  /// The largest boxes of a group change under [onion].
+  static GroupBudgets groupBudgets(OnionBudgets onion) => (
+    plain: onion.maxPayload(defaultHopCount),
+    acked: onion.maxAckedPayload(
       defaultHopCount,
       tagged: false,
       returnHopCount: defaultHopCount,
