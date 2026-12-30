@@ -306,8 +306,8 @@ void main() {
   test('updates the sync service does not own are ignored', () async {
     service.start();
 
-    // Owned by channel_health (UI) and GroupService respectively — they must
-    // not reach a persistence handler and must not break the chain.
+    // Owned by channel_health (UI), and an invite, which only goes to its own
+    // table: neither reaches a handler above nor breaks the chain.
     client.stateController.add(
       OhFetchStatus(
         ohId: HEX.decode(ohIdHex),

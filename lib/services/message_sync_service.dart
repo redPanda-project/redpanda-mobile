@@ -44,7 +44,8 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 /// T110: a new state event is handled by adding one `case` to [_store] —
 /// there is no protocol class, isolate-client branch or facade stream to
 /// extend. State this service does NOT own stays out of [_store]
-/// (fetch status → `channel_health`, group handshakes → `GroupService`).
+/// (fetch status → `channel_health`). Of group handshakes it writes what is
+/// left to do; `GroupService` works off the join answers.
 class MessageSyncService {
   final RedPandaClient _client;
   final MessageRepository _messages;
@@ -95,12 +96,12 @@ class MessageSyncService {
     this.onContactRemoved,
     this.pairing,
     this.restoreGroups,
-    this.onGroupHandshake,
+    this.onJoinAnswer,
     this.firstRetry = const Duration(seconds: 1),
   });
 
-  /// Takes a handshake once the batch it came in is stored.
-  final void Function(GroupHandshakeEvent event)? onGroupHandshake;
+  /// Told the group once a join answer for it is stored.
+  final void Function(String groupId)? onJoinAnswer;
 
   /// The first pause before a batch which could not be written is tried again.
   final Duration firstRetry;
@@ -245,8 +246,12 @@ class MessageSyncService {
         final announce = await _groups.storeStateUpdate(update);
         return () async => announce?.call();
       case GroupHandshakeEvent():
-        // Handled by [GroupService], which writes what is to be stored.
-        return () async => onGroupHandshake?.call(update);
+        if (await _groups.storeHandshake(
+          update,
+          isForgotten: _outboundHandles.isForgotten,
+        )) {
+          return () async => onJoinAnswer?.call(update.groupIdHex);
+        }
       case PolicyStoreRequest():
         await _cryptoState.storePolicy(update);
       case BundleCacheUpdate():
@@ -282,20 +287,29 @@ class MessageSyncService {
       try {
         await _db.transaction(() async {
           for (final update in updates) {
-            // A handshake is handed on after the commit, nothing to write.
             try {
               // a savepoint of its own
               final follow = await _db.transaction(() => _store(update));
               if (follow != null) follows.add(follow);
             } catch (e) {
-              // Only a message can be left out: a state that is missing
-              // would not fit what is stored beyond it.
-              if (update is! DecryptedMessage || isStorageError(e)) rethrow;
+              // Only a message or a handshake can be left out: a state that
+              // is missing would not fit what is stored beyond it.
+              if (update is! DecryptedMessage &&
+                      update is! GroupHandshakeEvent ||
+                  isStorageError(e)) {
+                rethrow;
+              }
               debugPrint(
-                'MessageSyncService: message left out (${e.runtimeType})',
+                'MessageSyncService: ${update.runtimeType} left out '
+                '(${e.runtimeType})',
               );
-              notStored.add(update.id);
+              if (update is DecryptedMessage) notStored.add(update.id);
             }
+          }
+          // Also of a state a later one replaces: who was listed and then
+          // removed is not added again.
+          for (final state in batch.updates.whereType<GroupStateUpdate>()) {
+            await _groups.forgetAnswered(state);
           }
         });
       } catch (e) {
@@ -438,6 +452,9 @@ class MessageSyncService {
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
           _db.unsentInvites,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.joinAnswers,
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
           _db.channels,
@@ -811,8 +828,8 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     pairing: ref.watch(pairingServiceProvider),
     restoreGroups: () =>
         ref.read(groupServiceProvider).registerPersistedGroups(),
-    onGroupHandshake: (event) =>
-        ref.read(groupServiceProvider).onHandshake(event),
+    onJoinAnswer: (groupId) =>
+        ref.read(groupServiceProvider).onJoinAnswer(groupId),
     dismissInvite: (groupId) =>
         ref.read(groupServiceProvider).dismissInvite(groupId),
     onContactRemoved: (id) =>

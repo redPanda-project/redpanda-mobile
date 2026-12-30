@@ -5718,6 +5718,386 @@ class GroupInvitesCompanion extends UpdateCompanion<GroupInviteRow> {
   }
 }
 
+class $JoinAnswersTable extends JoinAnswers
+    with TableInfo<$JoinAnswersTable, JoinAnswerRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $JoinAnswersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _groupIdMeta = const VerificationMeta(
+    'groupId',
+  );
+  @override
+  late final GeneratedColumn<String> groupId = GeneratedColumn<String>(
+    'group_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _memberIdMeta = const VerificationMeta(
+    'memberId',
+  );
+  @override
+  late final GeneratedColumn<String> memberId = GeneratedColumn<String>(
+    'member_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _handshakeMeta = const VerificationMeta(
+    'handshake',
+  );
+  @override
+  late final GeneratedColumn<Uint8List> handshake = GeneratedColumn<Uint8List>(
+    'handshake',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _receivedAtMeta = const VerificationMeta(
+    'receivedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> receivedAt = GeneratedColumn<DateTime>(
+    'received_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    groupId,
+    memberId,
+    conversationId,
+    handshake,
+    receivedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'join_answers';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<JoinAnswerRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('group_id')) {
+      context.handle(
+        _groupIdMeta,
+        groupId.isAcceptableOrUnknown(data['group_id']!, _groupIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_groupIdMeta);
+    }
+    if (data.containsKey('member_id')) {
+      context.handle(
+        _memberIdMeta,
+        memberId.isAcceptableOrUnknown(data['member_id']!, _memberIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_memberIdMeta);
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('handshake')) {
+      context.handle(
+        _handshakeMeta,
+        handshake.isAcceptableOrUnknown(data['handshake']!, _handshakeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_handshakeMeta);
+    }
+    if (data.containsKey('received_at')) {
+      context.handle(
+        _receivedAtMeta,
+        receivedAt.isAcceptableOrUnknown(data['received_at']!, _receivedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_receivedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {groupId, memberId};
+  @override
+  JoinAnswerRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return JoinAnswerRow(
+      groupId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}group_id'],
+      )!,
+      memberId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}member_id'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      handshake: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}handshake'],
+      )!,
+      receivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}received_at'],
+      )!,
+    );
+  }
+
+  @override
+  $JoinAnswersTable createAlias(String alias) {
+    return $JoinAnswersTable(attachedDatabase, alias);
+  }
+}
+
+class JoinAnswerRow extends DataClass implements Insertable<JoinAnswerRow> {
+  final String groupId;
+  final String memberId;
+  final String conversationId;
+  final Uint8List handshake;
+  final DateTime receivedAt;
+  const JoinAnswerRow({
+    required this.groupId,
+    required this.memberId,
+    required this.conversationId,
+    required this.handshake,
+    required this.receivedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['group_id'] = Variable<String>(groupId);
+    map['member_id'] = Variable<String>(memberId);
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['handshake'] = Variable<Uint8List>(handshake);
+    map['received_at'] = Variable<DateTime>(receivedAt);
+    return map;
+  }
+
+  JoinAnswersCompanion toCompanion(bool nullToAbsent) {
+    return JoinAnswersCompanion(
+      groupId: Value(groupId),
+      memberId: Value(memberId),
+      conversationId: Value(conversationId),
+      handshake: Value(handshake),
+      receivedAt: Value(receivedAt),
+    );
+  }
+
+  factory JoinAnswerRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return JoinAnswerRow(
+      groupId: serializer.fromJson<String>(json['groupId']),
+      memberId: serializer.fromJson<String>(json['memberId']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      handshake: serializer.fromJson<Uint8List>(json['handshake']),
+      receivedAt: serializer.fromJson<DateTime>(json['receivedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'groupId': serializer.toJson<String>(groupId),
+      'memberId': serializer.toJson<String>(memberId),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'handshake': serializer.toJson<Uint8List>(handshake),
+      'receivedAt': serializer.toJson<DateTime>(receivedAt),
+    };
+  }
+
+  JoinAnswerRow copyWith({
+    String? groupId,
+    String? memberId,
+    String? conversationId,
+    Uint8List? handshake,
+    DateTime? receivedAt,
+  }) => JoinAnswerRow(
+    groupId: groupId ?? this.groupId,
+    memberId: memberId ?? this.memberId,
+    conversationId: conversationId ?? this.conversationId,
+    handshake: handshake ?? this.handshake,
+    receivedAt: receivedAt ?? this.receivedAt,
+  );
+  JoinAnswerRow copyWithCompanion(JoinAnswersCompanion data) {
+    return JoinAnswerRow(
+      groupId: data.groupId.present ? data.groupId.value : this.groupId,
+      memberId: data.memberId.present ? data.memberId.value : this.memberId,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      handshake: data.handshake.present ? data.handshake.value : this.handshake,
+      receivedAt: data.receivedAt.present
+          ? data.receivedAt.value
+          : this.receivedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('JoinAnswerRow(')
+          ..write('groupId: $groupId, ')
+          ..write('memberId: $memberId, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('handshake: $handshake, ')
+          ..write('receivedAt: $receivedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    groupId,
+    memberId,
+    conversationId,
+    $driftBlobEquality.hash(handshake),
+    receivedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is JoinAnswerRow &&
+          other.groupId == this.groupId &&
+          other.memberId == this.memberId &&
+          other.conversationId == this.conversationId &&
+          $driftBlobEquality.equals(other.handshake, this.handshake) &&
+          other.receivedAt == this.receivedAt);
+}
+
+class JoinAnswersCompanion extends UpdateCompanion<JoinAnswerRow> {
+  final Value<String> groupId;
+  final Value<String> memberId;
+  final Value<String> conversationId;
+  final Value<Uint8List> handshake;
+  final Value<DateTime> receivedAt;
+  final Value<int> rowid;
+  const JoinAnswersCompanion({
+    this.groupId = const Value.absent(),
+    this.memberId = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.handshake = const Value.absent(),
+    this.receivedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  JoinAnswersCompanion.insert({
+    required String groupId,
+    required String memberId,
+    required String conversationId,
+    required Uint8List handshake,
+    required DateTime receivedAt,
+    this.rowid = const Value.absent(),
+  }) : groupId = Value(groupId),
+       memberId = Value(memberId),
+       conversationId = Value(conversationId),
+       handshake = Value(handshake),
+       receivedAt = Value(receivedAt);
+  static Insertable<JoinAnswerRow> custom({
+    Expression<String>? groupId,
+    Expression<String>? memberId,
+    Expression<String>? conversationId,
+    Expression<Uint8List>? handshake,
+    Expression<DateTime>? receivedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (groupId != null) 'group_id': groupId,
+      if (memberId != null) 'member_id': memberId,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (handshake != null) 'handshake': handshake,
+      if (receivedAt != null) 'received_at': receivedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  JoinAnswersCompanion copyWith({
+    Value<String>? groupId,
+    Value<String>? memberId,
+    Value<String>? conversationId,
+    Value<Uint8List>? handshake,
+    Value<DateTime>? receivedAt,
+    Value<int>? rowid,
+  }) {
+    return JoinAnswersCompanion(
+      groupId: groupId ?? this.groupId,
+      memberId: memberId ?? this.memberId,
+      conversationId: conversationId ?? this.conversationId,
+      handshake: handshake ?? this.handshake,
+      receivedAt: receivedAt ?? this.receivedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (groupId.present) {
+      map['group_id'] = Variable<String>(groupId.value);
+    }
+    if (memberId.present) {
+      map['member_id'] = Variable<String>(memberId.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (handshake.present) {
+      map['handshake'] = Variable<Uint8List>(handshake.value);
+    }
+    if (receivedAt.present) {
+      map['received_at'] = Variable<DateTime>(receivedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('JoinAnswersCompanion(')
+          ..write('groupId: $groupId, ')
+          ..write('memberId: $memberId, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('handshake: $handshake, ')
+          ..write('receivedAt: $receivedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $MessageReceiptsTable extends MessageReceipts
     with TableInfo<$MessageReceiptsTable, MessageReceiptRow> {
   @override
@@ -7252,6 +7632,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $GroupPendingItemsTable groupPendingItems =
       $GroupPendingItemsTable(this);
   late final $GroupInvitesTable groupInvites = $GroupInvitesTable(this);
+  late final $JoinAnswersTable joinAnswers = $JoinAnswersTable(this);
   late final $MessageReceiptsTable messageReceipts = $MessageReceiptsTable(
     this,
   );
@@ -7287,6 +7668,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     groupMembers,
     groupPendingItems,
     groupInvites,
+    joinAnswers,
     messageReceipts,
     storedPolicies,
     keyBundles,
@@ -11049,6 +11431,210 @@ typedef $$GroupInvitesTableProcessedTableManager =
       GroupInviteRow,
       PrefetchHooks Function()
     >;
+typedef $$JoinAnswersTableCreateCompanionBuilder =
+    JoinAnswersCompanion Function({
+      required String groupId,
+      required String memberId,
+      required String conversationId,
+      required Uint8List handshake,
+      required DateTime receivedAt,
+      Value<int> rowid,
+    });
+typedef $$JoinAnswersTableUpdateCompanionBuilder =
+    JoinAnswersCompanion Function({
+      Value<String> groupId,
+      Value<String> memberId,
+      Value<String> conversationId,
+      Value<Uint8List> handshake,
+      Value<DateTime> receivedAt,
+      Value<int> rowid,
+    });
+
+class $$JoinAnswersTableFilterComposer
+    extends Composer<_$AppDatabase, $JoinAnswersTable> {
+  $$JoinAnswersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get groupId => $composableBuilder(
+    column: $table.groupId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get memberId => $composableBuilder(
+    column: $table.memberId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get handshake => $composableBuilder(
+    column: $table.handshake,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$JoinAnswersTableOrderingComposer
+    extends Composer<_$AppDatabase, $JoinAnswersTable> {
+  $$JoinAnswersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get groupId => $composableBuilder(
+    column: $table.groupId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get memberId => $composableBuilder(
+    column: $table.memberId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get handshake => $composableBuilder(
+    column: $table.handshake,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$JoinAnswersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $JoinAnswersTable> {
+  $$JoinAnswersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get groupId =>
+      $composableBuilder(column: $table.groupId, builder: (column) => column);
+
+  GeneratedColumn<String> get memberId =>
+      $composableBuilder(column: $table.memberId, builder: (column) => column);
+
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get handshake =>
+      $composableBuilder(column: $table.handshake, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$JoinAnswersTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $JoinAnswersTable,
+          JoinAnswerRow,
+          $$JoinAnswersTableFilterComposer,
+          $$JoinAnswersTableOrderingComposer,
+          $$JoinAnswersTableAnnotationComposer,
+          $$JoinAnswersTableCreateCompanionBuilder,
+          $$JoinAnswersTableUpdateCompanionBuilder,
+          (
+            JoinAnswerRow,
+            BaseReferences<_$AppDatabase, $JoinAnswersTable, JoinAnswerRow>,
+          ),
+          JoinAnswerRow,
+          PrefetchHooks Function()
+        > {
+  $$JoinAnswersTableTableManager(_$AppDatabase db, $JoinAnswersTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$JoinAnswersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$JoinAnswersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$JoinAnswersTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> groupId = const Value.absent(),
+                Value<String> memberId = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<Uint8List> handshake = const Value.absent(),
+                Value<DateTime> receivedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => JoinAnswersCompanion(
+                groupId: groupId,
+                memberId: memberId,
+                conversationId: conversationId,
+                handshake: handshake,
+                receivedAt: receivedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String groupId,
+                required String memberId,
+                required String conversationId,
+                required Uint8List handshake,
+                required DateTime receivedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => JoinAnswersCompanion.insert(
+                groupId: groupId,
+                memberId: memberId,
+                conversationId: conversationId,
+                handshake: handshake,
+                receivedAt: receivedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$JoinAnswersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $JoinAnswersTable,
+      JoinAnswerRow,
+      $$JoinAnswersTableFilterComposer,
+      $$JoinAnswersTableOrderingComposer,
+      $$JoinAnswersTableAnnotationComposer,
+      $$JoinAnswersTableCreateCompanionBuilder,
+      $$JoinAnswersTableUpdateCompanionBuilder,
+      (
+        JoinAnswerRow,
+        BaseReferences<_$AppDatabase, $JoinAnswersTable, JoinAnswerRow>,
+      ),
+      JoinAnswerRow,
+      PrefetchHooks Function()
+    >;
 typedef $$MessageReceiptsTableCreateCompanionBuilder =
     MessageReceiptsCompanion Function({
       required String conversationId,
@@ -11959,6 +12545,8 @@ class $AppDatabaseManager {
       $$GroupPendingItemsTableTableManager(_db, _db.groupPendingItems);
   $$GroupInvitesTableTableManager get groupInvites =>
       $$GroupInvitesTableTableManager(_db, _db.groupInvites);
+  $$JoinAnswersTableTableManager get joinAnswers =>
+      $$JoinAnswersTableTableManager(_db, _db.joinAnswers);
   $$MessageReceiptsTableTableManager get messageReceipts =>
       $$MessageReceiptsTableTableManager(_db, _db.messageReceipts);
   $$StoredPoliciesTableTableManager get storedPolicies =>

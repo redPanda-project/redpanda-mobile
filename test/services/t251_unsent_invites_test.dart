@@ -381,15 +381,14 @@ void main() {
       groupName: 'Runde',
       adminMemberIdHex: 'b' * 64,
     );
-    client.stateController
-      ..add(proposal)
-      ..add(proposal);
-    await pumpEventQueue(times: 50);
+    await Future.wait([
+      service.handleHandshake(proposal),
+      service.handleHandshake(proposal),
+    ]);
     expect(await db.select(db.groupInvites).get(), hasLength(1));
 
     await service.acceptInvite('c' * 64);
-    client.stateController.add(proposal);
-    await pumpEventQueue(times: 50);
+    await service.handleHandshake(proposal);
     expect(await db.select(db.groupInvites).get(), isEmpty);
   });
 }

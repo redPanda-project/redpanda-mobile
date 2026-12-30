@@ -50,7 +50,7 @@ void main() {
   late FakeRedPandaClient client;
   late MessageSyncService service;
   late List<String> announced;
-  late List<GroupHandshakeEvent> handshakes;
+  late List<String> joins;
 
   MessageSyncService start() {
     final messages = MessageRepository(db);
@@ -62,7 +62,7 @@ void main() {
       db,
       groups,
       OutboxService(messages, client, groups),
-      onGroupHandshake: handshakes.add,
+      onJoinAnswer: joins.add,
       firstRetry: const Duration(milliseconds: 1),
     )..start();
     started.newMessages.listen((m) => announced.add(m.content));
@@ -75,7 +75,7 @@ void main() {
     db = AppDatabase.forTesting(NativeDatabase.memory().interceptWith(commit));
     client = FakeRedPandaClient();
     announced = [];
-    handshakes = [];
+    joins = [];
     await db
         .into(db.channels)
         .insert(
@@ -140,7 +140,8 @@ void main() {
     expect(left, isEmpty);
     expect(await rows(), ['one', 'two']);
     expect(await ratchet(), 'new');
-    expect(handshakes, [handshake]);
+    expect((await db.select(db.groupInvites).getSingle()).groupId, 'group');
+    expect(joins, isEmpty);
   });
 
   test('a message which cannot be written is left out', () async {

@@ -94,8 +94,15 @@ class _Device {
       channelId: channelId,
       serverEndpoint: 'localhost:59558',
     );
-    sync = MessageSyncService(client, messages, handles, db, groups, outbox)
-      ..start();
+    sync = MessageSyncService(
+      client,
+      messages,
+      handles,
+      db,
+      groups,
+      outbox,
+      onJoinAnswer: (id) => service.onJoinAnswer(id),
+    )..start();
     service = GroupService(client, groups, handles)..start();
   }
 

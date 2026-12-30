@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 24', () {
-      expect(db.schemaVersion, equals(24));
+    test('schema version is 25', () {
+      expect(db.schemaVersion, equals(25));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -742,6 +742,19 @@ void main() {
       );
     },
   );
+
+  // Join answers are kept since schema 25.
+  test('v24: stored groups stay, no join answer waits', () async {
+    final db = createTestDatabaseAtVersion(24, [
+      ...ddlForSchemaVersion(24),
+      'INSERT INTO group_channels (group_id, label, my_member_id, '
+          "my_sign_seed, my_x25519_priv) VALUES ('hike', 'Hike', 'm', 's', 'x')",
+    ]);
+    addTearDown(db.close);
+
+    expect((await db.select(db.groupChannels).getSingle()).label, 'Hike');
+    expect(await db.select(db.joinAnswers).get(), isEmpty);
+  });
 
   // The comparison of words since schema 24.
   test('v23: a stored chat cannot be compared', () async {

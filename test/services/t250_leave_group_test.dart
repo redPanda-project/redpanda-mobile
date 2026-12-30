@@ -195,11 +195,9 @@ void main() {
 
   test('an invite naming a 1:1 channel as its group is not stored', () async {
     await insertChannel();
-    service.start();
-    addTearDown(service.stop);
 
     for (final id in [groupId, 'd' * 64]) {
-      client.stateController.add(
+      await service.handleHandshake(
         GroupHandshakeEvent(
           channelId: 'chan-1',
           isProposal: true,
@@ -208,8 +206,6 @@ void main() {
         ),
       );
     }
-    await pumpEventQueue();
-
     expect((await db.select(db.groupInvites).get()).map((i) => i.groupId), [
       'd' * 64,
     ]);

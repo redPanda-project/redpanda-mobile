@@ -14,8 +14,8 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// Orchestrates MS08 group lifecycle on the app side: create, invite,
 /// accept, membership changes and renames. Everything crypto- and
-/// network-side lives in the light client; this service wires the
-/// handshake events and persists the group rows.
+/// network-side lives in the light client; this service works off the stored
+/// join answers and persists the group rows.
 ///
 /// Join flow (master spec MS08, Decision 8):
 ///
@@ -47,7 +47,6 @@ class GroupService {
   final GroupRepository _groups;
   final OutboundHandleRepository _outboundHandles;
 
-  StreamSubscription<GroupHandshakeEvent>? _handshakeSub;
   StreamSubscription<GroupStateUpdate>? _storedSub;
   Timer? _rotationRetryTimer;
   final Duration _retryInterval;
@@ -82,6 +81,9 @@ class GroupService {
   /// Whether a pass of [retryUnsentInvites] is running.
   bool _retryingInvites = false;
 
+  /// Groups with a pass over their join answers that has not started yet.
+  final Set<String> _waiting = {};
+
   /// Groups whose invite is being accepted right now.
   final Set<String> _accepting = {};
 
@@ -93,12 +95,6 @@ class GroupService {
   });
 
   void start() {
-    // Not of<>(): one which is part of a batch comes through [onHandshake],
-    // once the batch is stored.
-    _handshakeSub ??= _client.stateUpdates
-        .where((update) => update is GroupHandshakeEvent)
-        .cast<GroupHandshakeEvent>()
-        .listen(onHandshake);
     _storedSub ??= _groups.stored.listen(
       (update) => unawaited(
         _onStored(update).catchError(
@@ -115,18 +111,56 @@ class GroupService {
           debugPrint('GroupService: retry pass failed: $e');
       unawaited(retryUnsentInvites().catchError(failed));
       unawaited(retryPendingRotations().catchError(failed));
+      unawaited(workOffJoinAnswers().catchError(failed));
     });
   }
 
-  void onHandshake(GroupHandshakeEvent event) => unawaited(
-    _handleHandshake(event).catchError(
-      (Object e) => debugPrint('GroupService: failed to handle handshake: $e'),
+  /// A join answer for [groupId] has been stored.
+  void onJoinAnswer(String groupId) => unawaited(
+    _workOff(groupId).catchError(
+      (Object e) => debugPrint('GroupService: join answers: ${e.runtimeType}'),
     ),
   );
 
+  /// Stores [event] and works it off; the app does the first with the batch.
+  @visibleForTesting
+  Future<void> handleHandshake(GroupHandshakeEvent event) async {
+    if (await _groups.storeHandshake(
+      event,
+      isForgotten: _outboundHandles.isForgotten,
+    )) {
+      await _workOff(event.groupIdHex);
+    }
+  }
+
+  /// Adds who has answered an invite and waits in the database for it.
+  Future<void> workOffJoinAnswers() async {
+    await _groups.dropOldJoinAnswers();
+    // Side by side: a group does not wait for another.
+    await Future.wait([
+      for (final groupId in await _groups.joinAnswerGroups()) _workOff(groupId),
+    ]);
+  }
+
+  /// One pass at a time per group, and at most one more waiting for it.
+  Future<void> _workOff(String groupId) {
+    if (!_waiting.add(groupId)) return Future.value();
+    return _inTurn(groupId, () async {
+      _waiting.remove(groupId);
+      for (final answer in await _groups.getJoinAnswers(groupId)) {
+        // Gone while an earlier one was added.
+        if (!await _groups.hasJoinAnswer(groupId, answer.memberId)) continue;
+        try {
+          await _admit(answer);
+        } catch (e) {
+          // Stays for the next pass.
+          debugPrint('GroupService: not added yet (${e.runtimeType})');
+        }
+      }
+    });
+  }
+
   Future<void> stop() async {
-    await _handshakeSub?.cancel();
-    _handshakeSub = null;
     await _storedSub?.cancel();
     _storedSub = null;
     _rotationRetryTimer?.cancel();
@@ -798,8 +832,8 @@ class GroupService {
     return discarded;
   }
 
-  /// Restores persisted groups into the network client on startup and
-  /// retries undelivered rotation boxes.
+  /// Restores persisted groups into the network client on startup, retries
+  /// undelivered rotation boxes and works off join answers.
   Future<void> restorePersistedGroups() async {
     final followUp = await registerPersistedGroups();
     await followUp();
@@ -834,6 +868,12 @@ class GroupService {
       for (final row in registered) {
         unawaited(_retry(row));
       }
+      unawaited(
+        workOffJoinAnswers().catchError(
+          (Object e) =>
+              debugPrint('GroupService: join answers: ${e.runtimeType}'),
+        ),
+      );
       for (final groupId in leftDone) {
         try {
           await _discardGroup(groupId);
@@ -844,90 +884,73 @@ class GroupService {
     };
   }
 
-  Future<void> _handleHandshake(GroupHandshakeEvent event) async {
-    if (event.isProposal) {
-      // Ignore proposals for groups we are already in (re-sent invites). Out
-      // of one, an admin may invite again.
-      final group = await _groups.getGroup(event.groupIdHex);
-      if (group != null && (!group.isOut || await _groups.isLeaving(group))) {
-        return;
-      }
-      // A group id is never the id of a 1:1 channel.
-      if (await _channelLabel(event.groupIdHex) != null) return;
-      await _groups.database.transaction(() async {
-        // The contact may have been removed meanwhile.
-        if (_outboundHandles.isForgotten(event.channelId) &&
-            await _channelLabel(event.channelId) == null) {
-          return;
-        }
-        await _groups.insertInvite(
-          groupId: event.groupIdHex,
-          groupName: event.groupName ?? 'Group',
-          adminMemberId: event.adminMemberIdHex ?? '',
-          conversationId: event.channelId,
-        );
-      });
-      return;
+  /// Asks for the newcomer of [row] to be added. The row goes if that is
+  /// refused, else once a stored state lists them.
+  Future<void> _admit(JoinAnswerRow row) async {
+    final groupId = row.groupId;
+    Future<void> done() => _groups.deleteJoinAnswer(groupId, row.memberId);
+    final group = await _groups.getGroup(groupId);
+    if (group == null || !group.isAdmin) return done();
+    final GroupHandshake answer;
+    try {
+      answer = GroupHandshake.decode(row.handshake);
+    } on FormatException {
+      return done();
     }
+    final memberId = row.memberId;
+    final x25519Pub = answer.acceptX25519PubHex;
+    final ohId = answer.acceptOhId;
+    if (x25519Pub == null || ohId == null) return done();
 
-    // One at a time per group, each accept rotates the member list.
-    await _inTurn(event.groupIdHex, () => _admit(event));
-  }
-
-  Future<void> _admit(GroupHandshakeEvent event) async {
-    // JoinAccept: only meaningful on the admin device of that group.
-    final group = await _groups.getGroup(event.groupIdHex);
-    if (group == null || !group.isAdmin) return;
-    final memberId = event.memberIdHex;
-    final x25519Pub = event.x25519PubHex;
-    final ohId = event.ohId;
-    if (memberId == null || x25519Pub == null || ohId == null) return;
-
-    final ids = {
-      for (final m in await _groups.getMembers(event.groupIdHex)) m.memberId,
-    };
-    final asked = _admitting.putIfAbsent(event.groupIdHex, () => {});
+    final ids = {for (final m in await _groups.getMembers(groupId)) m.memberId};
+    if (ids.contains(memberId)) return done();
+    final asked = _admitting.putIfAbsent(groupId, () => {});
     ids.addAll(asked);
-    if (ids.contains(memberId)) return; // duplicate
+    if (ids.contains(memberId)) return; // queued
     // Admission uses the smaller limit: the rotation below carries the
     // whole member list in one cell (T212). Larger existing groups are still
     // restored and keep sending and receiving up to maxGroupMembers, but do
     // not grow; their rotations fit one cell only up to about 12 to 15
     // members, depending on the names (T236).
     if (ids.length + 1 > maxNewGroupMembers) {
-      debugPrint(
-        'GroupService: rejecting join for ${event.groupIdHex} — group full',
-      );
-      return;
+      debugPrint('GroupService: rejecting join for $groupId — group full');
+      return done();
     }
 
     // Display name: the label of the 1:1 channel the accept arrived on.
     // A contact not named yet has no name to pass on.
-    final channelLabel = await _channelLabel(event.channelId, named: true);
+    final channelLabel = await _channelLabel(row.conversationId, named: true);
     asked.add(memberId);
     // The change distributes the full member list, the newcomer's "real"
     // invite (Decision 8).
     var taken = false;
+    final GroupChangeResult result;
     try {
-      final result = await _client.changeGroup(
-        event.groupIdHex,
+      result = await _client.changeGroup(
+        groupId,
         GroupIntent.add(
           GroupMemberInfo(
             memberIdHex: memberId,
             displayName: channelLabel ?? 'Member ${ids.length + 1}',
             ohId: ohId,
-            ohEndpoint: event.ohEndpoint,
+            ohEndpoint: answer.acceptOhEndpoint,
             x25519PubHex: x25519Pub,
             role: GroupMemberInfo.roleMember,
           ),
         ),
       );
-      taken =
-          result == GroupChangeResult.done ||
-          result == GroupChangeResult.queued;
+      taken = switch (result) {
+        GroupChangeResult.done ||
+        GroupChangeResult.queued ||
+        GroupChangeResult.nothingToDo => true,
+        _ => false,
+      };
     } finally {
       if (!taken) asked.remove(memberId);
     }
+    // Else the row goes with the stored state which lists the newcomer: made
+    // in the client is not yet stored.
+    if (!taken) await done();
   }
 
   /// The name of the 1:1 channel, null without one; with [named] also null
