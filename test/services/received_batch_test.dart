@@ -98,7 +98,6 @@ void main() {
   DecryptedMessage message(String id, String content) => DecryptedMessage(
     id: id,
     body: MessageBody(text: content),
-    receivedAtMs: DateTime.now().millisecondsSinceEpoch,
     channelId: 'chat',
   );
 
@@ -259,7 +258,13 @@ void main() {
           const DecryptedMessage(
             id: 'early',
             body: MessageBody(text: 'early'),
-            receivedAtMs: minInt,
+            sentAtMs: maxInt,
+            channelId: 'chat',
+          ),
+          const DecryptedMessage(
+            id: 'before',
+            body: MessageBody(text: 'before'),
+            sentAtMs: minInt,
             channelId: 'chat',
           ),
         ],
@@ -271,7 +276,7 @@ void main() {
     expect(stored, isTrue);
     expect(left, isEmpty);
     expect((await db.select(db.outboundHandles).getSingle()).lastCursor, 7);
-    expect(await rows(), ['early']);
+    expect(await rows(), ['early', 'before']);
   });
 
   test('storage errors are told apart, also from another isolate', () async {

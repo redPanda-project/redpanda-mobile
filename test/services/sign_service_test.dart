@@ -495,7 +495,6 @@ void main() {
             DecryptedMessage(
               id: id * 32,
               body: const MessageBody(text: 'hi'),
-              receivedAtMs: w.mia.wall.millisecondsSinceEpoch,
               sentAtMs: 0,
               channelId: chat,
             ),

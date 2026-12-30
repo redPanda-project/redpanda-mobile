@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 27', () {
-      expect(db.schemaVersion, equals(27));
+    test('schema version is 28', () {
+      expect(db.schemaVersion, equals(28));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -743,6 +743,27 @@ void main() {
     },
   );
 
+  // When a message arrived is kept since schema 27.
+  test('v26: a stored message has no arrival time', () async {
+    final db = createTestDatabaseAtVersion(26, [
+      ...ddlForSchemaVersion(26),
+      'INSERT INTO channels (uuid, label, encryption_key, auth_public_key) '
+          "VALUES ('mia', 'Mia', 'k', 'k')",
+      'INSERT INTO messages (conversation_id, content, timestamp, status, '
+          "type, direction) VALUES ('mia', 'hi', 0, 0, 0, 1)",
+    ]);
+    addTearDown(db.close);
+
+    final row = await db.select(db.messages).getSingle();
+    expect(row.content, 'hi');
+    expect(row.arrivedAt, isNull);
+    final arrived = DateTime(2026, 12, 30);
+    await db
+        .update(db.messages)
+        .write(MessagesCompanion(arrivedAt: drift.Value(arrived)));
+    expect((await db.select(db.messages).getSingle()).arrivedAt, arrived);
+  });
+
   // Where a name comes from, since schema 26.
   test(
     'v25: the names there are count as typed, the placeholder not',
@@ -762,10 +783,10 @@ void main() {
     },
   );
 
-  // What was read and the signs of contacts since schema 27.
-  test('v26: a stored message has no read state, no contact a row', () async {
-    final db = createTestDatabaseAtVersion(26, [
-      ...ddlForSchemaVersion(26),
+  // What was read and the signs of contacts since schema 28.
+  test('v27: a stored message has no read state, no contact a row', () async {
+    final db = createTestDatabaseAtVersion(27, [
+      ...ddlForSchemaVersion(27),
       'INSERT INTO messages (id, conversation_id, content, timestamp, '
           "status, type, direction) VALUES (1, 'mia', 'x', 0, 0, 0, 1)",
     ]);

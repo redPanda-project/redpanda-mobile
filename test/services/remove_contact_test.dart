@@ -159,7 +159,6 @@ void main() {
       const DecryptedMessage(
         id: 'late',
         body: MessageBody(text: 'late'),
-        receivedAtMs: 1,
         sentAtMs: 1,
         channelId: removed,
       ),

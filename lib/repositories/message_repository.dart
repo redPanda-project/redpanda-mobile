@@ -97,6 +97,7 @@ class MessageRepository {
     required MessageBody body,
     required DateTime timestamp,
     String? senderMemberId,
+    DateTime? arrivedAt,
   }) {
     final columns = _bodyColumns(body);
     return _db.transaction(() async {
@@ -124,6 +125,7 @@ class MessageRepository {
               // MS08: authenticated sender attribution for group messages;
               // null means the 1:1 counterpart (T143, see Messages).
               senderMemberId: drift.Value(senderMemberId),
+              arrivedAt: drift.Value(arrivedAt ?? now()),
             ),
             mode: drift.InsertMode.insertOrIgnore,
           );

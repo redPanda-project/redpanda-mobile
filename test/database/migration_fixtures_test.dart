@@ -50,9 +50,9 @@ const _newGroupColumns = {
 
 /// The new tables, the columns, the admin flag, the code mark, the two
 /// indexes, the rows read, the pairing column, the name column and its update,
-/// the read state, the version and the commit.
+/// the arrival time, the read state, the version and the commit.
 int _steps(Set<String> newTables) =>
-    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 1 + 2 + 2;
+    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 1 + 2 + 2 + 1;
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 
@@ -199,6 +199,8 @@ void _migrationTests(int schema, int tableCount, Set<String> newTables) {
       expect(row.remove('name_by_hand'), row['label'] == 'New contact' ? 0 : 1);
     }
     for (final row in dump['messages']!) {
+      expect(row.containsKey('arrived_at'), isTrue);
+      expect(row.remove('arrived_at'), null);
       expect(row.remove('read_state'), 0);
     }
     for (final row in dump['group_channels']!) {

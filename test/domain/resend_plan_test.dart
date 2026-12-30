@@ -116,15 +116,21 @@ void main() {
     expect(tries, lessThan(50));
   });
 
-  test('only a late copy is placed at the time it names', () {
+  test('the time the sender names counts, unless missing or ahead', () {
     const hour = 3600000;
+    const minute = 60000;
     const now = 1000 * hour;
-    int at(int? sent) => placedAtMs(sentAtMs: sent, receivedAtMs: now);
-    expect(at(null), now);
-    expect(at(now - 1000), now);
-    expect(at(now + hour), now);
+    int at(int? sent) => placedAtMs(sentAtMs: sent, nowMs: now);
+    expect(at(now - 1000), now - 1000);
     expect(at(now - 5 * hour), now - 5 * hour);
-    expect(at(now - 40 * 24 * hour), now);
+    expect(at(now - 40 * 24 * hour), now - 40 * 24 * hour);
+    expect(at(1), 1);
+    expect(at(now + 2 * minute), now + 2 * minute);
+    expect(at(now + 2 * minute + 1), now);
+    expect(at(now + hour), now);
+    expect(at(null), now);
+    expect(at(0), now);
+    expect(at(-1), now);
   });
 
   test('one routed one a day, beside the waiting one', () {

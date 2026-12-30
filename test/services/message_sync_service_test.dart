@@ -125,7 +125,6 @@ void main() {
         const DecryptedMessage(
           id: 'msg-1',
           body: MessageBody(text: 'Hello'),
-          receivedAtMs: 1700000000000,
           channelId: 'channel-1',
         ),
       );
@@ -142,7 +141,6 @@ void main() {
       const msg = DecryptedMessage(
         id: 'msg-1',
         body: MessageBody(text: 'Hello'),
-        receivedAtMs: 1700000000000,
         channelId: 'channel-1',
       );
 
@@ -160,7 +158,6 @@ void main() {
       const msg = DecryptedMessage(
         id: 'msg-1',
         body: MessageBody(text: 'Hello'),
-        receivedAtMs: 1700000000000,
         channelId: 'channel-1',
       );
 
@@ -185,7 +182,6 @@ void main() {
           const DecryptedMessage(
             id: 'msg-1',
             body: MessageBody(text: 'Hello'),
-            receivedAtMs: 1700000000000,
             channelId: 'group-1',
             senderMemberIdHex: 'aa',
           ),
@@ -250,7 +246,6 @@ void main() {
         const DecryptedMessage(
           id: 'msg-1',
           body: MessageBody(text: 'Hello'),
-          receivedAtMs: 1700000000000,
         ),
       );
 
@@ -631,7 +626,6 @@ void main() {
         const DecryptedMessage(
           id: 'live-1',
           body: MessageBody(text: 'streamed'),
-          receivedAtMs: 1700000000000,
           channelId: 'channel-1',
         ),
       );

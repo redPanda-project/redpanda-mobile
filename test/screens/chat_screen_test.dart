@@ -118,6 +118,55 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
   }
 
+  group('details of a message', () {
+    Future<void> open(
+      WidgetTester tester, {
+      required int direction,
+      DateTime? arrivedAt,
+    }) async {
+      await db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: conversationUuid,
+              content: 'hello',
+              timestamp: DateTime(2020, 3, 4, 10, 5),
+              status: MessageStatus.received,
+              type: 0,
+              direction: Value(direction),
+              arrivedAt: Value(arrivedAt),
+            ),
+          );
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('hello'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('an incoming one says when it was sent and arrived', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        direction: MessageDirection.incoming,
+        arrivedAt: DateTime(2020, 3, 6, 18, 30),
+      );
+      expect(find.textContaining(RegExp(r'^Sent: .*10:05')), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^Arrived: .*6:30')), findsOneWidget);
+      expect(find.text('Send again now'), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('without an arrival time nothing is said about it', (
+      tester,
+    ) async {
+      await open(tester, direction: MessageDirection.incoming);
+      expect(find.textContaining('Sent: '), findsOneWidget);
+      expect(find.textContaining('Arrived'), findsNothing);
+      await unmount(tester);
+    });
+  });
+
   for (final inset in [0.0, 34.0]) {
     testWidgets('the newest message keeps clear of the composer with a bottom '
         'inset of $inset', (tester) async {
@@ -581,6 +630,44 @@ void main() {
       await tester.tap(jump);
       await tester.pumpAndSettle();
       expect(find.text('four'), findsOneWidget);
+      expect(jump, findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('a late message among those in view leaves the lowest one in '
+        'place', (tester) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 400);
+      final read = find.textContaining('line 3').hitTestable().last;
+      final text = tester.widget<Text>(read).data!;
+      final line = int.parse(text.split('\n').first.substring('line '.length));
+      final before = tester.getTopLeft(find.text(text));
+
+      // Between the lowest lines in view and the one above.
+      await add('late', ago: Duration(hours: 40 - line, minutes: 30));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(find.text(text)), before);
+      expect(jump, findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('at the bottom a late message leaves the newest in place', (
+      tester,
+    ) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      final newest = find.textContaining('line 39');
+      final before = tester.getTopLeft(newest);
+
+      await add('late', ago: const Duration(minutes: 90));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(newest), before);
+      expect(find.text('late').hitTestable(), findsOneWidget);
       expect(jump, findsNothing);
       await unmount(tester);
     });

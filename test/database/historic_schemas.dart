@@ -47,7 +47,8 @@
 /// | 24 | —         | channels.pairing                                    |
 /// | 25 | —         | join_answers                                        |
 /// | 26 | —         | channels.name_by_hand                               |
-/// | 27 | —         | contact_signs, messages.read_state                  |
+/// | 27 | —         | messages.arrived_at                                 |
+/// | 28 | —         | contact_signs, messages.read_state                  |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -333,7 +334,8 @@ const _steps = <int, List<String>>{
     'ALTER TABLE channels ADD COLUMN name_by_hand INTEGER NOT NULL DEFAULT 0 '
         'CHECK (name_by_hand IN (0, 1))',
   ],
-  27: <String>[
+  27: <String>['ALTER TABLE messages ADD COLUMN arrived_at INTEGER NULL'],
+  28: <String>[
     'CREATE TABLE contact_signs ('
         'conversation_id TEXT NOT NULL, last_online_at INTEGER NULL, '
         'asked_at INTEGER NULL, told_at INTEGER NULL, '

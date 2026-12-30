@@ -8270,7 +8270,6 @@ class RedPandaLightClient implements RedPandaClient {
           _incoming(
             channelMessage,
             channelId: oh.channelId,
-            receivedAtMs: item.receivedAtMs.toInt(),
             viaSessionTag: viaSessionTag,
           ),
         );
@@ -8291,13 +8290,11 @@ class RedPandaLightClient implements RedPandaClient {
   DecryptedMessage _incoming(
     ChannelMessage message, {
     required String? channelId,
-    required int receivedAtMs,
     String? senderMemberIdHex,
     bool viaSessionTag = false,
   }) => DecryptedMessage(
     id: _hexEncode(message.messageId),
     body: MessageBody(text: message.content),
-    receivedAtMs: receivedAtMs,
     sentAtMs: message.timestampMs,
     channelId: channelId,
     senderMemberIdHex: senderMemberIdHex,
@@ -9591,7 +9588,6 @@ class RedPandaLightClient implements RedPandaClient {
         _incoming(
           channelMessage,
           channelId: group.groupId,
-          receivedAtMs: item.receivedAtMs.toInt(),
           senderMemberIdHex: result.senderMemberIdHex,
         ),
       );
@@ -9783,13 +9779,10 @@ class RedPandaLightClient implements RedPandaClient {
           continue;
         }
         if (!_isGone(group)) {
-          // The original server receive time was not buffered; the drain
-          // time stands in, the message keeps the time its sender names.
           _emitState(
             _incoming(
               channelMessage,
               channelId: group.groupId,
-              receivedAtMs: DateTime.now().millisecondsSinceEpoch,
               senderMemberIdHex: result.senderMemberIdHex,
             ),
           );

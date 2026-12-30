@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
+import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
@@ -92,7 +94,6 @@ class _App {
 DecryptedMessage _incoming(String id, {DateTime? sent}) => DecryptedMessage(
   id: id,
   body: MessageBody(text: id),
-  receivedAtMs: _now.millisecondsSinceEpoch,
   sentAtMs: sent?.millisecondsSinceEpoch,
   channelId: 'c',
 );
@@ -322,7 +323,6 @@ void main() {
         DecryptedMessage(
           id: id,
           body: MessageBody(text: sent.content),
-          receivedAtMs: _now.millisecondsSinceEpoch,
           channelId: 'c',
         ),
       );
@@ -370,6 +370,47 @@ void main() {
     expect(announced, ['late']);
   });
 
+  test('when a message arrived is kept beside the time it names', () async {
+    final sent = _now.subtract(const Duration(days: 40));
+
+    await a.receive(_incoming('old', sent: sent));
+    await a.receive(
+      _incoming('ahead', sent: _now.add(const Duration(days: 1))),
+    );
+
+    final rows = {for (final r in await a.rows()) r.content: r};
+    expect(rows['old']!.timestamp, sent);
+    expect(rows['ahead']!.timestamp, _now);
+    expect(rows['old']!.arrivedAt, _now);
+    expect(rows['ahead']!.arrivedAt, _now);
+  });
+
+  test('a late message is unread, and the preview stays the newest', () async {
+    await a.receive(_incoming('newer', sent: _now));
+    await ChatStateRepository(a.db).markRead('c');
+
+    await a.receive(
+      _incoming('late', sent: _now.subtract(const Duration(days: 2))),
+    );
+
+    final last = await ConversationPreviewRepository(
+      a.db,
+    ).watchLastMessages().first;
+    expect(last['c']!.content, 'newer');
+    expect(await ChatStateRepository(a.db).watchUnreadCounts().first, {'c': 1});
+    final shown = await a.repo.watchConversation('c').first;
+    expect([for (final r in shown) r.content], ['newer', 'late']);
+  });
+
+  test('messages naming the same time keep the order they came in', () async {
+    for (final id in ['one', 'two', 'three']) {
+      await a.receive(_incoming(id, sent: _now));
+    }
+
+    final shown = await a.repo.watchConversation('c').first;
+    expect([for (final r in shown) r.content], ['three', 'two', 'one']);
+  });
+
   test('a member heard from gets what it has not confirmed, alone', () async {
     final me = 'a' * 64, one = 'b' * 64, two = 'c' * 64;
     a.client.groupIds.add('c');
@@ -401,7 +442,6 @@ void main() {
       DecryptedMessage(
         id: 'ee',
         body: const MessageBody(text: 'hi'),
-        receivedAtMs: _now.millisecondsSinceEpoch,
         channelId: 'c',
         senderMemberIdHex: one,
       ),
@@ -474,7 +514,6 @@ void main() {
   DecryptedMessage from(String member, String id) => DecryptedMessage(
     id: id,
     body: MessageBody(text: id),
-    receivedAtMs: _now.millisecondsSinceEpoch,
     channelId: 'c',
     senderMemberIdHex: member,
   );

@@ -480,15 +480,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 waiting: text,
                 // Once per run of messages waiting for the same.
                 showWaiting: index == 0 || waiting[index - 1] != text,
-                onTap: isMine
-                    ? () => showDeliveryDetails(
-                        context,
-                        msg,
-                        isOut: isOut,
-                        waiting: text,
-                        onRetry: () => _retryNow(msg.id),
-                      )
-                    : null,
+                onTap: () => showDeliveryDetails(
+                  context,
+                  msg,
+                  isOut: isOut,
+                  waiting: text,
+                  onRetry: () => _retryNow(msg.id),
+                ),
               );
             },
           );
