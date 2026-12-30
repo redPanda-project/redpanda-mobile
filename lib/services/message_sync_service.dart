@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
@@ -233,12 +234,17 @@ class MessageSyncService {
         messageId: msg.id,
         conversationId: conversationId,
         content: msg.content,
-        timestamp: DateTime.fromMillisecondsSinceEpoch(msg.receivedAtMs),
+        timestamp: DateTime.fromMillisecondsSinceEpoch(
+          placedAtMs(sentAtMs: msg.sentAtMs, receivedAtMs: msg.receivedAtMs),
+        ),
         // MS08: group messages carry their authenticated sender; null for 1:1
         // messages, whose author is the counterpart (T143).
         senderMemberId: msg.senderMemberIdHex,
       );
     });
+    if (stored) {
+      _outbox.onSignOfLife(conversationId, memberId: msg.senderMemberIdHex);
+    }
     // After the commit, so the strip never announces a row that rolled back.
     if (stored && !_newMessageController.isClosed) {
       _newMessageController.add(

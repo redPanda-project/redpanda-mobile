@@ -1,0 +1,125 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/resend_plan.dart';
+
+final _now = DateTime(2030, 6, 30, 12);
+
+Message _row(
+  int id, {
+  int status = MessageStatus.pending,
+  Duration age = const Duration(hours: 1),
+  int tries = 1,
+  Duration? sinceTry = Duration.zero,
+}) => Message(
+  id: id,
+  conversationId: 'c',
+  content: 'm$id',
+  timestamp: _now.subtract(age),
+  status: status,
+  type: 0,
+  retryCount: tries,
+  lastRetryAt: sinceTry == null ? null : _now.subtract(sinceTry),
+  direction: 0,
+);
+
+void main() {
+  Message fresh(int id) =>
+      _row(id, tries: 0, sinceTry: null, age: Duration.zero);
+  const day = Duration(days: 1);
+  Message routed(int id, Duration sinceTry) =>
+      _row(id, status: MessageStatus.routed, age: day * 9, sinceTry: sinceTry);
+  Message givenUp(int id, {int tries = 12, Duration age = day}) =>
+      _row(id, status: MessageStatus.failed, tries: tries, age: age);
+
+  // name, rows, heard, through, sent ids, expired ids
+  final table = <(String, List<Message>, bool, bool, List<int>, List<int>)>[
+    ('nothing due', [_row(1), _row(2)], false, false, [], []),
+    ('a new one at once', [_row(1), fresh(2)], false, false, [2], []),
+    (
+      'only the oldest is probed',
+      [_row(2, sinceTry: day), _row(1, age: day, sinceTry: day)],
+      false,
+      false,
+      [1],
+      [],
+    ),
+    (
+      'a newer due one waits for the oldest',
+      [_row(1, age: day), _row(2, sinceTry: day)],
+      false,
+      false,
+      [],
+      [],
+    ),
+    (
+      'a sign of life: all, oldest first',
+      [_row(2), _row(1, age: day), givenUp(3), routed(4, day * 8)],
+      true,
+      false,
+      [4, 1, 3, 2],
+      [],
+    ),
+    (
+      'got through: the pending ones follow',
+      [_row(1), givenUp(3), routed(4, day * 8), _row(2)],
+      false,
+      true,
+      [4, 1, 2],
+      [],
+    ),
+    ('routed within the mailbox period', [routed(1, day)], true, false, [], []),
+    (
+      'routed after it is the probe',
+      [routed(1, day * 7)],
+      false,
+      false,
+      [1],
+      [],
+    ),
+    ('given up: not without a sign', [givenUp(1)], false, false, [], []),
+    ('too large', [givenUp(1, tries: tooLargeCount)], true, false, [], []),
+    ('final before 12 tries', [givenUp(1, tries: 0)], true, false, [], []),
+    ('given up too old', [givenUp(1, age: day * 31)], true, false, [], []),
+    ('expired', [_row(1, age: day * 31)], true, false, [], [1]),
+    (
+      'clock set back',
+      [_row(1, age: -day, sinceTry: -day)],
+      false,
+      false,
+      [1],
+      [],
+    ),
+  ];
+
+  for (final (name, rows, heard, through, sent, expired) in table) {
+    test(name, () {
+      final plan = planResend(rows, _now, heard: heard, through: through);
+      expect([for (final m in plan.send) m.id], sent);
+      expect([for (final m in plan.expired) m.id], expired);
+    });
+  }
+
+  test('the waits grow to one a day', () {
+    var total = Duration.zero;
+    var tries = 0;
+    while (total < resendPeriod) {
+      total += backoffFor(tries++);
+    }
+    expect(backoffFor(11), const Duration(minutes: 30));
+    expect(backoffFor(12), const Duration(hours: 1));
+    expect(backoffFor(1000), const Duration(days: 1));
+    expect(tries, lessThan(50));
+  });
+
+  test('only a late copy is placed at the time it names', () {
+    const hour = 3600000;
+    const now = 1000 * hour;
+    int at(int? sent) => placedAtMs(sentAtMs: sent, receivedAtMs: now);
+    expect(at(null), now);
+    expect(at(now - 1000), now);
+    expect(at(now + hour), now);
+    expect(at(now - 5 * hour), now - 5 * hour);
+    expect(at(now - 40 * 24 * hour), now);
+  });
+}

@@ -1,8 +1,11 @@
+import 'dart:math';
+
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/shared/providers.dart';
 
 // T112: the status constants and the lifecycle rule live in the domain file
@@ -20,7 +23,11 @@ export 'package:redpanda/domain/message_direction.dart' show MessageDirection;
 class MessageRepository {
   final AppDatabase _db;
 
-  MessageRepository(this._db);
+  /// The clock of every time this repository stamps; tests set it.
+  final DateTime Function() now;
+
+  MessageRepository(this._db, {DateTime Function()? now})
+    : now = now ?? DateTime.now;
 
   /// Inserts a locally composed outgoing message with status pending.
   /// Returns the database row id.
@@ -35,7 +42,7 @@ class MessageRepository {
           MessagesCompanion.insert(
             conversationId: conversationId,
             content: content,
-            timestamp: DateTime.now(),
+            timestamp: now(),
             status: MessageStatus.pending,
             type: 0,
             direction: const drift.Value(MessageDirection.outgoing),
@@ -177,10 +184,72 @@ class MessageRepository {
     return written > 0;
   }
 
-  /// Gives up on a message after [OutboxService.maxRetries] attempts (or on
-  /// a permanent rejection such as BAD_REQUEST).
-  Future<void> markFailed(int id) async {
-    await updateMessageStatus(id, MessageStatus.failed);
+  /// Fails a message for good; [retryCount] says why (see [tooLargeCount]).
+  Future<void> markFinal(int id, int retryCount) async {
+    await updateMessageStatus(
+      id,
+      MessageStatus.failed,
+      retryCount: drift.Value(retryCount),
+    );
+  }
+
+  /// Gives up a message that waited too long. Its count stays at least
+  /// [longBackoffFrom], so it is taken up again should the clock have been
+  /// wrong.
+  Future<void> giveUp(int id) async {
+    final msg = await getMessage(id);
+    if (msg == null || msg.status != MessageStatus.pending) return;
+    await markFinal(id, max(msg.retryCount, longBackoffFrom));
+  }
+
+  /// Notes a new try of a `routed` message; the status stays.
+  Future<void> markRoutedRetry(int id) async {
+    await _db.customUpdate(
+      'UPDATE messages SET retry_count = retry_count + 1 WHERE id = ? '
+      'AND status = ?',
+      variables: [
+        drift.Variable<int>(id),
+        const drift.Variable<int>(MessageStatus.routed),
+      ],
+      updates: {_db.messages},
+    );
+    await (_db.update(_db.messages)..where(
+          (t) => t.id.equals(id) & t.status.equals(MessageStatus.routed),
+        ))
+        .write(MessagesCompanion(lastRetryAt: drift.Value(now())));
+  }
+
+  /// Whether the outgoing message with [messageIdHex] still waits for the
+  /// partner's confirmation.
+  Future<bool> isUnconfirmed(String conversationId, String messageIdHex) async {
+    final rows =
+        await (_db.select(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageIdHex) &
+                  t.status.isIn([
+                    MessageStatus.pending,
+                    MessageStatus.sent,
+                    MessageStatus.routed,
+                    MessageStatus.failed,
+                  ]),
+            ))
+            .get();
+    return rows.isNotEmpty;
+  }
+
+  /// Every own message the outbox may still have to do something with.
+  Future<List<Message>> getUnsettledMessages() {
+    return (_db.select(_db.messages)..where(
+          (t) =>
+              t.status.isIn([
+                MessageStatus.pending,
+                MessageStatus.routed,
+                MessageStatus.failed,
+              ]) &
+              t.direction.equals(MessageDirection.outgoing),
+        ))
+        .get();
   }
 
   /// Marks a message `sent` and stamps [Messages.lastRetryAt] with the
@@ -193,7 +262,7 @@ class MessageRepository {
     await updateMessageStatus(
       id,
       MessageStatus.sent,
-      lastRetryAt: drift.Value(DateTime.now()),
+      lastRetryAt: drift.Value(now()),
     );
   }
 
@@ -230,7 +299,7 @@ class MessageRepository {
   Future<int> requeueStaleSent({
     Duration olderThan = const Duration(minutes: 3),
   }) async {
-    final cutoff = DateTime.now().subtract(olderThan);
+    final cutoff = now().subtract(olderThan);
     final stale =
         await (_db.select(_db.messages)..where(
               (t) =>
@@ -346,7 +415,7 @@ class MessageRepository {
               MessagesCompanion(
                 status: const drift.Value(MessageStatus.pending),
                 retryCount: drift.Value(msg.retryCount + 1),
-                lastRetryAt: drift.Value(DateTime.now()),
+                lastRetryAt: drift.Value(now()),
               ),
             );
     return written > 0 ? msg : null;
@@ -418,7 +487,7 @@ class MessageRepository {
         .write(
           MessagesCompanion(
             retryCount: drift.Value(msg.retryCount + 1),
-            lastRetryAt: drift.Value(DateTime.now()),
+            lastRetryAt: drift.Value(now()),
           ),
         );
   }

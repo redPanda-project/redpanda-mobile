@@ -253,6 +253,39 @@ class GroupRepository {
         );
   }
 
+  /// Who of the present members has not confirmed the message, and who of
+  /// those has no copy in their mailbox either.
+  Future<({Set<String> all, Set<String> notDeposited})> unconfirmedMembers({
+    required String conversationId,
+    required String messageId,
+    required String ownMemberId,
+  }) async {
+    final members = await (_db.select(
+      _db.groupMembers,
+    )..where((t) => t.groupId.equals(conversationId))).get();
+    final receipts =
+        await (_db.select(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageId),
+            ))
+            .get();
+    final byMember = {for (final r in receipts) r.memberId: r};
+    final all = {
+      for (final m in members)
+        if (m.memberId != ownMemberId &&
+            !(byMember[m.memberId]?.delivered ?? false))
+          m.memberId,
+    };
+    return (
+      all: all,
+      notDeposited: {
+        for (final id in all)
+          if (!(byMember[id]?.routed ?? false)) id,
+      },
+    );
+  }
+
   /// Gives up what waits to be sent in [groupId].
   Future<void> failWaitingMessages(String groupId) async {
     await (_db.update(_db.messages)..where(
@@ -261,7 +294,11 @@ class GroupRepository {
               t.status.equals(MessageStatus.pending),
         ))
         .write(
-          const MessagesCompanion(status: drift.Value(MessageStatus.failed)),
+          const MessagesCompanion(
+            status: drift.Value(MessageStatus.failed),
+            // final: not taken up again (see resend_plan.dart)
+            retryCount: drift.Value(0),
+          ),
         );
   }
 

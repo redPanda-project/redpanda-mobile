@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' show max;
+
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
@@ -224,8 +226,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   /// Human-readable delivery state for the details sheet.
-  static String _statusLabel(int status) {
-    switch (status) {
+  static String _statusLabel(Message msg, {required bool isOut}) {
+    switch (_shownStatus(msg)) {
       case MessageStatus.pending:
         return 'Waiting to send — retries automatically';
       case MessageStatus.sent:
@@ -235,7 +237,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       case MessageStatus.delivered:
         return "Delivered to the recipient's device";
       case MessageStatus.failed:
-        return 'Delivery failed after several attempts';
+        if (isOut) return 'Not sent: you are no longer in this group';
+        if (msg.retryCount == tooLargeCount) return 'Too large to send';
+        if (DateTime.now().difference(msg.timestamp) > resendPeriod) {
+          return 'Not delivered within ${resendPeriod.inDays} days';
+        }
+        return 'Could not be delivered';
       default:
         return 'Unknown';
     }
@@ -270,11 +277,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             children: [
               Row(
                 children: [
-                  _statusIcon(msg.status) ?? const SizedBox.shrink(),
+                  _statusIcon(_shownStatus(msg)) ?? const SizedBox.shrink(),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _statusLabel(msg.status),
+                      _statusLabel(msg, isOut: isOut),
                       style: Theme.of(sheetContext).textTheme.titleSmall,
                     ),
                   ),
@@ -367,6 +374,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Status icon for own outgoing messages (MS06 lifecycle: pending → sent
   /// → routed (R-ACK) → delivered (Channel-ACK), or failed).
+  /// A message the app still tries looks waiting, also one an earlier
+  /// version had given up.
+  static int _shownStatus(Message msg) =>
+      isRevivable(msg, DateTime.now()) ? MessageStatus.pending : msg.status;
+
   Widget? _statusIcon(int status) {
     switch (status) {
       case MessageStatus.pending:
@@ -611,7 +623,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               msg.direction == MessageDirection.outgoing;
 
                           final statusIcon = isMe
-                              ? _statusIcon(msg.status)
+                              ? _statusIcon(_shownStatus(msg))
                               : null;
                           // MS08: authenticated sender name for group messages.
                           final senderName = !isMe && msg.senderMemberId != null
