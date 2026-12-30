@@ -182,7 +182,7 @@ void main() {
     expect(find.text('You: On my way'), findsOneWidget);
     expect(find.text('Ben: Bring a towel'), findsOneWidget);
     expect(find.text('No messages yet'), findsOneWidget);
-    expect(find.text('Waiting for the group key…'), findsOneWidget);
+    expect(find.text('Waiting to join…'), findsOneWidget);
     expect(find.text('Private Channel'), findsNothing);
     await unmount(tester);
   });

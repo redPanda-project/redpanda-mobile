@@ -125,7 +125,7 @@ Gruppengröße hart auf 20 begrenzt (Service + UI, Decision 2).
 ### 6. Key Rotation & Membership (Decision 3/12)
 
 - Trigger: jede Membership-Änderung (kein periodischer Trigger in v1).
-- Admin: neues Secret, `key_epoch + 1`, Sealed Rotation an alle Ziel-Mitglieder,
+- Ein Admin: neues Secret, neue `key_epoch`, Sealed Rotation an alle Ziel-Mitglieder,
   lokal Chains ableiten, Secret löschen.
 - Empfänger: Rotation installieren (Chains + K_out ableiten, Secret löschen),
   Mitgliederliste ersetzen, gepufferte Items der neuen Epoche drainieren.
@@ -134,16 +134,29 @@ Gruppengröße hart auf 20 begrenzt (Service + UI, Decision 2).
   Fetch-Quittung hat das Item serverseitig gelöscht — und beim Eintreffen der
   Rotation drainieren (Decision 10). Kein KeyRequest in v1.
 
-### 7. Ein Admin (Decision 9)
+### 7. Mehrere gleichberechtigte Admins (ersetzt Decision 9)
 
-Nur der Creator mutiert die Gruppe (add/remove/rename/rotate). Nicht-Admins
-können senden/empfangen und die Gruppe lokal verlassen.
+- Jeder Admin darf alles: einladen, entfernen, umbenennen, andere zum Admin
+  machen und es ihnen wieder nehmen. Nicht-Admins senden, empfangen und können
+  die Gruppe verlassen.
+- Ändern zwei Admins gleichzeitig etwas, wählen alle Apps nach derselben festen
+  Regel eine Änderung; die andere wird automatisch darauf wiederholt.
+- Der letzte Admin kann erst gehen, wenn er jemand anderen zum Admin gemacht
+  hat. Passt dafür keine Änderung mehr (Gruppe zu groß), verlässt er sie nur
+  auf diesem Gerät. Ab drei Mitgliedern mit nur einem Admin schlägt die App
+  einmal einen zweiten vor, solange das noch geht.
+- Jede Änderung der Mitglieder und Admins steht als Zeile im Chat. Wer entfernt
+  wurde, behält den Chat zum Lesen.
+- Alle brauchen die neue App; ältere erkennen nur den ersten Admin an.
 
 ### 8. Chat-UI
 
 - Sender-Name pro Nachricht (aus Mitgliederliste via `member_id`; Signatur
   bereits in der Krypto-Schicht verifiziert).
-- Member-Count im Header, Group-Info-Screen (Liste, Admin-Controls).
+- Member-Count im Header, Group-Info-Screen (Liste, ein Menü je Mitglied für
+  Admins).
+- Änderungen als kleine graue Zeilen im Chat; ohne Mitgliedschaft kein
+  Eingabefeld.
 - Gruppen-Erstellung: Auswahl aus bestehenden 1:1-Channels mit Peer-OH.
 - Status-Icons wie 1:1 (pending→sent→routed→delivered), aggregiert nach
   Decision 13.
@@ -167,7 +180,7 @@ group_members:
   display_name TEXT
   oh_endpoint TEXT, oh_id TEXT (hex)
   x25519_pub TEXT (hex)
-  role INTEGER               -- 0 = admin, 1 = member
+  role INTEGER               -- 0 = erster Admin, 1 = Mitglied, 2 = weiterer Admin
 
 group_pending_items:         -- Buffer-and-Drain (Decision 10)
   id INTEGER PK AUTOINCREMENT
@@ -216,7 +229,8 @@ Ergänzungen bzw. Präzisierungen gegenüber der Spec:
 1. **Admin-signierte Rotationen:** v6-Sealed-Boxen sind zusätzlich Ed25519-signiert
    und werden gegen den beim `InviteProposal` gepinnten Admin verifiziert; eine
    Rotation kann den Admin nicht wechseln (härtet Decision 9 gegen gefälschte
-   Rotationen ab).
+   Rotationen ab). *Überholt durch §7: Gültig ist eine Änderung, deren
+   Unterzeichner in der vorherigen Liste Admin ist.*
 2. **Drift v14 ergänzt** über das Spec-Schema hinaus `group_invites` (eingehende
    Proposals für den Home-Screen) und `message_receipts` (per-Member-R-ACK-/
    Channel-ACK-Stände für die Aggregation nach Decision 13).

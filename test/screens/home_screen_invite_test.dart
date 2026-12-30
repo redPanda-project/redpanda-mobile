@@ -76,7 +76,7 @@ void main() {
 
     expect(find.text('Runde'), findsOneWidget);
     expect(find.text('Group invite'), findsOneWidget);
-    expect(find.text('Waiting for the group key…'), findsNothing);
+    expect(find.text('Waiting to join…'), findsNothing);
     await close(tester);
   });
 

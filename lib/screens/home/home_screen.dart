@@ -292,11 +292,12 @@ class HomeScreen extends ConsumerWidget {
                                       .read(groupServiceProvider)
                                       .acceptInvite(invite.groupId);
                                 } catch (e) {
+                                  debugPrint('Joining the group failed: $e');
                                   messenger.showSnackBar(
-                                    SnackBar(
+                                    const SnackBar(
                                       content: Text(
                                         'Could not join the group yet, please '
-                                        'try again. ($e)',
+                                        'try again.',
                                       ),
                                     ),
                                   );
@@ -332,8 +333,19 @@ class HomeScreen extends ConsumerWidget {
                           child: const Icon(Icons.group),
                         ),
                         title: Text(group.label),
-                        subtitle: group.keyEpoch == 0
-                            ? const Text('Waiting for the group key…')
+                        subtitle: group.isOut
+                            ? Text(
+                                (ref
+                                            .watch(
+                                              groupLeftProvider(group.groupId),
+                                            )
+                                            .value ??
+                                        false)
+                                    ? 'You left'
+                                    : 'You were removed',
+                              )
+                            : group.keyEpoch == 0
+                            ? const Text('Waiting to join…')
                             : LastMessagePreview(
                                 message: lastMessages[group.groupId],
                               ),
@@ -375,7 +387,10 @@ class HomeScreen extends ConsumerWidget {
             );
           },
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (err, stack) => Center(child: Text("Error: $err")),
+          error: (err, stack) {
+            debugPrint('Loading the chats failed: $err');
+            return const Center(child: Text('Could not load your chats.'));
+          },
         ),
       ),
       floatingActionButton: const _GlassActionCapsule(),

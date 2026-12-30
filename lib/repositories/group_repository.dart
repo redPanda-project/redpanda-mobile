@@ -668,6 +668,25 @@ final suggestSecondAdminProvider = FutureProvider.family<bool, String>((
   return ref.watch(groupRepositoryProvider).suggestSecondAdmin(groupId);
 });
 
+/// Whether this device is out of the group because it left itself.
+final groupLeftProvider = FutureProvider.family<bool, String>((
+  ref,
+  groupId,
+) async {
+  final groups = await ref.watch(groupsProvider.future);
+  final group = groups.where((g) => g.groupId == groupId).firstOrNull;
+  if (group == null || !group.isOut) return false;
+  final db = ref.watch(dbProvider);
+  final lines =
+      await (db.select(db.messages)..where(
+            (t) =>
+                t.conversationId.equals(groupId) &
+                t.type.equals(MessageType.groupChange),
+          ))
+          .get();
+  return lines.any((l) => isOwnLeaveLine(l.content, group.myMemberId));
+});
+
 /// Whether an own leave of a group is asked for or has not been confirmed.
 final groupLeavingProvider = FutureProvider.family<bool, String>((
   ref,

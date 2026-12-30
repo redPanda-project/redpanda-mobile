@@ -75,7 +75,13 @@ class GroupNames {
   }
 }
 
-/// The text of a line row.
+/// Whether the line row says that [myMemberId] left by their own choice.
+bool isOwnLeaveLine(String content, String myMemberId) {
+  final line = jsonDecode(content) as Map<String, dynamic>;
+  return line['left'] == true && line['by'] == myMemberId;
+}
+
+/// The text of a line row, one row per fact.
 String groupLineText(String content, GroupNames names) {
   final line = jsonDecode(content) as Map<String, dynamic>;
   final by = line['by'] as String;
@@ -90,7 +96,11 @@ String groupLineText(String content, GroupNames names) {
     for (final e in entries('added')) '$subject added ${who(e)}',
     for (final e in entries('removed')) '$subject removed ${who(e)}',
     for (final e in entries('admin')) '$subject made ${who(e)} an admin',
-    for (final e in entries('unadmin')) '$subject removed ${who(e)} as admin',
+    for (final e in entries('unadmin'))
+      if (e[0] != by)
+        '$subject removed ${who(e)} as admin'
+      else
+        '$subject ${mine ? 'are' : 'is'} no longer an admin',
     if (line['name'] != null) '$subject renamed the group to "${line['name']}"',
     if (line['left'] == true) '$subject left the group',
   ].join('\n');

@@ -9,6 +9,7 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/screens/group/group_actions.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
@@ -99,6 +100,25 @@ class _GlassComposer extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Takes the composer's place once this device is out of the group.
+class _OutNotice extends StatelessWidget {
+  final String text;
+
+  const _OutNotice(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      minimum: const EdgeInsets.only(bottom: 8),
+      child: GlassSurface(
+        borderRadius: BorderRadius.circular(999),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        child: Text(text, textAlign: TextAlign.center),
       ),
     );
   }
@@ -225,9 +245,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// status, attempt count, next automatic retry, and a manual "send again"
   /// action for messages the queue has not confirmed yet.
   void _showDeliveryDetails(Message msg) {
+    final isOut =
+        ref
+            .read(groupsProvider)
+            .value
+            ?.any((g) => g.groupId == widget.conversationId && g.isOut) ??
+        false;
     final canRetry =
-        msg.status == MessageStatus.pending ||
-        msg.status == MessageStatus.failed;
+        !isOut &&
+        (msg.status == MessageStatus.pending ||
+            msg.status == MessageStatus.failed);
     final nextAttempt = msg.status == MessageStatus.pending
         ? OutboxService.nextAttemptAt(msg)
         : null;
@@ -387,6 +414,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           },
         );
 
+    final isOut = group?.isOut ?? false;
+    final suggestSecondAdmin =
+        group != null &&
+        (ref.watch(suggestSecondAdminProvider(group.groupId)).value ?? false);
+    final left =
+        isOut &&
+        (ref.watch(groupLeftProvider(widget.conversationId)).value ?? false);
+
     // Warn when the Full Node evicted messages from our mailbox.
     ref.listen(mailboxOverflowProvider, (_, next) {
       final update = next.value;
@@ -432,19 +467,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  Text(
-                    group.isAdmin && GroupRepository.isKeyChangeStuck(group)
-                        ? 'Key not sent, see group info'
-                        : group.keyEpoch == 0
-                        ? 'Waiting for the group key…'
-                        : '${groupMembers.length} members',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.normal,
+                  if (!isOut)
+                    Text(
+                      group.isAdmin && GroupRepository.isKeyChangeStuck(group)
+                          ? 'Last change not sent, see group info'
+                          : group.keyEpoch == 0
+                          ? 'Waiting to join…'
+                          : groupMembers.length == 1
+                          ? '1 member'
+                          : '${groupMembers.length} members',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.normal,
+                      ),
                     ),
-                  ),
                 ],
               )
             : channelAsync.when(
@@ -512,111 +550,152 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ],
       ),
       body: GlassBackdrop(
-        child: Stack(
+        // The notice takes its own room below the list: with large text it is
+        // taller than the composer, whose room the list keeps free.
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            messagesAsync.when(
-              data: (messages) {
-                if (messages.isEmpty) {
-                  return const Center(child: Text("Say hi!"));
-                }
-                return ListView.builder(
-                  reverse:
-                      true, // Show newest at bottom (requires list to be reversed order)
-                  padding: EdgeInsets.fromLTRB(
-                    0,
-                    topInset + 76,
-                    0,
-                    bottomInset + 80,
-                  ),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    final msg = messages[index];
-                    if (msg.type == MessageType.groupChange) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 4,
+            Expanded(
+              child: Stack(
+                children: [
+                  messagesAsync.when(
+                    data: (messages) {
+                      // The suggestion sits below the newest message.
+                      final extra = suggestSecondAdmin ? 1 : 0;
+                      if (messages.isEmpty && extra == 0) {
+                        // Nothing to invite to where nothing can be written.
+                        return isOut
+                            ? const SizedBox.shrink()
+                            : const Center(child: Text("Say hi!"));
+                      }
+                      return ListView.builder(
+                        reverse:
+                            true, // Show newest at bottom (requires list to be reversed order)
+                        padding: EdgeInsets.fromLTRB(
+                          0,
+                          topInset + 76,
+                          0,
+                          isOut ? 8 : bottomInset + 80,
                         ),
-                        child: Text(
-                          groupLineText(msg.content, groupNames),
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      );
-                    }
-                    // T114: the message says which way it went. This used
-                    // to be two heuristics (status for groups, `senderId !=
-                    // conversationId` for 1:1) over a field that meant three
-                    // different things depending on the row (dropped, T143).
-                    final isMe = msg.direction == MessageDirection.outgoing;
+                        itemCount: messages.length + extra,
+                        itemBuilder: (context, index) {
+                          if (index < extra) {
+                            return SecondAdminCard(
+                              groupId: widget.conversationId,
+                            );
+                          }
+                          final msg = messages[index - extra];
+                          if (msg.type == MessageType.groupChange) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 4,
+                              ),
+                              child: Text(
+                                groupLineText(msg.content, groupNames),
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                              ),
+                            );
+                          }
+                          // T114: the message says which way it went. This used
+                          // to be two heuristics (status for groups, `senderId !=
+                          // conversationId` for 1:1) over a field that meant three
+                          // different things depending on the row (dropped, T143).
+                          final isMe =
+                              msg.direction == MessageDirection.outgoing;
 
-                    final statusIcon = isMe ? _statusIcon(msg.status) : null;
-                    // MS08: authenticated sender name for group messages.
-                    final senderName = !isMe && msg.senderMemberId != null
-                        ? groupNames.of(msg.senderMemberId!)
-                        : null;
+                          final statusIcon = isMe
+                              ? _statusIcon(msg.status)
+                              : null;
+                          // MS08: authenticated sender name for group messages.
+                          final senderName = !isMe && msg.senderMemberId != null
+                              ? groupNames.of(msg.senderMemberId!)
+                              : null;
 
-                    return Align(
-                      alignment: isMe
-                          ? Alignment.centerRight
-                          : Alignment.centerLeft,
-                      child: GestureDetector(
-                        onTap: isMe ? () => _showDeliveryDetails(msg) : null,
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 4,
-                          ),
-                          decoration: isMe
-                              ? BoxDecoration(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.primaryContainer,
-                                  borderRadius: BorderRadius.circular(16),
-                                )
-                              : null,
-                          padding: isMe
-                              ? const EdgeInsets.all(12)
-                              : EdgeInsets.zero,
-                          child: isMe
-                              ? _bubbleContent(
-                                  context,
-                                  senderName,
-                                  msg,
-                                  statusIcon,
-                                )
-                              : GlassSurface(
-                                  borderRadius: BorderRadius.circular(16),
-                                  padding: const EdgeInsets.all(12),
-                                  blurSigma: 16,
-                                  tint: Theme.of(
-                                    context,
-                                  ).colorScheme.surfaceContainerHighest,
-                                  child: _bubbleContent(
-                                    context,
-                                    senderName,
-                                    msg,
-                                    statusIcon,
-                                  ),
+                          return Align(
+                            alignment: isMe
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: GestureDetector(
+                              onTap: isMe
+                                  ? () => _showDeliveryDetails(msg)
+                                  : null,
+                              child: Container(
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
                                 ),
-                        ),
+                                decoration: isMe
+                                    ? BoxDecoration(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.primaryContainer,
+                                        borderRadius: BorderRadius.circular(16),
+                                      )
+                                    : null,
+                                padding: isMe
+                                    ? const EdgeInsets.all(12)
+                                    : EdgeInsets.zero,
+                                child: isMe
+                                    ? _bubbleContent(
+                                        context,
+                                        senderName,
+                                        msg,
+                                        statusIcon,
+                                      )
+                                    : GlassSurface(
+                                        borderRadius: BorderRadius.circular(16),
+                                        padding: const EdgeInsets.all(12),
+                                        blurSigma: 16,
+                                        tint: Theme.of(
+                                          context,
+                                        ).colorScheme.surfaceContainerHighest,
+                                        child: _bubbleContent(
+                                          context,
+                                          senderName,
+                                          msg,
+                                          statusIcon,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                    loading: () =>
+                        const Center(child: CircularProgressIndicator()),
+                    error: (e, s) {
+                      debugPrint('Loading the messages failed: $e');
+                      return const Center(
+                        child: Text('Could not load the messages.'),
+                      );
+                    },
+                  ),
+                  if (!isOut)
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      bottom: 0,
+                      child: _GlassComposer(
+                        controller: _messageController,
+                        onSend: _sendMessage,
                       ),
-                    );
-                  },
-                );
-              },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, s) => Center(child: Text("Error: $e")),
-            ),
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: 0,
-              child: _GlassComposer(
-                controller: _messageController,
-                onSend: _sendMessage,
+                    ),
+                ],
               ),
             ),
+            if (isOut)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: _OutNotice(groupOutText(left: left)),
+              ),
           ],
         ),
       ),

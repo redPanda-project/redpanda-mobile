@@ -59,11 +59,14 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
       }
       _openGroup(groupId);
     } catch (e) {
+      debugPrint('Creating the group failed: $e');
       if (!mounted) return;
       setState(() => _creating = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not create group: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not create the group. Please try again.'),
+        ),
+      );
     }
   }
 
@@ -220,7 +223,10 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Error: $e')),
+        error: (e, _) {
+          debugPrint('Loading the chats failed: $e');
+          return const Center(child: Text('Could not load your chats.'));
+        },
       ),
     );
   }
