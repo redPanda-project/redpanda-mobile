@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
@@ -223,9 +224,12 @@ class GroupService {
       );
     }
 
+    final ownName = limitOwnName(
+      await ProfileRepository(_groups.database).ownName() ?? '',
+    );
     final me = GroupMemberInfo(
       memberIdHex: myMemberId,
-      displayName: 'Me',
+      displayName: ownName.isEmpty ? 'Me' : ownName,
       ohId: ownDescriptor.handleId,
       ohEndpoint: ownDescriptor.serverEndpoint,
       x25519PubHex: HEX.encode(x25519Keys.publicKey.bytes),
@@ -848,7 +852,8 @@ class GroupService {
     }
 
     // Display name: the label of the 1:1 channel the accept arrived on.
-    final channelLabel = await _channelLabel(event.channelId);
+    // A contact not named yet has no name to pass on.
+    final channelLabel = await _channelLabel(event.channelId, named: true);
     asked.add(memberId);
     // The change distributes the full member list, the newcomer's "real"
     // invite (Decision 8).
@@ -875,12 +880,17 @@ class GroupService {
     }
   }
 
-  Future<String?> _channelLabel(String conversationId) async {
+  /// The name of the 1:1 channel, null without one; with [named] also null
+  /// for a contact the user has not named yet.
+  Future<String?> _channelLabel(
+    String conversationId, {
+    bool named = false,
+  }) async {
     final db = _groups.database;
     final row = await (db.select(
       db.channels,
     )..where((t) => t.conversationId.equals(conversationId))).getSingleOrNull();
-    return row?.label;
+    return row == null || (named && row.openCode) ? null : row.label;
   }
 }
 

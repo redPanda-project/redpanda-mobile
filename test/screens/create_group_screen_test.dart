@@ -65,6 +65,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          unusedCodesProvider.overrideWith((ref) => Stream.value(const {})),
           channelsProvider.overrideWith(
             (ref) => Stream.value([_contact('Bob', 2), _contact('Carol', 3)]),
           ),
@@ -112,6 +113,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          unusedCodesProvider.overrideWith((ref) => Stream.value(const {})),
           channelsProvider.overrideWith(
             (ref) => Stream.value([_contact('Bob', 2)]),
           ),
@@ -163,6 +165,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          unusedCodesProvider.overrideWith((ref) => Stream.value(const {})),
           channelsProvider.overrideWith(
             (ref) => Stream.value([_contact('Bob', 2)]),
           ),
@@ -195,7 +198,10 @@ void main() {
   testWidgets('says that a name takes too many bytes', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [channelsProvider.overrideWith((ref) => Stream.value([]))],
+        overrides: [
+          channelsProvider.overrideWith((ref) => Stream.value([])),
+          unusedCodesProvider.overrideWith((ref) => Stream.value(const {})),
+        ],
         child: const MaterialApp(home: CreateGroupScreen()),
       ),
     );

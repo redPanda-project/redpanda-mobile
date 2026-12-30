@@ -6,6 +6,7 @@ import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/screens/home/chat_row.dart';
+import 'package:redpanda/screens/home/first_contact.dart';
 import 'package:redpanda/screens/home/home_header.dart';
 import 'package:redpanda/screens/home/home_notices.dart';
 import 'package:redpanda/screens/home/new_menu.dart';
@@ -20,13 +21,33 @@ class HomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final channelsAsync = ref.watch(channelsProvider);
+    final channelsAsync = ref.watch(contactsProvider);
+    final invites = ref.watch(groupInvitesProvider);
+    final groups = ref.watch(groupsProvider);
+    // Nothing at all yet: the way to the first contact takes the place of the
+    // list and the plus.
+    final loaded =
+        channelsAsync.hasValue && invites.hasValue && groups.hasValue;
+    final isEmpty =
+        loaded &&
+        channelsAsync.requireValue.isEmpty &&
+        invites.requireValue.isEmpty &&
+        groups.requireValue.isEmpty;
     // The times shown ("Yesterday") are others on the next day.
     ref.watch(
       healthTickProvider.select((_) => DateUtils.dateOnly(DateTime.now())),
     );
+    // Not while loading with nothing known yet: it would show and leave again.
+    final hasSomething =
+        (channelsAsync.value?.isNotEmpty ?? false) ||
+        (invites.value?.isNotEmpty ?? false) ||
+        (groups.value?.isNotEmpty ?? false) ||
+        channelsAsync.hasError ||
+        invites.hasError ||
+        groups.hasError;
     final colors = AppColors.of(context);
 
+    if (isEmpty) return const Scaffold(body: FirstContact());
     return Scaffold(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -53,7 +74,7 @@ class HomeScreen extends ConsumerWidget {
           ),
         ],
       ),
-      floatingActionButton: const NewChatButton(),
+      floatingActionButton: hasSomething ? const NewChatButton() : null,
     );
   }
 }
@@ -79,7 +100,6 @@ class _ChatList extends ConsumerWidget {
     final added = ref.watch(channelTimesProvider).value ?? const {};
     final unread = ref.watch(unreadCountsProvider).value ?? const {};
     final waiting = ref.watch(waitingChatsProvider);
-    final colors = AppColors.of(context);
 
     /// What the chat is ordered by, and its row.
     (DateTime, int, Widget) entry({
@@ -150,29 +170,6 @@ class _ChatList extends ConsumerWidget {
         // MS08: pending group invites first — they need a decision.
         for (final invite in invites) InviteCard(invite: invite),
         for (final chat in chats) chat.$3,
-        if (chats.isEmpty && invites.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(32, 64, 32, 0),
-            child: Column(
-              children: [
-                Text(
-                  'No chats yet',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: colors.ink,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Tap the plus to add a contact or a group.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 15, color: colors.soft),
-                ),
-              ],
-            ),
-          ),
       ],
     );
   }

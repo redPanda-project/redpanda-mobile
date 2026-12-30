@@ -11,6 +11,21 @@ double _contrast(Color a, Color b) {
 }
 
 void main() {
+  test('the styles of the component themes keep the font of the phone', () {
+    for (final brightness in Brightness.values) {
+      final theme = buildAppTheme(brightness);
+      final family = theme.textTheme.bodyLarge!.fontFamily;
+      expect(family, isNotNull);
+      expect(theme.appBarTheme.titleTextStyle!.fontFamily, family);
+      expect(theme.dialogTheme.titleTextStyle!.fontFamily, family);
+      expect(theme.snackBarTheme.contentTextStyle!.fontFamily, family);
+      expect(
+        theme.filledButtonTheme.style!.textStyle!.resolve({})!.fontFamily,
+        family,
+      );
+    }
+  });
+
   for (final (name, c) in [
     ('light', AppColors.light),
     ('dark', AppColors.dark),

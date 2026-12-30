@@ -25,7 +25,7 @@ Selected via `RP_SCENARIOS` (comma list, default `s1,s2,s3,s4`); S1 is the
 pairing foundation and always runs, even when omitted from the list.
 
 - **S1** — fresh pairing: Alice creates the channel through the real UI, Bob
-  joins by opening the production `JoinChannelScreen` with the QR JSON
+  joins by opening the production `NewContactScreen` with the QR JSON
   injected (route `extra`; same handler as the camera scan, T140),
   Alice sends one message, delivery is timed.
 - **S2** — 10 messages ping-pong (odd from Alice, even from Bob), latency per
@@ -234,7 +234,7 @@ triaged as "the gate flaked" or "the gate found something" without opening a
   `RP_AVD_RAM_MB=2048` (TD058): at 1024 MB Alice's guest logged ~33 lmkd
   kills per run; local runs keep the 1024 default.
 - Only the camera is bypassed (headless emulators have none): Bob's join
-  feeds Alice's QR JSON into `JoinChannelScreen` through its `injectedCode`
+  feeds Alice's QR JSON into `NewContactScreen` through its `injectedCode`
   hook, which calls the same handler a scan does (parse, `addChannel`,
   `registerChannel`, own-OH registration, back to home) (T140). The peer OH is
   exchanged over the coord server instead of the rendezvous DHT and attached

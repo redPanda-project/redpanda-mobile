@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' show max;
 
 import 'package:drift/drift.dart' as drift;
@@ -9,9 +8,13 @@ import 'package:go_router/go_router.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/screens/contact/change_name_dialog.dart';
+import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/screens/group/group_actions.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/services/message_sync_service.dart';
@@ -269,6 +272,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       case null:
         return null;
     }
+  }
+
+  Future<void> _showQrCode(ChannelRow channel) async {
+    final ownName = await ref.read(profileRepositoryProvider).ownName();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => ShareChannelDialog(
+        channelName: channel.label,
+        qrData: contactCode(ownName, channel.channelSecret ?? ''),
+      ),
+    );
   }
 
   /// Human-readable delivery state for the details sheet.
@@ -590,36 +605,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               onPressed: () =>
                   context.push('/channels/${widget.conversationId}/status'),
             ),
-          channelAsync.when(
-            data: (channel) {
-              if (channel == null) return const SizedBox.shrink();
-              return IconButton(
-                icon: const Icon(Icons.qr_code),
-                onPressed: () {
-                  // QR v4 (T44): the code carries only the 32-byte channel
-                  // secret; the counterpart derives k_enc, the identity and the
-                  // rendezvous keys from it, and discovers our OH via the
-                  // rendezvous DHT record (no OH is embedded in the QR).
-                  final jsonString = jsonEncode(<String, dynamic>{
-                    'v': 4,
-                    'l': channel.label,
-                    'sk': channel.channelSecret,
-                  });
-
-                  if (!context.mounted) return;
-                  showDialog(
-                    context: context,
-                    builder: (context) => ShareChannelDialog(
-                      channelName: channel.label,
-                      qrData: jsonString,
-                    ),
-                  );
-                },
-              );
-            },
-            loading: () => const SizedBox.shrink(),
-            error: (_, _) => const SizedBox.shrink(),
-          ),
+          if (group == null && channelAsync.value != null) ...[
+            IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: 'Change name',
+              onPressed: () => showChangeNameDialog(
+                context,
+                ref.read(channelRepositoryProvider),
+                widget.conversationId,
+                channelAsync.value!.label,
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.qr_code),
+              onPressed: () => _showQrCode(channelAsync.value!),
+            ),
+          ],
         ],
       ),
       body: GlassBackdrop(
@@ -793,12 +794,12 @@ final messagesStreamProvider = StreamProvider.family<List<Message>, String>((
       .watch();
 });
 
-final channelProvider = FutureProvider.family<ChannelRow?, String>((
+final channelProvider = StreamProvider.family<ChannelRow?, String>((
   ref,
   conversationId,
-) async {
+) {
   final db = ref.watch(dbProvider);
   return (db.select(
     db.channels,
-  )..where((t) => t.conversationId.equals(conversationId))).getSingleOrNull();
+  )..where((t) => t.conversationId.equals(conversationId))).watchSingleOrNull();
 });

@@ -27,6 +27,7 @@ void main() {
           dbProvider.overrideWithValue(db),
           redPandaClientProvider.overrideWithValue(client),
           channelsProvider.overrideWith((ref) => Stream.value(const [])),
+          unusedCodesProvider.overrideWith((ref) => Stream.value(const {})),
           lastMessagesProvider.overrideWith((ref) => Stream.value(const {})),
           groupsProvider.overrideWith(
             (ref) => Stream.value([

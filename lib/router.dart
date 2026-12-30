@@ -7,8 +7,7 @@ import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/screens/debug_peer_stats_screen.dart';
 import 'package:redpanda/screens/channels/channel_status_screen.dart';
 import 'package:redpanda/screens/channels/connection_doctor_screen.dart';
-import 'package:redpanda/screens/channels/create_channel_screen.dart';
-import 'package:redpanda/screens/channels/join_channel_screen.dart';
+import 'package:redpanda/screens/contact/new_contact_screen.dart';
 import 'package:redpanda/screens/group/create_group_screen.dart';
 import 'package:redpanda/screens/group/group_info_screen.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -35,14 +34,15 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/channels/create',
-        builder: (context, state) => const CreateChannelScreen(),
+        builder: (context, state) =>
+            const NewContactScreen(initialTab: NewContactTab.myCode),
       ),
       GoRoute(
         path: '/channels/join',
         // `extra` is only ever set by in-process code — the emulator duo E2E
         // injects a QR payload because a headless emulator has no camera
         // (T140). A deep link cannot carry it, so the app always scans.
-        builder: (context, state) => JoinChannelScreen(
+        builder: (context, state) => NewContactScreen(
           injectedCode: state.extra is String ? state.extra as String : null,
         ),
       ),

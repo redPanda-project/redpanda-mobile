@@ -1,5 +1,7 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
@@ -244,6 +246,30 @@ void main() {
     expect(await groups.getInvite('a' * 64), isNull);
   });
 
+  test('a contact nobody has named yet joins as "Member N"', () async {
+    final channel = await insertCounterpartChannel('New contact');
+    await db
+        .update(db.channels)
+        .write(const ChannelsCompanion(openCode: Value(true)));
+    final groupId = await service.createGroup('Runde', const []);
+
+    client.stateController.add(
+      GroupHandshakeEvent(
+        channelId: channel.id,
+        isProposal: false,
+        groupIdHex: groupId,
+        memberIdHex: 'c' * 64,
+        x25519PubHex: 'd' * 64,
+        ohId: List.filled(20, 9),
+        ohEndpoint: 'localhost:59560',
+      ),
+    );
+    await pumpEventQueue();
+
+    final added = client.intents.single.intent as AddMemberIntent;
+    expect(added.member.displayName, 'Member 2');
+  });
+
   test(
     'a JoinAccept on the admin device asks for the newcomer to be added',
     () async {
@@ -371,6 +397,12 @@ void main() {
     ohId: List.filled(20, 0xee),
     ohEndpoint: 'localhost:59700',
   );
+
+  test('the creator of a group is listed with the own name', () async {
+    await ProfileRepository(db).setOwnName('Nora');
+    await service.createGroup('Runde', const []);
+    expect(client.rotations.single.members.single.displayName, 'Nora');
+  });
 
   test('createGroup admits at most maxNewGroupMembers members', () async {
     await expectLater(

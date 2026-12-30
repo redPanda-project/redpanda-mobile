@@ -1,0 +1,69 @@
+import 'package:flutter/material.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
+
+const maxContactNameLength = 40;
+
+/// Asks for another name of a contact.
+Future<void> showChangeNameDialog(
+  BuildContext context,
+  ChannelRepository channels,
+  String conversationId,
+  String current,
+) async {
+  final name = await showDialog<String>(
+    context: context,
+    builder: (context) => _ChangeNameDialog(current),
+  );
+  if (name != null) await channels.setName(conversationId, name);
+}
+
+class _ChangeNameDialog extends StatefulWidget {
+  final String current;
+
+  const _ChangeNameDialog(this.current);
+
+  @override
+  State<_ChangeNameDialog> createState() => _ChangeNameDialogState();
+}
+
+class _ChangeNameDialogState extends State<_ChangeNameDialog> {
+  late final _name = TextEditingController(text: widget.current);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    if (name.isNotEmpty) Navigator.of(context).pop(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      scrollable: true,
+      title: const Text('Change name'),
+      content: TextField(
+        controller: _name,
+        autofocus: true,
+        maxLength: maxContactNameLength,
+        textCapitalization: TextCapitalization.words,
+        decoration: const InputDecoration(labelText: 'Name of your contact'),
+        onChanged: (_) => setState(() {}),
+        onSubmitted: (_) => _save(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: _name.text.trim().isEmpty ? null : _save,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}

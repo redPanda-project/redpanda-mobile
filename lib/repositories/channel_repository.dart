@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
@@ -18,7 +19,30 @@ abstract class ChannelRepository {
   Future<bool> addChannel(Channel channel);
   Future<List<Channel>> getChannels();
   Stream<List<Channel>> watchChannels();
+
+  /// Stores a freshly generated [channel] as the code being shown: it is no
+  /// contact until somebody has used it.
+  Future<void> addOpenCode(Channel channel);
+
+  /// The newest open code nobody has used yet, if it is young enough to be
+  /// shown again.
+  Future<Channel?> unusedCode();
+
+  /// The ids of the open codes nobody has used yet; no chat list shows them.
+  Stream<Set<String>> watchUnusedCodes();
+
+  /// Whether somebody has used the code of [conversationId].
+  Stream<bool> watchCodeUsed(String conversationId);
+
+  /// Whether [conversationId] is a code this device shows and nobody has used.
+  Future<bool> isOwnUnusedCode(String conversationId);
+
+  /// Names a contact; an open code is a contact from then on.
+  Future<void> setName(String conversationId, String name);
 }
+
+/// How long an unused code is shown again.
+const openCodeLifetime = Duration(days: 7);
 
 class DriftChannelRepository implements ChannelRepository {
   final db.AppDatabase _db;
@@ -40,6 +64,7 @@ class DriftChannelRepository implements ChannelRepository {
       )..where((t) => t.conversationId.equals(channel.id))).getSingleOrNull();
 
       if (existing != null) {
+        // The stored name stays: the user may have given it.
         // The counterpart descriptor is only ever added, never cleared: a
         // re-scan carries no OH data and must not drop what the rendezvous
         // lookup already found. When it does carry one, it becomes the
@@ -57,9 +82,11 @@ class DriftChannelRepository implements ChannelRepository {
                   knownCounterpartMailboxes(existing),
                 ),
         );
-        await (_db.update(_db.channels)
-              ..where((t) => t.conversationId.equals(channel.id)))
-            .write(ohColumns.copyWith(label: drift.Value(channel.label)));
+        if (descriptor != null) {
+          await (_db.update(_db.channels)
+                ..where((t) => t.conversationId.equals(channel.id)))
+              .write(ohColumns);
+        }
         return false;
       }
 
@@ -107,6 +134,83 @@ class DriftChannelRepository implements ChannelRepository {
     });
   }
 
+  /// No counterpart mailbox is known and there is no message.
+  drift.Expression<bool> _unused(db.$ChannelsTable channel) =>
+      channel.counterpartOhId.isNull() &
+      channel.counterpartOhSet.isNull() &
+      drift.notExistsQuery(
+        _db.select(_db.messages)
+          ..where((m) => m.conversationId.equalsExp(channel.conversationId)),
+      );
+
+  drift.SimpleSelectStatement<db.$ChannelsTable, db.ChannelRow>
+  _unusedCodes() =>
+      _db.select(_db.channels)
+        ..where((t) => t.openCode.equals(true) & _unused(t));
+
+  @override
+  Future<void> addOpenCode(Channel channel) => _db.transaction(() async {
+    await addChannel(channel);
+    await (_db.update(_db.channels)
+          ..where((t) => t.conversationId.equals(channel.id)))
+        .write(const db.ChannelsCompanion(openCode: drift.Value(true)));
+  });
+
+  @override
+  Future<Channel?> unusedCode() async {
+    final query = _unusedCodes()
+      ..orderBy([
+        (t) => drift.OrderingTerm.desc(t.lastSeen),
+        // Several can be made within the second the time is stored in.
+        (t) => drift.OrderingTerm.desc(const drift.CustomExpression('rowid')),
+      ])
+      ..limit(1);
+    final row = await query.getSingleOrNull();
+    if (row == null) return null;
+    // The time of creation. A clock set back leaves the code usable.
+    final created = row.lastSeen;
+    return created != null &&
+            DateTime.now().difference(created) > openCodeLifetime
+        ? null
+        : _mapToDomain(row);
+  }
+
+  @override
+  Stream<Set<String>> watchUnusedCodes() => _unusedCodes()
+      .watch()
+      .map((rows) => {for (final row in rows) row.conversationId})
+      .distinct(setEquals);
+
+  @override
+  Stream<bool> watchCodeUsed(String conversationId) =>
+      (_db.select(_db.channels)..where(
+            (t) => t.conversationId.equals(conversationId) & _unused(t).not(),
+          ))
+          .watch()
+          .map((rows) => rows.isNotEmpty)
+          .distinct();
+
+  @override
+  Future<bool> isOwnUnusedCode(String conversationId) async {
+    final row =
+        await (_unusedCodes()
+              ..where((t) => t.conversationId.equals(conversationId)))
+            .getSingleOrNull();
+    return row?.authPrivateKey != null;
+  }
+
+  @override
+  Future<void> setName(String conversationId, String name) async {
+    await (_db.update(
+      _db.channels,
+    )..where((t) => t.conversationId.equals(conversationId))).write(
+      db.ChannelsCompanion(
+        label: drift.Value(name),
+        openCode: const drift.Value(false),
+      ),
+    );
+  }
+
   Channel _mapToDomain(db.ChannelRow data) {
     OHDescriptor? ohDescriptor;
     if (data.counterpartOhEndpoint != null &&
@@ -144,4 +248,26 @@ final channelRepositoryProvider = Provider<ChannelRepository>((ref) {
 final channelsProvider = StreamProvider<List<Channel>>((ref) {
   final repo = ref.watch(channelRepositoryProvider);
   return repo.watchChannels();
+});
+
+final unusedCodesProvider = StreamProvider<Set<String>>(
+  (ref) => ref.watch(channelRepositoryProvider).watchUnusedCodes(),
+);
+
+/// The channels which are contacts: all but the codes nobody has used.
+/// Loading until both are known, so that no unused code shows for a moment.
+final contactsProvider = Provider<AsyncValue<List<Channel>>>((ref) {
+  final unused = ref.watch(unusedCodesProvider);
+  final channels = ref.watch(channelsProvider);
+  if (unused.hasValue) {
+    return channels.whenData(
+      (all) => [
+        for (final channel in all)
+          if (!unused.requireValue.contains(channel.id)) channel,
+      ],
+    );
+  }
+  return unused.hasError
+      ? AsyncError(unused.error!, unused.stackTrace!)
+      : const AsyncLoading();
 });

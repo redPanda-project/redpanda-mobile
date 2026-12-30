@@ -131,6 +131,21 @@ class OutboundHandleRepository {
     return _otherProtocol[key] = handle.isOtherProtocol(protocol24: protocol24);
   }
 
+  /// Whether [conversationId] has an own mailbox which is not expired.
+  Stream<bool> watchHasMailbox(String conversationId) =>
+      (_db.select(_db.outboundHandles)
+            ..where((t) => t.conversationId.equals(conversationId)))
+          .watch()
+          .asyncMap(
+            (rows) async =>
+                await firstOfRunningProtocol([
+                  for (final row in rows)
+                    if (row.expiresAt.isAfter(DateTime.now())) row,
+                ]) !=
+                null,
+          )
+          .distinct();
+
   /// All persisted own OHs for [conversationId] (T42 multi-OH).
   Future<List<db.OutboundHandle>> getAllByConversationId(
     String conversationId,
