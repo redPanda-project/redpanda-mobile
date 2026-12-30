@@ -1,4 +1,6 @@
 import 'package:drift/drift.dart' show BooleanExpressionOperators;
+import 'package:flutter/foundation.dart'
+    show mapEquals, setEquals, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
@@ -114,19 +116,24 @@ class ConversationPreviewRepository {
       .watch()
       .map(
         (rows) => {for (final row in rows) row.conversationId: ?row.lastSeen},
-      );
+      )
+      .distinct(mapEquals);
 
-  /// The own messages of all chats which are not handed over yet or given up.
-  Stream<List<Message>> watchWaiting() {
-    final query = _db.select(_db.messages)
-      ..where(
-        (t) =>
-            t.direction.equals(MessageDirection.outgoing) &
-            t.type.equals(MessageType.text) &
-            t.status.isIn([MessageStatus.pending, MessageStatus.failed]),
-      );
-    return query.watch();
-  }
+  /// Finds the rows by their status, not by looking at all messages.
+  @visibleForTesting
+  static const String waitingQuery =
+      'SELECT * FROM messages WHERE status IN (${MessageStatus.pending}, '
+      '${MessageStatus.sent}, ${MessageStatus.failed}) '
+      'AND (status != ${MessageStatus.sent} OR retry_count > 0) '
+      'AND direction = ${MessageDirection.outgoing} '
+      'AND type = ${MessageType.text}';
+
+  /// The own messages of all chats which are not handed over yet, being tried
+  /// again or given up.
+  Stream<List<Message>> watchWaiting() => _db
+      .customSelect(waitingQuery, readsFrom: {_db.messages})
+      .watch()
+      .map((rows) => [for (final row in rows) _db.messages.map(row.data)]);
 
   /// Name of the conversation, or null when it is gone.
   Future<ConversationLabel?> labelOf(String conversationId) async {
@@ -183,15 +190,26 @@ final _waitingRowsProvider = StreamProvider<List<Message>>(
 );
 
 /// The conversations in which an own message hangs.
-final waitingChatsProvider = Provider<Set<String>>((ref) {
-  final rows = ref.watch(_waitingRowsProvider).value ?? const [];
-  // Nothing is claimed before the state of the connection is known.
-  final connection = ref.watch(connectionStatusProvider).value;
-  final offline =
-      connection != null && connection != ConnectionStatus.connected;
-  final now = DateTime.now();
-  return {
-    for (final row in rows)
-      if (isHanging(row, now, offline: offline)) row.conversationId,
-  };
-});
+class WaitingChats extends Notifier<Set<String>> {
+  @override
+  Set<String> build() {
+    final rows = ref.watch(_waitingRowsProvider).value ?? const [];
+    // Nothing is claimed before the state of the connection is known.
+    final connection = ref.watch(connectionStatusProvider).value;
+    final offline =
+        connection != null && connection != ConnectionStatus.connected;
+    final now = DateTime.now();
+    return {
+      for (final row in rows)
+        if (isHanging(row, now, offline: offline)) row.conversationId,
+    };
+  }
+
+  @override
+  bool updateShouldNotify(Set<String> previous, Set<String> next) =>
+      !setEquals(previous, next);
+}
+
+final waitingChatsProvider = NotifierProvider<WaitingChats, Set<String>>(
+  WaitingChats.new,
+);

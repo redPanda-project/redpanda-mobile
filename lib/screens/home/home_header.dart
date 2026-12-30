@@ -24,7 +24,7 @@ class HomeHeader extends ConsumerWidget {
       value: Theme.of(context).brightness == Brightness.dark
           ? SystemUiOverlayStyle.light
           : SystemUiOverlayStyle.dark,
-      child: ColoredBox(
+      child: Material(
         color: colors.header,
         child: SafeArea(
           bottom: false,
@@ -53,36 +53,42 @@ class HomeHeader extends ConsumerWidget {
                           ),
                         ),
                       ),
-                      InkWell(
+                      Semantics(
+                        button: true,
+                        label: 'Connection: $state',
+                        excludeSemantics: true,
                         onTap: () => context.push('/debug-stats'),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            minHeight: 48,
-                            minWidth: 96,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  color: dot,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 7),
-                              Flexible(
-                                child: Text(
-                                  state,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
-                                    color: colors.soft,
+                        child: InkWell(
+                          onTap: () => context.push('/debug-stats'),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minHeight: 48,
+                              minWidth: 96,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    color: dot,
+                                    shape: BoxShape.circle,
                                   ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 7),
+                                Flexible(
+                                  child: Text(
+                                    state,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                      color: colors.soft,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),

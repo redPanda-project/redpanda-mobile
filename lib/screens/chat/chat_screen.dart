@@ -182,9 +182,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (!isOnTop(_router, '/chat/${widget.conversationId}')) return;
     // The list is reversed: the newest message is at offset 0.
     if (_scroll.hasClients && _scroll.position.pixels > 40) return;
-    _readId = _latestId;
+    final before = _readId;
+    final shown = _latestId;
+    _readId = shown;
     unawaited(
-      ref.read(chatStateRepositoryProvider).markRead(widget.conversationId),
+      ref
+          .read(chatStateRepositoryProvider)
+          .markRead(widget.conversationId, upTo: shown)
+          .catchError((Object e) {
+            // Tried again with the next look at the list.
+            if (_readId == shown) _readId = before;
+            debugPrint('Marking as read failed (${e.runtimeType})');
+          }),
     );
   }
 

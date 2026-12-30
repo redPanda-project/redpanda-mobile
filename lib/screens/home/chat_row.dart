@@ -38,114 +38,116 @@ class ChatRow extends StatelessWidget {
     return KeyedSubtree(
       key: ValueKey('chat-row-$label'),
       child: MergeSemantics(
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.only(left: 20),
-            child: Row(
-              children: [
-                ChatAvatar(
-                  conversationId: conversationId,
-                  label: label,
-                  isGroup: isGroup,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(0, 13, 20, 13),
-                    decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(color: colors.line)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.ink,
-                                ),
-                              ),
-                            ),
-                            if (time != null) ...[
-                              const SizedBox(width: 8),
-                              // A long date in a large font leaves the name room.
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxWidth:
-                                      MediaQuery.sizeOf(context).width * 0.35,
-                                ),
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 20),
+              child: Row(
+                children: [
+                  ChatAvatar(
+                    conversationId: conversationId,
+                    label: label,
+                    isGroup: isGroup,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(0, 13, 20, 13),
+                      decoration: BoxDecoration(
+                        border: Border(bottom: BorderSide(color: colors.line)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Expanded(
                                 child: Text(
-                                  chatTimeLabel(
-                                    time,
-                                    DateTime.now(),
-                                    clock: (t) => localizations.formatTimeOfDay(
-                                      TimeOfDay.fromDateTime(t),
-                                      alwaysUse24HourFormat:
-                                          MediaQuery.alwaysUse24HourFormatOf(
-                                            context,
-                                          ),
-                                    ),
-                                    date: localizations.formatCompactDate,
-                                  ),
+                                  label,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: isUnread
-                                        ? FontWeight.w700
-                                        : FontWeight.w400,
-                                    color: isUnread
-                                        ? colors.accent
-                                        : colors.soft,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.ink,
                                   ),
                                 ),
                               ),
-                            ],
-                          ],
-                        ),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: DefaultTextStyle.merge(
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: isUnread
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
-                                  color: isUnread ? colors.ink : colors.soft,
+                              if (time != null) ...[
+                                const SizedBox(width: 8),
+                                // A date in a very large font would leave the
+                                // name no room.
+                                MediaQuery.withClampedTextScaling(
+                                  maxScaleFactor: 1.3,
+                                  child: Text(
+                                    chatTimeLabel(
+                                      time,
+                                      DateTime.now(),
+                                      clock: (t) => localizations.formatTimeOfDay(
+                                        TimeOfDay.fromDateTime(t),
+                                        alwaysUse24HourFormat:
+                                            MediaQuery.alwaysUse24HourFormatOf(
+                                              context,
+                                            ),
+                                      ),
+                                      monthDay:
+                                          localizations.formatShortMonthDay,
+                                      date: localizations.formatShortDate,
+                                    ),
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: isUnread
+                                          ? FontWeight.w700
+                                          : FontWeight.w400,
+                                      color: isUnread
+                                          ? colors.accent
+                                          : colors.soft,
+                                    ),
+                                  ),
                                 ),
-                                child: preview,
+                              ],
+                            ],
+                          ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: DefaultTextStyle.merge(
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: isUnread
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                    color: isUnread ? colors.ink : colors.soft,
+                                  ),
+                                  child: preview,
+                                ),
+                              ),
+                              if (isUnread) ...[
+                                const SizedBox(width: 8),
+                                _UnreadBadge(unread),
+                              ],
+                            ],
+                          ),
+                          if (waiting)
+                            Text(
+                              'Waiting to be sent',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: colors.warn,
                               ),
                             ),
-                            if (isUnread) ...[
-                              const SizedBox(width: 8),
-                              _UnreadBadge(unread),
-                            ],
-                          ],
-                        ),
-                        if (waiting)
-                          Text(
-                            'Waiting to be sent',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: colors.warn,
-                            ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

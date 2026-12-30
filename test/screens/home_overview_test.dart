@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -106,6 +107,7 @@ void main() {
     String conversation,
     String content, {
     int minute = 0,
+    DateTime? at,
     bool mine = false,
     int? status,
     int type = MessageType.text,
@@ -115,7 +117,7 @@ void main() {
         MessagesCompanion.insert(
           conversationId: conversation,
           content: content,
-          timestamp: DateTime(2026, 1, 1, 12, minute),
+          timestamp: at ?? DateTime(2026, 1, 1, 12, minute),
           status:
               status ?? (mine ? MessageStatus.routed : MessageStatus.received),
           type: type,
@@ -207,6 +209,49 @@ void main() {
     await settle(tester);
 
     expect(find.text('2'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('a message that arrives while the list is scrolled up is unread '
+      'until the list is at the end', (tester) async {
+    final mia = await channel(tester, 'Mia', 1);
+    for (var i = 0; i < 40; i++) {
+      await message(mia, 'message $i', minute: i);
+    }
+    await pump(tester);
+    await tester.tap(find.text('Mia'));
+    await settle(tester);
+
+    Future<int> readUpTo() async => (await tester.runAsync(
+      () => db.select(db.chatStates).getSingle(),
+    ))!.readUpTo;
+    final before = await readUpTo();
+
+    await tester.drag(find.byType(ListView), const Offset(0, 600));
+    await settle(tester);
+    await tester.runAsync(() => message(mia, 'late', minute: 50));
+    await settle(tester);
+    expect(await readUpTo(), before);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -3000));
+    await settle(tester);
+    expect(await readUpTo(), before + 1);
+    await unmount(tester);
+  });
+
+  testWidgets('the connection line and the rows are buttons to a screen '
+      'reader', (tester) async {
+    await channel(tester, 'Mia', 1);
+    await pump(tester);
+
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Connection: Online')),
+      isSemantics(isButton: true, hasTapAction: true),
+    );
+    expect(
+      tester.getSemantics(find.bySemanticsLabel(RegExp('Mia'))),
+      isSemantics(isButton: true, hasTapAction: true),
+    );
     await unmount(tester);
   });
 
@@ -313,13 +358,20 @@ void main() {
         1,
       );
       await group('hike', 'Weekend hike');
-      await message(mia, 'word ' * 30, minute: 1);
+      await message(mia, 'word ' * 30, at: DateTime(2025));
+      // A date of another year is the longest time a row shows.
       await message('hike', 'mine', mine: true, status: MessageStatus.pending);
 
       client.connectionStatusOverride = Stream.value(ConnectionStatus.offline);
       await pump(tester, textScale: scale);
       expect(find.text('Waiting to be sent'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      for (final time in tester.renderObjectList<RenderParagraph>(
+        find.text('Jan 1, 2025'),
+      )) {
+        expect(time.didExceedMaxLines, isFalse);
+      }
+      expect(find.text('Jan 1, 2025'), findsWidgets);
 
       await tester.tap(find.byTooltip('New chat or group'));
       await tester.pumpAndSettle();
@@ -335,8 +387,13 @@ void main() {
   }
 
   test('the time of a chat', () {
-    String label(DateTime time, DateTime now) =>
-        chatTimeLabel(time, now, clock: (_) => 'clock', date: (_) => 'date');
+    String label(DateTime time, DateTime now) => chatTimeLabel(
+      time,
+      now,
+      clock: (_) => 'clock',
+      monthDay: (_) => 'month day',
+      date: (_) => 'date',
+    );
     final now = DateTime(2026, 1, 2, 0, 1);
 
     expect(label(DateTime(2026, 1, 2), now), 'clock');
@@ -344,7 +401,8 @@ void main() {
     expect(label(DateTime(2025, 12, 31), now), 'Wed');
     expect(label(DateTime(2025, 12, 27), now), 'Sat');
     expect(label(DateTime(2025, 12, 26), now), 'date');
+    expect(label(DateTime(2026, 4, 3), DateTime(2026, 5)), 'month day');
     expect(label(DateTime(2026, 1, 2, 23), now), 'clock');
-    expect(label(DateTime(2026, 1, 3), now), 'date');
+    expect(label(DateTime(2026, 1, 3), now), 'month day');
   });
 }

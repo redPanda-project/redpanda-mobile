@@ -51,16 +51,21 @@ class ChatStateRepository {
         .distinct(mapEquals);
   }
 
-  /// Marks everything stored for the chat as read. Never goes backwards.
-  Future<void> markRead(String conversationId) async {
+  /// Marks what is stored for the chat as read, up to the row id [upTo] if
+  /// given. Never goes backwards.
+  Future<void> markRead(String conversationId, {int? upTo}) async {
     await _db.customUpdate(
       'INSERT INTO chat_states (conversation_id, read_up_to) '
       'SELECT conversation_id, id FROM messages WHERE conversation_id = ? '
+      '${upTo == null ? '' : 'AND id <= ? '}'
       'ORDER BY id DESC LIMIT 1 '
       'ON CONFLICT (conversation_id) DO UPDATE '
       'SET read_up_to = excluded.read_up_to '
       'WHERE excluded.read_up_to > chat_states.read_up_to',
-      variables: [Variable.withString(conversationId)],
+      variables: [
+        Variable.withString(conversationId),
+        if (upTo != null) Variable.withInt(upTo),
+      ],
       updates: {_db.chatStates},
     );
   }

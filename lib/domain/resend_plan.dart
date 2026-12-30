@@ -97,10 +97,12 @@ bool isRevivable(Message row, DateTime now) =>
     !_tooOld(row, now);
 
 /// An own message whose sending hangs, which the overview says: it has been
-/// tried without getting through, it cannot even be tried ([offline]), or an
-/// earlier version had given it up and it still waits.
+/// tried without getting through (also while it is being tried again), it
+/// cannot even be tried ([offline]), or an earlier version had given it up and
+/// it still waits.
 bool isHanging(Message row, DateTime now, {required bool offline}) =>
     (row.status == MessageStatus.pending && (offline || !isNew(row))) ||
+    (row.status == MessageStatus.sent && row.retryCount > 0) ||
     isRevivable(row, now);
 
 /// A last try in the future means the clock was set back: due.

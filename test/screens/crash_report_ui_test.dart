@@ -52,7 +52,7 @@ void main() {
           groupInvitesProvider.overrideWith((ref) => Stream.value(const [])),
           channelTimesProvider.overrideWith((ref) => Stream.value(const {})),
           unreadCountsProvider.overrideWith((ref) => Stream.value(const {})),
-          waitingChatsProvider.overrideWithValue(const {}),
+          waitingChatsProvider.overrideWithBuild((ref, self) => const {}),
           peerStatsSnapshotProvider.overrideWith(
             (ref) => Stream.value(
               PeerStatsSnapshot(
