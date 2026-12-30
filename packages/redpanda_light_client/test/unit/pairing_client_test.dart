@@ -122,6 +122,24 @@ void main() {
     expect(rig.states.whereType<RatchetStateUpdate>(), isEmpty);
   });
 
+  test(
+    'a send of a channel removed meanwhile neither stores nor deposits',
+    () async {
+      final rig = await Rig.create();
+
+      final sending = expectLater(
+        rig.client.sendPairing(channelId, commit: value),
+        throwsA(isA<PairingSendException>()),
+      );
+      await rig.client.removeChannel(channelId);
+      await sending;
+      await settle();
+
+      expect(rig.states.whereType<RatchetStateUpdate>(), isEmpty);
+      expect(rig.depositsToPartner, isEmpty);
+    },
+  );
+
   test('a failed send keeps its type across the isolate', () async {
     // never connected: nothing is dialled
     final client = RedPandaIsolateClient(seeds: const []);

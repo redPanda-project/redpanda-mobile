@@ -252,6 +252,103 @@ void main() {
   });
 
   test(
+    'a chat which cannot send rests, until the contact has a new mailbox',
+    () async {
+      client.pairingError = PairingSendException('c', 'no mailbox');
+      final chat = await newChat();
+      Future<int> writes() async =>
+          (await db.customSelect('SELECT total_changes() AS c').getSingle())
+              .read<int>('c');
+      final before = await writes();
+
+      for (var i = 0; i < const Duration(days: 1).inSeconds ~/ 10; i++) {
+        now = now.add(PairingService.checkInterval);
+        await pairing.tick();
+        await pairing.settled;
+      }
+
+      final attempts = client.storedAtSend.length;
+      expect(attempts, inInclusiveRange(20, 40));
+      expect(await writes() - before, lessThan(2 * 40));
+      expect((await record(chat.id)).sends, 0);
+
+      client.pairingError = null;
+      client.stateController.add(
+        CounterpartOhUpdate(channelId: chat.id, descriptors: const []),
+      );
+      await until(() => client.sentPairings.length == 1);
+      expect(client.storedAtSend, hasLength(attempts + 1));
+    },
+  );
+
+  test('a repeated reply keeps the gap', () async {
+    final chat = await newChat(creator: true);
+    await toApp(chat);
+    await until(() => client.sentPairings.length == 1);
+    Future<void> again() async {
+      await pairing.onReceived(
+        PairingReceived(
+          channelId: chat.id,
+          commit: chat.state.outgoing!.commit,
+        ),
+      );
+      await pairing.settled;
+    }
+
+    await again();
+    expect(client.sentPairings, hasLength(1));
+
+    now = now.add(pairingMinGap);
+    await again();
+    expect(client.sentPairings, hasLength(2));
+  });
+
+  test(
+    'only the first confirmation of an own message is a sign of life',
+    () async {
+      final chat = await newChat();
+      await db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: chat.id,
+              content: 'hi',
+              timestamp: DateTime.now(),
+              status: MessageStatus.sent,
+              type: 0,
+              messageId: const Value('a'),
+              lastRetryAt: Value(DateTime.now()),
+            ),
+          );
+      void confirm(String id) => client.stateController.add(
+        ChannelAckUpdate(channelId: chat.id, messageIdHex: id),
+      );
+      // everything before it in the chain is done once this is stored
+      Future<void> chain() async {
+        final marker = 'marker ${now.toIso8601String()}';
+        client.stateController.add(
+          RatchetStateUpdate(channelId: chat.id, stateJson: marker),
+        );
+        await until(() async => (await row(chat.id)).ratchetState == marker);
+        await pairing.settled;
+      }
+
+      now = now.add(pairingMinGap);
+      confirm('a pairing message');
+      await chain();
+      expect(client.sentPairings, hasLength(1));
+
+      confirm('a');
+      await until(() => client.sentPairings.length == 2);
+
+      now = now.add(pairingMinGap);
+      confirm('a');
+      await chain();
+      expect(client.sentPairings, hasLength(2));
+    },
+  );
+
+  test(
     'a stored chat without the column stays none and sends nothing',
     () async {
       await db

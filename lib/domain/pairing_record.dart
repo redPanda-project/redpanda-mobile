@@ -82,6 +82,15 @@ Duration pairingDelay(int sends) {
   return delay < pairingMaxDelay ? delay : pairingMaxDelay;
 }
 
+/// The longest rest after sends which encrypted nothing.
+const pairingMaxRest = Duration(hours: 1);
+
+/// The rest after the [failures]th such send in a row.
+Duration pairingRest(int failures) {
+  final delay = pairingDelay(failures);
+  return delay < pairingMaxRest ? delay : pairingMaxRest;
+}
+
 /// Whether an unfinished comparison is to send its message again.
 bool pairingSendDue({
   required int sends,
