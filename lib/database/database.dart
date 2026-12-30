@@ -109,6 +109,10 @@ class SessionTags extends Table {
   columns: {#conversationId, #messageId},
   unique: true,
 )
+// Within it rows are in id order: what is new since the read mark.
+@TableIndex(name: 'idx_messages_conversation_id', columns: {#conversationId})
+// The few rows still to be sent, among all chats.
+@TableIndex(name: 'idx_messages_status', columns: {#status})
 class Messages extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get conversationId =>
@@ -688,6 +692,8 @@ class AppDatabase extends _$AppDatabase {
           // Unread counts and drafts, and the mark of an unused code —
           // non-destructive. Below v17 `channels` was just created with it.
           await m.createTable(chatStates);
+          await m.createIndex(idxMessagesConversationId);
+          await m.createIndex(idxMessagesStatus);
           if (from >= 17) {
             await m.addColumn(channels, channels.openCode);
           }

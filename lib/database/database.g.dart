@@ -7214,6 +7214,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_messages_conv_message_id',
     'CREATE UNIQUE INDEX idx_messages_conv_message_id ON messages (conversation_id, message_id)',
   );
+  late final Index idxMessagesConversationId = Index(
+    'idx_messages_conversation_id',
+    'CREATE INDEX idx_messages_conversation_id ON messages (conversation_id)',
+  );
+  late final Index idxMessagesStatus = Index(
+    'idx_messages_status',
+    'CREATE INDEX idx_messages_status ON messages (status)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -7236,6 +7244,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     unsentInvites,
     chatStates,
     idxMessagesConvMessageId,
+    idxMessagesConversationId,
+    idxMessagesStatus,
   ];
 }
 

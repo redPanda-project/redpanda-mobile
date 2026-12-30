@@ -689,6 +689,10 @@ void main() {
           contains('idx_messages_conv_message_id'),
           reason: 'v$from must end up with the per-conversation dedup index',
         );
+        expect(
+          indexes.map((row) => row.read<String>('name')),
+          containsAll(['idx_messages_conversation_id', 'idx_messages_status']),
+        );
       });
     }
   });
@@ -765,11 +769,21 @@ void main() {
     );
     expect(rows.map((row) => row.draft), everyElement(isNull));
     expect((await db.select(db.channels).getSingle()).openCode, isFalse);
+    final plan = await db
+        .customSelect(
+          'EXPLAIN QUERY PLAN SELECT * FROM messages WHERE status IN (0, 4)',
+        )
+        .get();
+    expect(
+      plan.map((row) => row.read<String>('detail')),
+      contains(contains('idx_messages_status')),
+    );
 
     await db.customStatement(message(4, 'hike'));
     await db.customStatement(message(5, 'ben'));
     // raw statements tell no stream about themselves
     db.markTablesUpdated({db.messages});
-    expect(await chats.watchUnreadCounts().first, {'hike': 1, 'ben': 1});
+    // 'ben' is no chat of this device
+    expect(await chats.watchUnreadCounts().first, {'hike': 1});
   });
 }

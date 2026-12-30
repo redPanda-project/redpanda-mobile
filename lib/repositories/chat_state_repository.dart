@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show mapEquals, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
@@ -12,6 +13,18 @@ class ChatStateRepository {
 
   ChatStateRepository(this._db);
 
+  /// Looks at each chat's rows above its read mark only, not at all messages.
+  @visibleForTesting
+  static const String unreadQuery =
+      'SELECT c.cid AS conversation_id, (SELECT COUNT(*) FROM messages m '
+      'WHERE m.conversation_id = c.cid '
+      'AND m.id > COALESCE(s.read_up_to, 0) '
+      'AND m.direction = ${MessageDirection.incoming} '
+      'AND m.type = ${MessageType.text}) AS unread '
+      'FROM (SELECT uuid AS cid FROM channels '
+      'UNION SELECT group_id FROM group_channels) c '
+      'LEFT JOIN chat_states s ON s.conversation_id = c.cid';
+
   /// Unread messages per conversation id; chats without any are left out.
   ///
   /// Counted by row id, not by time: a message that arrives late sorts further
@@ -19,22 +32,23 @@ class ChatStateRepository {
   Stream<Map<String, int>> watchUnreadCounts() {
     return _db
         .customSelect(
-          'SELECT m.conversation_id AS conversation_id, COUNT(*) AS unread '
-          'FROM messages m LEFT JOIN chat_states s '
-          'ON s.conversation_id = m.conversation_id '
-          'WHERE m.direction = ${MessageDirection.incoming} '
-          'AND m.type = ${MessageType.text} '
-          'AND m.id > COALESCE(s.read_up_to, 0) '
-          'GROUP BY m.conversation_id',
-          readsFrom: {_db.messages, _db.chatStates},
+          unreadQuery,
+          readsFrom: {
+            _db.messages,
+            _db.chatStates,
+            _db.channels,
+            _db.groupChannels,
+          },
         )
         .watch()
         .map(
           (rows) => {
             for (final row in rows)
-              row.read<String>('conversation_id'): row.read<int>('unread'),
+              if (row.read<int>('unread') > 0)
+                row.read<String>('conversation_id'): row.read<int>('unread'),
           },
-        );
+        )
+        .distinct(mapEquals);
   }
 
   /// Marks everything stored for the chat as read. Never goes backwards.
@@ -44,7 +58,8 @@ class ChatStateRepository {
       'SELECT conversation_id, id FROM messages WHERE conversation_id = ? '
       'ORDER BY id DESC LIMIT 1 '
       'ON CONFLICT (conversation_id) DO UPDATE '
-      'SET read_up_to = MAX(read_up_to, excluded.read_up_to)',
+      'SET read_up_to = excluded.read_up_to '
+      'WHERE excluded.read_up_to > chat_states.read_up_to',
       variables: [Variable.withString(conversationId)],
       updates: {_db.chatStates},
     );
@@ -60,12 +75,14 @@ class ChatStateRepository {
   /// The drafts per conversation id.
   Stream<Map<String, String>> watchDrafts() {
     final query = _db.select(_db.chatStates)..where((t) => t.draft.isNotNull());
-    return query.watch().map(
-      (rows) => {for (final row in rows) row.conversationId: row.draft!},
-    );
+    return query
+        .watch()
+        .map((rows) => {for (final row in rows) row.conversationId: row.draft!})
+        .distinct(mapEquals);
   }
 
-  /// Keeps [text] as the draft of the chat; a blank one removes it.
+  /// Keeps [text] as the draft of the chat; a blank one removes it. Nothing is
+  /// kept for a chat that does not exist (any more).
   Future<void> setDraft(String conversationId, String text) async {
     if (text.trim().isEmpty) {
       await (_db.update(_db.chatStates)
@@ -73,15 +90,17 @@ class ChatStateRepository {
           .write(const ChatStatesCompanion(draft: Value(null)));
       return;
     }
-    await _db
-        .into(_db.chatStates)
-        .insert(
-          ChatStatesCompanion.insert(
-            conversationId: conversationId,
-            draft: Value(text),
-          ),
-          onConflict: DoUpdate((_) => ChatStatesCompanion(draft: Value(text))),
-        );
+    await _db.customUpdate(
+      'INSERT INTO chat_states (conversation_id, draft) SELECT ?1, ?2 '
+      'WHERE EXISTS (SELECT 1 FROM channels WHERE uuid = ?1) '
+      'OR EXISTS (SELECT 1 FROM group_channels WHERE group_id = ?1) '
+      'ON CONFLICT (conversation_id) DO UPDATE SET draft = excluded.draft',
+      variables: [
+        Variable.withString(conversationId),
+        Variable.withString(text),
+      ],
+      updates: {_db.chatStates},
+    );
   }
 }
 

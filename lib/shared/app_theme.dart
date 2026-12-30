@@ -149,6 +149,10 @@ ThemeData buildAppTheme(Brightness brightness) {
     fontSize: 22,
     fontWeight: FontWeight.w700,
   );
+  Color faded(Color color, Set<WidgetState> states) =>
+      states.contains(WidgetState.disabled)
+      ? color.withValues(alpha: 0.38)
+      : color;
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
@@ -189,6 +193,11 @@ ThemeData buildAppTheme(Brightness brightness) {
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(minimumSize: minTarget),
     ),
+    // The dark page and sheet colour are the same: menus take the lighter one.
+    popupMenuTheme: PopupMenuThemeData(
+      color: c.theirs,
+      surfaceTintColor: Colors.transparent,
+    ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: c.sheet,
       surfaceTintColor: Colors.transparent,
@@ -210,10 +219,14 @@ ThemeData buildAppTheme(Brightness brightness) {
       actionTextColor: c.brand,
     ),
     switchTheme: SwitchThemeData(
-      thumbColor: const WidgetStatePropertyAll(Colors.white),
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) => faded(Colors.white, states),
+      ),
       trackColor: WidgetStateProperty.resolveWith(
-        (states) =>
-            states.contains(WidgetState.selected) ? c.accent : c.switchOff,
+        (states) => faded(
+          states.contains(WidgetState.selected) ? c.accent : c.switchOff,
+          states,
+        ),
       ),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
     ),
