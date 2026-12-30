@@ -5,8 +5,8 @@ import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
-import 'package:redpanda/screens/debug_peer_stats_screen.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
+import 'package:redpanda/screens/settings/settings_screen.dart';
 import 'package:redpanda/services/crash_reports.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -54,6 +54,7 @@ void main() {
           channelTimesProvider.overrideWith((ref) => Stream.value(const {})),
           unreadCountsProvider.overrideWith((ref) => Stream.value(const {})),
           waitingChatsProvider.overrideWithBuild((ref, self) => const {}),
+          ownNameProvider.overrideWith((ref) => Stream.value('Mia')),
           peerStatsSnapshotProvider.overrideWith(
             (ref) => Stream.value(
               PeerStatsSnapshot(
@@ -175,12 +176,12 @@ void main() {
   }
 
   for (final network in ['testnet', 'mainnet']) {
-    testWidgets('status screen on $network: the switch changes the answer', (
+    testWidgets('settings on $network: the switch changes the answer', (
       tester,
     ) async {
       RpDiag.networkId = network;
       final service = newService(stored: 'no');
-      await pump(tester, service, screen: const DebugPeerStatsScreen());
+      await pump(tester, service, screen: const SettingsScreen());
       expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
       await tester.tap(toggle);
       await tester.pump();
@@ -195,13 +196,13 @@ void main() {
     });
   }
 
-  testWidgets('status screen in a build that cannot report: inactive', (
+  testWidgets('settings in a build that cannot report: inactive', (
     tester,
   ) async {
     await pump(
       tester,
       newService(releaseMode: false, stored: 'yes'),
-      screen: const DebugPeerStatsScreen(),
+      screen: const SettingsScreen(),
     );
     final tile = tester.widget<SwitchListTile>(toggle);
     expect(tile.value, isFalse);

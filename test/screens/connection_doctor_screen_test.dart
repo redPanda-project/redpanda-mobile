@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/database/database.dart';
 import 'package:redpanda/screens/channels/connection_doctor_screen.dart';
+import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -20,7 +22,20 @@ void main() {
 
   Widget app() {
     return ProviderScope(
-      overrides: [redPandaClientProvider.overrideWithValue(client)],
+      overrides: [
+        redPandaClientProvider.overrideWithValue(client),
+        channelRowProvider('channel-1').overrideWith(
+          (ref) => Stream.value(
+            const ChannelRow(
+              conversationId: 'channel-1',
+              label: 'Tom',
+              encryptionKey: '',
+              authPublicKey: '',
+              openCode: false,
+            ),
+          ),
+        ),
+      ],
       child: const MaterialApp(
         home: ConnectionDoctorScreen(conversationId: 'channel-1'),
       ),
@@ -32,6 +47,12 @@ void main() {
         .widgetList<Icon>(find.byIcon(icon))
         .any((w) => w.color == color);
   }
+
+  testWidgets('says with whom it tests', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(find.text('Testing the chat with Tom'), findsOneWidget);
+  });
 
   testWidgets('renders each stage with its traffic-light and detail', (
     tester,

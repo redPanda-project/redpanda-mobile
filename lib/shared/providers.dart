@@ -39,16 +39,6 @@ final peerStatsSnapshotProvider = StreamProvider<PeerStatsSnapshot>((ref) {
   return client.peerStatsStream;
 });
 
-final activePeersProvider = Provider<List<String>>((ref) {
-  final snapshot = ref.watch(peerStatsSnapshotProvider);
-  return snapshot.value?.activePeerAddresses.toList() ?? [];
-});
-
-final connectingPeersProvider = Provider<List<String>>((ref) {
-  final snapshot = ref.watch(peerStatsSnapshotProvider);
-  return snapshot.value?.connectingPeerAddresses.toList() ?? [];
-});
-
 final incomingMessagesProvider = StreamProvider<DecryptedMessage>((ref) {
   final client = ref.watch(redPandaClientProvider);
   return client.incomingMessages;

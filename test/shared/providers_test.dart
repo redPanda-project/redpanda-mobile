@@ -60,8 +60,6 @@ void main() {
         container.listen(peerCountProvider, (_, _) {}),
         container.listen(pendingMessageCountProvider, (_, _) {}),
         container.listen(peerStatsSnapshotProvider, (_, _) {}),
-        container.listen(activePeersProvider, (_, _) {}),
-        container.listen(connectingPeersProvider, (_, _) {}),
         container.listen(incomingMessagesProvider, (_, _) {}),
         container.listen(mailboxOverflowProvider, (_, _) {}),
         container.listen(channelsProvider, (_, _) {}),

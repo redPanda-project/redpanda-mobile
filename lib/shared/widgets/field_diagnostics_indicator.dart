@@ -24,7 +24,7 @@ class FieldDiagnosticsIndicator extends ConsumerWidget {
       child: InkWell(
         key: const Key('field-diagnostics-indicator'),
         borderRadius: BorderRadius.circular(999),
-        onTap: () => context.push('/debug-stats'),
+        onTap: () => context.push('/settings'),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           child: Center(

@@ -186,7 +186,8 @@ final channelTimesProvider = StreamProvider<Map<String, DateTime>>(
   (ref) => ref.watch(conversationPreviewRepositoryProvider).watchChannelTimes(),
 );
 
-final _waitingRowsProvider = StreamProvider<List<Message>>(
+/// The rows of [ConversationPreviewRepository.watchWaiting].
+final waitingRowsProvider = StreamProvider<List<Message>>(
   (ref) => ref.watch(conversationPreviewRepositoryProvider).watchWaiting(),
 );
 
@@ -194,7 +195,7 @@ final _waitingRowsProvider = StreamProvider<List<Message>>(
 class WaitingChats extends Notifier<Set<String>> {
   @override
   Set<String> build() {
-    final rows = ref.watch(_waitingRowsProvider).value ?? const [];
+    final rows = ref.watch(waitingRowsProvider).value ?? const [];
     // Nothing is claimed before the state of the connection is known.
     final connection = ref.watch(connectionStatusProvider).value;
     final offline =

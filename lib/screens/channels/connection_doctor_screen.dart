@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -46,15 +47,24 @@ class _ConnectionDoctorScreenState
   @override
   Widget build(BuildContext context) {
     final report = _report;
+    final name = ref
+        .watch(channelRowProvider(widget.conversationId))
+        .value
+        ?.label;
     return Scaffold(
       appBar: AppBar(
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Connection doctor'),
+            const Text('Connection doctor'),
             Text(
-              'Step-by-step channel checks',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.normal),
+              name == null
+                  ? 'Step-by-step channel checks'
+                  : 'Testing the chat with $name',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.normal,
+              ),
             ),
           ],
         ),

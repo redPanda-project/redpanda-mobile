@@ -62,9 +62,9 @@ class HomeHeader extends ConsumerWidget {
                         button: true,
                         label: 'Connection: $state',
                         excludeSemantics: true,
-                        onTap: () => context.push('/debug-stats'),
+                        onTap: () => context.push('/network'),
                         child: InkWell(
-                          onTap: () => context.push('/debug-stats'),
+                          onTap: () => context.push('/network'),
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(
                               minHeight: 48,
@@ -104,7 +104,7 @@ class HomeHeader extends ConsumerWidget {
                 IconButton(
                   tooltip: 'Settings',
                   icon: Icon(Icons.tune, color: ink),
-                  onPressed: () => context.push('/debug-stats'),
+                  onPressed: () => context.push('/settings'),
                 ),
               ],
             ),

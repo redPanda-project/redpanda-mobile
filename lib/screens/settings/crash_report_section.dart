@@ -2,8 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/services/crash_reports.dart';
 
-/// The crash report switch, for the Peer Network Status screen. Shown on
-/// every network; inactive in builds that cannot report.
+/// The crash report switch of the settings. Shown on every network; inactive in builds that cannot report.
 class CrashReportSection extends ConsumerWidget {
   const CrashReportSection({super.key});
 
@@ -18,11 +17,10 @@ class CrashReportSection extends ConsumerWidget {
         : '';
     return SwitchListTile(
       key: const Key('crash-report-switch'),
-      title: const Text('Crash reports to Sentry'),
+      title: const Text('Send crash reports'),
       subtitle: Text(
-        'Sends error messages, technical stack traces and basic device '
-        'details when the app hits an error. Reports should not contain your '
-        'chats.$status',
+        'Technical error and device details, sent to Sentry. They should not '
+        'contain your chats.$status',
       ),
       value: state.sending,
       onChanged: state.available
