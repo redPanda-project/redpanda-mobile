@@ -21,3 +21,5 @@
 * 📄 **message_sync_service.dart** — `MessageSyncService`: der eine Persistenz-Kanal für `stateUpdates`/eingehende Nachrichten (T110).
 
 * 📄 **outbox_service.dart** — `OutboxService`: einziger Send-Pfad mit Retry/Backoff, Fehler-Policy und ACK-Übergängen (T112; ersetzt `SendRetryQueue`).
+
+* 📄 **picture_preparation.dart** — `preparePicture`: neues JPEG bis `maxPictureBytes` aus den nackten Bildpunkten (ohne Metadaten).

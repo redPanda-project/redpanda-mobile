@@ -137,6 +137,7 @@ const Set<String> nonCryptoPackages = {
   'mobile_scanner',
   'shared_preferences',
   'sentry',
+  'image',
   'flutter_test',
   'flutter_lints',
   'sqlite3',
