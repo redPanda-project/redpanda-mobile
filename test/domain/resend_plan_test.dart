@@ -177,6 +177,24 @@ void main() {
         reason: name,
       );
     }
+    String? unknown(Message row, {required bool showedCode}) => waitingText(
+      row,
+      now: _now,
+      connected: true,
+      contact: 'Mia',
+      mailboxUnknown: true,
+      showedCode: showedCode,
+    );
+    final tried = _row(1, tries: 5);
+    expect(
+      unknown(tried, showedCode: true),
+      'Will be sent when Mia has scanned your code',
+    );
+    expect(unknown(tried, showedCode: false), again);
+    expect(
+      unknown(_row(1, tries: 0), showedCode: true),
+      'Not confirmed yet, trying again',
+    );
   });
 
   test('which own messages hang', () {

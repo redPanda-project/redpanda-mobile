@@ -7,6 +7,7 @@ import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/chat_composer.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
+import 'package:redpanda/screens/group/group_actions.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -283,6 +284,59 @@ void main() {
     await pump(tester, chat);
     expect(find.textContaining('Will be sent'), findsNothing);
     expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('out of the group: a pending message is marked as not sent', (
+    tester,
+  ) async {
+    await seedGroup(db, isOut: true);
+    await db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: 'g',
+            content: 'ok',
+            timestamp: DateTime.now(),
+            status: MessageStatus.pending,
+            type: 0,
+            direction: const Value(MessageDirection.outgoing),
+          ),
+        );
+    await pump(tester, chat);
+    expect(find.text('Not sent'), findsOneWidget);
+    expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('the suggestion gives way to what arrives below the reading '
+      'place, which stays', (tester) async {
+    await seedGroup(db);
+    Future<void> incoming(String content, DateTime at) => db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: 'g',
+            content: content,
+            timestamp: at,
+            status: MessageStatus.received,
+            type: 0,
+            direction: const Value(MessageDirection.incoming),
+          ),
+        );
+    for (var i = 0; i < 30; i++) {
+      await incoming('row $i', DateTime(2026, 1, 1, 12, i));
+    }
+    await pump(tester, chat);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 90));
+    await settle(tester);
+    final before = tester.getTopLeft(find.text('row 27'));
+
+    await incoming('fresh', DateTime(2026, 1, 2));
+    await settle(tester);
+
+    expect(tester.getTopLeft(find.text('row 27')), before);
+    expect(find.byType(SecondAdminCard, skipOffstage: false), findsNothing);
     await unmount(tester);
   });
 

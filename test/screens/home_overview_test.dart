@@ -302,6 +302,33 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('what arrives while reading further up is read with the button '
+      'back down', (tester) async {
+    final mia = await channel(tester, 'Mia', 1);
+    for (var i = 0; i < 40; i++) {
+      await message(mia, 'message $i', minute: i);
+    }
+    await pump(tester);
+    await tester.tap(find.text('Mia'));
+    await settle(tester);
+
+    Future<int> readUpTo() async => (await tester.runAsync(
+      () => db.select(db.chatStates).getSingle(),
+    ))!.readUpTo;
+    final before = await readUpTo();
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 600));
+    await settle(tester);
+    await tester.runAsync(() => message(mia, 'late', minute: 50));
+    await settle(tester);
+    expect(await readUpTo(), before);
+
+    await tester.tap(find.byTooltip('Jump to the newest message'));
+    await settle(tester);
+    expect(await readUpTo(), before + 1);
+    await unmount(tester);
+  });
+
   testWidgets('a draft stands in the row unless the chat has unread '
       'messages', (tester) async {
     final mia = await channel(tester, 'Mia', 1);

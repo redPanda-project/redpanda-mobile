@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
@@ -49,7 +50,12 @@ class MessageList extends StatefulWidget {
 }
 
 class MessageListState extends State<MessageList> {
-  final _center = UniqueKey();
+  final _center = GlobalKey();
+  final _below = GlobalKey();
+
+  /// Rows and footer of the two lists as last built.
+  int _newer = 0;
+  int _extra = 0;
 
   /// The newest message when the reader left the bottom, and the highest row
   /// id then; null while at the bottom.
@@ -83,7 +89,59 @@ class MessageListState extends State<MessageList> {
       // Both lists become one again; the view stays where it is.
       position.correctBy(-position.minScrollExtent);
       setState(() => _anchor = null);
+      _afterFrame();
     }
+  }
+
+  void _afterFrame() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) widget.onJumped();
+  });
+
+  /// Whatever changes may lie below the reading place: the lists are split
+  /// anew at the lowest message in view, which then stays where it is.
+  @override
+  void didUpdateWidget(MessageList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final anchor = _anchor;
+    if (anchor == null || !widget.controller.hasClients) return;
+    final position = widget.controller.position;
+    Message? read;
+    var bottom = double.infinity;
+    for (final (key, below) in [(_center, false), (_below, true)]) {
+      final list = key.currentContext?.findRenderObject();
+      if (list is! RenderSliverList) continue;
+      var child = list.firstChild;
+      while (child != null) {
+        final data = child.parentData! as SliverMultiBoxAdaptorParentData;
+        final offset = data.layoutOffset;
+        final index = below
+            ? _newer - 1 - data.index!
+            : _newer + data.index! - _extra;
+        if (offset != null && (below || data.index! >= _extra)) {
+          final height = child.size.height;
+          final edge = below ? -(offset + height) : offset;
+          if (edge + height > position.pixels &&
+              edge < position.pixels + position.viewportDimension &&
+              edge < bottom &&
+              index >= 0 &&
+              index < oldWidget.messages.length) {
+            read = oldWidget.messages[index];
+            bottom = edge;
+          }
+        }
+        child = list.childAfter(child);
+      }
+    }
+    final at = read;
+    // Nothing below it: nothing to split off.
+    if (at == null ||
+        widget.messages.isEmpty ||
+        widget.messages.first.id == at.id ||
+        !widget.messages.any((m) => m.id == at.id)) {
+      return;
+    }
+    _anchor = (time: at.timestamp, id: at.id, maxId: anchor.maxId);
+    position.correctBy(-bottom);
   }
 
   void jumpToNewest() {
@@ -94,9 +152,7 @@ class MessageListState extends State<MessageList> {
     setState(() => _anchor = null);
     widget.controller.jumpTo(0);
     widget.controller.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onJumped();
-    });
+    _afterFrame();
   }
 
   bool _isNewer(Message row) {
@@ -161,8 +217,11 @@ class MessageListState extends State<MessageList> {
               m.direction == MessageDirection.incoming,
         )
         .length;
-    final footer = widget.footer;
+    // Not between what is read and what is new below it.
+    final footer = newer == 0 ? widget.footer : null;
     final extra = footer == null ? 0 : 1;
+    _newer = newer;
+    _extra = extra;
 
     int? indexOf(Key key, int Function(int) toChild) {
       final id = (key as ValueKey<int>).value;
@@ -172,37 +231,45 @@ class MessageListState extends State<MessageList> {
 
     return Stack(
       children: [
-        CustomScrollView(
-          controller: widget.controller,
-          reverse: true,
-          center: _center,
-          slivers: [
-            // Before the centre: child 0 is the one next to it.
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, i) => _item(context, newer - 1 - i),
-                childCount: newer,
-                findChildIndexCallback: (key) {
-                  final child = indexOf(key, (i) => newer - 1 - i);
-                  return child != null && child >= 0 ? child : null;
-                },
+        // A viewport that grows moves the reader without a scroll.
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: (_) {
+            _onScroll();
+            return false;
+          },
+          child: CustomScrollView(
+            controller: widget.controller,
+            reverse: true,
+            center: _center,
+            slivers: [
+              // Before the centre: child 0 is the one next to it.
+              SliverList(
+                key: _below,
+                delegate: SliverChildBuilderDelegate(
+                  (context, i) => _item(context, newer - 1 - i),
+                  childCount: newer,
+                  findChildIndexCallback: (key) {
+                    final child = indexOf(key, (i) => newer - 1 - i);
+                    return child != null && child >= 0 ? child : null;
+                  },
+                ),
               ),
-            ),
-            SliverList(
-              key: _center,
-              delegate: SliverChildBuilderDelegate(
-                (context, i) =>
-                    i < extra ? footer! : _item(context, newer + i - extra),
-                childCount: messages.length - newer + extra,
-                findChildIndexCallback: (key) {
-                  if (key is! ValueKey<int>) return null;
-                  final child = indexOf(key, (i) => i - newer + extra);
-                  return child != null && child >= extra ? child : null;
-                },
+              SliverList(
+                key: _center,
+                delegate: SliverChildBuilderDelegate(
+                  (context, i) =>
+                      i < extra ? footer! : _item(context, newer + i - extra),
+                  childCount: messages.length - newer + extra,
+                  findChildIndexCallback: (key) {
+                    if (key is! ValueKey<int>) return null;
+                    final child = indexOf(key, (i) => i - newer + extra);
+                    return child != null && child >= extra ? child : null;
+                  },
+                ),
               ),
-            ),
-            const SliverPadding(padding: EdgeInsets.only(top: 8)),
-          ],
+              const SliverPadding(padding: EdgeInsets.only(top: 8)),
+            ],
+          ),
         ),
         if (_anchor != null)
           Positioned(

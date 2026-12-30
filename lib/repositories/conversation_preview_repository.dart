@@ -167,7 +167,8 @@ class ConversationPreviewRepository {
     return GroupNames(
       myMemberId: group?.myMemberId ?? '',
       inviterId: group?.inviterId,
-      inviterLabel: inviter?.label,
+      // An inviter not named yet has no name of its own here.
+      inviterLabel: inviter?.openCode == false ? inviter?.label : null,
     ).of(memberId, row?.displayName);
   }
 }

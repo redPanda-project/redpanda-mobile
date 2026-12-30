@@ -204,7 +204,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Snackbar text for a failed FIRST attempt, i.e. the send the user just
   /// triggered from this screen (later retries are silent, as before).
   /// Null means "say nothing" — a transport failure is what the pending
-  /// clock icon and the retry queue are for.
+  /// text under the message and the retry queue are for.
   static String? _failureMessage(DeliveryAttempt attempt) {
     switch (attempt.failure) {
       case DeliveryFailure.groupPartial:
@@ -321,6 +321,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // point (`MessageSyncService.registerChannel`), and the worker owns its own
     // mailbox redundancy in its poll cycle.
 
+    // Nothing heard of the contact of a 1:1 chat yet.
+    final mailboxUnknown =
+        group == null &&
+        channel != null &&
+        knownCounterpartMailboxes(channel).isEmpty &&
+        !messages.any((m) => m.direction == MessageDirection.incoming);
+
     final now = DateTime.now();
     final waiting = [
       for (final msg in messages)
@@ -333,6 +340,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 contact: group == null
                     ? channel?.label ?? 'your contact'
                     : null,
+                mailboxUnknown: mailboxUnknown,
+                showedCode: channel?.authPrivateKey != null,
                 isOut: isOut,
               )
             : null,
@@ -356,14 +365,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ConnectionStatus.offline || ConnectionStatus.disconnected => 'Offline',
         ConnectionStatus.connecting || null => 'Connecting…',
         ConnectionStatus.connected =>
-          knownCounterpartMailboxes(channel).isEmpty &&
-                  !messages.any((m) => m.direction == MessageDirection.incoming)
-              ? 'Waiting for your contact'
-              : 'Connected',
+          mailboxUnknown ? 'Waiting for your contact' : 'Connected',
       };
     }
 
     void openInfo() => context.push('/groups/$id/info');
+    final textScaler = MediaQuery.textScalerOf(context);
+    final above =
+        MediaQuery.paddingOf(context).top + ChatHeader.heightFor(textScaler);
 
     return Scaffold(
       backgroundColor: AppColors.of(context).wall,
@@ -372,7 +381,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         name: group?.label ?? channel?.label ?? '',
         isGroup: group != null,
         status: status,
-        textScaler: MediaQuery.textScalerOf(context),
+        textScaler: textScaler,
         onTap: group != null ? openInfo : null,
         menu: {
           if (group != null) 'Group info': openInfo,
@@ -390,6 +399,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         },
       ),
       bottomNavigationBar: ChatBottomBar(
+        above: above,
         child: isOut
             ? OutNotice(groupOutText(left: left))
             : ChatComposer(

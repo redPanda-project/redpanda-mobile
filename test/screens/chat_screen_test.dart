@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' show max;
 
 import 'package:drift/drift.dart' show Value;
@@ -34,6 +35,16 @@ class _RecordingOutbox extends OutboxService {
     enqueued.add((conversationId: conversationId, content: content));
     return enqueued.length;
   }
+}
+
+/// Hands out the stored draft when the test says so.
+class _LateDrafts extends ChatStateRepository {
+  _LateDrafts(super.db);
+
+  final stored = Completer<String?>();
+
+  @override
+  Future<String?> draftOf(String conversationId) => stored.future;
 }
 
 void main() {
@@ -270,6 +281,12 @@ void main() {
 
     testWidgets('a run of waiting messages says it once, a retry in flight '
         'keeps it', (tester) async {
+      await MessageRepository(db).insertIncomingIfNew(
+        messageId: 'bb' * 8,
+        conversationId: conversationUuid,
+        content: 'hello',
+        timestamp: DateTime.now().subtract(const Duration(hours: 1)),
+      );
       for (final status in [MessageStatus.sent, MessageStatus.pending]) {
         await db
             .into(db.messages)
@@ -365,6 +382,103 @@ void main() {
 
       await unmount(tester);
     });
+  });
+
+  for (final (status, mark) in [
+    (MessageStatus.delivered, find.byIcon(Icons.done_all)),
+    (MessageStatus.failed, find.text('Not sent')),
+  ]) {
+    testWidgets('time and mark of a short message share a line ($status)', (
+      tester,
+    ) async {
+      await insertMessage('ok', status);
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      final time = find.textContaining(RegExp(r'^\d{1,2}:\d\d'));
+      expect(
+        tester.getCenter(mark).dy,
+        moreOrLessEquals(tester.getCenter(time).dy, epsilon: 1),
+      );
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('a long draft leaves the header and a snack bar free', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'a\nb\nc\nd\ne');
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getTopLeft(find.byType(ChatComposer)).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(find.byType(AppBar)).dy),
+    );
+    ScaffoldMessenger.of(
+      tester.element(find.byType(TextField)),
+    ).showSnackBar(const SnackBar(content: Text('Too large')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Too large').hitTestable(), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('typed text wins over a stored draft that arrives late', (
+    tester,
+  ) async {
+    final chats = _LateDrafts(db);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          dbProvider.overrideWithValue(db),
+          redPandaClientProvider.overrideWithValue(client),
+          chatStateRepositoryProvider.overrideWithValue(chats),
+        ],
+        child: const MaterialApp(
+          home: ChatScreen(conversationId: conversationUuid),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'typed');
+    chats.stored.complete('old draft');
+    await tester.pump();
+    expect(find.text('typed'), findsOneWidget);
+    expect(find.text('old draft'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('pausing the app stores the draft at once', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), 'before pause');
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(
+      await ChatStateRepository(db).draftOf(conversationUuid),
+      'before pause',
+    );
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await unmount(tester);
   });
 
   testWidgets('the menu of a contact', (tester) async {
@@ -469,6 +583,80 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('fresh').hitTestable(), findsOneWidget);
       expect(jump, findsNothing);
+      await unmount(tester);
+    });
+
+    /// The distance from the newest message, set and laid out.
+    Future<void> scrollTo(WidgetTester tester, double distance) async {
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      position.jumpTo(position.minScrollExtent + distance);
+      await tester.pumpAndSettle();
+    }
+
+    for (final count in [1, 3]) {
+      testWidgets('$count replies stamped before the newest own message move '
+          'nothing and are counted', (tester) async {
+        await fill();
+        await add(
+          'mine',
+          ago: Duration.zero,
+          direction: MessageDirection.outgoing,
+        );
+        await tester.pumpWidget(app());
+        await tester.pumpAndSettle();
+        await scrollTo(tester, 400);
+        final read = find.textContaining('line 3').hitTestable().first;
+        final text = find.text(tester.widget<Text>(read).data!);
+        final before = tester.getTopLeft(text);
+
+        for (var i = 0; i < count; i++) {
+          await add('reply $i', ago: const Duration(seconds: 3));
+          await tester.pumpAndSettle();
+        }
+
+        expect(tester.getTopLeft(text), before);
+        expect(find.text('$count'), findsOneWidget);
+
+        // Back down in steps: where both lists become one nothing jumps.
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        await scrollTo(tester, 150);
+        final last = find.text('reply 0');
+        for (var i = 0; i < 30 && jump.evaluate().isNotEmpty; i++) {
+          final top = tester.getTopLeft(last);
+          position.jumpTo(position.pixels - 10);
+          await tester.pumpAndSettle();
+          expect(tester.getTopLeft(last), top - const Offset(0, 10));
+        }
+        expect(jump, findsNothing);
+        await unmount(tester);
+      });
+    }
+
+    testWidgets('a viewport that grows until all fits ends the split', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 500);
+      addTearDown(tester.view.reset);
+      for (var i = 0; i < 8; i++) {
+        await add('row $i', ago: Duration(hours: 8 - i));
+      }
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 200);
+      expect(jump, findsOneWidget);
+
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pumpAndSettle();
+      expect(jump, findsNothing);
+      await add('fresh', ago: Duration.zero);
+      await tester.pumpAndSettle();
+      expect(find.text('fresh').hitTestable(), findsOneWidget);
       await unmount(tester);
     });
 

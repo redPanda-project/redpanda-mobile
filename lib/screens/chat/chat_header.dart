@@ -29,7 +29,10 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
     this.menu = const {},
     this.onTap,
     required TextScaler textScaler,
-  }) : height = max(64, textScaler.scale(42) + 16);
+  }) : height = heightFor(textScaler);
+
+  static double heightFor(TextScaler textScaler) =>
+      max(64, textScaler.scale(42) + 16);
 
   @override
   Size get preferredSize => Size.fromHeight(height);

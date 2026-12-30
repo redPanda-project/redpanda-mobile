@@ -14,6 +14,8 @@ String? waitingText(
   required bool connected,
   required String? contact,
   bool isOut = false,
+  bool mailboxUnknown = false,
+  bool showedCode = false,
 }) {
   // A row being tried again keeps its text while it is `sent`.
   final waits =
@@ -22,6 +24,17 @@ String? waitingText(
   if (isOut || !waits) return null;
   if (!connected) return 'Will be sent when you are online';
   if (isNew(row)) return 'Sending…';
+  // Put back after a restart: it went out, but nothing said it arrived.
+  if (row.status == MessageStatus.pending &&
+      row.retryCount == 0 &&
+      row.lastRetryAt != null) {
+    return 'Not confirmed yet, trying again';
+  }
+  if (contact != null && mailboxUnknown) {
+    return showedCode
+        ? 'Will be sent when $contact has scanned your code'
+        : 'Not sent yet, trying again';
+  }
   if (row.status != MessageStatus.failed &&
       row.retryCount < _triesBeforeBlaming) {
     return 'Not sent yet, trying again';

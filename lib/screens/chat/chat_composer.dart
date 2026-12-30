@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
@@ -6,18 +8,27 @@ import 'package:redpanda/shared/app_theme.dart';
 class ChatBottomBar extends StatelessWidget {
   final Widget child;
 
-  const ChatBottomBar({super.key, required this.child});
+  /// Height of what stands above the messages: status bar and header.
+  final double above;
+
+  const ChatBottomBar({super.key, required this.above, required this.child});
 
   @override
   Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final room = MediaQuery.sizeOf(context).height - above - keyboard;
     return Padding(
       // A scaffold does not lift its bottom bar over the keyboard.
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(
-        minimum: const EdgeInsets.only(bottom: 8),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-          child: child,
+      padding: EdgeInsets.only(bottom: keyboard),
+      child: ConstrainedBox(
+        // Room is left for the messages and a snack bar.
+        constraints: BoxConstraints(maxHeight: max(72, room * 0.6)),
+        child: SafeArea(
+          minimum: const EdgeInsets.only(bottom: 8),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            child: child,
+          ),
         ),
       ),
     );
