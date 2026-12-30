@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/screens/chat/message_bubble.dart';
@@ -30,9 +31,9 @@ String _statusLabel(Message msg, {required bool isOut, String? waiting}) {
   }
 }
 
-/// Bottom sheet with the delivery state of an own message: status, attempts,
-/// next automatic retry, and "send again" for messages the queue has not
-/// confirmed yet.
+/// Bottom sheet of a message. An own one: delivery state, attempts, next
+/// automatic retry, and "send again" for messages the queue has not confirmed
+/// yet. An incoming one: when it was sent and when it arrived.
 void showDeliveryDetails(
   BuildContext context,
   Message msg, {
@@ -40,6 +41,7 @@ void showDeliveryDetails(
   required String? waiting,
   required VoidCallback onRetry,
 }) {
+  final incoming = msg.direction == MessageDirection.incoming;
   final canRetry =
       !isOut &&
       (msg.status == MessageStatus.pending ||
@@ -70,22 +72,26 @@ void showDeliveryDetails(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                if (mark != null) ...[
-                  ExcludeSemantics(child: Icon(mark.icon, size: 18)),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text(
-                    _statusLabel(msg, isOut: isOut, waiting: waiting),
-                    style: Theme.of(sheetContext).textTheme.titleSmall,
+            if (!incoming) ...[
+              Row(
+                children: [
+                  if (mark != null) ...[
+                    ExcludeSemantics(child: Icon(mark.icon, size: 18)),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: Text(
+                      _statusLabel(msg, isOut: isOut, waiting: waiting),
+                      style: Theme.of(sheetContext).textTheme.titleSmall,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             Text('Sent: ${when(msg.timestamp)}'),
+            if (incoming && msg.arrivedAt != null)
+              Text('Arrived: ${when(msg.arrivedAt!)}'),
             if (msg.retryCount > 0) Text('Attempts: ${msg.retryCount + 1}'),
             if (msg.lastRetryAt != null)
               Text('Last attempt: ${when(msg.lastRetryAt!)}'),

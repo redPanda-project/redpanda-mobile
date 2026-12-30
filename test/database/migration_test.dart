@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 26', () {
-      expect(db.schemaVersion, equals(26));
+    test('schema version is 27', () {
+      expect(db.schemaVersion, equals(27));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -742,6 +742,27 @@ void main() {
       );
     },
   );
+
+  // When a message arrived is kept since schema 27.
+  test('v26: a stored message has no arrival time', () async {
+    final db = createTestDatabaseAtVersion(26, [
+      ...ddlForSchemaVersion(26),
+      'INSERT INTO channels (uuid, label, encryption_key, auth_public_key) '
+          "VALUES ('mia', 'Mia', 'k', 'k')",
+      'INSERT INTO messages (conversation_id, content, timestamp, status, '
+          "type, direction) VALUES ('mia', 'hi', 0, 0, 0, 1)",
+    ]);
+    addTearDown(db.close);
+
+    final row = await db.select(db.messages).getSingle();
+    expect(row.content, 'hi');
+    expect(row.arrivedAt, isNull);
+    final arrived = DateTime(2026, 12, 30);
+    await db
+        .update(db.messages)
+        .write(MessagesCompanion(arrivedAt: drift.Value(arrived)));
+    expect((await db.select(db.messages).getSingle()).arrivedAt, arrived);
+  });
 
   // Where a name comes from, since schema 26.
   test(

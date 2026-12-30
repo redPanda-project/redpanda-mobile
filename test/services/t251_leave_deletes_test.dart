@@ -109,7 +109,6 @@ void main() {
         DecryptedMessage(
           id: (++nextOh).toRadixString(16).padLeft(32, '0'),
           body: const MessageBody(text: 'in'),
-          receivedAtMs: 1000,
           channelId: conversationId,
           senderMemberIdHex: sender,
         ),
