@@ -36,7 +36,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       await ref.read(profileRepositoryProvider).setOwnName(name);
       if (mounted) GoRouter.of(context).go('/');
     } catch (e) {
-      debugPrint('Saving the name failed: $e');
+      // The text of a database error carries the name.
+      debugPrint('Saving the name failed: ${e.runtimeType}');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not save your name.')),

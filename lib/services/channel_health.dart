@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show BooleanExpressionOperators, OrderingTerm;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/group_repository.dart';
@@ -176,18 +177,6 @@ final ownHandleProvider = StreamProvider.family<OutboundHandle?, String>((
         ..orderBy([(t) => OrderingTerm.desc(t.expiresAt)]))
       .watch()
       .asyncMap(handles.firstOfRunningProtocol);
-});
-
-/// One channels-table row, live.
-final channelRowProvider = StreamProvider.family<ChannelRow?, String>((
-  ref,
-  conversationId,
-) {
-  final db = ref.watch(dbProvider);
-  return (db.select(db.channels)
-        ..where((t) => t.conversationId.equals(conversationId))
-        ..limit(1))
-      .watchSingleOrNull();
 });
 
 /// Rebuild trigger so time-based health (fetch staleness, retry countdown)

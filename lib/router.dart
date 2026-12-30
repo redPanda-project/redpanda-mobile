@@ -4,7 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/screens/onboarding/onboarding_screen.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
-import 'package:redpanda/screens/debug_peer_stats_screen.dart';
+import 'package:redpanda/screens/network/network_screen.dart';
+import 'package:redpanda/screens/settings/settings_screen.dart';
 import 'package:redpanda/screens/channels/channel_status_screen.dart';
 import 'package:redpanda/screens/channels/connection_doctor_screen.dart';
 import 'package:redpanda/screens/contact/new_contact_screen.dart';
@@ -29,8 +30,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
-        path: '/debug-stats',
-        builder: (context, state) => const DebugPeerStatsScreen(),
+        path: '/settings',
+        builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/network',
+        builder: (context, state) => const NetworkScreen(),
       ),
       GoRoute(
         path: '/channels/create',

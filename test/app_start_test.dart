@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import 'helpers/fake_redpanda_client.dart';
 import 'helpers/test_database.dart';
@@ -95,4 +97,37 @@ void main() {
       },
     );
   }
+
+  testWidgets('a mailbox check is kept from the start on', (tester) async {
+    final db = createTestDatabase();
+    final client = _Client();
+    addTearDown(() async {
+      await client.disconnect();
+      await db.close();
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          dbProvider.overrideWithValue(db),
+          redPandaClientProvider.overrideWithValue(client),
+          channelsProvider.overrideWith((ref) => Stream.value(const [])),
+        ],
+        child: const MyApp(),
+      ),
+    );
+    await tester.pump();
+    client.stateController.add(
+      const OhFetchStatus(ohId: [1], channelId: 'c', success: true, atMs: 1),
+    );
+    await tester.pump();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(MyApp)),
+    );
+    expect(container.read(channelFetchInfoProvider)['c']?.lastOkAt, isNotNull);
+
+    await tester.runAsync(container.read(groupServiceProvider).stop);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 3));
+  });
 }

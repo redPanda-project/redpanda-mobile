@@ -94,7 +94,18 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
     final name = _name.text.trim();
     if (name.isEmpty) return;
     final id = _channel!.id;
-    await ref.read(channelRepositoryProvider).setName(id, name);
+    try {
+      await ref.read(channelRepositoryProvider).setName(id, name);
+    } catch (e) {
+      // The text of a database error carries the name.
+      debugPrint('Saving the name failed: ${e.runtimeType}');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save the name.')),
+        );
+      }
+      return;
+    }
     if (mounted) context.pushReplacement('/chat/$id');
   }
 

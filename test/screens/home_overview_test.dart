@@ -44,7 +44,8 @@ void main() {
           '/channels/join',
           '/channels/create',
           '/groups/create',
-          '/debug-stats',
+          '/settings',
+          '/network',
         ])
           GoRoute(path: path, builder: (_, _) => Text('page $path')),
         // Leaves the page below in view, so that one goes on rebuilding.
@@ -255,6 +256,24 @@ void main() {
       tester.getSemantics(find.bySemanticsLabel(RegExp('Mia'))),
       isSemantics(isButton: true, hasTapAction: true),
     );
+    await unmount(tester);
+  });
+
+  testWidgets('the settings symbol and the connection line lead on', (
+    tester,
+  ) async {
+    await channel(tester, 'Mia', 1);
+    await pump(tester);
+    for (final (finder, page) in [
+      (find.byTooltip('Settings'), 'page /settings'),
+      (find.text('Online'), 'page /network'),
+    ]) {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+      expect(find.text(page), findsOneWidget);
+      router.pop();
+      await tester.pumpAndSettle();
+    }
     await unmount(tester);
   });
 

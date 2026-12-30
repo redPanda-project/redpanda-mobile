@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:redpanda/screens/field_diagnostics_section.dart';
+import 'package:redpanda/screens/settings/field_diagnostics_section.dart';
 import 'package:redpanda/services/field_diagnostics.dart';
 import 'package:redpanda/shared/widgets/field_diagnostics_indicator.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -162,7 +162,8 @@ void main() {
         ),
       );
       expect(find.byKey(const Key('field-diagnostics-switch')), findsNothing);
-      expect(find.text('Diagnostics to Sentry'), findsNothing);
+      expect(find.text('Send diagnostics'), findsNothing);
+      expect(find.text('Name of this device'), findsNothing);
       expect(
         find.byKey(const Key('field-diagnostics-indicator')),
         findsNothing,
@@ -193,7 +194,7 @@ void main() {
           ),
         ),
       );
-      final tile = tester.widget<SwitchListTile>(
+      final tile = tester.widget<Switch>(
         find.byKey(const Key('field-diagnostics-switch')),
       );
       expect(tile.value, isFalse);
@@ -201,19 +202,27 @@ void main() {
         find.byKey(const Key('field-diagnostics-indicator')),
         findsNothing,
       );
+      final toggle = find.byKey(const Key('field-diagnostics-switch'));
+      // The full text comes first; cancelling leaves the switch off.
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
       expect(find.textContaining('mailbox ids, message ids'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(service.enabled, isFalse);
+      expect(tester.widget<Switch>(toggle).value, isFalse);
 
       await tester.runAsync(() => service.setEnabled(true));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      // The counters stay visible while it is on.
+      expect(find.textContaining('waiting, 0 sent'), findsOneWidget);
       expect(
         find.byKey(const Key('field-diagnostics-indicator')),
         findsOneWidget,
       );
       expect(
         tester
-            .widget<SwitchListTile>(
-              find.byKey(const Key('field-diagnostics-switch')),
-            )
+            .widget<Switch>(find.byKey(const Key('field-diagnostics-switch')))
             .value,
         isTrue,
       );

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/router.dart';
+import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/crash_reports.dart';
 import 'package:redpanda/services/field_diagnostics.dart';
 import 'package:redpanda/services/field_logging.dart';
@@ -77,6 +78,9 @@ class _MyAppState extends ConsumerState<MyApp> {
       restoreCryptoState: () =>
           ref.read(messageSyncServiceProvider).restoreCryptoState(),
     );
+    // Keeps the outcomes of the mailbox checks from the start on, for the
+    // network and channel status pages.
+    _fetchInfo = ref.listenManual(channelFetchInfoProvider, (_, _) {});
     // T180: net.ifaces snapshots on every connected/disconnected change.
     ref
         .read(fieldDiagnosticsServiceProvider)
@@ -124,6 +128,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   final _foregroundService = ForegroundReceptionService();
   ProviderSubscription<AsyncValue<CryptoPolicyStatus>>? _cryptoStatus;
   ProviderSubscription<AsyncValue<List<Channel>>>? _channelsSubscription;
+  ProviderSubscription<Map<String, ChannelFetchInfo>>? _fetchInfo;
 
   late final AppLifecycleListener _lifecycleListener;
 
@@ -150,6 +155,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   void dispose() {
     _channelsSubscription?.close();
     _cryptoStatus?.close();
+    _fetchInfo?.close();
     _lifecycleListener.dispose();
     super.dispose();
   }
