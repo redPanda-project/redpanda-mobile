@@ -83,17 +83,9 @@ void main() {
   testWidgets('a group with a key shows next to its open invite', (
     tester,
   ) async {
-    // The group tile reports a debug-only note about its ink, not tested here.
-    final report = FlutterError.onError;
-    FlutterError.onError = (details) {
-      if (!'${details.exception}'.contains('ink splashes')) {
-        report?.call(details);
-      }
-    };
     await pumpHome(tester, keyEpoch: 1);
 
     expect(find.text('Runde'), findsNWidgets(2));
     await close(tester);
-    FlutterError.onError = report;
   });
 }

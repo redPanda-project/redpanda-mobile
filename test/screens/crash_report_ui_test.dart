@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/screens/debug_peer_stats_screen.dart';
@@ -49,6 +50,9 @@ void main() {
           lastMessagesProvider.overrideWith((ref) => Stream.value(const {})),
           groupsProvider.overrideWith((ref) => Stream.value(const [])),
           groupInvitesProvider.overrideWith((ref) => Stream.value(const [])),
+          channelTimesProvider.overrideWith((ref) => Stream.value(const {})),
+          unreadCountsProvider.overrideWith((ref) => Stream.value(const {})),
+          waitingChatsProvider.overrideWithBuild((ref, self) => const {}),
           peerStatsSnapshotProvider.overrideWith(
             (ref) => Stream.value(
               PeerStatsSnapshot(
@@ -76,7 +80,7 @@ void main() {
   ) async {
     await pump(tester, newService());
     expect(card, findsOneWidget);
-    expect(find.text('No channels yet'), findsOneWidget);
+    expect(find.text('No chats yet'), findsOneWidget);
     expect(tester.widget(accept), isA<OutlinedButton>());
     expect(tester.widget(decline), isA<OutlinedButton>());
     expect(tester.getSize(accept), tester.getSize(decline));

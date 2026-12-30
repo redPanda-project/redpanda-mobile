@@ -4,11 +4,7 @@
 
 ## Dateien
 
-* 📄 **connection_status_badge.dart** — Netzwerkstatus-Badge
-  (`ConnectionStatusBadge`, ConsumerWidget). Zeigt Icon + Farbe + Tooltip
-  je nach Verbindungsstatus (connected/connecting/offline).
-  Peer-Count-Badge bei aktiver Verbindung. Navigiert bei Tap zu `/debug-stats`.
-  Nutzt `connectionStatusProvider`, `peerCountProvider`.
+* 📄 **chat_avatar.dart** — `ChatAvatar`: rundes Kontakt- oder Gruppenbild, Farbe fest aus der Chat-Kennung.
 
 * 📄 **glass_backdrop.dart** — `GlassBackdrop`: getönter Farbverlauf hinter Screen-Inhalten.
 

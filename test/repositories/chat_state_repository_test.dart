@@ -4,6 +4,7 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/repositories/chat_state_repository.dart';
+import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 
 import '../helpers/test_database.dart';
@@ -173,4 +174,25 @@ void main() {
       expect(await db.select(db.chatStates).get(), hasLength(keep ? 1 : 0));
     });
   }
+
+  test('the waiting rows are found by their status', () async {
+    final plan = [
+      for (final row
+          in await db
+              .customSelect(
+                'EXPLAIN QUERY PLAN ${ConversationPreviewRepository.waitingQuery}',
+              )
+              .get())
+        row.read<String>('detail'),
+    ];
+    expect(plan, contains(contains('idx_messages_status (status=?)')));
+    expect(plan.where((line) => line.startsWith('SCAN')), isEmpty);
+  });
+
+  test('marking read stops at the row named', () async {
+    final first = await add('mia');
+    await add('mia');
+    await chats.markRead('mia', upTo: first);
+    expect(await unread(), {'mia': 1});
+  });
 }

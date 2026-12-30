@@ -135,4 +135,24 @@ void main() {
     expect([for (final m in plan.send) m.id], [3]);
     expect([for (final m in plan.routedProbes) m.id], [1, 2]);
   });
+
+  test('which own messages hang', () {
+    final never = fresh(1);
+    Message sent(int tries) =>
+        _row(1, status: MessageStatus.sent, tries: tries);
+    final cases = <(String, Message, bool, bool)>[
+      ('never tried', never, false, false),
+      ('tried once', _row(1), false, true),
+      ('on its way for the first time', sent(0), false, false),
+      ('on its way again', sent(3), false, true),
+      ('given up, recent', givenUp(1), false, true),
+      ('given up, old', givenUp(1, age: day * 31), false, false),
+      ('too large', givenUp(1, tries: tooLargeCount), false, false),
+      ('in a mailbox', routed(1, day), false, false),
+      ('never tried, offline', never, true, true),
+    ];
+    for (final (name, row, offline, hangs) in cases) {
+      expect(isHanging(row, _now, offline: offline), hangs, reason: name);
+    }
+  });
 }

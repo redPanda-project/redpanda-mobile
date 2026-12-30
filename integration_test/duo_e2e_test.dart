@@ -154,7 +154,7 @@ Future<void> completeOnboarding(WidgetTester tester, String name) async {
   await tester.pump();
   // Retry the tap until the home screen actually shows up.
   final deadline = DateTime.now().add(const Duration(seconds: 60));
-  while (find.text('No channels yet').evaluate().isEmpty) {
+  while (find.text('No chats yet').evaluate().isEmpty) {
     if (!DateTime.now().isBefore(deadline)) {
       dumpVisibleTexts(tester);
       throw StateError('home screen never appeared after onboarding');
@@ -165,7 +165,7 @@ Future<void> completeOnboarding(WidgetTester tester, String name) async {
     for (var i = 0; i < 8; i++) {
       await tester.pump();
       await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (find.text('No channels yet').evaluate().isNotEmpty) break;
+      if (find.text('No chats yet').evaluate().isNotEmpty) break;
     }
   }
   log('onboarding done as "$name"');
@@ -175,7 +175,7 @@ Future<void> openChat(WidgetTester tester) async {
   // Wait for the HOME screen's channel tile specifically — plain
   // find.text(label) also matches the headline on the create-channel
   // success view during the exit transition.
-  final tile = find.widgetWithText(ListTile, channelLabel);
+  final tile = find.byKey(const ValueKey('chat-row-$channelLabel'));
   if (!await pumpUntilVisible(
     tester,
     tile,
@@ -223,7 +223,16 @@ Future<void> runAlice(WidgetTester tester) async {
   await completeOnboarding(tester, 'Alice');
 
   // Create the channel through the UI.
-  await tester.tap(find.byIcon(Icons.add));
+  await tester.tap(find.byTooltip('New chat or group'));
+  await pumpUntilVisible(
+    tester,
+    find.text('Show my code'),
+    timeout: const Duration(seconds: 30),
+    what: 'plus menu',
+  );
+  // Let the sheet finish sliding in before tapping into it.
+  await tester.pump(const Duration(seconds: 1));
+  await tester.tap(find.text('Show my code'));
   await pumpUntilVisible(
     tester,
     find.text('Generate Secure Channel'),

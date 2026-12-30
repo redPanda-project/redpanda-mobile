@@ -1,12 +1,20 @@
 import 'package:drift/drift.dart' show BooleanExpressionOperators;
+import 'package:flutter/foundation.dart'
+    show mapEquals, setEquals, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// The newest message of one conversation, as the overview shows it.
 class LastMessage {
+  /// Row id and time, by which the overview is ordered.
+  final int id;
+  final DateTime time;
   final String content;
   final bool outgoing;
 
@@ -24,6 +32,8 @@ class LastMessage {
   final String? changeOfGroup;
 
   const LastMessage({
+    required this.id,
+    required this.time,
     required this.content,
     required this.outgoing,
     this.senderName,
@@ -56,6 +66,7 @@ class ConversationPreviewRepository {
     return _db
         .customSelect(
           'SELECT m.conversation_id AS conversation_id, m.content AS content, '
+          'm.id AS id, m.timestamp AS timestamp, '
           'm.direction AS direction, m.sender_member_id AS sender_member_id, '
           'm.type AS type, '
           'gm.display_name AS sender_name '
@@ -78,6 +89,8 @@ class ConversationPreviewRepository {
           (rows) => {
             for (final row in rows)
               row.read<String>('conversation_id'): LastMessage(
+                id: row.read<int>('id'),
+                time: row.read<DateTime>('timestamp'),
                 content: row.read<String>('content'),
                 outgoing:
                     row.read<int>('direction') == MessageDirection.outgoing,
@@ -96,6 +109,31 @@ class ConversationPreviewRepository {
           },
         );
   }
+
+  /// When each 1:1 channel was added, the place of a chat without messages.
+  Stream<Map<String, DateTime>> watchChannelTimes() => _db
+      .select(_db.channels)
+      .watch()
+      .map(
+        (rows) => {for (final row in rows) row.conversationId: ?row.lastSeen},
+      )
+      .distinct(mapEquals);
+
+  /// Finds the rows by their status, not by looking at all messages.
+  @visibleForTesting
+  static const String waitingQuery =
+      'SELECT * FROM messages WHERE status IN (${MessageStatus.pending}, '
+      '${MessageStatus.sent}, ${MessageStatus.failed}) '
+      'AND (status != ${MessageStatus.sent} OR retry_count > 0) '
+      'AND direction = ${MessageDirection.outgoing} '
+      'AND type = ${MessageType.text}';
+
+  /// The own messages of all chats which are not handed over yet, being tried
+  /// again or given up.
+  Stream<List<Message>> watchWaiting() => _db
+      .customSelect(waitingQuery, readsFrom: {_db.messages})
+      .watch()
+      .map((rows) => [for (final row in rows) _db.messages.map(row.data)]);
 
   /// Name of the conversation, or null when it is gone.
   Future<ConversationLabel?> labelOf(String conversationId) async {
@@ -141,4 +179,37 @@ final conversationPreviewRepositoryProvider =
 /// Newest message per conversation id.
 final lastMessagesProvider = StreamProvider<Map<String, LastMessage>>(
   (ref) => ref.watch(conversationPreviewRepositoryProvider).watchLastMessages(),
+);
+
+final channelTimesProvider = StreamProvider<Map<String, DateTime>>(
+  (ref) => ref.watch(conversationPreviewRepositoryProvider).watchChannelTimes(),
+);
+
+final _waitingRowsProvider = StreamProvider<List<Message>>(
+  (ref) => ref.watch(conversationPreviewRepositoryProvider).watchWaiting(),
+);
+
+/// The conversations in which an own message hangs.
+class WaitingChats extends Notifier<Set<String>> {
+  @override
+  Set<String> build() {
+    final rows = ref.watch(_waitingRowsProvider).value ?? const [];
+    // Nothing is claimed before the state of the connection is known.
+    final connection = ref.watch(connectionStatusProvider).value;
+    final offline =
+        connection != null && connection != ConnectionStatus.connected;
+    final now = DateTime.now();
+    return {
+      for (final row in rows)
+        if (isHanging(row, now, offline: offline)) row.conversationId,
+    };
+  }
+
+  @override
+  bool updateShouldNotify(Set<String> previous, Set<String> next) =>
+      !setEquals(previous, next);
+}
+
+final waitingChatsProvider = NotifierProvider<WaitingChats, Set<String>>(
+  WaitingChats.new,
 );

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
@@ -24,6 +25,9 @@ void main() {
           lastMessagesProvider.overrideWith((ref) => Stream.value(const {})),
           groupsProvider.overrideWith((ref) => Stream.value(const [])),
           groupInvitesProvider.overrideWith((ref) => Stream.value(const [])),
+          channelTimesProvider.overrideWith((ref) => Stream.value(const {})),
+          unreadCountsProvider.overrideWith((ref) => Stream.value(const {})),
+          waitingChatsProvider.overrideWithBuild((ref, self) => const {}),
         ],
         child: const MaterialApp(home: HomeScreen()),
       ),
@@ -41,7 +45,7 @@ void main() {
 
     await publish(updateRequired: true);
     expect(find.text('Update required'), findsOneWidget);
-    expect(find.text('No channels yet'), findsOneWidget);
+    expect(find.text('No chats yet'), findsOneWidget);
     await publish(updateRequired: false);
     expect(find.text('Update required'), findsNothing);
   });
