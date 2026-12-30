@@ -3540,6 +3540,7 @@ class RedPandaLightClient implements RedPandaClient {
     String channelId,
     String content, {
     String? messageId,
+    int? sentAtMs,
   }) async {
     // Review G4: a send that stops early must not report the previous one.
     lastOwnRgbShape = OwnReplyPathShape.none;
@@ -3600,7 +3601,7 @@ class RedPandaLightClient implements RedPandaClient {
     // ratchet (MS03b): the AES-GCM key is the per-message key MK_n, not the
     // static K_enc.
     _dropSunsetReplyBlock(channelId);
-    final timestampMs = DateTime.now().millisecondsSinceEpoch;
+    final timestampMs = sentAtMs ?? DateTime.now().millisecondsSinceEpoch;
     ChannelMessage messageWith(ReverseGarlicBlock? reply) => ChannelMessage(
       messageId: messageIdBytes,
       timestampMs: timestampMs,
@@ -7970,6 +7971,7 @@ class RedPandaLightClient implements RedPandaClient {
               id: _hexEncode(channelMessage.messageId),
               content: channelMessage.content,
               receivedAtMs: item.receivedAtMs.toInt(),
+              sentAtMs: channelMessage.timestampMs,
               channelId: oh.channelId,
               viaSessionTag: viaSessionTag,
             ),
@@ -8406,6 +8408,8 @@ class RedPandaLightClient implements RedPandaClient {
     String groupId,
     String content, {
     String? messageId,
+    int? sentAtMs,
+    Set<String>? onlyMemberIds,
   }) async {
     final group = _groups[groupId];
     if (group == null) {
@@ -8439,7 +8443,7 @@ class RedPandaLightClient implements RedPandaClient {
     // skipped-key store.
     final channelMessage = ChannelMessage(
       messageId: messageIdBytes,
-      timestampMs: DateTime.now().millisecondsSinceEpoch,
+      timestampMs: sentAtMs ?? DateTime.now().millisecondsSinceEpoch,
       content: content,
     );
     final payload = await group.ledger.encrypt(channelMessage.encode());
@@ -8448,7 +8452,12 @@ class RedPandaLightClient implements RedPandaClient {
     _emitGroupState(group);
 
     try {
-      await _fanOutToGroup(group, payload, messageIdHex: messageIdHex);
+      await _fanOutToGroup(
+        group,
+        payload,
+        messageIdHex: messageIdHex,
+        onlyMemberIds: onlyMemberIds,
+      );
     } on GroupSendException catch (e) {
       // Attach the used message id: the retry MUST reuse it, otherwise the
       // members already reached would see the re-send as a new message.
@@ -8466,6 +8475,7 @@ class RedPandaLightClient implements RedPandaClient {
     _GroupState group,
     Uint8List payload, {
     String? messageIdHex,
+    Set<String>? onlyMemberIds,
   }) async {
     final activePeer = _sendablePeers.firstOrNull;
     if (activePeer == null) {
@@ -8478,6 +8488,7 @@ class RedPandaLightClient implements RedPandaClient {
     DepositException? tooLarge;
     for (final member in group.members) {
       if (member.memberIdHex == group.myMemberIdHex) continue;
+      if (onlyMemberIds?.contains(member.memberIdHex) == false) continue;
       try {
         await _sendToGroupMember(
           group,
@@ -9006,6 +9017,7 @@ class RedPandaLightClient implements RedPandaClient {
           id: _hexEncode(channelMessage.messageId),
           content: channelMessage.content,
           receivedAtMs: item.receivedAtMs.toInt(),
+          sentAtMs: channelMessage.timestampMs,
           channelId: group.groupId,
           senderMemberIdHex: result.senderMemberIdHex,
         ),
