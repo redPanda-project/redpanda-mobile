@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:math' show max;
+import 'dart:math' show Random, max;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
@@ -10,6 +10,7 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
+import 'package:redpanda/screens/chat/message_bubble.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/repositories/chat_state_repository.dart';
@@ -546,6 +547,15 @@ void main() {
 
     final jump = find.byTooltip('Jump to the newest message');
 
+    /// The distance from the newest message, set and laid out.
+    Future<void> scrollTo(WidgetTester tester, double distance) async {
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      position.jumpTo(position.minScrollExtent + distance);
+      await tester.pumpAndSettle();
+    }
+
     testWidgets('new messages do not move it and are counted; the button '
         'goes down', (tester) async {
       await fill();
@@ -585,15 +595,6 @@ void main() {
       expect(jump, findsNothing);
       await unmount(tester);
     });
-
-    /// The distance from the newest message, set and laid out.
-    Future<void> scrollTo(WidgetTester tester, double distance) async {
-      final position = tester
-          .state<ScrollableState>(find.byType(Scrollable).first)
-          .position;
-      position.jumpTo(position.minScrollExtent + distance);
-      await tester.pumpAndSettle();
-    }
 
     for (final count in [1, 3]) {
       testWidgets('$count replies stamped before the newest own message move '
@@ -657,6 +658,83 @@ void main() {
       await add('fresh', ago: Duration.zero);
       await tester.pumpAndSettle();
       expect(find.text('fresh').hitTestable(), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('a reply stamped before a tall newest message partly in view '
+        'leaves it where it is', (tester) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 600);
+      await add('tall${'\nmore' * 12}', ago: Duration.zero);
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 100);
+      final tall = find.textContaining('tall');
+      final before = tester.getTopLeft(tall);
+
+      await add('reply', ago: const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(tall), before);
+      await unmount(tester);
+    });
+
+    testWidgets('rows arriving anywhere never move the lowest message in '
+        'view', (tester) async {
+      final random = Random(7);
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final bubbles = find.byType(MessageBubble);
+
+      /// The bubble of [id], or the lowest one in view.
+      (int, Rect)? inView([int? id]) {
+        final view = tester.getRect(find.byType(CustomScrollView));
+        (int, Rect)? found;
+        for (final element in bubbles.evaluate()) {
+          final message = (element.widget as MessageBubble).message;
+          final box = element.renderObject! as RenderBox;
+          final rect = box.localToGlobal(Offset.zero) & box.size;
+          if (id != null) {
+            if (message.id == id) return (id, rect);
+          } else if (rect.overlaps(view) &&
+              (found == null || rect.bottom > found.$2.bottom)) {
+            found = (message.id, rect);
+          }
+        }
+        return found;
+      }
+
+      var checked = 0;
+      for (var step = 0; step < 100; step++) {
+        final range = position.maxScrollExtent - position.minScrollExtent;
+        // Mostly short moves, now and then a long one.
+        final distance = random.nextInt(5) == 0
+            ? random.nextDouble() * range
+            : (position.pixels -
+                      position.minScrollExtent +
+                      random.nextInt(600) -
+                      300)
+                  .clamp(0.0, range);
+        await scrollTo(tester, distance);
+        final read = jump.evaluate().isEmpty ? null : inView();
+        final minutes = random.nextInt(4) == 0
+            ? random.nextInt(2400)
+            : random.nextInt(90);
+        await add(
+          'r$step${'\nmore' * random.nextInt(6)}',
+          ago: Duration(minutes: minutes, seconds: random.nextInt(60)),
+        );
+        await tester.pumpAndSettle();
+        if (read == null) continue;
+        checked++;
+        expect(inView(read.$1)?.$2, read.$2, reason: 'step $step');
+      }
+      expect(checked, greaterThan(60));
       await unmount(tester);
     });
 

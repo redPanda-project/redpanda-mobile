@@ -6,6 +6,4 @@
 
 * 📄 **chat_avatar.dart** — `ChatAvatar`: rundes Kontakt- oder Gruppenbild, Farbe fest aus der Chat-Kennung.
 
-* 📄 **glass_backdrop.dart** — `GlassBackdrop`: getönter Farbverlauf hinter Screen-Inhalten.
-
-* 📄 **glass_surface.dart** — `GlassSurface`: Frosted-Glass-Chrome für schwebende Leisten.
+* 📄 **message_preview.dart** — Vorschautext einer Nachricht, gemeinsam für Übersicht und Einblendung.

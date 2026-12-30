@@ -4,10 +4,19 @@
 
 ## Dateien
 
-* 📄 **chat_screen.dart** — Haupt-Chat-UI (`ChatScreen`, ConsumerStatefulWidget).
-  Zeigt Nachrichten-Liste mit Auto-Scroll, Eingabefeld und Senden-Button.
-  Nutzt `messagesStreamProvider`, `channelProvider`, `dbProvider`.
-  AppBar mit Channel-Info und QR-Sharing-Button.
+* 📄 **chat_screen.dart** — Chat-Seite (`ChatScreen`): lädt Chat und Nachrichten,
+  hält Entwurf und Gelesen-Merker, setzt die Teile darunter zusammen.
+
+* 📄 **chat_header.dart** — Kopf mit Bild, Name, Zustand und Menü.
+
+* 📄 **message_list.dart** — Nachrichtenliste; hält die Leseposition, wenn Neues
+  eintrifft, und zeigt den Knopf „nach unten" mit der Zahl der neuen Nachrichten.
+
+* 📄 **message_bubble.dart** — Eine Nachricht mit Uhrzeit, Häkchen und Wartetext.
+
+* 📄 **chat_composer.dart** — Eingabefeld und Senden-Knopf.
+
+* 📄 **delivery_sheet.dart** — Einzelheiten zur Zustellung einer Nachricht.
 
 * 📄 **share_qr_dialog.dart** — Dialog-Widget (`ShareChannelDialog`, StatelessWidget)
   zum Anzeigen eines QR-Codes für Channel-Sharing. Zeigt QR-Code via `qr_flutter`
