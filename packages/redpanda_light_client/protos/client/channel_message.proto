@@ -48,6 +48,9 @@ message ChannelMessage {
   bytes pairing_nonce = 11;  // the number itself, 32 random bytes
   Picture picture = 12;              // content is its caption (1:1 only)
   PictureReport picture_report = 13; // never a chat message (1:1 only)
+  // The name the sender goes by (1:1 only). Never under the keys of the code
+  // itself: whoever has seen the code could read it.
+  string sender_name = 14;
 }
 
 // What a picture is, apart from where its bytes lie.
