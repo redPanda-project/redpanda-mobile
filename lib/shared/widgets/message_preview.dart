@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
+import 'package:redpanda/shared/app_theme.dart';
 
 /// Longest text taken into a one-line preview; the rest is cut anyway.
 const _maxPreviewChars = 200;
@@ -67,4 +68,26 @@ class LastMessagePreview extends ConsumerWidget {
     }
     return Text(line, maxLines: 1, overflow: TextOverflow.ellipsis);
   }
+}
+
+/// Subtitle of a row with a text typed but not sent.
+class DraftPreview extends StatelessWidget {
+  final String text;
+
+  const DraftPreview(this.text, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(
+          text: 'Draft: ',
+          style: TextStyle(color: AppColors.of(context).warn),
+        ),
+        TextSpan(text: singleLine(text)),
+      ],
+    ),
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+  );
 }

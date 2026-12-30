@@ -124,7 +124,8 @@ class ConversationPreviewRepository {
   static const String waitingQuery =
       'SELECT * FROM messages WHERE status IN (${MessageStatus.pending}, '
       '${MessageStatus.sent}, ${MessageStatus.failed}) '
-      'AND (status != ${MessageStatus.sent} OR retry_count > 0) '
+      'AND (status != ${MessageStatus.sent} '
+      'OR (retry_count > 0 AND last_retry_at IS NOT NULL)) '
       'AND direction = ${MessageDirection.outgoing} '
       'AND type = ${MessageType.text}';
 

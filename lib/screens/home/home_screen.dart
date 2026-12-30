@@ -94,6 +94,7 @@ class _ChatList extends ConsumerWidget {
     final added = ref.watch(channelTimesProvider).value ?? const {};
     final unread = ref.watch(unreadCountsProvider).value ?? const {};
     final waiting = ref.watch(waitingChatsProvider);
+    final drafts = ref.watch(draftsProvider).value ?? const {};
 
     /// What the chat is ordered by, and its row.
     (DateTime, int, Widget) entry({
@@ -114,7 +115,11 @@ class _ChatList extends ConsumerWidget {
           conversationId: id,
           label: label,
           isGroup: isGroup,
-          preview: state ?? LastMessagePreview(message: last),
+          preview:
+              state ??
+              (drafts[id] != null && (unread[id] ?? 0) == 0
+                  ? DraftPreview(drafts[id]!)
+                  : LastMessagePreview(message: last)),
           time: last?.time,
           unread: unread[id] ?? 0,
           waiting: !isOut && waiting.contains(id),

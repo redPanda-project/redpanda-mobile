@@ -5,11 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/screens/chat/chat_composer.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
-import 'package:redpanda/shared/widgets/glass_surface.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
@@ -281,8 +281,8 @@ void main() {
           ),
         );
     await pump(tester, chat);
-    expect(find.byIcon(Icons.access_time), findsNothing);
-    expect(find.byIcon(Icons.close), findsOneWidget);
+    expect(find.textContaining('Will be sent'), findsNothing);
+    expect(find.byIcon(Icons.error_outline), findsOneWidget);
     await unmount(tester);
   });
 
@@ -328,10 +328,7 @@ void main() {
     await seedGroup(db, isOut: true);
     await seedLine(db, '1', '{"by":"bob","removed":[["me","Me"]]}');
     await pump(tester, chat);
-    final notice = find.ancestor(
-      of: find.text('You were removed from this group'),
-      matching: find.byType(GlassSurface),
-    );
+    final notice = find.byType(OutNotice);
     expect(
       tester.getRect(find.text('Bob removed you')).bottom,
       lessThanOrEqualTo(tester.getRect(notice).top),
@@ -343,10 +340,7 @@ void main() {
     phone(tester);
     await seedGroup(db);
     await pump(tester, chat);
-    final composer = find.ancestor(
-      of: find.byType(TextField),
-      matching: find.byType(GlassSurface),
-    );
+    final composer = find.byType(ChatComposer);
     expect(
       tester.getRect(find.byType(Card)).bottom,
       lessThanOrEqualTo(tester.getRect(composer).top),

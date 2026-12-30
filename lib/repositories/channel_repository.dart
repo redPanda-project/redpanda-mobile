@@ -36,6 +36,9 @@ abstract class ChannelRepository {
   /// Whether [conversationId] is a code this device shows and nobody has used.
   Future<bool> isOwnUnusedCode(String conversationId);
 
+  /// The stored row of one 1:1 chat; null when there is none.
+  Stream<db.ChannelRow?> watchRow(String conversationId);
+
   /// Names a contact; an open code is a contact from then on.
   Future<void> setName(String conversationId, String name);
 }
@@ -122,6 +125,11 @@ class DriftChannelRepository implements ChannelRepository {
     final channelDataList = await _db.select(_db.channels).get();
     return channelDataList.map(_mapToDomain).toList();
   }
+
+  @override
+  Stream<db.ChannelRow?> watchRow(String conversationId) => (_db.select(
+    _db.channels,
+  )..where((t) => t.conversationId.equals(conversationId))).watchSingleOrNull();
 
   @override
   Stream<List<Channel>> watchChannels() {
@@ -251,3 +259,8 @@ final contactsProvider = Provider<AsyncValue<List<Channel>>>((ref) {
               ],
       );
 });
+
+final channelRowProvider = StreamProvider.family<db.ChannelRow?, String>(
+  (ref, conversationId) =>
+      ref.watch(channelRepositoryProvider).watchRow(conversationId),
+);

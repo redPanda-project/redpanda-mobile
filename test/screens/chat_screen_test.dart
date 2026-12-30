@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,9 +11,9 @@ import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
-import 'package:redpanda/shared/message_drafts.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/shared/providers.dart';
-import 'package:redpanda/shared/widgets/glass_surface.dart';
+import 'package:redpanda/screens/chat/chat_composer.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
@@ -120,13 +122,23 @@ void main() {
         of: find.text('newest'),
         matching: find.byType(GestureDetector),
       );
-      final composer = find.ancestor(
-        of: find.byType(TextField),
-        matching: find.byType(GlassSurface),
-      );
+      final composer = find.byType(ChatComposer);
       expect(
         tester.getTopLeft(composer).dy - tester.getBottomLeft(bubble.first).dy,
-        inInclusiveRange(16, 40),
+        inInclusiveRange(4, 24),
+      );
+      expect(
+        tester.view.physicalSize.height - tester.getBottomLeft(composer).dy,
+        max(inset, 8),
+      );
+
+      // The keyboard takes the place of the home indicator.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      tester.view.padding = FakeViewPadding.zero;
+      await tester.pump();
+      expect(
+        tester.view.physicalSize.height - tester.getBottomLeft(composer).dy,
+        308,
       );
 
       await unmount(tester);
@@ -158,7 +170,7 @@ void main() {
       await tester.pumpWidget(app());
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'sent text');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
 
       await reopen(tester);
@@ -170,80 +182,118 @@ void main() {
       await unmount(tester);
     });
 
-    testWidgets('another chat has its own draft', (tester) async {
+    Future<String?> stored(WidgetTester tester) =>
+        ChatStateRepository(db).draftOf(conversationUuid);
+
+    testWidgets('the draft is stored after a pause and survives a restart', (
+      tester,
+    ) async {
       await tester.pumpWidget(app());
       await tester.pump();
-      await tester.enterText(find.byType(TextField), 'for channel-1');
-      final container = ProviderScope.containerOf(
-        tester.element(find.byType(ChatScreen)),
-      );
+      await tester.enterText(find.byType(TextField), 'half a sentence');
+      expect(await stored(tester), isNull);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(await stored(tester), 'half a sentence');
 
-      expect(container.read(messageDraftsProvider), {
-        conversationUuid: 'for channel-1',
-      });
       await unmount(tester);
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      expect(find.text('half a sentence'), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('a sent text leaves no stored draft behind', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'gone');
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(await stored(tester), 'gone');
+
+      await tester.enterText(find.byType(TextField), 'gone now');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await unmount(tester);
+
+      expect(await stored(tester), isNull);
     });
   });
 
   group('ChatScreen message status icons (MS06 lifecycle)', () {
-    testWidgets('pending message shows a clock icon', (tester) async {
+    testWidgets('a new pending message says so, without a clock', (
+      tester,
+    ) async {
       await insertMessage('pending msg', MessageStatus.pending);
 
       await tester.pumpWidget(app());
       await tester.pump();
 
       expect(find.text('pending msg'), findsOneWidget);
-      expect(find.byIcon(Icons.access_time), findsOneWidget);
+      expect(find.text('Sending…'), findsOneWidget);
+      expect(find.byIcon(Icons.access_time), findsNothing);
 
       await unmount(tester);
     });
 
-    testWidgets('sent message shows an upward arrow icon', (tester) async {
-      await insertMessage('sent msg', MessageStatus.sent);
+    for (final (status, icon, label) in [
+      (MessageStatus.sent, Icons.arrow_upward, 'Sent'),
+      (MessageStatus.routed, Icons.check, 'In the mailbox'),
+      (MessageStatus.delivered, Icons.done_all, 'Delivered'),
+    ]) {
+      testWidgets('the mark "$label" and what it says aloud', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await insertMessage('a message', status);
 
-      await tester.pumpWidget(app());
-      await tester.pump();
+        await tester.pumpWidget(app());
+        await tester.pump();
 
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+        expect(find.byIcon(icon), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(label)), findsOneWidget);
 
-      await unmount(tester);
-    });
+        await unmount(tester);
+        semantics.dispose();
+      });
+    }
 
-    testWidgets('routed message (R-ACK) shows a single checkmark', (
+    testWidgets('a failed message shows an error icon and says so', (
       tester,
     ) async {
-      await insertMessage('routed msg', MessageStatus.routed);
-
-      await tester.pumpWidget(app());
-      await tester.pump();
-
-      expect(find.byIcon(Icons.check), findsOneWidget);
-
-      await unmount(tester);
-    });
-
-    testWidgets('delivered message (Channel-ACK) shows a blue double check', (
-      tester,
-    ) async {
-      await insertMessage('delivered msg', MessageStatus.delivered);
-
-      await tester.pumpWidget(app());
-      await tester.pump();
-
-      final icon = tester.widget<Icon>(find.byIcon(Icons.done_all));
-      expect(icon.color, equals(Colors.blue));
-
-      await unmount(tester);
-    });
-
-    testWidgets('failed message shows a red X icon', (tester) async {
       await insertMessage('failed msg', MessageStatus.failed);
 
       await tester.pumpWidget(app());
       await tester.pump();
 
-      final icon = tester.widget<Icon>(find.byIcon(Icons.close));
-      expect(icon.color, equals(Colors.red));
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+      expect(find.text('Not sent'), findsOneWidget);
+
+      await unmount(tester);
+    });
+
+    testWidgets('a run of waiting messages says it once, a retry in flight '
+        'keeps it', (tester) async {
+      for (final status in [MessageStatus.sent, MessageStatus.pending]) {
+        await db
+            .into(db.messages)
+            .insert(
+              MessagesCompanion.insert(
+                conversationId: conversationUuid,
+                content: 'waiting $status',
+                timestamp: DateTime.now(),
+                status: status,
+                type: 0,
+                retryCount: const Value(4),
+                lastRetryAt: Value(DateTime.now()),
+              ),
+            );
+      }
+
+      await tester.pumpWidget(app());
+      await tester.pump();
+
+      expect(
+        find.text('Will be sent when Test Channel is back'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.arrow_upward), findsNothing);
 
       await unmount(tester);
     });
@@ -313,6 +363,126 @@ void main() {
       );
       expect(_alignmentOf(tester, 'still mine'), equals(Alignment.centerRight));
 
+      await unmount(tester);
+    });
+  });
+
+  testWidgets('the menu of a contact', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+
+    for (final entry in [
+      'QR code',
+      'Change name',
+      'Status',
+      'Connection doctor',
+    ]) {
+      expect(find.text(entry), findsOneWidget);
+    }
+    expect(find.text('Group info'), findsNothing);
+
+    await unmount(tester);
+  });
+
+  testWidgets('a narrow phone with very large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await insertMessage('a longer message ' * 5, MessageStatus.delivered);
+    await insertMessage('waits', MessageStatus.pending);
+
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('waits'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await unmount(tester);
+  });
+
+  group('reading further up', () {
+    Future<void> add(
+      String content, {
+      required Duration ago,
+      int direction = MessageDirection.incoming,
+    }) => db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: conversationUuid,
+            content: content,
+            timestamp: DateTime.now().subtract(ago),
+            status: MessageStatus.received,
+            type: 0,
+            direction: Value(direction),
+          ),
+        );
+
+    /// Bubbles of different height.
+    Future<void> fill() async {
+      for (var i = 0; i < 40; i++) {
+        await add('line $i${'\nmore' * (i % 3)}', ago: Duration(hours: 40 - i));
+      }
+    }
+
+    final jump = find.byTooltip('Jump to the newest message');
+
+    testWidgets('new messages do not move it and are counted; the button '
+        'goes down', (tester) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      expect(jump, findsNothing);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      expect(jump, findsOneWidget);
+      final read = find.textContaining('line 3').hitTestable().first;
+      final before = tester.getTopLeft(read);
+      final text = tester.widget<Text>(read).data!;
+
+      await add('one\ntwo\nthree', ago: Duration.zero);
+      await add('four', ago: Duration.zero);
+      // Arrives late and belongs far up.
+      await add('late', ago: const Duration(hours: 100));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(find.text(text)), before);
+      expect(find.text('2'), findsOneWidget);
+
+      await tester.tap(jump);
+      await tester.pumpAndSettle();
+      expect(find.text('four'), findsOneWidget);
+      expect(jump, findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('at the bottom a new message just appears', (tester) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await add('fresh', ago: Duration.zero);
+      await tester.pumpAndSettle();
+      expect(find.text('fresh').hitTestable(), findsOneWidget);
+      expect(jump, findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('sending goes down', (tester) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'mine now');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(find.text('mine now').hitTestable(), findsOneWidget);
+      expect(jump, findsNothing);
       await unmount(tester);
     });
   });
@@ -439,7 +609,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'Hello!');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -461,7 +631,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'Will retry');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -508,7 +678,7 @@ void main() {
       container.read(messageSyncServiceProvider).start();
 
       await tester.enterText(find.byType(TextField), 'Mailbox full');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
       expect(find.byType(SnackBar), findsNothing);
@@ -544,7 +714,7 @@ void main() {
       ).read(messageSyncServiceProvider).start();
 
       await tester.enterText(find.byType(TextField), 'Mailbox full later');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -578,7 +748,7 @@ void main() {
       container.read(messageSyncServiceProvider).start();
 
       await tester.enterText(find.byType(TextField), 'Try once more');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
       await receiveMailboxFull(tester);
@@ -635,7 +805,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'Too large');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -671,7 +841,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'enqueue me');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 
@@ -794,7 +964,7 @@ void main() {
       await tester.pump();
 
       await tester.enterText(find.byType(TextField), 'no registration needed');
-      await tester.tap(find.byIcon(Icons.send));
+      await tester.tap(find.byTooltip('Send'));
       await tester.pump();
       await tester.pump();
 

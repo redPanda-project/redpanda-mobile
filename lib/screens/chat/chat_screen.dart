@@ -1,137 +1,34 @@
 import 'dart:async';
-import 'dart:math' show max;
 
-import 'package:drift/drift.dart' as drift;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
-import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/domain/waiting_text.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
-import 'package:redpanda/screens/contact/change_name_dialog.dart';
-import 'package:redpanda/services/contact_code_service.dart';
-import 'package:redpanda/screens/group/group_actions.dart';
+import 'package:redpanda/router.dart';
+import 'package:redpanda/screens/chat/chat_composer.dart';
+import 'package:redpanda/screens/chat/chat_header.dart';
+import 'package:redpanda/screens/chat/delivery_sheet.dart';
+import 'package:redpanda/screens/chat/message_bubble.dart';
+import 'package:redpanda/screens/chat/message_list.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
+import 'package:redpanda/screens/contact/change_name_dialog.dart';
+import 'package:redpanda/screens/group/group_actions.dart';
+import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
-import 'package:redpanda/router.dart';
-import 'package:redpanda/shared/message_drafts.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/page_on_top.dart';
 import 'package:redpanda/shared/providers.dart';
-import 'package:redpanda/shared/widgets/glass_backdrop.dart';
-import 'package:redpanda/shared/widgets/glass_surface.dart';
-
-/// Floating, blurred top bar (glass chrome): the message list scrolls
-/// beneath it (`extendBodyBehindAppBar`) instead of sitting under a flat
-/// opaque Material app bar.
-class _GlassChatTopBar extends StatelessWidget implements PreferredSizeWidget {
-  final Widget title;
-  final List<Widget> actions;
-
-  const _GlassChatTopBar({required this.title, required this.actions});
-
-  @override
-  Size get preferredSize => const Size.fromHeight(64);
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-        child: GlassSurface(
-          borderRadius: BorderRadius.circular(24),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            children: [
-              IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => Navigator.of(context).maybePop(),
-              ),
-              Expanded(child: title),
-              ...actions,
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Floating glass capsule replacing the flat, bordered compose bar.
-class _GlassComposer extends StatelessWidget {
-  final TextEditingController controller;
-  final VoidCallback onSend;
-
-  /// Gap below the composer on devices without a bottom inset.
-  static const double minBottomGap = 8;
-
-  const _GlassComposer({required this.controller, required this.onSend});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SafeArea(
-      minimum: const EdgeInsets.only(bottom: minBottomGap),
-      child: GlassSurface(
-        borderRadius: BorderRadius.circular(999),
-        padding: const EdgeInsets.fromLTRB(18, 4, 4, 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: controller,
-                decoration: const InputDecoration(
-                  hintText: "Type a message...",
-                  filled: false,
-                  border: InputBorder.none,
-                  isCollapsed: true,
-                ),
-                onSubmitted: (_) => onSend(),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                shape: BoxShape.circle,
-              ),
-              child: IconButton(
-                icon: Icon(Icons.send, color: scheme.onPrimary),
-                onPressed: onSend,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Takes the composer's place once this device is out of the group.
-class _OutNotice extends StatelessWidget {
-  final String text;
-
-  const _OutNotice(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      minimum: const EdgeInsets.only(bottom: 8),
-      child: GlassSurface(
-        borderRadius: BorderRadius.circular(999),
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        child: Text(text, textAlign: TextAlign.center),
-      ),
-    );
-  }
-}
+import 'package:redpanda_light_client/redpanda_light_client.dart'
+    show ConnectionStatus;
 
 class ChatScreen extends ConsumerStatefulWidget {
   final String conversationId;
@@ -144,9 +41,20 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen>
     with WidgetsBindingObserver {
+  static const _draftDelay = Duration(milliseconds: 500);
+
   final _messageController = TextEditingController();
   final _scroll = ScrollController();
+  final _list = GlobalKey<MessageListState>();
   late final GoRouter _router;
+  late final ChatStateRepository _chatState;
+
+  /// The composer's text as last seen, whether it was changed since this page
+  /// opened and whether that is still to be stored.
+  String _lastText = '';
+  bool _typed = false;
+  bool _draftDirty = false;
+  Timer? _draftTimer;
 
   /// Highest row id in the list, and the highest one already marked as read.
   int _latestId = 0;
@@ -163,19 +71,62 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .read(outboxServiceProvider)
         .attempts
         .listen(_reportAttempt);
-    _messageController.text =
-        ref.read(messageDraftsProvider)[widget.conversationId] ?? '';
-    _messageController.addListener(_saveDraft);
+    _chatState = ref.read(chatStateRepositoryProvider);
+    _messageController.addListener(_onText);
+    unawaited(_loadDraft());
     _router = ref.read(routerProvider);
     _router.routerDelegate.addListener(_onRoute);
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_markReadIfSeen);
   }
 
-  void _onRoute() => scheduleMicrotask(_markReadIfSeen);
+  Future<void> _loadDraft() async {
+    try {
+      final draft = await _chatState.draftOf(widget.conversationId);
+      // What was typed meanwhile wins.
+      if (!mounted || _typed || draft == null) return;
+      _lastText = draft;
+      _messageController.text = draft;
+    } catch (e) {
+      debugPrint('Loading the draft failed (${e.runtimeType})');
+    }
+  }
+
+  void _onText() {
+    final text = _messageController.text;
+    if (text == _lastText) return;
+    _lastText = text;
+    _typed = true;
+    _draftDirty = true;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(_draftDelay, _flushDraft);
+  }
+
+  void _flushDraft() {
+    _draftTimer?.cancel();
+    if (!_draftDirty) return;
+    _draftDirty = false;
+    _storeDraft(_messageController.text);
+  }
+
+  // Only the type of a failure is printed: its text would quote the draft.
+  void _storeDraft(String text) => unawaited(
+    _chatState.setDraft(widget.conversationId, text).catchError((Object e) {
+      debugPrint('Storing the draft failed (${e.runtimeType})');
+    }),
+  );
+
+  void _onRoute() => scheduleMicrotask(() {
+    if (!mounted) return;
+    if (!isOnTop(_router, '/chat/${widget.conversationId}')) _flushDraft();
+    _markReadIfSeen();
+  });
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => _markReadIfSeen();
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _flushDraft();
+    _markReadIfSeen();
+  }
 
   /// Messages count as read while they are in view: this page on top, the app
   /// in the foreground and the list at the newest one.
@@ -183,31 +134,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (!mounted || _latestId <= _readId) return;
     if (isInBackground(WidgetsBinding.instance.lifecycleState)) return;
     if (!isOnTop(_router, '/chat/${widget.conversationId}')) return;
-    // The list is reversed: the newest message is at offset 0.
-    if (_scroll.hasClients && _scroll.position.pixels > 40) return;
+    if (!MessageList.isAtNewest(_scroll)) return;
     final before = _readId;
     final shown = _latestId;
     _readId = shown;
     unawaited(
-      ref
-          .read(chatStateRepositoryProvider)
-          .markRead(widget.conversationId, upTo: shown)
-          .catchError((Object e) {
-            // Tried again with the next look at the list.
-            if (_readId == shown) _readId = before;
-            debugPrint('Marking as read failed (${e.runtimeType})');
-          }),
+      _chatState.markRead(widget.conversationId, upTo: shown).catchError((
+        Object e,
+      ) {
+        // Tried again with the next look at the list.
+        if (_readId == shown) _readId = before;
+        debugPrint('Marking as read failed (${e.runtimeType})');
+      }),
     );
   }
-
-  void _saveDraft() => ref
-      .read(messageDraftsProvider.notifier)
-      .set(widget.conversationId, _messageController.text);
 
   @override
   void dispose() {
     unawaited(_attemptSubscription.cancel());
-    _messageController.removeListener(_saveDraft);
+    _flushDraft();
+    _messageController.removeListener(_onText);
     _messageController.dispose();
     _router.routerDelegate.removeListener(_onRoute);
     WidgetsBinding.instance.removeObserver(this);
@@ -224,6 +170,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final content = _messageController.text.trim();
     if (content.isEmpty) return;
     _messageController.clear();
+    _draftTimer?.cancel();
+    _draftDirty = false;
+    _storeDraft('');
+    _list.currentState?.jumpToNewest();
 
     // T143: no sender id — an outgoing row's author is the local user by
     // definition (Messages.direction), so the user row is not looked up.
@@ -286,100 +236,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
-  /// Human-readable delivery state for the details sheet.
-  static String _statusLabel(Message msg, {required bool isOut}) {
-    switch (_shownStatus(msg, isOut: isOut)) {
-      case MessageStatus.pending:
-        return 'Waiting to send — retries automatically';
-      case MessageStatus.sent:
-        return 'Handed to the network, waiting for routing confirmation';
-      case MessageStatus.routed:
-        return "Stored in the recipient's mailbox";
-      case MessageStatus.delivered:
-        return "Delivered to the recipient's device";
-      case MessageStatus.failed:
-        if (isOut) return 'Not sent: you are no longer in this group';
-        if (msg.retryCount == tooLargeCount) return 'Too large to send';
-        if (DateTime.now().difference(msg.timestamp) > resendPeriod) {
-          return 'Not delivered within ${resendPeriod.inDays} days';
-        }
-        return 'Could not be delivered';
-      default:
-        return 'Unknown';
-    }
-  }
-
-  /// Bottom sheet with the delivery state of an own outgoing message:
-  /// status, attempt count, next automatic retry, and a manual "send again"
-  /// action for messages the queue has not confirmed yet.
-  void _showDeliveryDetails(Message msg) {
-    final isOut =
-        ref
-            .read(groupsProvider)
-            .value
-            ?.any((g) => g.groupId == widget.conversationId && g.isOut) ??
-        false;
-    final canRetry =
-        !isOut &&
-        (msg.status == MessageStatus.pending ||
-            msg.status == MessageStatus.failed);
-    final nextAttempt = msg.status == MessageStatus.pending
-        ? OutboxService.nextAttemptAt(msg)
-        : null;
-
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  _statusIcon(_shownStatus(msg, isOut: isOut)) ??
-                      const SizedBox.shrink(),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _statusLabel(msg, isOut: isOut),
-                      style: Theme.of(sheetContext).textTheme.titleSmall,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text('Sent: ${msg.timestamp}'),
-              if (msg.retryCount > 0) Text('Attempts: ${msg.retryCount + 1}'),
-              if (msg.lastRetryAt != null)
-                Text('Last attempt: ${msg.lastRetryAt}'),
-              if (nextAttempt != null)
-                Text(
-                  'Next automatic attempt: '
-                  '${nextAttempt.isBefore(DateTime.now()) ? 'due now' : nextAttempt}',
-                ),
-              if (canRetry) ...[
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Send again now'),
-                    onPressed: () {
-                      Navigator.of(sheetContext).pop();
-                      _retryNow(msg.id);
-                    },
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Future<void> _retryNow(int messageRowId) async {
     // The details sheet decides whether to offer "send again" from a
     // SNAPSHOT of the row; an ACK can land between rendering that button and
@@ -406,76 +262,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// Shared bubble body for both the solid (own) and glass (incoming)
-  /// message containers, so the two decorations wrap identical content.
-  Widget _bubbleContent(
-    BuildContext context,
-    String? senderName,
-    Message msg,
-    Widget? statusIcon,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (senderName != null)
-          Text(
-            senderName,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-          ),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Flexible(child: Text(msg.content)),
-            if (statusIcon != null) ...[const SizedBox(width: 6), statusIcon],
-          ],
-        ),
-      ],
-    );
-  }
-
-  /// Status icon for own outgoing messages (MS06 lifecycle: pending → sent
-  /// → routed (R-ACK) → delivered (Channel-ACK), or failed).
-  /// A message the app still tries looks waiting, also one an earlier
-  /// version had given up.
-  static int _shownStatus(Message msg, {required bool isOut}) =>
-      !isOut && isRevivable(msg, DateTime.now())
-      ? MessageStatus.pending
-      : msg.status;
-
-  Widget? _statusIcon(int status) {
-    switch (status) {
-      case MessageStatus.pending:
-        return const Icon(Icons.access_time, size: 14, color: Colors.grey);
-      case MessageStatus.sent:
-        return const Icon(Icons.arrow_upward, size: 14, color: Colors.grey);
-      case MessageStatus.routed:
-        return const Icon(Icons.check, size: 14, color: Colors.grey);
-      case MessageStatus.delivered:
-        return const Icon(Icons.done_all, size: 14, color: Colors.blue);
-      case MessageStatus.failed:
-        return const Icon(Icons.close, size: 14, color: Colors.red);
-      default:
-        return null;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    // Watch messages for this conversation
-    final messagesAsync = ref.watch(
-      messagesStreamProvider(widget.conversationId),
-    );
-    final channelAsync = ref.watch(channelProvider(widget.conversationId));
-    _latestId = (messagesAsync.value ?? const []).fold(
-      0,
-      (latest, msg) => max(latest, msg.id),
-    );
+    final id = widget.conversationId;
+    final messagesAsync = ref.watch(messagesStreamProvider(id));
+    final messages = messagesAsync.value ?? const <Message>[];
+    final channel = ref.watch(channelRowProvider(id)).value;
+    _latestId = messages.fold(0, (m, row) => row.id > m ? row.id : m);
     if (_latestId > _readId) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _markReadIfSeen());
     }
@@ -484,16 +277,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final group = ref
         .watch(groupsProvider)
         .value
-        ?.where((g) => g.groupId == widget.conversationId)
+        ?.where((g) => g.groupId == id)
         .firstOrNull;
     final groupMembers = group != null
-        ? ref.watch(groupMembersProvider(widget.conversationId)).value ??
-              const []
+        ? ref.watch(groupMembersProvider(id)).value ?? const []
         : const <GroupMemberRow>[];
     final groupNames =
-        (group != null
-            ? ref.watch(groupNamesProvider(widget.conversationId)).value
-            : null) ??
+        (group != null ? ref.watch(groupNamesProvider(id)).value : null) ??
         GroupNames(
           myMemberId: group?.myMemberId ?? '',
           members: {
@@ -506,18 +296,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final suggestSecondAdmin =
         group != null &&
         (ref.watch(suggestSecondAdminProvider(group.groupId)).value ?? false);
-    final left =
-        isOut &&
-        (ref.watch(groupLeftProvider(widget.conversationId)).value ?? false);
+    final left = isOut && (ref.watch(groupLeftProvider(id)).value ?? false);
+
+    // Unknown counts as connected: nothing is claimed before it is known.
+    final connection = ref.watch(connectionStatusProvider).value;
+    final connected =
+        connection == null || connection == ConnectionStatus.connected;
 
     // Warn when the Full Node evicted messages from our mailbox.
     ref.listen(mailboxOverflowProvider, (_, next) {
       final update = next.value;
       if (update == null) return;
-      if (update.channelId != null &&
-          update.channelId != widget.conversationId) {
-        return;
-      }
+      if (update.channelId != null && update.channelId != id) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -527,279 +317,135 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
     });
 
-    // T111: no network orchestration here. `build()` used to re-register the
-    // channel's keys on every rebuild — with a SUBSET of the arguments (no
-    // session tags, no pending RGB, no display name), which the worker-respawn
-    // projection then cached as the channel's whole state — and to trigger the
-    // T42 mailbox top-up. Channel state now has exactly one restore entry
-    // point (`MessageSyncService.registerChannel`, called on startup and when
-    // a channel is created/joined), and the worker owns its own mailbox
-    // redundancy in its poll cycle.
+    // T111: no network orchestration here. Channel state has one restore entry
+    // point (`MessageSyncService.registerChannel`), and the worker owns its own
+    // mailbox redundancy in its poll cycle.
 
-    final insets = MediaQuery.paddingOf(context);
-    final topInset = insets.top;
-    // The composer floats over the list and moves up by the bottom inset
-    // (home indicator; gone while the keyboard is open), so the list has to.
-    final bottomInset = max(insets.bottom, _GlassComposer.minBottomGap);
+    final now = DateTime.now();
+    final waiting = [
+      for (final msg in messages)
+        msg.direction == MessageDirection.outgoing &&
+                msg.type == MessageType.text
+            ? waitingText(
+                msg,
+                now: now,
+                connected: connected,
+                contact: group == null
+                    ? channel?.label ?? 'your contact'
+                    : null,
+                isOut: isOut,
+              )
+            : null,
+    ];
+
+    final String? status;
+    if (group != null) {
+      status = isOut
+          ? null
+          : group.isAdmin && GroupRepository.isKeyChangeStuck(group)
+          ? 'Last change not sent, see group info'
+          : group.keyEpoch == 0
+          ? 'Waiting to join…'
+          : groupMembers.length == 1
+          ? '1 member'
+          : '${groupMembers.length} members';
+    } else if (channel == null) {
+      status = null;
+    } else {
+      status = switch (connection) {
+        ConnectionStatus.offline || ConnectionStatus.disconnected => 'Offline',
+        ConnectionStatus.connecting || null => 'Connecting…',
+        ConnectionStatus.connected =>
+          knownCounterpartMailboxes(channel).isEmpty &&
+                  !messages.any((m) => m.direction == MessageDirection.incoming)
+              ? 'Waiting for your contact'
+              : 'Connected',
+      };
+    }
+
+    void openInfo() => context.push('/groups/$id/info');
 
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: _GlassChatTopBar(
-        title: group != null
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    group.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (!isOut)
-                    Text(
-                      group.isAdmin && GroupRepository.isKeyChangeStuck(group)
-                          ? 'Last change not sent, see group info'
-                          : group.keyEpoch == 0
-                          ? 'Waiting to join…'
-                          : groupMembers.length == 1
-                          ? '1 member'
-                          : '${groupMembers.length} members',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.normal,
-                      ),
-                    ),
-                ],
-              )
-            : channelAsync.when(
-                data: (channel) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(channel?.label ?? "Unknown"),
-                    const Text(
-                      "Private Channel",
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.normal,
-                      ),
-                    ),
-                  ],
-                ),
-                loading: () => const Text("Loading..."),
-                error: (_, _) => const Text("Chat"),
-              ),
-        actions: [
-          if (group != null)
-            IconButton(
-              icon: const Icon(Icons.info_outline),
-              onPressed: () =>
-                  context.push('/groups/${widget.conversationId}/info'),
-            )
-          else
-            IconButton(
-              icon: const Icon(Icons.monitor_heart_outlined),
-              tooltip: 'Channel status',
-              onPressed: () =>
-                  context.push('/channels/${widget.conversationId}/status'),
+      backgroundColor: AppColors.of(context).wall,
+      appBar: ChatHeader(
+        conversationId: id,
+        name: group?.label ?? channel?.label ?? '',
+        isGroup: group != null,
+        status: status,
+        textScaler: MediaQuery.textScalerOf(context),
+        onTap: group != null ? openInfo : null,
+        menu: {
+          if (group != null) 'Group info': openInfo,
+          if (group == null && channel != null) ...{
+            'QR code': () => _showQrCode(channel),
+            'Change name': () => showChangeNameDialog(
+              context,
+              ref.read(channelRepositoryProvider),
+              id,
+              channel.label,
             ),
-          if (group == null && channelAsync.value != null) ...[
-            IconButton(
-              icon: const Icon(Icons.edit_outlined),
-              tooltip: 'Change name',
-              onPressed: () => showChangeNameDialog(
-                context,
-                ref.read(channelRepositoryProvider),
-                widget.conversationId,
-                channelAsync.value!.label,
-              ),
-            ),
-            IconButton(
-              icon: const Icon(Icons.qr_code),
-              onPressed: () => _showQrCode(channelAsync.value!),
-            ),
-          ],
-        ],
+            'Status': () => context.push('/channels/$id/status'),
+            'Connection doctor': () => context.push('/channels/$id/doctor'),
+          },
+        },
       ),
-      body: GlassBackdrop(
-        // The notice takes its own room below the list: with large text it is
-        // taller than the composer, whose room the list keeps free.
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: Stack(
-                children: [
-                  messagesAsync.when(
-                    data: (messages) {
-                      // The suggestion sits below the newest message.
-                      final extra = suggestSecondAdmin ? 1 : 0;
-                      if (messages.isEmpty && extra == 0) {
-                        // Nothing to invite to where nothing can be written.
-                        return isOut
-                            ? const SizedBox.shrink()
-                            : const Center(child: Text("Say hi!"));
-                      }
-                      return ListView.builder(
-                        controller: _scroll,
-                        reverse:
-                            true, // Show newest at bottom (requires list to be reversed order)
-                        padding: EdgeInsets.fromLTRB(
-                          0,
-                          topInset + 76,
-                          0,
-                          isOut ? 8 : bottomInset + 80,
-                        ),
-                        itemCount: messages.length + extra,
-                        itemBuilder: (context, index) {
-                          if (index < extra) {
-                            return SecondAdminCard(
-                              groupId: widget.conversationId,
-                            );
-                          }
-                          final msg = messages[index - extra];
-                          if (msg.type == MessageType.groupChange) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 24,
-                                vertical: 4,
-                              ),
-                              child: Text(
-                                groupLineText(msg.content, groupNames),
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onSurfaceVariant,
-                                    ),
-                              ),
-                            );
-                          }
-                          // T114: the message says which way it went. This used
-                          // to be two heuristics (status for groups, `senderId !=
-                          // conversationId` for 1:1) over a field that meant three
-                          // different things depending on the row (dropped, T143).
-                          final isMe =
-                              msg.direction == MessageDirection.outgoing;
-
-                          final statusIcon = isMe
-                              ? _statusIcon(_shownStatus(msg, isOut: isOut))
-                              : null;
-                          // MS08: authenticated sender name for group messages.
-                          final senderName = !isMe && msg.senderMemberId != null
-                              ? groupNames.of(msg.senderMemberId!)
-                              : null;
-
-                          return Align(
-                            alignment: isMe
-                                ? Alignment.centerRight
-                                : Alignment.centerLeft,
-                            child: GestureDetector(
-                              onTap: isMe
-                                  ? () => _showDeliveryDetails(msg)
-                                  : null,
-                              child: Container(
-                                margin: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 4,
-                                ),
-                                decoration: isMe
-                                    ? BoxDecoration(
-                                        color: AppColors.of(context).mine,
-                                        borderRadius: BorderRadius.circular(16),
-                                      )
-                                    : null,
-                                padding: isMe
-                                    ? const EdgeInsets.all(12)
-                                    : EdgeInsets.zero,
-                                child: isMe
-                                    ? _bubbleContent(
-                                        context,
-                                        senderName,
-                                        msg,
-                                        statusIcon,
-                                      )
-                                    : GlassSurface(
-                                        borderRadius: BorderRadius.circular(16),
-                                        padding: const EdgeInsets.all(12),
-                                        blurSigma: 16,
-                                        tint: Theme.of(
-                                          context,
-                                        ).colorScheme.surfaceContainerHighest,
-                                        child: _bubbleContent(
-                                          context,
-                                          senderName,
-                                          msg,
-                                          statusIcon,
-                                        ),
-                                      ),
-                              ),
-                            ),
-                          );
-                        },
-                      );
-                    },
-                    loading: () =>
-                        const Center(child: CircularProgressIndicator()),
-                    error: (e, s) {
-                      debugPrint('Loading the messages failed: $e');
-                      return const Center(
-                        child: Text('Could not load the messages.'),
-                      );
-                    },
-                  ),
-                  if (!isOut)
-                    Positioned(
-                      left: 12,
-                      right: 12,
-                      bottom: 0,
-                      child: _GlassComposer(
-                        controller: _messageController,
-                        onSend: _sendMessage,
-                      ),
-                    ),
-                ],
+      bottomNavigationBar: ChatBottomBar(
+        child: isOut
+            ? OutNotice(groupOutText(left: left))
+            : ChatComposer(
+                controller: _messageController,
+                onSend: _sendMessage,
               ),
-            ),
-            if (isOut)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: _OutNotice(groupOutText(left: left)),
-              ),
-          ],
-        ),
+      ),
+      body: messagesAsync.when(
+        data: (_) {
+          if (messages.isEmpty && !suggestSecondAdmin) {
+            // Nothing to invite to where nothing can be written.
+            return isOut
+                ? const SizedBox.shrink()
+                : const Center(child: Text('Say hi!'));
+          }
+          return MessageList(
+            key: _list,
+            controller: _scroll,
+            onJumped: _markReadIfSeen,
+            messages: messages,
+            groupNames: groupNames,
+            footer: suggestSecondAdmin ? SecondAdminCard(groupId: id) : null,
+            bubble: (index) {
+              final msg = messages[index];
+              // T114: the message says which way it went.
+              final isMine = msg.direction == MessageDirection.outgoing;
+              final text = waiting[index];
+              return MessageBubble(
+                message: msg,
+                isMine: isMine,
+                // MS08: authenticated sender name for group messages.
+                senderName: !isMine && msg.senderMemberId != null
+                    ? groupNames.of(msg.senderMemberId!)
+                    : null,
+                waiting: text,
+                // Once per run of messages waiting for the same.
+                showWaiting: index == 0 || waiting[index - 1] != text,
+                onTap: isMine
+                    ? () => showDeliveryDetails(
+                        context,
+                        msg,
+                        isOut: isOut,
+                        waiting: text,
+                        onRetry: () => _retryNow(msg.id),
+                      )
+                    : null,
+              );
+            },
+          );
+        },
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, s) {
+          debugPrint('Loading the messages failed (${e.runtimeType})');
+          return const Center(child: Text('Could not load the messages.'));
+        },
       ),
     );
   }
 }
-
-final messagesStreamProvider = StreamProvider.family<List<Message>, String>((
-  ref,
-  conversationId,
-) {
-  final db = ref.watch(dbProvider);
-  return (db.select(db.messages)
-        ..where((t) => t.conversationId.equals(conversationId))
-        ..orderBy([
-          (t) => drift.OrderingTerm(
-            expression: t.timestamp,
-            mode: drift.OrderingMode.desc,
-          ),
-          // Times are stored in seconds; several lines can share one.
-          (t) => drift.OrderingTerm.desc(t.id),
-        ]))
-      .watch();
-});
-
-final channelProvider = StreamProvider.family<ChannelRow?, String>((
-  ref,
-  conversationId,
-) {
-  final db = ref.watch(dbProvider);
-  return (db.select(
-    db.channels,
-  )..where((t) => t.conversationId.equals(conversationId))).watchSingleOrNull();
-});
