@@ -31,25 +31,43 @@ class MessageRepository {
 
   /// Inserts a locally composed outgoing message with status pending.
   /// Returns the database row id.
+  ///
+  /// Returns 0, storing nothing, for a removed chat.
   Future<int> insertOutgoing({
     required String conversationId,
     required String content,
     String? messageId,
   }) {
-    return _db
-        .into(_db.messages)
-        .insert(
-          MessagesCompanion.insert(
-            conversationId: conversationId,
-            content: content,
-            timestamp: now(),
-            status: MessageStatus.pending,
-            type: 0,
-            direction: const drift.Value(MessageDirection.outgoing),
-            messageId: drift.Value(messageId),
-          ),
-        );
+    return _db.transaction(() async {
+      if (await _isRemoved(conversationId)) return 0;
+      return _db
+          .into(_db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: conversationId,
+              content: content,
+              timestamp: now(),
+              status: MessageStatus.pending,
+              type: 0,
+              direction: const drift.Value(MessageDirection.outgoing),
+              messageId: drift.Value(messageId),
+            ),
+          );
+    });
   }
+
+  /// Chats this device removed in this run of the app.
+  final Set<String> _removed = {};
+
+  void noteRemoved(String conversationId) => _removed.add(conversationId);
+
+  /// Removed and not added again.
+  Future<bool> _isRemoved(String conversationId) async =>
+      _removed.contains(conversationId) &&
+      await (_db.select(_db.channels)
+                ..where((c) => c.conversationId.equals(conversationId)))
+              .getSingleOrNull() ==
+          null;
 
   /// Inserts a fetched message unless one with the same sender [messageId]
   /// already exists **in the same [conversationId]**. Returns true if the
@@ -413,11 +431,13 @@ class MessageRepository {
           .go();
 
   /// [memberId] is alive.
-  Future<void> noteHeard(String conversationId, String memberId) => _setMarks(
-    conversationId,
-    _heard,
-    {memberId: now().millisecondsSinceEpoch},
-  );
+  Future<void> noteHeard(String conversationId, String memberId) =>
+      _db.transaction(() async {
+        if (await _isRemoved(conversationId)) return;
+        await _setMarks(conversationId, _heard, {
+          memberId: now().millisecondsSinceEpoch,
+        });
+      });
 
   /// Marks a message `sent` and stamps [Messages.lastRetryAt] with the
   /// current time (TD002/T51): [requeueStaleSent] uses that stamp as "since
@@ -431,6 +451,28 @@ class MessageRepository {
       MessageStatus.sent,
       lastRetryAt: drift.Value(now()),
     );
+  }
+
+  /// Puts the own messages of [conversationId] which were handed to the
+  /// network and not confirmed back to new, to be sent again at once: the
+  /// contact may no longer be able to read them. The one exception to
+  /// [MessageLifecycle].
+  Future<void> requeueUnconfirmed(String conversationId) async {
+    await (_db.update(_db.messages)..where(
+          (t) =>
+              t.conversationId.equals(conversationId) &
+              t.direction.equals(MessageDirection.outgoing) &
+              (t.status.equals(MessageStatus.routed) |
+                  (t.status.equals(MessageStatus.sent) &
+                      t.lastRetryAt.isNotNull())),
+        ))
+        .write(
+          const MessagesCompanion(
+            status: drift.Value(MessageStatus.pending),
+            retryCount: drift.Value(0),
+            lastRetryAt: drift.Value(null),
+          ),
+        );
   }
 
   /// Safety net (TD002/T51): re-queues messages that have sat in `sent` for

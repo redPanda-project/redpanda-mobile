@@ -374,6 +374,18 @@ class CmdUnregisterGroup extends IsolateCommand {
   CmdUnregisterGroup(this.groupId);
 }
 
+/// Forgets a 1:1 channel; answered with [EventChannelRemoved]. Without a
+/// worker nothing is sent: the next one is not told about the channel, and a
+/// queued copy would remove a channel added again meanwhile.
+class CmdRemoveChannel extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+
+  final int removalId;
+  final String channelId;
+  CmdRemoveChannel(this.removalId, this.channelId);
+}
+
 /// Sends a group message (MS08); answered with [EventMessageSent] /
 /// [EventMessageSendFailed] like a 1:1 send.
 class CmdSendGroupMessage extends IsolateCommand {
@@ -447,6 +459,20 @@ class CmdRetryPendingRotations extends IsolateCommand {
     this.storedEpoch,
     this.storedRevision,
   });
+}
+
+/// Sends a message of the comparison of words; answered with
+/// [EventGroupOpDone] like the other operations without a result.
+class CmdSendPairing extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.queuedUntilWorkerReady;
+
+  @override
+  final int requestId;
+  final String channelId;
+  final List<int>? commit;
+  final List<int>? nonce;
+  CmdSendPairing(this.requestId, this.channelId, {this.commit, this.nonce});
 }
 
 /// Sends a group handshake over a 1:1 channel (MS08, Decision 8); answered
@@ -639,6 +665,10 @@ class EventGroupOpDone extends IsolateEvent {
   /// Set when the group was not registered ([GroupNotRegisteredException]).
   final String? unregisteredGroupId;
 
+  /// Set when a [CmdSendPairing] failed ([PairingSendException]): its channel
+  /// and whether the message had been encrypted.
+  final ({String channelId, bool encrypted})? pairing;
+
   EventGroupOpDone(
     this.requestId, {
     this.error,
@@ -647,6 +677,7 @@ class EventGroupOpDone extends IsolateEvent {
     this.tooLargeMemberCount,
     this.change,
     this.unregisteredGroupId,
+    this.pairing,
   });
 }
 
@@ -662,4 +693,10 @@ class EventGroupOpDone extends IsolateEvent {
 class EventStateUpdate extends IsolateEvent {
   final StateUpdate update;
   EventStateUpdate(this.update);
+}
+
+/// The state of the channel of [CmdRemoveChannel] is gone.
+class EventChannelRemoved extends IsolateEvent {
+  final int removalId;
+  EventChannelRemoved(this.removalId);
 }

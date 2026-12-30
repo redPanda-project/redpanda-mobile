@@ -48,6 +48,19 @@ class RegistrationRejectedException implements Exception {
   String toString() => 'RegistrationRejectedException($statusName)';
 }
 
+/// A message of the comparison of words did not go out. With [encrypted]
+/// false nothing was encrypted, so the ratchet has not moved.
+class PairingSendException implements Exception {
+  final String channelId;
+  final String message;
+  final bool encrypted;
+
+  PairingSendException(this.channelId, this.message, {this.encrypted = false});
+
+  @override
+  String toString() => 'PairingSendException($channelId): $message';
+}
+
 /// A send could not be handed to the network because the channel's
 /// counterpart OH mailbox id is not (yet) known.
 ///

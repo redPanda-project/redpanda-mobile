@@ -38,5 +38,7 @@ Mailbox-Anfragen, Id einer neuen Mailbox, einige Message-Ids), von `rendezvous_t
 * 📄 **oh_keypair.dart** — `OHKeypair`: Ed25519-Keypair zum Signieren von OH-Register/Fetch/Ack (MS03).
 
 * 📄 **ratchet.dart** — `RatchetSession`, `RatchetStateUpdate`: Double-Ratchet-Zustand je Kanal (MS03b).
+* 📄 **pairing.dart** — `PairingState`, `PairingMessage`, `PairingResult`: Wortvergleich nach dem Koppeln (commit, Zahl, Zahl) über dem Ratchet, rein und ohne I/O; die Bindung an den ersten Ratchet-Schritt steht in `ratchet.dart` (`toStored`/`bindingOf`).
+* 📄 **pairing_words.dart** — `pairingWords`: die 2048 englischen BIP-39-Wörter (MIT-Lizenz), fest.
 
 * 📄 **rendezvous_manager.dart** — `RendezvousManager`: T44-Rendezvous-Zustand und Record-Builder (Publish/Refresh/Recovery).

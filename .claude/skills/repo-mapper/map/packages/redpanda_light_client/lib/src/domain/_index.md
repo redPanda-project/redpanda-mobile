@@ -28,6 +28,7 @@
 * 📄 **oh_mailbox_update.dart** — `OhMailboxUpdate`: Cursor-/Expiry-Änderung eines eigenen OHs.
 
 * 📄 **oh_registration.dart** — `OHRegistration`: registrierter eigener Outbound Handle.
+* 📄 **pairing_received.dart** — `PairingReceived`: eingegangene Nachricht des Wortvergleichs (nach dem Ratchet-Stand desselben Abrufs).
 
 * 📄 **rendezvous_state_update.dart** — `RendezvousStateUpdate`: T44-Rendezvous-Merge-Zustand eines Kanals.
 
@@ -35,6 +36,6 @@
 
 * 📄 **routing_ack.dart** — `RoutingAck`, `RoutingAckUpdate`, `ChannelAckUpdate` (MS06).
 
-* 📄 **send_exceptions.dart** — `DepositException`, `RateLimitException`, `UnknownCounterpartException` (MS02b).
+* 📄 **send_exceptions.dart** — `DepositException`, `RateLimitException`, `UnknownCounterpartException` (MS02b), `PairingSendException`.
 
 * 📄 **state_update.dart** — `StateUpdate`-Basistyp des einen State-Kanals (`stateUpdates`), dazu `NodeScoreUpdate`, `OwnOhSetUpdate`.

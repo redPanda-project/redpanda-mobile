@@ -290,6 +290,12 @@ class FakeRedPandaClient implements RedPandaClient {
   }
 
   @override
+  Future<void> removeChannel(String channelId) async =>
+      removedChannels.add(channelId);
+
+  final removedChannels = <String>[];
+
+  @override
   void unregisterGroup(String groupId) {
     unregisteredGroups.add(groupId);
   }
@@ -371,6 +377,23 @@ class FakeRedPandaClient implements RedPandaClient {
     if (error != null) throw error;
     retriedRotations.add(groupId);
     retriedEpochs.add(storedEpoch);
+  }
+
+  final List<({String channelId, List<int>? commit, List<int>? nonce})>
+  sentPairings = [];
+
+  /// When set, [sendPairing] throws this error instead of succeeding.
+  Object? pairingError;
+
+  @override
+  Future<void> sendPairing(
+    String channelId, {
+    List<int>? commit,
+    List<int>? nonce,
+  }) async {
+    final error = pairingError;
+    if (error != null) throw error;
+    sentPairings.add((channelId: channelId, commit: commit, nonce: nonce));
   }
 
   @override

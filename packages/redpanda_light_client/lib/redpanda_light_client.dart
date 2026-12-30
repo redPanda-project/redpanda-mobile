@@ -36,6 +36,7 @@ export 'src/domain/group_state.dart';
 export 'src/domain/loopback_result.dart';
 export 'src/domain/oh_descriptor.dart';
 export 'src/domain/oh_registration.dart';
+export 'src/domain/pairing_received.dart';
 export 'src/domain/oh_fetch_status.dart';
 export 'src/domain/oh_mailbox_update.dart';
 export 'src/domain/counterpart_oh_update.dart';
@@ -57,6 +58,7 @@ export 'src/crypto/group_ledger.dart'
 export 'src/crypto/group_lines.dart';
 export 'src/crypto/message_crypto_v3.dart';
 export 'src/crypto/message_crypto_v4.dart';
+export 'src/crypto/pairing.dart';
 export 'src/crypto/ratchet.dart';
 export 'src/generated/commands.pb.dart';
 export 'src/generated/outbound.pb.dart' hide RoutingAck;

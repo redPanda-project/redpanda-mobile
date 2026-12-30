@@ -32,8 +32,9 @@ class WorkerReplayState {
   final Map<String, CmdRestoreOutboundHandle> _handles = {};
   final Map<String, CmdRegisterGroup> _groups = {};
 
-  /// Groups that were left; a late update must not bring their mailboxes back.
-  final Set<String> _forgottenGroups = {};
+  /// Groups that were left and channels that were removed; a late update must
+  /// not bring them back.
+  final Set<String> _forgotten = {};
 
   /// T44 rendezvous merge state per channel id (TD117), fed from
   /// [RendezvousStateUpdate] — serialized exactly as the worker exported it.
@@ -93,6 +94,7 @@ class WorkerReplayState {
   /// applies (`RedPandaLightClient.addChannelKeys`): what is already known
   /// wins, and a re-registration may only fill gaps.
   void recordChannelKeys(CmdAddChannelKeys cmd) {
+    _forgotten.remove(cmd.channelId);
     final old = _channels[cmd.channelId];
     if (old == null) {
       _channels[cmd.channelId] = cmd;
@@ -133,8 +135,19 @@ class WorkerReplayState {
     );
   }
 
-  /// Whether [forgetGroup] was called and the group not joined again.
-  bool isForgotten(String? channelId) => _forgottenGroups.contains(channelId);
+  /// Whether [forgetGroup] or [forgetChannel] was called and the id not
+  /// recorded again.
+  bool isForgotten(String? channelId) => _forgotten.contains(channelId);
+
+  /// Drops a 1:1 channel, as `removeChannel` does in the worker. The mailboxes
+  /// of a group with the same id are left alone.
+  void forgetChannel(String channelId) {
+    _channels.remove(channelId);
+    _rendezvousMergeState.remove(channelId);
+    if (_groups.containsKey(channelId)) return;
+    _forgotten.add(channelId);
+    _handles.removeWhere((_, cmd) => cmd.channelId == channelId);
+  }
 
   void recordOutboundHandle(CmdRestoreOutboundHandle cmd) =>
       _handles[HEX.encode(cmd.ohId)] = cmd;
@@ -145,7 +158,7 @@ class WorkerReplayState {
   /// Follows the precedence of `RedPandaLightClient.registerGroup`: a known
   /// group is only replaced while it has no key and the identity differs.
   void recordGroup(CmdRegisterGroup cmd) {
-    _forgottenGroups.remove(cmd.registration.groupId);
+    _forgotten.remove(cmd.registration.groupId);
     final old = _groups[cmd.registration.groupId]?.registration;
     if (old != null &&
         (old.keyEpoch > 0 ||
@@ -161,7 +174,7 @@ class WorkerReplayState {
   bool forgetGroup(String groupId) {
     _groups.remove(groupId);
     if (_channels.containsKey(groupId)) return false;
-    _forgottenGroups.add(groupId);
+    _forgotten.add(groupId);
     _handles.removeWhere((_, cmd) => cmd.channelId == groupId);
     return true;
   }
@@ -235,7 +248,7 @@ class WorkerReplayState {
         // (No producer emits an empty set today — `_emitOwnOhSet` only fires
         // after a successful registration — but the mirror rule is what makes
         // the cache safe.)
-        if (_forgottenGroups.contains(channelId)) return;
+        if (_forgotten.contains(channelId)) return;
         if (channelId != null) {
           _handles.removeWhere((_, cmd) => cmd.channelId == channelId);
         }
@@ -255,6 +268,7 @@ class WorkerReplayState {
         // TD117: the newest snapshot wins wholesale — the worker merges
         // newest-wins per participant before publishing it, so the last one
         // seen is by construction the most complete.
+        if (_forgotten.contains(channelId)) return;
         _rendezvousMergeState[channelId] = mergeStateJson;
       case NodeScoreUpdate(:final scores):
         _nodeScores = scores;
