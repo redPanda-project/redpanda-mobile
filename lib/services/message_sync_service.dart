@@ -10,7 +10,9 @@ import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/crypto_state_store.dart';
+import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -57,6 +59,9 @@ class MessageSyncService {
   /// write to the `Channels` table (the ratchet state is written per message).
   final Set<String> _registeredChannelIds = {};
 
+  /// Contacts being removed: nothing registers them meanwhile.
+  final Set<String> _removing = {};
+
   /// The ONE persistence chain (T110): every state update is written in
   /// emission order. Replaces the four per-kind future chains (ratchet,
   /// garlic, node scores, group state) and the fire-and-forget writes for
@@ -81,8 +86,16 @@ class MessageSyncService {
     this._outboundHandles,
     this._db,
     this._groups,
-    this._outbox,
-  );
+    this._outbox, {
+    this.dismissInvite,
+    this.onContactRemoved,
+  });
+
+  /// Drops an invite of a removed contact, as dismissing it does.
+  final Future<void> Function(String groupId)? dismissInvite;
+
+  /// Drops what the UI keeps about a removed contact.
+  final void Function(String conversationId)? onContactRemoved;
 
   /// Mailbox overflow warnings; the chat UI surfaces these to the user.
   Stream<OhMailboxUpdate> get overflowEvents => _overflowController.stream;
@@ -215,6 +228,110 @@ class MessageSyncService {
     await _persistPending;
   }
 
+  /// Removes the 1:1 contact [conversationId] with everything stored for it;
+  /// groups shared with the contact stay.
+  ///
+  /// The network client forgets the channel first. The rows go in the
+  /// persistence chain, behind what it reported before, so that none of that
+  /// can reach a channel added again under the same id.
+  Future<void> removeContact(String conversationId) async {
+    _removing.add(conversationId);
+    var invitedTo = <String>[];
+    try {
+      try {
+        await _client.removeChannel(conversationId);
+      } on TimeoutException {
+        // The client no longer counts the channel as its own and the worker
+        // drops it when it gets there.
+        debugPrint('MessageSyncService: no answer to a channel removal');
+      }
+      final deleted = _persistPending.then((_) async {
+        try {
+          invitedTo = await _delete(conversationId);
+        } catch (_) {
+          // In the chain: behind it, the row holds the newest state.
+          await _giveBack(conversationId);
+          rethrow;
+        }
+      });
+      _persistPending = deleted.catchError((Object _) {});
+      await deleted;
+    } finally {
+      _removing.remove(conversationId);
+    }
+    onContactRemoved?.call(conversationId);
+    for (final groupId in invitedTo) {
+      try {
+        await dismissInvite?.call(groupId);
+      } catch (e) {
+        debugPrint('Dropping an invite failed (${e.runtimeType})');
+      }
+    }
+  }
+
+  /// Hands a channel whose rows could not be deleted to the client again.
+  Future<void> _giveBack(String id) async {
+    _removing.remove(id);
+    _registeredChannelIds.remove(id);
+    try {
+      await registerChannel(id);
+      for (final row in await _outboundHandles.getValidAndRecentlyExpired()) {
+        if (row.conversationId != id) continue;
+        await _client.restoreOutboundHandle(
+          await _outboundHandles.toRegistration(row),
+        );
+      }
+    } catch (e) {
+      debugPrint('Restoring the channel failed (${e.runtimeType})');
+    }
+  }
+
+  /// Returns the groups the contact had invited to.
+  Future<List<String>> _delete(String id) async {
+    var invitedTo = <String>[];
+    _messages.noteRemoved(id);
+    await _outboundHandles.forgetConversation(
+      id,
+      alsoDelete: () async {
+        final invites = await (_db.select(
+          _db.groupInvites,
+        )..where((t) => t.conversationId.equals(id))).get();
+        invitedTo = [for (final invite in invites) invite.groupId];
+        await (_db.delete(
+          _db.messages,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.messageReceipts,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.sessionTags,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.chatStates,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.groupInvites,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.unsentInvites,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.channels,
+        )..where((t) => t.conversationId.equals(id))).go();
+        return true;
+      },
+    );
+    _outbox.forgetConversation(id);
+    _registeredChannelIds.remove(id);
+    return invitedTo;
+  }
+
+  Future<bool> _hasChannel(String id) async =>
+      await (_db.select(
+        _db.channels,
+      )..where((c) => c.conversationId.equals(id))).getSingleOrNull() !=
+      null;
+
   /// Persists a fetched message unless it was already stored (dedup via
   /// network-level message id — covers re-deliveries after failed AckFetch).
   Future<void> handleIncomingMessage(DecryptedMessage msg) async {
@@ -226,8 +343,10 @@ class MessageSyncService {
     var stored = false;
     await _db.transaction(() async {
       // T251: a group message can still be on its way when the group is left.
-      if (msg.senderMemberIdHex != null &&
-          !await _groups.isGroup(conversationId)) {
+      if (msg.senderMemberIdHex != null
+          ? !await _groups.isGroup(conversationId)
+          // nor is anything of a removed contact
+          : !await _hasChannel(conversationId)) {
         return;
       }
       stored = await _messages.insertIncomingIfNew(
@@ -283,10 +402,16 @@ class MessageSyncService {
     if (update.handles.isEmpty) return;
     final conversationId = update.channelId;
     if (conversationId == null) return;
-    await _outboundHandles.replaceAllForConversation(
-      conversationId,
-      update.handles,
-    );
+    await _db.transaction(() async {
+      if (!await _hasChannel(conversationId) &&
+          !await _groups.isGroup(conversationId)) {
+        return;
+      }
+      await _outboundHandles.replaceAllForConversation(
+        conversationId,
+        update.handles,
+      );
+    });
   }
 
   /// Persists the partner's full mailbox set announced in-band via `oh_update`
@@ -313,6 +438,7 @@ class MessageSyncService {
   /// like the ratchet state, this never leaves the device.
   Future<void> handleGarlicSessionUpdate(GarlicSessionUpdate update) async {
     await _db.transaction(() async {
+      if (!await _hasChannel(update.channelId)) return;
       await (_db.delete(
         _db.sessionTags,
       )..where((t) => t.conversationId.equals(update.channelId))).go();
@@ -449,6 +575,7 @@ class MessageSyncService {
   /// worker's restore call — with the COMPLETE argument set. Anything that
   /// registers a channel with fewer arguments is a bug, not an optimization.
   void _registerChannel(ChannelRow channel, Map<String, int> sessionTags) {
+    if (_removing.contains(channel.conversationId)) return;
     _registeredChannelIds.add(channel.conversationId);
     // T234: with the auth key also for rows that only have the single-target
     // columns; it tells the client which form the mailbox has.
@@ -506,6 +633,10 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     ref.watch(dbProvider),
     ref.watch(groupRepositoryProvider),
     ref.watch(outboxServiceProvider),
+    dismissInvite: (groupId) =>
+        ref.read(groupServiceProvider).dismissInvite(groupId),
+    onContactRemoved: (id) =>
+        ref.read(channelFetchInfoProvider.notifier).forget(id),
   );
   ref.onDispose(service.disposeCryptoState);
   return service;

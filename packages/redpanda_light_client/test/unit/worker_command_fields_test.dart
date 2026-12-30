@@ -118,6 +118,7 @@ class _RecordingClient implements RedPandaLightClient {
       case 'restoreOutboundHandle':
       case 'rotateGroupKey':
       case 'retryPendingRotations':
+      case 'removeChannel':
       case 'sendGroupHandshake':
       case 'sendGroupInfoUpdate':
         return Future<void>.value();
@@ -761,6 +762,21 @@ void main() {
           'groupId': changed.positional.first,
           'intent': (changed.positional.last as GroupIntent).toJson(),
         },
+      );
+
+      check<CmdRemoveChannel>(
+        {'removalId': true},
+        {
+          'removalId': await client
+              .removeChannel('chan-remove')
+              .then((_) => true)
+              .timeout(const Duration(seconds: 5)),
+        },
+      );
+      await reaches<CmdRemoveChannel>(
+        'removeChannel',
+        {'channelId': 'chan-remove'},
+        ['channelId'],
       );
 
       await answers<CmdSendGroupHandshake>(

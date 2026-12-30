@@ -31,6 +31,10 @@ class SessionTagStore {
   /// or null when the tag is unknown or already consumed.
   String? consume(String tagHex) => _tags.remove(tagHex)?.channelId;
 
+  /// Drops all tags of [channelId].
+  void removeChannel(String channelId) =>
+      _tags.removeWhere((_, entry) => entry.channelId == channelId);
+
   /// Whether any outstanding tags exist for [channelId].
   bool hasTagsFor(String channelId) =>
       _tags.values.any((entry) => entry.channelId == channelId);

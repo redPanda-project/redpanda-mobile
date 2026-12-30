@@ -33,6 +33,9 @@ class OutboundHandleRepository {
   /// for again: an update still on its way must not store one.
   final Set<String> _forgotten = {};
 
+  bool isForgotten(String conversationId) =>
+      _forgotten.contains(conversationId);
+
   /// Conversations a mailbox was asked for in this run of the app.
   final Set<String> _askedFor = {};
 

@@ -149,6 +149,8 @@ class RedPandaIsolateClient implements RedPandaClient {
 
   // Pending connection-doctor runs (T25), by requestId.
   final Map<int, Completer<ChannelDoctorReport>> _pendingChannelDoctors = {};
+  // Channel removals the worker has not confirmed yet, by id.
+  final Map<int, Completer<void>> _pendingRemovals = {};
   int _nextRequestId = 0;
 
   // Cache last known status
@@ -164,6 +166,8 @@ class RedPandaIsolateClient implements RedPandaClient {
   /// The seed pins of protocol 24; handed to every worker.
   final String seedPins;
 
+  final Duration removalTimeout;
+
   RedPandaIsolateClient({
     NodeId? selfNodeId,
     KeyPair? selfKeys,
@@ -174,6 +178,8 @@ class RedPandaIsolateClient implements RedPandaClient {
     // worker that would die of it again and again.
     this.seedPins = '',
     void Function(SendPort)? workerEntryPoint,
+    // How long a channel removal waits for the worker (tests).
+    this.removalTimeout = const Duration(seconds: 15),
   }) : _explicitNodeId = selfNodeId,
        _explicitKeys = selfKeys,
        _workerEntryPointOverride = workerEntryPoint {
@@ -338,6 +344,12 @@ class RedPandaIsolateClient implements RedPandaClient {
   /// retry queue) get an error now instead of hanging into their timeout.
   void _failPendingRequests() {
     StateError error() => WorkerRestartedError();
+    // A removal is done with its worker: the next one never hears of the
+    // channel.
+    for (final completer in _pendingRemovals.values) {
+      if (!completer.isCompleted) completer.complete();
+    }
+    _pendingRemovals.clear();
     for (final completer in _pendingSends.values) {
       if (!completer.isCompleted) completer.completeError(error());
     }
@@ -491,6 +503,8 @@ class RedPandaIsolateClient implements RedPandaClient {
       if (completer != null && !completer.isCompleted) {
         completer.completeError(_rebuildSendError(event));
       }
+    } else if (event is EventChannelRemoved) {
+      _pendingRemovals.remove(event.removalId)?.complete();
     } else if (event is EventGroupOpDone) {
       final completer = _pendingGroupOps.remove(event.requestId);
       if (completer != null && !completer.isCompleted) {
@@ -863,6 +877,40 @@ class RedPandaIsolateClient implements RedPandaClient {
       _registrationChannels.removeWhere((_, channelId) => channelId == groupId);
     }
     _send(CmdUnregisterGroup(groupId));
+  }
+
+  @override
+  Future<void> removeChannel(String channelId) {
+    _replay.forgetChannel(channelId);
+    // Registrations asked for before this are not replayed either.
+    final asked = {
+      for (final entry in _registrationChannels.entries)
+        if (entry.value == channelId) entry.key,
+    };
+    asked.forEach(_registrationChannels.remove);
+    if (_sendPort == null) {
+      // A queued registration must not reach the next worker.
+      _pending.removeWhere(
+        (c) => c is CmdRegisterOutboundHandle && asked.contains(c.requestId),
+      );
+      for (final requestId in asked) {
+        _pendingOhRegistrations
+            .remove(requestId)
+            ?.completeError(StateError('channel removed'));
+      }
+      return Future.value();
+    }
+    final removalId = _nextRequestId++;
+    final completer = Completer<void>();
+    _pendingRemovals[removalId] = completer;
+    _send(CmdRemoveChannel(removalId, channelId));
+    return completer.future.timeout(
+      removalTimeout,
+      onTimeout: () {
+        _pendingRemovals.remove(removalId);
+        throw TimeoutException('removeChannel timed out', removalTimeout);
+      },
+    );
   }
 
   @override
@@ -1252,6 +1300,9 @@ void runWorker(
         client!.releaseOwnHandle(message.ohId);
       } else if (message is CmdUnregisterGroup) {
         client!.unregisterGroup(message.groupId);
+      } else if (message is CmdRemoveChannel) {
+        await client!.removeChannel(message.channelId);
+        mainSendPort.send(EventChannelRemoved(message.removalId));
       } else if (message is CmdSendGroupMessage) {
         try {
           final messageId = await client!.sendGroupMessage(

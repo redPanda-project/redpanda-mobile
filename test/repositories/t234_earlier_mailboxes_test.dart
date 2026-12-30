@@ -103,6 +103,17 @@ void main() {
   test('a restart right after the first sweep restores the earlier mailbox '
       'with its cursor next to the new ones', () async {
     final earlier = await earlierRow();
+    // the chat of those mailboxes
+    await db
+        .into(db.channels)
+        .insert(
+          ChannelsCompanion.insert(
+            conversationId: 'channel-1',
+            label: 'c',
+            encryptionKey: '01' * 32,
+            authPublicKey: '02' * 32,
+          ),
+        );
     MessageSyncService syncFor(FakeRedPandaClient client) {
       final messages = MessageRepository(db);
       final groups = GroupRepository(db);

@@ -63,6 +63,9 @@ class RendezvousManager {
 
   bool knows(String channelId) => _states.containsKey(channelId);
 
+  /// Drops the state of [channelId].
+  void forget(String channelId) => _states.remove(channelId);
+
   /// All channel ids with rendezvous state (used by the daily republish).
   Iterable<String> get channels => _states.keys;
 

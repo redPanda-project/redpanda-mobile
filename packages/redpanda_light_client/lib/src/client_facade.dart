@@ -203,6 +203,13 @@ abstract class RedPandaClient {
   /// channel with the same id are kept.
   void unregisterGroup(String groupId);
 
+  /// Forgets the 1:1 channel [channelId] with its keys, its session state and
+  /// its own mailboxes: nothing of it is fetched, renewed, published, looked
+  /// up or reported any more. Completes once the state is gone; no
+  /// [stateUpdates] of it follow. A later [addChannelKeys] of the same id
+  /// starts afresh. The mailboxes of a group with the same id are kept.
+  Future<void> removeChannel(String channelId);
+
   /// Encrypts [content] once with the own sender chain (envelope v5) and
   /// fans it out to every other member's group OH (master spec MS08,
   /// Decisions 1/5/7). Pass the same [messageId] on retries — members that
