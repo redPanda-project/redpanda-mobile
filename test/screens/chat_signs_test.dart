@@ -368,7 +368,15 @@ void main() {
       await look(tester);
       expect(signs.seenIds, {open, covered});
 
+      // Laid out, and the app left before the bubbles were looked at.
+      final last = await add('just before leaving');
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(find.text('just before leaving'), findsOneWidget);
       lifecycle(tester, AppLifecycleState.inactive);
+      await look(tester);
+      expect(signs.seenIds, isNot(contains(last)));
       lifecycle(tester, AppLifecycleState.hidden);
       final hidden = await add('while away');
       await look(tester);
