@@ -3364,7 +3364,7 @@ class RedPandaLightClient implements RedPandaClient {
       } on FormatException catch (e) {
         RpLog.info(
           'RedPandaLightClient: discarding unreadable persisted RGB for '
-          'channel $channelId ($e)',
+          'channel $channelId (${e.runtimeType})',
         );
         if (protocol24) _emitGarlicSession(channelId);
       }
