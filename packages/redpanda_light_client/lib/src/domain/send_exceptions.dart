@@ -77,6 +77,9 @@ class PairingSendException implements Exception {
 /// (or is put back) in the app's pending/retry queue and is sent for real
 /// once the counterpart OH becomes known (e.g. via the partner's next channel
 /// activity) or a garlic route becomes available.
+///
+/// Thrown only before anything is encrypted: the outbox does not count such a
+/// try.
 class UnknownCounterpartException implements Exception {
   /// The channel whose partner OH mailbox id is not (yet) known.
   final String channelId;

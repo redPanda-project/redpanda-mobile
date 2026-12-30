@@ -341,6 +341,36 @@ void main() {
       );
     });
 
+    test('an unknown counterpart is reported only if nothing was encrypted: a '
+        'text too long for the pending RGB fails in another way', () async {
+      final (client, _, hops) = await setupClient();
+      addTearDown(client.disconnect);
+      final states = <RatchetStateUpdate>[];
+      client.stateUpdates.of<RatchetStateUpdate>().listen(states.add);
+      final rgb = ReverseGarlicBlock(
+        expiryTs: DateTime.now()
+            .add(const Duration(hours: 1))
+            .millisecondsSinceEpoch,
+        sessionTag: List<int>.generate(16, (i) => 0xA0 + i),
+        ohId: ownOhId,
+        hops: hops.map((h) => h.asGarlicHop).toList(),
+      );
+      final channel = await Channel.generate('MS05 too long');
+      client.addChannelKeys(
+        channel.id,
+        channel.encryptionKey,
+        isChannelCreator: false,
+        pendingRgbHex: HEX.encode(rgb.serialize()),
+      );
+
+      await expectLater(
+        client.sendMessage(channel.id, 'x' * 1800),
+        throwsA(isA<DepositException>()),
+      );
+      await pumpEventQueue();
+      expect(states, hasLength(1), reason: 'the ratchet has moved');
+    });
+
     test('an expired RGB is discarded and the reply falls back to the '
         'forward garlic path (OQ 3)', () async {
       final (client, socket, hops) = await setupClient();

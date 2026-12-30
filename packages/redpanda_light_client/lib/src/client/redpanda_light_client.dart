@@ -3725,7 +3725,9 @@ class RedPandaLightClient implements RedPandaClient {
         'counterpart OH — message stays pending for retry',
       );
       unawaited(_recoverViaRendezvous(channelId));
-      throw UnknownCounterpartException(channelId);
+      // Not UnknownCounterpartException: the ratchet has moved, so this try
+      // counts.
+      throw DepositException('no route without a mailbox of the partner');
     }
     await _depositViaGarlicToAll(
       activePeer,
@@ -5883,8 +5885,12 @@ class RedPandaLightClient implements RedPandaClient {
       _rendezvous.knows(channelId) &&
       !_rendezvous.knowsCounterpartEntry(channelId);
 
+  /// Whether a mailbox of the partner is known that a route can end at.
   bool _hasCounterpartOh(String channelId) =>
-      _channelCounterpartOhSet[channelId]?.isNotEmpty ?? false;
+      _channelCounterpartOhSet[channelId]?.any(
+        (t) => t.ohId.length == GarlicHop.nodeIdLength,
+      ) ??
+      false;
 
   /// T160: read-before-write. Sends today's lookup first and holds the
   /// publish until a record found under today's key has been merged (see
