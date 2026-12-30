@@ -129,6 +129,8 @@ void main() {
       seeds: [liveEndpoint],
       fetchResponseTimeout: const Duration(milliseconds: 300),
       elapsed: () => watch.elapsed + elapsedOffset,
+      // No real name lookup: it may take up to two seconds per dial.
+      lookup: (_) async => const [],
       socketFactory: (h, p) async {
         final socket = _AnsweringSocket(answersFetch: answersFetch);
         sockets.add(socket);
