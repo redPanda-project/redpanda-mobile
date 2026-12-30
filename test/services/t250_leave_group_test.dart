@@ -60,7 +60,15 @@ void main() {
     mySignSeed: 'b' * 64,
     myX25519Priv: 'c' * 64,
     keyEpoch: 1,
-    members: const [],
+    members: [
+      for (final id in ['a' * 64, 'd' * 64])
+        GroupMemberInfo(
+          memberIdHex: id,
+          displayName: id[0],
+          x25519PubHex: 'e' * 64,
+          role: GroupMemberInfo.roleMember,
+        ),
+    ],
   );
 
   Future<int> outgoing(int status, {String? messageId}) async {

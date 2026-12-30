@@ -238,19 +238,138 @@ class MessageRepository {
     return rows.isNotEmpty;
   }
 
-  /// Every own message the outbox may still have to do something with.
+  /// Every own message the outbox may still have to do something with:
+  /// what waits or is on its way, and what may be sent again by its age.
   Future<List<Message>> getUnsettledMessages() {
+    final cutoff = now().subtract(resendPeriod + const Duration(days: 1));
     return (_db.select(_db.messages)..where(
           (t) =>
-              t.status.isIn([
-                MessageStatus.pending,
-                MessageStatus.routed,
-                MessageStatus.failed,
-              ]) &
-              t.direction.equals(MessageDirection.outgoing),
+              t.direction.equals(MessageDirection.outgoing) &
+              (t.status.isIn([MessageStatus.pending, MessageStatus.sent]) |
+                  (t.status.isIn([MessageStatus.routed, MessageStatus.failed]) &
+                      t.timestamp.isBiggerThanValue(cutoff))),
         ))
         .get();
   }
+
+  /// Messages of [conversationId] never tried, oldest first.
+  Future<List<Message>> getNewMessages(String conversationId) {
+    return (_db.select(_db.messages)
+          ..where(
+            (t) =>
+                t.conversationId.equals(conversationId) &
+                t.direction.equals(MessageDirection.outgoing) &
+                t.status.equals(MessageStatus.pending) &
+                t.retryCount.equals(0) &
+                t.lastRetryAt.isNull(),
+          )
+          ..orderBy([(t) => drift.OrderingTerm.asc(t.id)]))
+        .get();
+  }
+
+  /// Whether [messageIdHex] is an own message of [conversationId].
+  Future<bool> isOwnMessage(String conversationId, String messageIdHex) async {
+    final rows =
+        await (_db.select(_db.messages)
+              ..where(
+                (t) =>
+                    t.conversationId.equals(conversationId) &
+                    t.messageId.equals(messageIdHex) &
+                    t.direction.equals(MessageDirection.outgoing),
+              )
+              ..limit(1))
+            .get();
+    return rows.isNotEmpty;
+  }
+
+  // What bounds the resends of a chat is kept in the receipts table, in rows
+  // whose message id no message can have: `#resends:<n>`, the encryptions for
+  // waiting messages since that member last confirmed one, and `#heard:<ms>`.
+  // The member of a 1:1 chat is ''.
+
+  static const String _resends = '#resends:';
+  static const String _heard = '#heard:';
+
+  /// The number stored under [prefix], per member.
+  Future<Map<String, int>> _marks(String conversationId, String prefix) async {
+    final rows =
+        await (_db.select(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.like('$prefix%'),
+            ))
+            .get();
+    return {
+      for (final r in rows)
+        r.memberId: int.parse(r.messageId.substring(prefix.length)),
+    };
+  }
+
+  Future<void> _setMark(
+    String conversationId,
+    String memberId,
+    String prefix,
+    int? value,
+  ) async {
+    await (_db.delete(_db.messageReceipts)..where(
+          (t) =>
+              t.conversationId.equals(conversationId) &
+              t.memberId.equals(memberId) &
+              t.messageId.like('$prefix%'),
+        ))
+        .go();
+    if (value == null) return;
+    await _db
+        .into(_db.messageReceipts)
+        .insert(
+          MessageReceiptsCompanion.insert(
+            conversationId: conversationId,
+            messageId: '$prefix$value',
+            memberId: memberId,
+          ),
+        );
+  }
+
+  /// Whether a waiting message may be encrypted once more: under
+  /// [maxUnconfirmedResends] for every one of [members] heard from in the
+  /// last [resendPeriod], or for all of them if none was.
+  Future<bool> mayResend(
+    String conversationId,
+    Iterable<String> members,
+  ) async {
+    final sent = await _marks(conversationId, _resends);
+    final heard = await _marks(conversationId, _heard);
+    final since = now().subtract(resendPeriod).millisecondsSinceEpoch;
+    final alive = members.where((m) => (heard[m] ?? 0) > since).toList();
+    return (alive.isEmpty ? members : alive).every(
+      (m) => (sent[m] ?? 0) < maxUnconfirmedResends,
+    );
+  }
+
+  /// One more such encryption; it moves the chain for all of [members].
+  Future<void> noteResend(String conversationId, Iterable<String> members) {
+    return _db.transaction(() async {
+      final sent = await _marks(conversationId, _resends);
+      for (final m in members) {
+        await _setMark(conversationId, m, _resends, (sent[m] ?? 0) + 1);
+      }
+    });
+  }
+
+  /// [memberId] confirmed an own message: what they miss starts anew.
+  Future<void> noteConfirmed(String conversationId, String memberId) =>
+      _db.transaction(() => _setMark(conversationId, memberId, _resends, null));
+
+  /// [memberId] is alive.
+  Future<void> noteHeard(String conversationId, String memberId) =>
+      _db.transaction(
+        () => _setMark(
+          conversationId,
+          memberId,
+          _heard,
+          now().millisecondsSinceEpoch,
+        ),
+      );
 
   /// Marks a message `sent` and stamps [Messages.lastRetryAt] with the
   /// current time (TD002/T51): [requeueStaleSent] uses that stamp as "since
@@ -338,19 +457,28 @@ class MessageRepository {
   ///
   /// T112: the `where` list is [MessageLifecycle.sourcesOf], not a
   /// hand-written set — the "only upgrades" rule is stated once.
-  Future<void> markRoutedByNetworkId(
+  ///
+  /// Returns true if the message was not `routed` before and is now.
+  Future<bool> markRoutedByNetworkId(
     String conversationId,
     String messageIdHex,
   ) async {
-    await (_db.update(_db.messages)..where(
-          (t) =>
-              t.conversationId.equals(conversationId) &
-              t.messageId.equals(messageIdHex) &
-              t.status.isIn(MessageLifecycle.sourcesOf(MessageStatus.routed)),
-        ))
-        .write(
-          const MessagesCompanion(status: drift.Value(MessageStatus.routed)),
-        );
+    final written =
+        await (_db.update(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageIdHex) &
+                  t.status.equals(MessageStatus.routed).not() &
+                  t.status.isIn(
+                    MessageLifecycle.sourcesOf(MessageStatus.routed),
+                  ),
+            ))
+            .write(
+              const MessagesCompanion(
+                status: drift.Value(MessageStatus.routed),
+              ),
+            );
+    return written > 0;
   }
 
   /// MS06: marks the outgoing message as delivered (Channel-ACK received).

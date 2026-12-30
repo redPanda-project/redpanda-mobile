@@ -65,7 +65,7 @@ void main() {
       [_row(1), givenUp(3), routed(4, day * 8), _row(2)],
       false,
       true,
-      [4, 1, 2],
+      [1, 2, 4],
       [],
     ),
     ('routed within the mailbox period', [routed(1, day)], true, false, [], []),
@@ -95,7 +95,9 @@ void main() {
   for (final (name, rows, heard, through, sent, expired) in table) {
     test(name, () {
       final plan = planResend(rows, _now, heard: heard, through: through);
-      expect([for (final m in plan.send) m.id], sent);
+      expect([
+        for (final m in [...plan.send, ...plan.routedProbes]) m.id,
+      ], sent);
       expect([for (final m in plan.expired) m.id], expired);
     });
   }
@@ -121,5 +123,16 @@ void main() {
     expect(at(now + hour), now);
     expect(at(now - 5 * hour), now - 5 * hour);
     expect(at(now - 40 * 24 * hour), now);
+  });
+
+  test('one routed one a day, beside the waiting one', () {
+    final old = [
+      routed(1, day * 9),
+      routed(2, day * 9),
+      _row(3, sinceTry: day),
+    ];
+    final plan = planResend(old, _now);
+    expect([for (final m in plan.send) m.id], [3]);
+    expect([for (final m in plan.routedProbes) m.id], [1, 2]);
   });
 }

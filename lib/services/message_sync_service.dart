@@ -243,7 +243,10 @@ class MessageSyncService {
       );
     });
     if (stored) {
-      _outbox.onSignOfLife(conversationId, memberId: msg.senderMemberIdHex);
+      await _outbox.onMessageFrom(
+        conversationId,
+        memberId: msg.senderMemberIdHex,
+      );
     }
     // After the commit, so the strip never announces a row that rolled back.
     if (stored && !_newMessageController.isClosed) {

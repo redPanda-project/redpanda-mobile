@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
@@ -77,6 +80,15 @@ DecryptedMessage _incoming(String id, {DateTime? sent}) => DecryptedMessage(
   channelId: 'c',
 );
 
+RoutingAckUpdate _rAck(String id, int status) => RoutingAckUpdate.ack(
+  channelId: 'c',
+  messageIdHex: id,
+  status: status,
+  latencyMs: 1,
+);
+
+final _me = 'a' * 64, _one = 'b' * 64, _two = 'c' * 64, _late = 'd' * 64;
+
 void main() {
   late _App a;
 
@@ -152,6 +164,12 @@ void main() {
     _now = _now.add(const Duration(minutes: 1));
 
     await a.outbox.runPass();
+    await a.outbox.settled;
+    // The network took it: that says nothing yet.
+    expect(a.client.sentMessages.map((m) => m.content), ['m0']);
+    await a.outbox.onRoutingAck(
+      _rAck((await a.rows()).first.messageId!, RoutingAck.statusStored),
+    );
     await a.outbox.settled;
 
     expect(a.client.sentMessages.map((m) => m.content), [
@@ -356,7 +374,7 @@ void main() {
     );
     a.down = true;
     await a.write('m');
-    await a.repo.setNetworkMessageId((await a.rows()).single.id, 'dd');
+    final dd = (await a.rows()).single.messageId!;
     a.down = false;
 
     await a.receive(
@@ -378,10 +396,10 @@ void main() {
 
     // Once in their mailboxes, only those who got it then are asked again,
     // not whoever has no receipt: they joined later.
-    await a.repo.markRoutedByNetworkId('c', 'dd');
+    await a.repo.markRoutedByNetworkId('c', dd);
     await groups.markReceipt(
       conversationId: 'c',
-      messageId: 'dd',
+      messageId: dd,
       memberId: one,
       routed: true,
     );
@@ -389,5 +407,375 @@ void main() {
     await a.outbox.runPass();
 
     expect(a.client.groupTargets.last, {one});
+  });
+
+  Future<GroupRepository> group() async {
+    final groups = GroupRepository(a.db);
+    await groups.insertGroup(
+      groupId: 'c',
+      label: 'group',
+      isAdmin: false,
+      myMemberId: _me,
+      mySignSeed: '00' * 32,
+      myX25519Priv: '00' * 32,
+      keyEpoch: 1,
+      members: [
+        for (final id in [_me, _one, _two])
+          GroupMemberInfo(
+            memberIdHex: id,
+            displayName: id[0],
+            x25519PubHex: '00' * 32,
+            role: GroupMemberInfo.roleMember,
+          ),
+      ],
+    );
+    return groups;
+  }
+
+  Future<void> routedRows(int count) => a.db.batch((b) {
+    for (var i = 0; i < count; i++) {
+      b.insert(
+        a.db.messages,
+        MessagesCompanion.insert(
+          conversationId: 'c',
+          content: 'r$i',
+          timestamp: _now
+              .subtract(const Duration(days: 9))
+              .add(Duration(seconds: i)),
+          status: MessageStatus.routed,
+          type: 0,
+          messageId: drift.Value('aa$i'),
+        ),
+      );
+    }
+  });
+
+  DecryptedMessage from(String member, String id) => DecryptedMessage(
+    id: id,
+    content: id,
+    receivedAtMs: _now.millisecondsSinceEpoch,
+    channelId: 'c',
+    senderMemberIdHex: member,
+  );
+
+  /// The line of a change which added [member], stored now.
+  Future<void> addedLine(String member) => a.db
+      .into(a.db.messages)
+      .insert(
+        MessagesCompanion.insert(
+          conversationId: 'c',
+          content:
+              '{"by":"$_me","added":[["$member","x"]],"removed":[],'
+              '"admin":[],"unadmin":[]}',
+          timestamp: _now,
+          status: MessageStatus.received,
+          type: MessageType.groupChange,
+          direction: const drift.Value(MessageDirection.incoming),
+          messageId: drift.Value('change:$member${_now.day}'),
+        ),
+      );
+
+  Future<void> join(String member) => a.db
+      .into(a.db.groupMembers)
+      .insert(
+        GroupMembersCompanion.insert(
+          groupId: 'c',
+          memberId: member,
+          displayName: 'x',
+          x25519Pub: '00' * 32,
+          role: GroupMemberInfo.roleMember,
+        ),
+      );
+
+  for (final (name, status) in <(String, int?)>[
+    ('expired', RoutingAck.statusHandleExpired),
+    ('full', RoutingAck.statusMailboxFull),
+    ('missing', null),
+  ]) {
+    test('the network accepts, every R-ACK $name: a few dozen tries', () async {
+      a.down = true;
+      for (var i = 0; i < 60; i++) {
+        await a.write('m$i');
+      }
+      a.down = false;
+      a.tries = 0;
+      var answered = 0;
+      final end = _now.add(const Duration(days: 5));
+      while (_now.isBefore(end)) {
+        _now = _now.add(const Duration(minutes: 5));
+        await a.outbox.runPass();
+        await a.outbox.settled;
+        while (answered < a.client.sentMessages.length) {
+          final id = a.client.sentMessages[answered++].messageId!;
+          await a.outbox.onRoutingAck(
+            status == null
+                ? RoutingAckUpdate.timeout(channelId: 'c', messageIdHex: id)
+                : _rAck(id, status),
+          );
+          await a.outbox.settled;
+        }
+      }
+      expect(a.tries, inInclusiveRange(5, 40));
+    });
+  }
+
+  test('600 routed ones after the update and a silent partner: one a '
+      'day', () async {
+    await routedRows(600);
+    for (var i = 0; i < 5 * 24; i++) {
+      _now = _now.add(const Duration(hours: 1));
+      await a.outbox.runPass();
+    }
+    expect(a.tries, inInclusiveRange(4, 5));
+  });
+
+  test('old routed ones do not take the place of a waiting one', () async {
+    await routedRows(200);
+    a.down = true;
+    await a.write('today');
+    a.down = false;
+    _now = _now.add(const Duration(minutes: 1));
+    await a.outbox.runPass();
+    expect(a.client.sentMessages.map((m) => m.content), contains('today'));
+  });
+
+  test('in a group with one member who never answers, routed ones go one a '
+      'day', () async {
+    final groups = await group();
+    await routedRows(50);
+    for (var i = 0; i < 50; i++) {
+      await groups.markReceipt(
+        conversationId: 'c',
+        messageId: 'aa$i',
+        memberId: _one,
+        routed: true,
+        delivered: true,
+      );
+      await groups.markReceipt(
+        conversationId: 'c',
+        messageId: 'aa$i',
+        memberId: _two,
+        routed: true,
+      );
+    }
+    for (var i = 0; i < 5 * 24; i++) {
+      _now = _now.add(const Duration(hours: 1));
+      await a.outbox.runPass();
+    }
+    expect(a.tries, inInclusiveRange(4, 5));
+  });
+
+  test('without a confirmation a chat allows 100 resends, a confirmation '
+      'opens it again', () async {
+    await routedRows(300);
+
+    await a.receive(_incoming('hello'));
+    await a.receive(_incoming('again'));
+    expect(a.tries, 100);
+
+    // A new message is not held back.
+    await a.write('new');
+    expect(a.tries, 101);
+
+    await a.outbox.onChannelAck(
+      ChannelAckUpdate(
+        channelId: 'c',
+        messageIdHex: (await a.rows()).last.messageId!,
+      ),
+    );
+    await a.outbox.settled;
+    expect(a.tries, 201);
+  });
+
+  test('a member who is there but confirms nothing holds the group at 100 '
+      'resends', () async {
+    final groups = await group();
+    await routedRows(300);
+    for (var i = 0; i < 300; i++) {
+      for (final member in [_one, _two]) {
+        await groups.markReceipt(
+          conversationId: 'c',
+          messageId: 'aa$i',
+          memberId: member,
+          routed: true,
+        );
+      }
+    }
+    await a.receive(from(_one, 'e1'));
+    await a.receive(from(_two, 'e2'));
+    await a.receive(from(_one, 'e3'));
+    expect(a.tries, 100);
+  });
+
+  test('a member without a mailbox does not multiply the sends', () async {
+    await group();
+    a.down = true;
+    for (var i = 0; i < 60; i++) {
+      await a.write('m$i');
+    }
+    a.down = false;
+    a.tries = 0;
+    a.client.unreachable.add(_two);
+    final ids = [for (final row in await a.rows()) row.messageId!];
+
+    await a.receive(from(_one, 'hi'));
+    for (final id in ids) {
+      await a.outbox.onChannelAck(
+        ChannelAckUpdate(channelId: 'c', messageIdHex: id, memberIdHex: _one),
+      );
+      await a.outbox.settled;
+    }
+
+    expect(a.tries, inInclusiveRange(60, 62));
+  });
+
+  test('who was added after a message was written does not get it', () async {
+    final groups = await group();
+    a.down = true;
+    await a.write('before');
+    final id = (await a.rows()).single.messageId!;
+    _now = _now.add(const Duration(days: 20));
+    await join(_late);
+    await addedLine(_late);
+    // Removed and added again: added after it as well.
+    await addedLine(_two);
+    a.down = false;
+
+    await a.receive(from(_late, 'hi'));
+    await a.receive(from(_one, 'ho'));
+    _now = _now.add(const Duration(days: 1));
+    await a.outbox.runPass();
+
+    expect(a.client.groupTargets, isNotEmpty);
+    for (final targets in a.client.groupTargets) {
+      expect(targets, {_one});
+    }
+    // Nor is their confirmation waited for.
+    await a.outbox.onChannelAck(
+      ChannelAckUpdate(channelId: 'c', messageIdHex: id, memberIdHex: _one),
+    );
+    await a.outbox.settled;
+    expect(
+      (await a.db.select(a.db.messages).get())
+          .firstWhere((m) => m.content == 'before')
+          .status,
+      MessageStatus.delivered,
+    );
+    expect(groups, isNotNull);
+  });
+
+  test('a message of an earlier version goes to those of then', () async {
+    await group();
+    await old('legacy', 3, status: MessageStatus.pending);
+    a.down = true;
+    await a.outbox.runPass(ignoreBackoff: true);
+    // No line says when they joined: after the first pass is too late.
+    await join(_late);
+    a.down = false;
+
+    await a.receive(from(_late, 'hi'));
+    await a.receive(from(_one, 'ho'));
+
+    expect(a.client.groupTargets, [
+      {_one},
+    ]);
+  });
+
+  test('not connected: nothing is encrypted and no turn is used', () async {
+    final status = StreamController<ConnectionStatus>();
+    addTearDown(status.close);
+    a.client.connectionStatusOverride = status.stream;
+    a.outbox.start();
+    status.add(ConnectionStatus.disconnected);
+    await pumpEventQueue();
+
+    await a.write('m');
+    await old('waiting', 3, status: MessageStatus.pending);
+    for (var i = 0; i < 20; i++) {
+      _now = _now.add(const Duration(days: 1));
+      await a.outbox.runPass(ignoreBackoff: true);
+    }
+    expect(a.tries, 0);
+    expect((await a.rows()).map((m) => m.retryCount), unorderedEquals([0, 3]));
+
+    status.add(ConnectionStatus.connected);
+    await pumpEventQueue();
+    await a.outbox.settled;
+    expect(a.tries, 2);
+  });
+
+  test('too large does not stop the run', () async {
+    a.down = true;
+    for (var i = 0; i < 5; i++) {
+      await a.write('m$i');
+    }
+    a.down = false;
+    var n = 0;
+    a.client.beforeSend = () async {
+      if (n++ == 0) throw DepositException(DepositStatus.badRequest);
+    };
+
+    await a.receive(_incoming('hello'));
+
+    expect(a.client.sentMessages, hasLength(4));
+  });
+
+  test('a try that timed out leaves the id for the next one', () async {
+    a.client.sendError = TimeoutException('isolate');
+    await a.write('m');
+    final id = (await a.rows()).single.messageId;
+    a.client.sendError = null;
+    _now = _now.add(const Duration(minutes: 1));
+    await a.outbox.runPass();
+
+    expect(id, hasLength(32));
+    expect(a.client.sentMessages.single.messageId, id);
+  });
+
+  test('a new message goes before the rest of a run', () async {
+    a.down = true;
+    for (var i = 0; i < 30; i++) {
+      await a.write('m$i');
+    }
+    a.down = false;
+    var n = 0;
+    a.client.beforeSend = () async {
+      if (++n == 2) {
+        await a.outbox.enqueue(conversationId: 'c', content: 'NEW');
+      }
+    };
+
+    await a.receive(_incoming('hello'));
+
+    final sent = [for (final m in a.client.sentMessages) m.content];
+    expect(sent, hasLength(31));
+    expect(sent.indexOf('NEW'), 2);
+  });
+
+  test('old settled messages are not read', () async {
+    await a.db.batch((b) {
+      for (var i = 0; i < 20000; i++) {
+        b.insert(
+          a.db.messages,
+          MessagesCompanion.insert(
+            conversationId: 'c${i % 20}',
+            content: 'x' * 100,
+            timestamp: _now.subtract(const Duration(days: 400)),
+            status: i.isEven ? MessageStatus.routed : MessageStatus.failed,
+            type: 0,
+            messageId: drift.Value('i$i'),
+          ),
+        );
+      }
+    });
+    await routedRows(1);
+
+    final watch = Stopwatch()..start();
+    for (var i = 0; i < 5; i++) {
+      expect(await a.repo.getUnsettledMessages(), hasLength(1));
+    }
+    printOnFailure('read: ${watch.elapsedMilliseconds / 5} ms');
+    // ignore: avoid_print
+    print('read of 20000 old rows: ${watch.elapsedMilliseconds / 5} ms');
   });
 }

@@ -262,7 +262,7 @@ void main() {
         await settle();
 
         final msg = await messageById(id);
-        expect(client.sentMessages.map((m) => m.messageId), [null, netId]);
+        expect(client.sentMessages.map((m) => m.messageId), [netId, netId]);
         expect(msg.status, MessageStatus.sent);
         expect(msg.retryCount, 1);
       });

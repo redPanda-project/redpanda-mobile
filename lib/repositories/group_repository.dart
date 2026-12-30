@@ -253,16 +253,135 @@ class GroupRepository {
         );
   }
 
-  /// Who of the present members has not confirmed the message, and who of
-  /// those has no copy in their mailbox either.
+  /// Fixes who gets the own message: the members of now, without those added
+  /// after [writtenAt]. Kept as receipt rows; the own one says that it is
+  /// done. Does nothing a second time.
+  Future<void> noteRecipients({
+    required String conversationId,
+    required String messageId,
+    required String ownMemberId,
+    required DateTime writtenAt,
+  }) {
+    return _db.transaction(() async {
+      final noted =
+          await (_db.select(_db.messageReceipts)..where(
+                (t) =>
+                    t.conversationId.equals(conversationId) &
+                    t.messageId.equals(messageId) &
+                    t.memberId.equals(ownMemberId),
+              ))
+              .get();
+      if (noted.isNotEmpty) return;
+      final members = await getMembers(conversationId);
+      // No member list yet: it is noted once there is one.
+      if (!members.any((m) => m.memberId != ownMemberId)) return;
+      final late = await _addedAfter(conversationId, writtenAt);
+      for (final member in members) {
+        if (late.contains(member.memberId)) continue;
+        if (member.memberId == ownMemberId) continue;
+        await _db
+            .into(_db.messageReceipts)
+            .insert(
+              MessageReceiptsCompanion.insert(
+                conversationId: conversationId,
+                messageId: messageId,
+                memberId: member.memberId,
+              ),
+              mode: drift.InsertMode.insertOrIgnore,
+            );
+      }
+      await _db
+          .into(_db.messageReceipts)
+          .insert(
+            MessageReceiptsCompanion.insert(
+              conversationId: conversationId,
+              messageId: messageId,
+              memberId: ownMemberId,
+            ),
+          );
+    });
+  }
+
+  /// The messages whose recipients are noted, see [noteRecipients].
+  Future<Set<String>> notedMessages({
+    required String conversationId,
+    required String ownMemberId,
+  }) async {
+    final rows =
+        await (_db.select(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.memberId.equals(ownMemberId),
+            ))
+            .get();
+    return {for (final r in rows) r.messageId};
+  }
+
+  /// The members whom a change line newer than [time] names as added.
+  Future<Set<String>> _addedAfter(String groupId, DateTime time) async {
+    final lines =
+        await (_db.select(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(groupId) &
+                  t.type.equals(MessageType.groupChange) &
+                  t.timestamp.isBiggerThanValue(time),
+            ))
+            .get();
+    return {
+      for (final line in lines)
+        for (final entry
+            in (jsonDecode(line.content) as Map<String, dynamic>)['added']
+                    as List? ??
+                const [])
+          (entry as List).first as String,
+    };
+  }
+
+  /// The present members who are to get the message. Where that was not
+  /// noted: all but those added after it was written.
+  Future<Set<String>> recipients({
+    required String conversationId,
+    required String messageId,
+    required String ownMemberId,
+  }) async {
+    final members = {
+      for (final m in await getMembers(conversationId))
+        if (m.memberId != ownMemberId) m.memberId,
+    };
+    final message =
+        await (_db.select(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageId),
+            ))
+            .getSingleOrNull();
+    if (message == null) return members;
+    final receipts =
+        await (_db.select(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageId),
+            ))
+            .get();
+    final noted = {for (final r in receipts) r.memberId};
+    return members
+        .difference(await _addedAfter(conversationId, message.timestamp))
+        .where((m) => !noted.contains(ownMemberId) || noted.contains(m))
+        .toSet();
+  }
+
+  /// Who of the [recipients] has not confirmed the message, and who of those
+  /// has no copy in their mailbox either.
   Future<({Set<String> all, Set<String> notDeposited})> unconfirmedMembers({
     required String conversationId,
     required String messageId,
     required String ownMemberId,
   }) async {
-    final members = await (_db.select(
-      _db.groupMembers,
-    )..where((t) => t.groupId.equals(conversationId))).get();
+    final members = await recipients(
+      conversationId: conversationId,
+      messageId: messageId,
+      ownMemberId: ownMemberId,
+    );
     final receipts =
         await (_db.select(_db.messageReceipts)..where(
               (t) =>
@@ -272,10 +391,8 @@ class GroupRepository {
             .get();
     final byMember = {for (final r in receipts) r.memberId: r};
     final all = {
-      for (final m in members)
-        if (m.memberId != ownMemberId &&
-            !(byMember[m.memberId]?.delivered ?? false))
-          m.memberId,
+      for (final id in members)
+        if (!(byMember[id]?.delivered ?? false)) id,
     };
     return (
       all: all,
@@ -639,16 +756,19 @@ class GroupRepository {
     });
   }
 
-  /// True when every current member except [ownMemberId] has the given
-  /// receipt flag for the message (Decision 13: routed/delivered only when
-  /// ALL members confirmed).
+  /// True when every one of the [recipients] has the given receipt flag for
+  /// the message (Decision 13: routed/delivered only when ALL confirmed).
   Future<bool> allMembersConfirmed({
     required String conversationId,
     required String messageId,
     required String ownMemberId,
     required bool delivered,
   }) async {
-    final members = await getMembers(conversationId);
+    final members = await recipients(
+      conversationId: conversationId,
+      messageId: messageId,
+      ownMemberId: ownMemberId,
+    );
     final receipts =
         await (_db.select(_db.messageReceipts)..where(
               (t) =>
@@ -660,11 +780,7 @@ class GroupRepository {
       for (final receipt in receipts)
         if (delivered ? receipt.delivered : receipt.routed) receipt.memberId,
     };
-    for (final member in members) {
-      if (member.memberId == ownMemberId) continue;
-      if (!confirmed.contains(member.memberId)) return false;
-    }
-    return members.length > 1;
+    return members.isNotEmpty && confirmed.containsAll(members);
   }
 }
 

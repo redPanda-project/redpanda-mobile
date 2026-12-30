@@ -227,7 +227,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Human-readable delivery state for the details sheet.
   static String _statusLabel(Message msg, {required bool isOut}) {
-    switch (_shownStatus(msg)) {
+    switch (_shownStatus(msg, isOut: isOut)) {
       case MessageStatus.pending:
         return 'Waiting to send — retries automatically';
       case MessageStatus.sent:
@@ -277,7 +277,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             children: [
               Row(
                 children: [
-                  _statusIcon(_shownStatus(msg)) ?? const SizedBox.shrink(),
+                  _statusIcon(_shownStatus(msg, isOut: isOut)) ??
+                      const SizedBox.shrink(),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -376,8 +377,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// → routed (R-ACK) → delivered (Channel-ACK), or failed).
   /// A message the app still tries looks waiting, also one an earlier
   /// version had given up.
-  static int _shownStatus(Message msg) =>
-      isRevivable(msg, DateTime.now()) ? MessageStatus.pending : msg.status;
+  static int _shownStatus(Message msg, {required bool isOut}) =>
+      !isOut && isRevivable(msg, DateTime.now())
+      ? MessageStatus.pending
+      : msg.status;
 
   Widget? _statusIcon(int status) {
     switch (status) {
@@ -623,7 +626,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               msg.direction == MessageDirection.outgoing;
 
                           final statusIcon = isMe
-                              ? _statusIcon(_shownStatus(msg))
+                              ? _statusIcon(_shownStatus(msg, isOut: isOut))
                               : null;
                           // MS08: authenticated sender name for group messages.
                           final senderName = !isMe && msg.senderMemberId != null

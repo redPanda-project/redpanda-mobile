@@ -99,6 +99,9 @@ class FakeRedPandaClient implements RedPandaClient {
   final List<int?> sentTimes = [];
   final List<Set<String>?> groupTargets = [];
 
+  /// Members no group send reaches.
+  final Set<String> unreachable = {};
+
   @override
   Future<String> sendMessage(
     String channelId,
@@ -309,6 +312,10 @@ class FakeRedPandaClient implements RedPandaClient {
     ));
     sentTimes.add(sentAtMs);
     groupTargets.add(onlyMemberIds);
+    final failed = unreachable.where((m) => onlyMemberIds?.contains(m) ?? true);
+    if (failed.isNotEmpty) {
+      throw GroupSendException([...failed], null, messageId);
+    }
     return messageId ?? 'fake-group-${sentGroupMessages.length}';
   }
 

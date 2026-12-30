@@ -18,7 +18,8 @@ import 'package:redpanda_light_client/redpanda_light_client.dart'
         GroupSendException,
         RoutingAck,
         RoutingAckUpdate,
-        UnknownCounterpartException;
+        UnknownCounterpartException,
+        GroupMemberInfo;
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
@@ -105,7 +106,15 @@ void main() {
         mySignSeed: '00' * 32,
         myX25519Priv: '00' * 32,
         keyEpoch: 1,
-        members: [],
+        members: [
+          for (final id in ['a' * 64, 'b' * 64])
+            GroupMemberInfo(
+              memberIdHex: id,
+              displayName: id[0],
+              x25519PubHex: '00' * 32,
+              role: GroupMemberInfo.roleMember,
+            ),
+        ],
       );
       client.groupSendError = GroupSendException(['b' * 64], null, 'ab' * 16);
       final id = await insertPending();
@@ -116,7 +125,10 @@ void main() {
       client.groupSendError = null;
       await outbox.runPass(ignoreBackoff: true);
 
-      expect(client.sentGroupMessages.single.messageId, 'ab' * 16);
+      expect(
+        client.sentGroupMessages.single.messageId,
+        (await messageById(id)).messageId,
+      );
       expect((await messageById(id)).status, MessageStatus.sent);
     });
 
@@ -168,9 +180,10 @@ void main() {
 
       await outbox.runPass();
 
-      // The fake mints "fake-1" when no id is supplied; it must be stored.
-      expect(client.sentMessages.single.messageId, isNull);
-      expect((await messageById(id)).messageId, equals('fake-1'));
+      // Stored before the try and handed to it.
+      final stored = (await messageById(id)).messageId;
+      expect(stored, hasLength(32));
+      expect(client.sentMessages.single.messageId, stored);
     });
 
     test('retry reuses the same network message id across attempts', () async {
@@ -383,7 +396,8 @@ void main() {
       expect(client.sentMessages.single.content, equals('hello'));
       final msg = await messageById(rowId);
       expect(msg.status, equals(MessageStatus.sent));
-      expect(msg.messageId, equals('fake-1'));
+      expect(msg.messageId, client.sentMessages.single.messageId);
+      expect(msg.messageId, hasLength(32));
     });
 
     test('a message enqueued while a pass is running still goes out '
