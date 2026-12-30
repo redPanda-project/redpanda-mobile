@@ -190,4 +190,27 @@ void main() {
     expect(seen.last, ['pending', 'sent again']);
     await subscription.cancel();
   });
+
+  test('an inviter not named yet is not "New contact" in the group', () async {
+    await (db.update(
+      db.channels,
+    )..where((t) => t.conversationId.equals('chan-a'))).write(
+      const ChannelsCompanion(
+        label: Value('New contact'),
+        openCode: Value(true),
+      ),
+    );
+    await db
+        .update(db.groupChannels)
+        .write(
+          const GroupChannelsCompanion(
+            inviterChannel: Value('chan-a'),
+            inviterId: Value('them'),
+          ),
+        );
+    expect(
+      await repository.memberName('group-1', 'them'),
+      isNot('New contact'),
+    );
+  });
 }

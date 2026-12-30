@@ -167,9 +167,8 @@ class DriftChannelRepository implements ChannelRepository {
   @override
   Future<Channel?> unusedCode() async {
     final query = _unusedCodes()
+      // By row, not by time: a clock set back must not revive an older one.
       ..orderBy([
-        (t) => drift.OrderingTerm.desc(t.lastSeen),
-        // Several can be made within the second the time is stored in.
         (t) => drift.OrderingTerm.desc(const drift.CustomExpression('rowid')),
       ])
       ..limit(1);

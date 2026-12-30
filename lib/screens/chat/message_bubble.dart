@@ -17,6 +17,8 @@ String clockTime(BuildContext context, DateTime time) =>
   MessageStatus.sent => (icon: Icons.arrow_upward, label: 'Sent'),
   MessageStatus.routed => (icon: Icons.check, label: 'In the mailbox'),
   MessageStatus.delivered => (icon: Icons.done_all, label: 'Delivered'),
+  // Pending without a waiting text: in a group one is out of.
+  MessageStatus.pending ||
   MessageStatus.failed => (icon: Icons.error_outline, label: 'Not sent'),
   _ => null,
 };
@@ -55,8 +57,7 @@ class MessageBubble extends StatelessWidget {
       color: isMine ? colors.ink : colors.soft,
     );
     final mark = isMine && waiting == null ? statusMark(message.status) : null;
-    final failed =
-        isMine && waiting == null && message.status == MessageStatus.failed;
+    final failed = mark?.icon == Icons.error_outline;
     const round = Radius.circular(20);
     const corner = Radius.circular(6);
     return Align(
@@ -102,24 +103,31 @@ class MessageBubble extends StatelessWidget {
                     textAlign: TextAlign.end,
                     style: meta.copyWith(fontWeight: FontWeight.w600),
                   ),
+                // Spaced by padding: a `Wrap` leaves its spacing out of its
+                // intrinsic width, which sizes the bubble.
                 Wrap(
                   alignment: WrapAlignment.end,
                   crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 4,
                   children: [
                     Text(clockTime(context, message.timestamp), style: meta),
                     if (failed)
-                      Text(
-                        'Not sent',
-                        style: meta.copyWith(fontWeight: FontWeight.w700),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: Text(
+                          'Not sent',
+                          style: meta.copyWith(fontWeight: FontWeight.w700),
+                        ),
                       ),
                     if (mark != null)
-                      Icon(
-                        mark.icon,
-                        size: 16,
-                        color: colors.ink,
-                        // "Not sent" already stands beside it.
-                        semanticLabel: failed ? null : mark.label,
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: Icon(
+                          mark.icon,
+                          size: 16,
+                          color: colors.ink,
+                          // "Not sent" already stands beside it.
+                          semanticLabel: failed ? null : mark.label,
+                        ),
                       ),
                     // Read aloud for those of a run which show no text.
                     if (waiting != null && !showWaiting)
