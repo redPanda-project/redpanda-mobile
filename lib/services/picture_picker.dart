@@ -36,10 +36,6 @@ class PicturePicker {
            handsOverCopies ?? (Platform.isAndroid || Platform.isIOS),
        _ownDirectories = ownDirectories ?? _appDirectories;
 
-  /// The plugin scales down to this before it hands the picture over, which
-  /// keeps very large photos out of memory.
-  static const double maxSide = 2048;
-
   final ImagePicker _picker;
   final bool _android;
   final bool _handsOverCopies;
@@ -54,10 +50,10 @@ class PicturePicker {
 
   /// The picture's bytes, or null if the user cancelled.
   Future<Uint8List?> pick(ImageSource source) => _guard(() async {
+    // No size limit here: if the Android plugin scales, it leaves the full copy
+    // with all its metadata in the cache and does not tell us where.
     final file = await _picker.pickImage(
       source: source,
-      maxWidth: maxSide,
-      maxHeight: maxSide,
       requestFullMetadata: false,
     );
     return file == null ? null : _consume(file);

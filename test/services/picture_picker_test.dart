@@ -61,7 +61,7 @@ void main() {
 
     expect(bytes, Uint8List.fromList([1, 2, 3]));
     expect(copy.existsSync(), isFalse);
-    expect(plugin.asked, (ImageSource.camera, 2048.0, 2048.0, false));
+    expect(plugin.asked, (ImageSource.camera, null, null, false));
   });
 
   test('never deletes a file outside the own directories', () async {
