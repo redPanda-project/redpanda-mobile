@@ -884,8 +884,8 @@ class GroupService {
     };
   }
 
-  /// Asks for the newcomer of [row] to be added. The row goes with every
-  /// definite answer and stays while the change is queued or has failed.
+  /// Asks for the newcomer of [row] to be added. The row goes if that is
+  /// refused, else once a stored state lists them.
   Future<void> _admit(JoinAnswerRow row) async {
     final groupId = row.groupId;
     Future<void> done() => _groups.deleteJoinAnswer(groupId, row.memberId);
@@ -939,13 +939,18 @@ class GroupService {
           ),
         ),
       );
-      taken =
-          result == GroupChangeResult.done ||
-          result == GroupChangeResult.queued;
+      taken = switch (result) {
+        GroupChangeResult.done ||
+        GroupChangeResult.queued ||
+        GroupChangeResult.nothingToDo => true,
+        _ => false,
+      };
     } finally {
       if (!taken) asked.remove(memberId);
     }
-    if (result != GroupChangeResult.queued) await done();
+    // Else the row goes with the stored state which lists the newcomer: made
+    // in the client is not yet stored.
+    if (!taken) await done();
   }
 
   /// The name of the 1:1 channel, null without one; with [named] also null

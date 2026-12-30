@@ -737,6 +737,13 @@ class GroupRepository {
         ohId: ohId,
         ohEndpoint: event.ohEndpoint ?? '',
       );
+      // Who answers again has given up the earlier membership.
+      await (_db.delete(_db.joinAnswers)..where(
+            (t) =>
+                t.groupId.equals(groupId) &
+                t.conversationId.equals(event.channelId),
+          ))
+          .go();
       await _db
           .into(_db.joinAnswers)
           .insert(
@@ -779,9 +786,10 @@ class GroupRepository {
   };
 
   Future<List<JoinAnswerRow>> getJoinAnswers(String groupId) {
-    return (_db.select(
-      _db.joinAnswers,
-    )..where((t) => t.groupId.equals(groupId))).get();
+    return (_db.select(_db.joinAnswers)
+          ..where((t) => t.groupId.equals(groupId))
+          ..orderBy([(t) => drift.OrderingTerm.asc(t.receivedAt)]))
+        .get();
   }
 
   Future<bool> hasJoinAnswer(String groupId, String memberId) async =>
