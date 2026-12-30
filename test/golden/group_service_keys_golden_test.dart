@@ -141,6 +141,11 @@ void main() {
     groups = GroupRepository(db);
     service = GroupService(client, groups, OutboundHandleRepository(db));
     service.start();
+    // As the app does, which stores it with its batch first.
+    client.stateUpdates
+        .where((update) => update is GroupHandshakeEvent)
+        .cast<GroupHandshakeEvent>()
+        .listen(service.handleHandshake);
   });
 
   tearDown(() async {
