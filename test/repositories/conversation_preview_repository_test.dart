@@ -191,6 +191,41 @@ void main() {
     await subscription.cancel();
   });
 
+  test('watchFailed: given up, with nothing got through since', () async {
+    Future<void> own(
+      String conversation,
+      String content,
+      int status,
+      int minute,
+    ) => db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: conversation,
+            content: content,
+            timestamp: DateTime(2026, 1, 1, 12, minute),
+            status: status,
+            type: 0,
+            direction: const Value(MessageDirection.outgoing),
+          ),
+        );
+
+    await own('chan-a', 'got through before', MessageStatus.delivered, 1);
+    await own('chan-a', 'lost', MessageStatus.failed, 2);
+    await own('chan-a', 'still waiting', MessageStatus.pending, 3);
+    await add('chan-a', 'incoming', 4);
+    await own('chan-b', 'lost too', MessageStatus.failed, 2);
+    await own('chan-b', 'went through', MessageStatus.routed, 2);
+
+    Future<List<String>> failed() async => [
+      for (final row in await repository.watchFailed().first) row.content,
+    ];
+    expect(await failed(), ['lost']);
+
+    await own('chan-a', 'sent later', MessageStatus.sent, 5);
+    expect(await failed(), isEmpty);
+  });
+
   test('an inviter not named yet is not "New contact" in the group', () async {
     await (db.update(
       db.channels,
