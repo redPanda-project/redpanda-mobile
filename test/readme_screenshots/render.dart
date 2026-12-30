@@ -29,7 +29,8 @@ const _size = Size(390, 780);
 const _pixelRatio = 2.0;
 const _outDir = 'docs/images';
 
-const _mia = 'mia';
+// A contact's id is the hash of its public key; this one belongs to 01 01 01 …
+const _mia = '72cd6e8422c407fb6d098690f1130b7ded7ec2f7f5e1d30bd9d521f015363793';
 const _group = 'weekend-hike';
 const _me = 'member-me';
 const _ben = 'member-ben';
@@ -60,21 +61,22 @@ Future<void> _seed(AppDatabase db, String channelSecret) async {
   await db
       .into(db.users)
       .insert(UsersCompanion.insert(uuid: 'me', username: 'Alex'));
-  Future<void> channel(String id, String label) => db
+  // Each contact needs a key of its own: the overview knows its rows by id.
+  Future<void> channel(String id, String label, String keyByte) => db
       .into(db.channels)
       .insert(
         ChannelsCompanion.insert(
           conversationId: id,
           label: label,
           encryptionKey: '00' * 32,
-          authPublicKey: '00' * 32,
+          authPublicKey: keyByte * 32,
           channelSecret: Value(channelSecret),
         ),
       );
-  await channel(_mia, 'Mia');
-  await channel('ben', 'Ben');
-  await channel('grandma', 'Grandma');
-  await channel('neighbours', 'Next door');
+  await channel(_mia, 'Mia', '01');
+  await channel('ben', 'Ben', '02');
+  await channel('grandma', 'Grandma', '03');
+  await channel('neighbours', 'Next door', '04');
 
   await db
       .into(db.groupChannels)
@@ -271,7 +273,7 @@ void main() {
       channelSecret: 'demo-code-from-the-readme',
       before: () async {
         await tester.tap(find.byTooltip('More'));
-        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('QR code'));
       },
     );
