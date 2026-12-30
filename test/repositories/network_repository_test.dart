@@ -56,19 +56,25 @@ void main() {
     expect(detail, isNot(contains('TEMP B-TREE')));
   });
 
-  test('mailbox addresses leave out expired mailboxes', () async {
-    Future<void> handle(String id, String address, Duration left) => db
+  test('the mailbox nodes, each with its latest expiry', () async {
+    final early = DateTime(2030);
+    final late = DateTime(2031);
+    Future<void> handle(String id, String address, DateTime until) => db
         .into(db.outboundHandles)
         .insert(
           OutboundHandlesCompanion.insert(
             ohId: id,
             keypairBytes: Uint8List.fromList(List.filled(32, 1)),
             serverEndpoint: address,
-            expiresAt: DateTime.now().add(left),
+            expiresAt: until,
           ),
         );
-    await handle('a', 'live:1', const Duration(days: 1));
-    await handle('b', 'old:1', const Duration(days: -1));
-    expect(await repository.watchMailboxAddresses().first, {'live:1'});
+    await handle('a', 'x:1', late);
+    await handle('b', 'x:1', early);
+    await handle('c', 'y:1', early);
+    expect(await repository.watchMailboxExpiries().first, {
+      'x:1': late,
+      'y:1': early,
+    });
   });
 }

@@ -59,13 +59,16 @@ class StateCard extends ConsumerWidget {
       return '$day, $clock';
     }
 
+    final contacts = ref.watch(contactsProvider);
+    final groups = ref.watch(groupsProvider);
     final names = {
-      for (final c in ref.watch(contactsProvider).value ?? const [])
-        c.id: c.label,
-      for (final g in ref.watch(groupsProvider).value ?? const [])
+      for (final c in contacts.value ?? const []) c.id: c.label,
+      for (final g in groups.value ?? const [])
         if (!g.isOut) g.groupId: g.label,
     };
     final rows = ref.watch(waitingRowsProvider).value;
+    // Without the chats a waiting message would count as none.
+    final known = rows != null && contacts.hasValue && groups.hasValue;
     final counts = <String, int>{};
     for (final row in rows ?? const []) {
       if (names.containsKey(row.conversationId) &&
@@ -138,7 +141,9 @@ class StateCard extends ConsumerWidget {
             const SizedBox(height: 8),
             _Fact(
               'Checked for new messages',
-              checked == null ? 'Not yet' : agoText(checked, now),
+              checked == null
+                  ? 'Not since the app started'
+                  : agoText(checked, now),
             ),
             _Fact('Last delivered message', switch (delivered) {
               AsyncData(value: final time?) => when(time),
@@ -147,9 +152,7 @@ class StateCard extends ConsumerWidget {
             }),
             _Fact(
               'Waiting to be sent',
-              rows == null
-                  ? '…'
-                  : waitingSummary(counts, (id) => names[id] ?? ''),
+              known ? waitingSummary(counts, (id) => names[id] ?? '') : '…',
               onTap: counts.isEmpty ? null : openWaiting,
             ),
           ],

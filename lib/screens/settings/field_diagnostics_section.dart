@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/screens/settings/text_dialog.dart';
+import 'package:redpanda/screens/settings/value_row.dart';
 import 'package:redpanda/services/field_diagnostics.dart';
 
 const _fullText =
@@ -37,6 +38,21 @@ class FieldDiagnosticsSection extends ConsumerWidget {
       ) ??
       false;
 
+  void _showText(BuildContext context) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: const Text('Send diagnostics'),
+      content: const Text(_fullText),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(fieldDiagnosticsProvider);
@@ -51,24 +67,29 @@ class FieldDiagnosticsSection extends ConsumerWidget {
               '(release builds only)';
     return Column(
       children: [
-        SwitchListTile(
-          key: const Key('field-diagnostics-switch'),
+        // A tap on the text shows what is sent; only the switch changes it.
+        ListTile(
           title: const Text('Send diagnostics'),
           subtitle: Text(
-            'Connection details for the developers, sent to Sentry$status',
+            'Connection details with ids and addresses, sent to Sentry$status',
           ),
-          value: state.enabled,
-          onChanged: (value) async {
-            if (value && !await _confirm(context)) return;
-            await notifier.setEnabled(value);
-          },
+          onTap: () => _showText(context),
+          trailing: Semantics(
+            label: 'Send diagnostics',
+            child: Switch(
+              key: const Key('field-diagnostics-switch'),
+              value: state.enabled,
+              onChanged: (value) async {
+                if (value && !await _confirm(context)) return;
+                await notifier.setEnabled(value);
+              },
+            ),
+          ),
         ),
-        ListTile(
+        ValueRow(
           key: const Key('field-diagnostics-device-name'),
-          title: const Text('Name of this device'),
-          subtitle: Text(
-            state.deviceName.isEmpty ? 'Not set' : state.deviceName,
-          ),
+          title: 'Name of this device',
+          value: state.deviceName.isEmpty ? 'Not set' : state.deviceName,
           onTap: () async {
             final name = await showTextDialog(
               context,

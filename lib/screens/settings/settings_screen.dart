@@ -7,6 +7,7 @@ import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/screens/settings/crash_report_section.dart';
 import 'package:redpanda/screens/settings/field_diagnostics_section.dart';
 import 'package:redpanda/screens/settings/text_dialog.dart';
+import 'package:redpanda/screens/settings/value_row.dart';
 import 'package:redpanda/services/field_logging.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -30,50 +31,67 @@ class SettingsScreen extends ConsumerWidget {
         : appBuildNumber == null
         ? appBuildName!
         : '$appBuildName ($appBuildNumber)';
+    final text = Theme.of(context).textTheme;
+    final colors = AppColors.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       // Everything is built at once: the page is short.
       body: SingleChildScrollView(
         child: SafeArea(
           top: false,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const _NameCard(),
-              const SectionTitle('Connection'),
-              const _NetworkRow(),
-              const SectionTitle('Privacy'),
-              const CrashReportSection(),
-              const SectionTitle('For testers'),
-              const FieldDiagnosticsSection(),
-              SwitchListTile(
-                title: const Text('Write a log on this device'),
-                subtitle: const Text(
-                  'To the device log (adb logcat), without messages or '
-                  'addresses',
+          child: ListTileTheme.merge(
+            // The rows start where the section titles do.
+            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            minVerticalPadding: 6,
+            minTileHeight: 48,
+            titleTextStyle: text.bodyLarge!.copyWith(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: colors.ink,
+            ),
+            subtitleTextStyle: text.bodyMedium!.copyWith(
+              fontSize: 14,
+              color: colors.soft,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const _NameCard(),
+                const SectionTitle('Connection'),
+                const _NetworkRow(),
+                const SectionTitle('Privacy'),
+                const CrashReportSection(),
+                const SectionTitle('For testers'),
+                const FieldDiagnosticsSection(),
+                SwitchListTile(
+                  title: const Text('Write a log on this device'),
+                  subtitle: const Text(
+                    'To the device log (adb logcat), without messages or '
+                    'addresses',
+                  ),
+                  value: ref.watch(fieldLoggingProvider),
+                  onChanged: (value) =>
+                      ref.read(fieldLoggingProvider.notifier).setEnabled(value),
                 ),
-                value: ref.watch(fieldLoggingProvider),
-                onChanged: (value) =>
-                    ref.read(fieldLoggingProvider.notifier).setEnabled(value),
-              ),
-              const SectionTitle('About'),
-              ListTile(title: const Text('Version'), subtitle: Text(version)),
-              ListTile(
-                title: const Text('Source code'),
-                subtitle: const Text('Copy the link'),
-                trailing: const Icon(Icons.copy_outlined),
-                onTap: () async {
-                  final messenger = ScaffoldMessenger.of(context);
-                  await Clipboard.setData(
-                    const ClipboardData(text: sourceCodeUrl),
-                  );
-                  messenger.showSnackBar(
-                    const SnackBar(content: Text('Link copied')),
-                  );
-                },
-              ),
-              const SizedBox(height: 16),
-            ],
+                const SectionTitle('About'),
+                ValueRow(title: 'Version', value: version),
+                ListTile(
+                  title: const Text('Source code'),
+                  subtitle: const Text('Copy the link'),
+                  trailing: const Icon(Icons.copy_outlined),
+                  onTap: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    await Clipboard.setData(
+                      const ClipboardData(text: sourceCodeUrl),
+                    );
+                    messenger.showSnackBar(
+                      const SnackBar(content: Text('Link copied')),
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
+              ],
+            ),
           ),
         ),
       ),
@@ -108,7 +126,8 @@ class _NameCard extends ConsumerWidget {
     try {
       await profile.setOwnName(name);
     } catch (e) {
-      debugPrint('Saving the name failed: $e');
+      // The text of a database error carries the name.
+      debugPrint('Saving the name failed: ${e.runtimeType}');
       messenger.showSnackBar(
         const SnackBar(content: Text('Could not save your name.')),
       );

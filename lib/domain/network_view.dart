@@ -20,6 +20,9 @@ String reliabilityWord(int successCount, int failureCount) {
 /// The stored value of a node whose answer time is not known.
 const int unknownLatencyMs = 9999;
 
+/// The most nodes a snapshot of the client names.
+const int maxSnapshotPeers = 100;
+
 /// One node, as the list shows it.
 class NetworkNode {
   final PeerStats stats;
@@ -28,10 +31,14 @@ class NetworkNode {
   /// Holds a mailbox of this device.
   final bool hasMailbox;
 
+  /// False for a connected node the snapshot names without its counts.
+  final bool hasFigures;
+
   const NetworkNode(
     this.stats, {
     required this.connected,
     required this.hasMailbox,
+    this.hasFigures = true,
   });
 
   String get name {
@@ -47,8 +54,9 @@ class NetworkNode {
       : '${connected ? 'Answers' : 'Answered'} in '
             '${stats.averageLatencyMs} ms';
 
-  String get reliability =>
-      reliabilityWord(stats.successCount, stats.failureCount);
+  String get reliability => hasFigures
+      ? reliabilityWord(stats.successCount, stats.failureCount)
+      : 'Unknown';
 }
 
 /// The connected and the other known nodes, each node once even with several
@@ -76,6 +84,7 @@ class NetworkNode {
     connected: active.contains(p.address),
     hasMailbox:
         mailboxes.contains(p.address) || mailboxNodes.contains(p.nodeId),
+    hasFigures: byAddress.containsKey(p.address),
   );
 
   final seen = <String>{};
@@ -93,8 +102,12 @@ class NetworkNode {
   );
 }
 
-String connectedNodesText(int count) =>
-    'Connected to $count ${count == 1 ? 'node' : 'nodes'}';
+/// Without a number while the snapshot does not name a connected node yet.
+String connectedNodesText(int count) => switch (count) {
+  0 => 'Connected',
+  1 => 'Connected to 1 node',
+  _ => 'Connected to $count nodes',
+};
 
 /// "12 seconds ago"; a time ahead of the clock counts as now.
 String agoText(DateTime then, DateTime now) {

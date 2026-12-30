@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/screens/channels/connection_doctor_screen.dart';
-import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 

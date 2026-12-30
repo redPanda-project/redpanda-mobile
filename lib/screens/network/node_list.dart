@@ -10,7 +10,18 @@ class NodeList extends StatelessWidget {
   final List<NetworkNode> connected;
   final List<NetworkNode> known;
 
-  const NodeList({super.key, required this.connected, required this.known});
+  final bool online;
+
+  /// The snapshot is full: there may be more nodes than it names.
+  final bool capped;
+
+  const NodeList({
+    super.key,
+    required this.connected,
+    required this.known,
+    required this.online,
+    required this.capped,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -18,16 +29,16 @@ class NodeList extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionTitle(connectedNodesText(connected.length)),
+        if (online) SectionTitle(connectedNodesText(connected.length)),
         for (final node in connected) _NodeRow(node),
         if (known.isNotEmpty) ...[
           const SectionTitle('Known, not connected'),
           for (final node in known.take(maxKnownNodes)) _NodeRow(node),
-          if (more > 0)
+          if (capped || more > 0)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
               child: Text(
-                'and $more more',
+                capped ? 'and more' : 'and $more more',
                 style: TextStyle(
                   fontSize: 14,
                   color: AppColors.of(context).soft,
@@ -147,8 +158,10 @@ class _NodeSheet extends StatelessWidget {
           children: [
             entry('Address', stats.address),
             entry('Node id', node.fullId ?? 'Not known yet'),
-            entry('Answered', '${stats.successCount} times'),
-            entry('Failed or broken off', '${stats.failureCount} times'),
+            if (node.hasFigures) ...[
+              entry('Answered', '${stats.successCount} times'),
+              entry('Failed or broken off', '${stats.failureCount} times'),
+            ],
             entry('Answer time', node.answerTime),
             // Also set by what others say about the node and by failures.
             entry(
@@ -156,7 +169,7 @@ class _NodeSheet extends StatelessWidget {
               updated == null
                   ? 'Unknown'
                   : '${local.formatShortDate(updated)}, '
-                        '${local.formatTimeOfDay(TimeOfDay.fromDateTime(updated))}',
+                        '${TimeOfDay.fromDateTime(updated).format(context)}',
             ),
           ],
         ),

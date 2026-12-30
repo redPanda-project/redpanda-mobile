@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
@@ -11,13 +13,27 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
 
+/// The counts and snapshots are sent by the test; the count starts at 1.
+class _Client extends FakeRedPandaClient {
+  final counts = StreamController<int>.broadcast();
+  final snapshots = StreamController<PeerStatsSnapshot>.broadcast();
+  bool scripted = false;
+
+  @override
+  Stream<int> get peerCountStream =>
+      scripted ? counts.stream : super.peerCountStream;
+
+  @override
+  Stream<PeerStatsSnapshot> get peerStatsStream => snapshots.stream;
+}
+
 void main() {
   group('provider graph', () {
     late ProviderContainer container;
-    late FakeRedPandaClient client;
+    late _Client client;
 
     setUp(() {
-      client = FakeRedPandaClient();
+      client = _Client();
       container = ProviderContainer(
         overrides: [
           dbProvider.overrideWithValue(createTestDatabase()),
@@ -51,6 +67,45 @@ void main() {
         container.read(channelRepositoryProvider),
         isA<ChannelRepository>(),
       );
+    });
+
+    test('a paused listener gets only the newest afterwards', () async {
+      client.scripted = true;
+      for (final (provider, send) in [
+        (peerCountProvider, (int i) => client.counts.add(i)),
+        (
+          peerStatsSnapshotProvider,
+          (int i) => client.snapshots.add(
+            PeerStatsSnapshot(
+              allPeers: const [],
+              activePeerAddresses: {'$i'},
+              connectingPeerAddresses: const {},
+            ),
+          ),
+        ),
+      ]) {
+        final seen = <Object>[];
+        final sub = container.listen(provider, (_, next) {
+          if (next.value case final value?) {
+            seen.add(
+              value is PeerStatsSnapshot
+                  ? int.parse(value.activePeerAddresses.single)
+                  : value,
+            );
+          }
+        });
+        send(0);
+        await pumpEventQueue();
+        sub.pause();
+        for (var i = 1; i <= 5; i++) {
+          send(i);
+        }
+        await pumpEventQueue();
+        sub.resume();
+        await pumpEventQueue();
+        expect(seen, [0, 5]);
+        sub.close();
+      }
     });
 
     test('stream providers expose client streams', () async {

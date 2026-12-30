@@ -24,12 +24,18 @@ class NetworkScreen extends ConsumerWidget {
     // The times shown are relative.
     ref.watch(healthTickProvider);
     final colors = AppColors.of(context);
+    final online =
+        ref.watch(connectionStatusProvider).value == ConnectionStatus.connected;
+    final snapshot = ref.watch(peerStatsSnapshotProvider).value;
+    final now = DateTime.now();
     final nodes = splitNodes(
-      ref.watch(peerStatsSnapshotProvider).value,
-      online:
-          ref.watch(connectionStatusProvider).value ==
-          ConnectionStatus.connected,
-      mailboxes: ref.watch(mailboxAddressesProvider).value ?? const {},
+      snapshot,
+      online: online,
+      mailboxes: {
+        for (final entry
+            in (ref.watch(mailboxExpiriesProvider).value ?? const {}).entries)
+          if (entry.value.isAfter(now)) entry.key,
+      },
     );
     return Scaffold(
       appBar: AppBar(title: const Text('Network')),
@@ -49,7 +55,12 @@ class NetworkScreen extends ConsumerWidget {
                   style: TextStyle(fontSize: 14, color: colors.soft),
                 ),
               ),
-              NodeList(connected: nodes.connected, known: nodes.known),
+              NodeList(
+                connected: nodes.connected,
+                known: nodes.known,
+                online: online,
+                capped: (snapshot?.allPeers.length ?? 0) >= maxSnapshotPeers,
+              ),
               const _TestButton(),
             ],
           ),
@@ -66,7 +77,8 @@ class _TestButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final contacts = ref.watch(contactsProvider).value ?? const [];
+    final loaded = ref.watch(contactsProvider);
+    final contacts = loaded.value ?? const [];
     final waiting = ref.watch(waitingChatsProvider);
     final last = ref.watch(lastMessagesProvider).value ?? const {};
     final added = ref.watch(channelTimesProvider).value ?? const {};
@@ -83,12 +95,15 @@ class _TestButton extends ConsumerWidget {
             onPressed: id == null
                 ? null
                 : () => context.push('/channels/$id/doctor'),
+            style: FilledButton.styleFrom(
+              foregroundColor: AppColors.of(context).accent,
+            ),
             child: const Text(
               'Test the connection',
               textAlign: TextAlign.center,
             ),
           ),
-          if (id == null)
+          if (loaded.hasValue && id == null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(

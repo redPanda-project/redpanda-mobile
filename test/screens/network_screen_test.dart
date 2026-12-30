@@ -36,6 +36,13 @@ void main() {
     List<String> contacts = const ['Tom', 'Mia'],
     List<int> waitingIn = const [],
     ConnectionStatus status = ConnectionStatus.connected,
+    List<GroupChannelRow> groups = const [],
+    DateTime? delivered,
+    DateTime? checked,
+    Duration mailboxLeft = const Duration(days: 1),
+    Set<String> active = const {_address},
+    int others = 12,
+    bool contactsLoading = false,
   }) async {
     final client = FakeRedPandaClient();
     addTearDown(client.disconnect);
@@ -67,8 +74,10 @@ void main() {
         overrides: [
           redPandaClientProvider.overrideWithValue(client),
           connectionStatusProvider.overrideWith((ref) => Stream.value(status)),
-          contactsProvider.overrideWithValue(AsyncData(channels)),
-          groupsProvider.overrideWith((ref) => Stream.value(const [])),
+          contactsProvider.overrideWithValue(
+            contactsLoading ? const AsyncLoading() : AsyncData(channels),
+          ),
+          groupsProvider.overrideWith((ref) => Stream.value(groups)),
           lastMessagesProvider.overrideWith((ref) => Stream.value(const {})),
           channelTimesProvider.overrideWith(
             (ref) => Stream.value({
@@ -79,12 +88,12 @@ void main() {
           waitingRowsProvider.overrideWith(
             (ref) => Stream.value([
               for (final (i, c) in waitingIn.indexed)
-                waiting(i + 1, channels[c].id),
+                waiting(i + 1, c < 0 ? groups.first.groupId : channels[c].id),
             ]),
           ),
-          lastDeliveredProvider.overrideWith((ref) => Stream.value(null)),
-          mailboxAddressesProvider.overrideWith(
-            (ref) => Stream.value(const {_address}),
+          lastDeliveredProvider.overrideWith((ref) => Stream.value(delivered)),
+          mailboxExpiriesProvider.overrideWith(
+            (ref) => Stream.value({_address: DateTime.now().add(mailboxLeft)}),
           ),
           healthTickProvider.overrideWith((ref) => Stream.value(0)),
           peerStatsSnapshotProvider.overrideWith(
@@ -97,10 +106,10 @@ void main() {
                     averageLatencyMs: 38,
                     successCount: 40,
                   ),
-                  for (var i = 0; i < 12; i++)
+                  for (var i = 0; i < others; i++)
                     PeerStats(address: '192.0.2.2:$i'),
                 ],
-                activePeerAddresses: const {_address},
+                activePeerAddresses: active,
                 connectingPeerAddresses: const {},
               ),
             ),
@@ -110,13 +119,23 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    if (checked != null) {
+      client.stateController.add(
+        OhFetchStatus(
+          ohId: const [1],
+          channelId: 'c',
+          success: true,
+          atMs: checked.millisecondsSinceEpoch,
+        ),
+      );
+    }
     return (channels, router);
   }
 
   testWidgets('facts and nodes; no address before the tap', (tester) async {
     await pump(tester);
     expect(find.text('You are connected'), findsOneWidget);
-    expect(find.text('Not yet'), findsOneWidget);
+    expect(find.text('Not since the app started'), findsOneWidget);
     expect(find.text('None yet'), findsOneWidget);
     expect(find.text('Nothing'), findsOneWidget);
     expect(find.text('Connected to 1 node'), findsOneWidget);
@@ -137,7 +156,84 @@ void main() {
   testWidgets('offline: no node counts as connected', (tester) async {
     await pump(tester, status: ConnectionStatus.offline);
     expect(find.text('You are offline'), findsOneWidget);
-    expect(find.text('Connected to 0 nodes'), findsOneWidget);
+    expect(find.textContaining('Connected'), findsNothing);
+  });
+
+  testWidgets('connecting', (tester) async {
+    await pump(tester, status: ConnectionStatus.connecting);
+    expect(find.text('Connecting…'), findsOneWidget);
+  });
+
+  testWidgets('the times of the last check and the last delivery', (
+    tester,
+  ) async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    await pump(
+      tester,
+      delivered: today,
+      checked: DateTime.now().subtract(const Duration(seconds: 12)),
+    );
+    await tester.pumpAndSettle();
+    // The wall clock runs on, also on a slow host.
+    expect(
+      find.textContaining(RegExp(r'^[1-5]\d seconds ago$')),
+      findsOneWidget,
+    );
+    expect(find.text('Today, 12:00 AM'), findsOneWidget);
+  });
+
+  testWidgets('no node named yet: no number', (tester) async {
+    await pump(tester, active: const {}, others: 0);
+    expect(find.text('Connected'), findsOneWidget);
+  });
+
+  testWidgets('a connected node without figures', (tester) async {
+    await pump(tester, active: const {'198.51.100.1:1'}, others: 0);
+    expect(find.text('Unknown'), findsOneWidget);
+    await tester.ensureVisible(find.text('Unknown'));
+    await tester.tap(find.text('Unknown'));
+    await tester.pumpAndSettle();
+    expect(find.text('198.51.100.1:1'), findsOneWidget);
+    expect(find.textContaining('times'), findsNothing);
+  });
+
+  testWidgets('a full snapshot does not count the rest', (tester) async {
+    await pump(tester, others: 99);
+    expect(find.text('and more'), findsOneWidget);
+  });
+
+  testWidgets('an expired mailbox is not tagged', (tester) async {
+    await pump(tester, mailboxLeft: const Duration(seconds: -1));
+    expect(find.text('Your mailbox'), findsNothing);
+  });
+
+  testWidgets('nothing is said about chats before they are loaded', (
+    tester,
+  ) async {
+    await pump(tester, contactsLoading: true);
+    expect(find.text('…'), findsOneWidget);
+    expect(find.text('Nothing'), findsNothing);
+    expect(find.text('Add a contact first'), findsNothing);
+  });
+
+  testWidgets('a user with groups only', (tester) async {
+    const group = GroupChannelRow(
+      groupId: 'g',
+      label: 'Weekend hike',
+      isAdmin: false,
+      myMemberId: 'me',
+      mySignSeed: '',
+      myX25519Priv: '',
+      keyEpoch: 1,
+      secondAdminSuggested: false,
+      isOut: false,
+      hasQueued: false,
+    );
+    await pump(tester, contacts: [], groups: [group], waitingIn: [-1]);
+    expect(find.text('Add a contact first'), findsOneWidget);
+    await tester.tap(find.text('1 to Weekend hike'));
+    await tester.pumpAndSettle();
+    expect(find.text('chat g'), findsOneWidget);
   });
 
   testWidgets('one chat waiting: the tap opens it', (tester) async {

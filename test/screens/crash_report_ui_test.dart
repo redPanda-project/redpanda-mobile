@@ -196,6 +196,18 @@ void main() {
     });
   }
 
+  testWidgets('settings: a failed write says so', (tester) async {
+    await pump(
+      tester,
+      newService(stored: 'no', writes: false),
+      screen: const SettingsScreen(),
+    );
+    await tester.tap(toggle);
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('Could not save your choice'), findsOneWidget);
+  });
+
   testWidgets('settings in a build that cannot report: inactive', (
     tester,
   ) async {

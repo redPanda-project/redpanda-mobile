@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/services/crash_reports.dart';
 
-/// The crash report switch of the settings. Shown on every network; inactive in builds that cannot report.
+/// The crash report switch of the settings. Shown on every network; inactive in
+/// builds that cannot report.
 class CrashReportSection extends ConsumerWidget {
   const CrashReportSection({super.key});
 

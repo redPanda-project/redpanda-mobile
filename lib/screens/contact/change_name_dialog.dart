@@ -14,7 +14,18 @@ Future<void> showChangeNameDialog(
     context: context,
     builder: (context) => _ChangeNameDialog(current),
   );
-  if (name != null) await channels.setName(conversationId, name);
+  if (name == null) return;
+  try {
+    await channels.setName(conversationId, name);
+  } catch (e) {
+    // The text of a database error carries the name.
+    debugPrint('Saving the name failed: ${e.runtimeType}');
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Could not save the name.')));
+    }
+  }
 }
 
 class _ChangeNameDialog extends StatefulWidget {

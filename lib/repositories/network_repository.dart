@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show setEquals, visibleForTesting;
+import 'package:flutter/foundation.dart' show mapEquals, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
@@ -28,21 +28,23 @@ class NetworkRepository {
       .watchSingleOrNull()
       .map((row) => row?.read<DateTime>('timestamp'));
 
-  /// The addresses of the nodes which hold a mailbox of this device that is
-  /// not expired.
-  Stream<Set<String>> watchMailboxAddresses() => _db
+  /// The addresses of the nodes which hold a mailbox of this device, each
+  /// with the time until which it does. Who reads it leaves out the past ones.
+  Stream<Map<String, DateTime>> watchMailboxExpiries() => _db
       .select(_db.outboundHandles)
       .watch()
       .asyncMap((rows) async {
-        final now = DateTime.now();
-        return {
-          for (final row in rows)
-            if (row.expiresAt.isAfter(now) &&
-                await _handles.firstOfRunningProtocol([row]) != null)
-              row.serverEndpoint,
-        };
+        final expiries = <String, DateTime>{};
+        for (final row in rows) {
+          if (await _handles.firstOfRunningProtocol([row]) == null) continue;
+          final known = expiries[row.serverEndpoint];
+          if (known == null || row.expiresAt.isAfter(known)) {
+            expiries[row.serverEndpoint] = row.expiresAt;
+          }
+        }
+        return expiries;
       })
-      .distinct(setEquals);
+      .distinct(mapEquals);
 }
 
 final networkRepositoryProvider = Provider<NetworkRepository>(
@@ -56,6 +58,6 @@ final lastDeliveredProvider = StreamProvider<DateTime?>(
   (ref) => ref.watch(networkRepositoryProvider).watchLastDelivered(),
 );
 
-final mailboxAddressesProvider = StreamProvider<Set<String>>(
-  (ref) => ref.watch(networkRepositoryProvider).watchMailboxAddresses(),
+final mailboxExpiriesProvider = StreamProvider<Map<String, DateTime>>(
+  (ref) => ref.watch(networkRepositoryProvider).watchMailboxExpiries(),
 );

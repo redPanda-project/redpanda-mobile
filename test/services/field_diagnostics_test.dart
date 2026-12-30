@@ -194,7 +194,7 @@ void main() {
           ),
         ),
       );
-      final tile = tester.widget<SwitchListTile>(
+      final tile = tester.widget<Switch>(
         find.byKey(const Key('field-diagnostics-switch')),
       );
       expect(tile.value, isFalse);
@@ -210,7 +210,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(service.enabled, isFalse);
-      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      expect(tester.widget<Switch>(toggle).value, isFalse);
 
       await tester.runAsync(() => service.setEnabled(true));
       await tester.pumpAndSettle();
@@ -222,9 +222,7 @@ void main() {
       );
       expect(
         tester
-            .widget<SwitchListTile>(
-              find.byKey(const Key('field-diagnostics-switch')),
-            )
+            .widget<Switch>(find.byKey(const Key('field-diagnostics-switch')))
             .value,
         isTrue,
       );

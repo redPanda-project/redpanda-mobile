@@ -70,7 +70,11 @@ void main() {
     diagnostics = _Diagnostics();
   });
 
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    ConnectionStatus status = ConnectionStatus.connected,
+    Set<String> active = const {'a:1'},
+  }) async {
     final client = FakeRedPandaClient();
     addTearDown(client.disconnect);
     await tester.pumpWidget(
@@ -86,14 +90,12 @@ void main() {
               write: (_) async => true,
             ),
           ),
-          connectionStatusProvider.overrideWith(
-            (ref) => Stream.value(ConnectionStatus.connected),
-          ),
+          connectionStatusProvider.overrideWith((ref) => Stream.value(status)),
           peerStatsSnapshotProvider.overrideWith(
             (ref) => Stream.value(
               PeerStatsSnapshot(
                 allPeers: const [],
-                activePeerAddresses: const {'a:1'},
+                activePeerAddresses: active,
                 connectingPeerAddresses: const {},
               ),
             ),
@@ -126,6 +128,29 @@ void main() {
     expect(find.text('Nora'), findsOneWidget);
   });
 
+  testWidgets('the connection in words', (tester) async {
+    await pump(tester, status: ConnectionStatus.connecting);
+    expect(find.text('Connecting…'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await pump(tester, active: const {});
+    expect(find.text('Connected'), findsOneWidget);
+  });
+
+  testWidgets('a tap on the text of diagnostics shows what is sent', (
+    tester,
+  ) async {
+    await pump(tester);
+    diagnostics.on = true;
+    final text = find.textContaining('with ids and addresses');
+    await tester.ensureVisible(text);
+    await tester.tap(text);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('mailbox ids, message ids'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(diagnostics.on, isTrue);
+  });
+
   testWidgets('diagnostics are switched on after the full text only', (
     tester,
   ) async {
@@ -138,14 +163,14 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(diagnostics.on, isFalse);
-    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
 
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Turn on'));
     await tester.pumpAndSettle();
     expect(diagnostics.on, isTrue);
-    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
 
     // Switching off asks nothing.
     await tester.tap(toggle);
