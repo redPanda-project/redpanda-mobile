@@ -13,8 +13,7 @@ import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// A fetch error of the client in the words of the app.
-String fetchReason(String error) =>
-    error == 'no active peer' ? 'not connected to a node' : error;
+String fetchReason(String error) => plainReason(error);
 
 /// Latest mailbox fetch state of one channel. In-memory only — the polling
 /// loop repopulates it within one cycle (30 s) after an app restart, so

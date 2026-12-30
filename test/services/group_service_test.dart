@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
@@ -800,6 +802,33 @@ void main() {
     )).singleWhere((m) => m.memberId == row.myMemberId);
     expect(me.ohId, '08' * 20);
     expect(me.ohEndpoint, 'localhost:59561');
+  });
+
+  test('removing the invite during the registration stores nothing', () async {
+    await insertInvite();
+    final asked = Completer<void>();
+    final answer = Completer<void>();
+    final register = client.ohRegistrationFactory!;
+    client.ohRegistrationFactory = (channelId) async {
+      asked.complete();
+      await answer.future;
+      return register(channelId);
+    };
+
+    final accepting = service.acceptInvite('c' * 64);
+    await asked.future;
+    // What removing the contact does to its invites.
+    await groups.deleteInvite('c' * 64);
+    await service.dismissInvite('c' * 64);
+    answer.complete();
+    await accepting;
+
+    expect(await groups.getGroup('c' * 64), isNull);
+    expect(await groups.getMembers('c' * 64), isEmpty);
+    expect(await db.select(db.outboundHandles).get(), isEmpty);
+    expect(client.unregisteredGroups, ['c' * 64]);
+    expect(client.registeredGroups, isEmpty);
+    expect(client.sentHandshakes, isEmpty);
   });
 
   test('a second accept while one is running is ignored', () async {

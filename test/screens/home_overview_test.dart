@@ -416,6 +416,38 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('"Not sent" until a later own message gets through', (
+    tester,
+  ) async {
+    final mia = await channel(tester, 'Mia', 1);
+    await group('old', 'Left group', isOut: true);
+    await message(mia, 'earlier', minute: 1, mine: true);
+    await message(
+      mia,
+      'lost',
+      minute: 2,
+      mine: true,
+      status: MessageStatus.failed,
+    );
+    await message(mia, 'from Mia', minute: 3);
+    await message('old', 'stuck', mine: true, status: MessageStatus.failed);
+    final hint = find.text('Not sent');
+
+    await pump(tester);
+    expect(hint, findsOneWidget);
+    expect(find.text('from Mia'), findsNothing);
+    expect(
+      find.bySemanticsLabel(RegExp(r'Mia[\s\S]*Not sent')),
+      findsOneWidget,
+    );
+
+    await tester.runAsync(() => message(mia, 'again', minute: 4, mine: true));
+    await settle(tester);
+    expect(hint, findsNothing);
+    expect(find.text('You: again'), findsOneWidget);
+    await unmount(tester);
+  });
+
   for (final scale in [1.3, 2.0]) {
     testWidgets('list and menu fit 320x568 at text scale $scale', (
       tester,
@@ -432,10 +464,13 @@ void main() {
       await message(mia, 'word ' * 30, at: DateTime(2025));
       // A date of another year is the longest time a row shows.
       await message('hike', 'mine', mine: true, status: MessageStatus.pending);
+      final ben = await channel(tester, 'Ben', 2);
+      await message(ben, 'lost', mine: true, status: MessageStatus.failed);
 
       client.connectionStatusOverride = Stream.value(ConnectionStatus.offline);
       await pump(tester, textScale: scale);
       expect(find.text('Waiting to be sent'), findsOneWidget);
+      expect(find.text('Not sent'), findsOneWidget);
       expect(tester.takeException(), isNull);
       for (final time in tester.renderObjectList<RenderParagraph>(
         find.text('Jan 1, 2025'),

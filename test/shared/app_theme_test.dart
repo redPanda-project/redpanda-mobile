@@ -45,7 +45,7 @@ void main() {
         'error': (c.error, [c.bg, c.tint, c.sheet]),
         'onStrip': (c.onStrip, [c.strip]),
         'onStripSoft': (c.onStripSoft, [c.strip]),
-        'brand': (c.brand, [c.strip]),
+        'onStripAction': (c.onStripAction, [c.strip]),
       };
       for (final MapEntry(:key, value: (text, backgrounds)) in pairs.entries) {
         for (final (i, background) in backgrounds.indexed) {
@@ -56,6 +56,32 @@ void main() {
           );
         }
       }
+    });
+
+    test('$name: the strip stands out from the pages below it', () {
+      for (final (i, page) in [
+        c.bg,
+        c.wall,
+        c.header,
+        c.tint,
+        c.theirs,
+      ].indexed) {
+        expect(
+          _contrast(c.strip, page),
+          greaterThanOrEqualTo(3),
+          reason: 'page $i',
+        );
+      }
+      final theme = buildAppTheme(
+        name == 'dark' ? Brightness.dark : Brightness.light,
+      );
+      expect(
+        _contrast(
+          theme.snackBarTheme.actionTextColor!,
+          theme.snackBarTheme.backgroundColor!,
+        ),
+        greaterThanOrEqualTo(4.5),
+      );
     });
 
     test('$name: the online dot and the switches reach 3:1', () {

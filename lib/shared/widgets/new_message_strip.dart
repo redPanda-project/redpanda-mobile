@@ -4,7 +4,8 @@ import 'package:redpanda/shared/widgets/chat_avatar.dart';
 
 /// The strip that slides in at the top when a message arrives in a chat that
 /// is not on screen. Only looks: showing, hiding and navigation are done by
-/// the host. Dark and opaque so that it stands out from the pale pages.
+/// the host. Opaque, dark over the pale pages and pale over the dark ones, so
+/// that it stands out.
 class NewMessageStrip extends StatelessWidget {
   final String title;
   final String body;

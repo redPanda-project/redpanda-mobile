@@ -26,6 +26,9 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color strip;
   final Color onStrip;
   final Color onStripSoft;
+
+  /// The action of a snack bar.
+  final Color onStripAction;
   final Color handle;
   final Color switchOff;
 
@@ -51,6 +54,7 @@ class AppColors extends ThemeExtension<AppColors> {
     this.brand = const Color(0xFFFF9150),
     this.onStrip = const Color(0xFFFFFFFF),
     this.onStripSoft = const Color(0xFFEBDDD4),
+    this.onStripAction = const Color(0xFFFF9150),
     this.handle = const Color(0xFFD9CBC2),
     this.switchOff = const Color(0xFF8F7F75),
   });
@@ -94,7 +98,11 @@ class AppColors extends ThemeExtension<AppColors> {
     wall: Color(0xFF17110E),
     sheet: Color(0xFF17110E),
     online: Color(0xFF2E9E6B),
-    strip: Color(0xFF3A2C25),
+    // Pale: a dark strip would hardly show on the dark pages.
+    strip: Color(0xFFFFEFE4),
+    onStrip: Color(0xFF1B120E),
+    onStripSoft: Color(0xFF6E5C53),
+    onStripAction: Color(0xFFC2410C),
   );
 
   /// Backgrounds of the initial of a chat, with white on them.
@@ -160,7 +168,7 @@ ThemeData buildAppTheme(Brightness brightness) {
         onError: c.bg,
         inverseSurface: c.strip,
         onInverseSurface: c.onStrip,
-        inversePrimary: c.brand,
+        inversePrimary: c.onStripAction,
       );
   const minTarget = Size(48, 48);
   RoundedRectangleBorder rounded(double radius) =>
@@ -247,7 +255,7 @@ ThemeData buildAppTheme(Brightness brightness) {
         color: c.onStrip,
         fontSize: 15,
       ),
-      actionTextColor: c.brand,
+      actionTextColor: c.onStripAction,
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(

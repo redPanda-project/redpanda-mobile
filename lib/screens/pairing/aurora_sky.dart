@@ -32,6 +32,17 @@ class AuroraSky extends StatefulWidget {
   @visibleForTesting
   static void resetLoader() => load = _loadAsset;
 
+  /// The time the light is drawn for, in seconds; tests replace it. By the
+  /// clock, so that two phones show the same moment.
+  @visibleForTesting
+  static double Function() clock = _wallClock;
+
+  static double _wallClock() =>
+      (DateTime.now().millisecondsSinceEpoch % 3600000) / 1000;
+
+  @visibleForTesting
+  static void resetClock() => clock = _wallClock;
+
   @override
   State<AuroraSky> createState() => _AuroraSkyState();
 }
@@ -41,13 +52,23 @@ class _AuroraSkyState extends State<AuroraSky>
   /// The time of the still picture.
   static const _still = 40.0;
 
-  FragmentShader? _shader;
-  late final Ticker _ticker = createTicker((_) => _time.value = _now());
-  late final ValueNotifier<double> _time = ValueNotifier(_now());
+  /// A new picture is due after 1/30 s. A frame which is a little early
+  /// counts, or 60 frames a second would give 20 pictures.
+  static const _due = Duration(microseconds: 1000000 ~/ 30 - 4000);
 
-  /// By the clock, so that two phones show the same moment.
-  static double _now() =>
-      (DateTime.now().millisecondsSinceEpoch % 3600000) / 1000;
+  FragmentShader? _shader;
+  late final Ticker _ticker = createTicker(_tick);
+  late final ValueNotifier<double> _time = ValueNotifier(AuroraSky.clock());
+
+  /// When the picture last changed, since the ticker started.
+  Duration? _changed;
+
+  void _tick(Duration elapsed) {
+    final changed = _changed;
+    if (changed != null && elapsed - changed < _due) return;
+    _changed = elapsed;
+    _time.value = AuroraSky.clock();
+  }
 
   @override
   void initState() {
@@ -88,7 +109,10 @@ class _AuroraSkyState extends State<AuroraSky>
         widget.moving &&
         !_isStill &&
         (state == null || state == AppLifecycleState.resumed);
-    if (run && !_ticker.isActive) _ticker.start();
+    if (run && !_ticker.isActive) {
+      _changed = null;
+      _ticker.start();
+    }
     if (!run && _ticker.isActive) _ticker.stop();
   }
 
