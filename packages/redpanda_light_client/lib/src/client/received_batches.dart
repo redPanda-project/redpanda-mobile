@@ -41,17 +41,19 @@ class ReceivedBatches {
   void add(StateUpdate update) {
     final id = _channelOf(update);
     if (id == null) return _publish(update);
-    // Of a blocked chat only the list of own mailboxes goes out, whose
-    // cursors are the stored ones.
-    if (_blocked.contains(id) &&
-        update is! OwnOhSetUpdate &&
-        update is! OwnOhRemovedUpdate) {
-      return;
-    }
+    if (_blocked.contains(id) && !_harmless(update)) return;
     final batch = _open[id] ?? (_sent.containsKey(id) ? _newBatch(id) : null);
     if (batch == null) return _publish(update);
     batch._updates.add(update);
   }
+
+  /// What a blocked chat still reports: the list of own mailboxes, whose
+  /// cursors are the stored ones or 0, and a cursor back at the start. Neither
+  /// skips an item which is not stored.
+  static bool _harmless(StateUpdate update) =>
+      update is OwnOhSetUpdate ||
+      update is OwnOhRemovedUpdate ||
+      update is OhMailboxUpdate && update.lastCursor == 0;
 
   /// Opens the batch of [channelId], or joins it, until [release].
   Hold hold(String? channelId) {

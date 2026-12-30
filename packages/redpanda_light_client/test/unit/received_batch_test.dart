@@ -215,6 +215,40 @@ void main() {
     );
   });
 
+  for (final whileBlocked in [false, true]) {
+    test('a mailbox made anew starts at 0, '
+        '${whileBlocked ? 'blocked' : 'before "not stored"'}', () async {
+      final rig = await withApp();
+      final node = rig.socket.onCommandFrame!;
+      rig.socket.onCommandFrame = (command, payload) =>
+          command == 150 ? renewed(rig) : node(command, payload);
+      final oh = await derived(rig);
+      rig.batches.add([rig.item(await rig.v4(chat(1, 'one')))]);
+      final first = rig.client.fetchMessages(oh);
+      rig.client.confirmReceived((await nextBatch(rig)).id);
+      await first;
+      final stored = oh.lastCursor;
+      expect(stored, isNot(0));
+      rig.batches.add([rig.item(await rig.v4(chat(2, 'two')))]);
+      rig.client.fetchMessages(oh).ignore();
+      final batch = await nextBatch(rig, 2);
+      final before = rig.states.length;
+
+      if (!whileBlocked) await rig.client.reregisterLostHandle(oh);
+      rig.client.confirmReceived(batch.id, stored: false);
+      if (whileBlocked) {
+        expect(oh.lastCursor, stored);
+        await rig.client.reregisterLostHandle(oh);
+      }
+      await settle();
+
+      expect(oh.lastCursor, 0);
+      final reported = rig.states.skip(before).whereType<OhMailboxUpdate>();
+      expect(reported, isNotEmpty);
+      expect(reported.map((u) => u.lastCursor), everyElement(0));
+    });
+  }
+
   test('a mailbox lifetime is not longer than the one asked for', () async {
     final rig = await Rig.create();
     final node = rig.socket.onCommandFrame!;
@@ -348,7 +382,7 @@ Future<void> _run(int seed) async {
           .where(
             (u) =>
                 u is ReceivedBatch ||
-                u is OhMailboxUpdate ||
+                u is OhMailboxUpdate && u.lastCursor != 0 ||
                 u is RatchetStateUpdate ||
                 u is DecryptedMessage,
           ),
@@ -381,7 +415,8 @@ Future<void> _run(int seed) async {
       continue;
     }
     if (fate == 1) {
-      await settle();
+      // Else a fetch may still be out.
+      if (random.nextBool()) await settle();
       rig.client.confirmReceived(batch.id, stored: false);
       if (seed.isEven) {
         await fetch;

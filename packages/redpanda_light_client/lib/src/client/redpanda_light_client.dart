@@ -7857,8 +7857,24 @@ class RedPandaLightClient implements RedPandaClient {
     // Blocked while the answer was out: the cursor stays.
     if (hold is Blocked) return [];
     final batch = hold is OpenBatch ? hold : null;
-    batch?.onRejected(() => oh.lastCursor = previousCursor);
-    oh.lastCursor = response.nextCursor.toInt();
+    final fetchedTo = response.nextCursor.toInt();
+    batch?.onRejected(() {
+      if (oh.lastCursor == fetchedTo) {
+        oh.lastCursor = previousCursor;
+      } else if (oh.lastCursor == 0) {
+        // Reset meanwhile, as the node made the mailbox anew; the report of
+        // that went down with the batch.
+        _emitState(
+          OhMailboxUpdate(
+            ohId: oh.ohId,
+            channelId: oh.channelId,
+            lastCursor: 0,
+            expiresAtMs: oh.expiresAtMs,
+          ),
+        );
+      }
+    });
+    oh.lastCursor = fetchedTo;
 
     // Only here: without a key nothing would be read.
     if (!activePeer.protocol24) {
