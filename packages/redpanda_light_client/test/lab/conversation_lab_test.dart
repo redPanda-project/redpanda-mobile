@@ -34,7 +34,7 @@ import '../helpers/protocol24_env.dart';
 /// pinned: every message is sent exactly ONCE, the clients pick their own
 /// connections and garlic hops, and the two sides pair the way the app does
 /// (`addChannelKeys` with the channel secret, then `registerOutboundHandle` —
-/// see `create_channel_screen.dart` / `join_channel_screen.dart`). A message
+/// see `lib/screens/contact/`). A message
 /// that needs a second attempt is a finding, not a pass.
 ///
 /// This is deliberately NOT what the emulator duo gate measures: that gate

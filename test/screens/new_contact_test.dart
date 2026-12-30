@@ -358,7 +358,8 @@ void main() {
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
       isNull,
     );
-    await tester.enterText(find.byType(TextField), 'Ben');
+    // Set by the system rather than typed: the button follows the content.
+    tester.widget<TextField>(find.byType(TextField)).controller!.text = 'Ben';
     await tester.pump();
     await tester.ensureVisible(find.text('Save'));
     await tester.pump();

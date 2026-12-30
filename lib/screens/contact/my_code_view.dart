@@ -243,13 +243,15 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
             decoration: const InputDecoration(
               labelText: 'Name of your contact',
             ),
-            onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _save(),
           ),
           const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _name.text.trim().isEmpty ? null : _save,
-            child: const Text('Save'),
+          ValueListenableBuilder(
+            valueListenable: _name,
+            builder: (_, value, _) => FilledButton(
+              onPressed: value.text.trim().isEmpty ? null : _save,
+              child: const Text('Save'),
+            ),
           ),
         ],
       ),
