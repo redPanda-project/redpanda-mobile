@@ -16,6 +16,9 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 /// What the header of a chat may show about the contact.
 typedef ContactPresence = ({bool online, DateTime? lastOnline});
 
+/// The two switches of the settings.
+typedef SignSwitches = ({bool readReceipts, bool showOnline});
+
 /// What is due for one contact, on the monotonic clock. Nothing of it is kept
 /// across a restart.
 class _Contact {
@@ -29,6 +32,13 @@ class _Contact {
   bool open = false;
   int missed = 0;
   bool quiet = false;
+
+  /// Whether a question was ever answered. Who never did gets one question
+  /// per opening of the chat, and the next only after a "here" of theirs.
+  bool answers = false;
+
+  /// Whether a question went since the chat was opened.
+  bool asked = false;
 
   /// The own questions of the last [SignService.onlineFor], by id.
   final Map<String, Duration> asks = {};
@@ -112,6 +122,9 @@ class SignService {
   bool _announceWaits = false;
   bool _disposed = false;
 
+  /// The switches as stored; null until read.
+  final ValueNotifier<SignSwitches?> switches = ValueNotifier(null);
+
   final Map<String, _Contact> _contacts = {};
   final Map<String, StreamController<void>> _watchers = {};
   StreamSubscription<ConnectionStatus>? _connection;
@@ -150,7 +163,16 @@ class SignService {
       _readReceipts = _showOnline = false;
       debugPrint('SignService: switches not read (${e.runtimeType})');
     }
+    _publish();
   }();
+
+  void _publish() {
+    if (_disposed) return;
+    switches.value = (readReceipts: _readReceipts, showOnline: _showOnline);
+  }
+
+  /// Completes once [switches] has a value.
+  Future<void> loadSwitches() => _load();
 
   Future<void> dispose() async {
     _disposed = true;
@@ -181,7 +203,9 @@ class SignService {
   // --- What the screens report ---------------------------------------------
 
   Future<void> chatShown(String conversationId) => _run(() async {
-    final c = _contact(conversationId)..shown = true;
+    final c = _contact(conversationId)
+      ..shown = true
+      ..asked = false;
     _startAsking(c);
   });
 
@@ -196,6 +220,7 @@ class SignService {
     _visible = visible;
     if (visible) {
       for (final c in _contacts.values) {
+        c.asked = false;
         if (c.shown) _startAsking(c);
       }
       _announceWaits = true;
@@ -278,29 +303,24 @@ class SignService {
   }
 
   /// Throws if the switch could not be stored or applied.
-  Future<void> setReadReceipts(bool on) async {
-    Object? failure;
-    await _run(() async {
-      try {
-        // Stored first: off must not be on again after a restart.
-        await _settings.setReadReceipts(on);
-        _readReceipts = on;
-        if (!on) {
-          await _store.neverReport();
-          for (final c in _contacts.values) {
-            c.readAt = c.firstRead = null;
-          }
-        }
-      } catch (e) {
-        failure = e;
-        rethrow;
+  Future<void> setReadReceipts(bool on) => _change(() async {
+    // Stored first: off must not be on again after a restart.
+    await _settings.setReadReceipts(on);
+    _readReceipts = on;
+    _publish();
+    if (!on) {
+      await _store.neverReport();
+      for (final c in _contacts.values) {
+        c.readAt = c.firstRead = null;
       }
-    });
-    if (failure != null) throw failure!;
-  }
+    }
+  });
 
-  Future<void> setShowOnline(bool on) => _run(() async {
+  /// Throws if the switch could not be stored.
+  Future<void> setShowOnline(bool on) => _change(() async {
+    await _settings.setShowOnline(on);
     _showOnline = on;
+    _publish();
     for (final MapEntry(key: id, value: c) in _contacts.entries) {
       if (on && c.shown) {
         _startAsking(c);
@@ -315,8 +335,21 @@ class SignService {
       }
       _changed(id);
     }
-    await _settings.setShowOnline(on);
   });
+
+  /// As [_run], with a failure for the caller.
+  Future<void> _change(Future<void> Function() action) async {
+    Object? failure;
+    await _run(() async {
+      try {
+        await action();
+      } catch (e) {
+        failure = e;
+        rethrow;
+      }
+    });
+    if (failure != null) throw failure!;
+  }
 
   /// The contact is removed; its rows go with it.
   void forget(String conversationId) {
@@ -448,7 +481,8 @@ class SignService {
           ..onlineUntil = now + onlineFor
           ..open = false
           ..missed = 0
-          ..quiet = false;
+          ..quiet = false
+          ..answers = true;
         if (c.shown && _visible) c.askAt = _later(c.askedAt! + askEvery, now);
       }
     }
@@ -458,7 +492,11 @@ class SignService {
           : _later(c.answeredAt! + answerGap, now);
       c.answerAt ??= earliest + _gather;
     }
-    _endQuiet(c);
+    if (!c.answers && presence == SignPresence.here && c.shown && _visible) {
+      _startAsking(c);
+    } else {
+      _endQuiet(c);
+    }
     // What was carried by signs which are dropped now is due again.
     if (_readReceipts) await _planRead(id);
     _changed(id);
@@ -489,9 +527,12 @@ class SignService {
     c.askAt = last == null ? _elapsed() : _later(last + askAgain, _elapsed());
   }
 
-  /// A sign of life ends the silence, and changes nothing else.
+  /// A sign of life ends the silence, and changes nothing else. Not for one who
+  /// never answered and was asked already.
   void _endQuiet(_Contact c) {
-    if (c.quiet && c.shown && _visible) _startAsking(c);
+    if (c.quiet && (c.answers || !c.asked) && c.shown && _visible) {
+      _startAsking(c);
+    }
   }
 
   void _readDue(_Contact c) {
@@ -641,7 +682,7 @@ class SignService {
     if (!_visible || !c.shown || !_showOnline) return;
     if (c.open) {
       c.open = false;
-      if (++c.missed >= 2) {
+      if (++c.missed >= 2 || !c.answers) {
         c.quiet = true;
         return;
       }
@@ -714,6 +755,7 @@ class SignService {
     final at = _elapsed();
     if (ask) {
       c
+        ..asked = true
         ..askedAt = at
         ..open = true
         ..askAt = at + askAgain;
@@ -807,3 +849,27 @@ final signServiceProvider = Provider<SignService>((ref) {
   ref.onDispose(() => unawaited(service.dispose()));
   return service;
 });
+
+/// The switches, null until read.
+class SignSwitchesNotifier extends Notifier<SignSwitches?> {
+  @override
+  SignSwitches? build() {
+    final service = ref.watch(signServiceProvider);
+    void changed() => state = service.switches.value;
+    service.switches.addListener(changed);
+    ref.onDispose(() => service.switches.removeListener(changed));
+    unawaited(service.loadSwitches());
+    return service.switches.value;
+  }
+}
+
+final signSwitchesProvider =
+    NotifierProvider<SignSwitchesNotifier, SignSwitches?>(
+      SignSwitchesNotifier.new,
+    );
+
+/// Online and last online of one contact.
+final contactPresenceProvider = StreamProvider.autoDispose
+    .family<ContactPresence, String>(
+      (ref, id) => ref.watch(signServiceProvider).watch(id),
+    );

@@ -23,6 +23,9 @@ String clockTime(BuildContext context, DateTime time) =>
   _ => null,
 };
 
+/// The mark of an own message the contact read.
+const readMark = (icon: Icons.done_all, label: 'Read');
+
 /// One message: own ones on the right, others on the left.
 class MessageBubble extends StatelessWidget {
   final Message message;
@@ -37,6 +40,9 @@ class MessageBubble extends StatelessWidget {
   final bool showWaiting;
   final VoidCallback? onTap;
 
+  /// An own message the contact read.
+  final bool read;
+
   const MessageBubble({
     super.key,
     required this.message,
@@ -45,6 +51,7 @@ class MessageBubble extends StatelessWidget {
     this.waiting,
     this.showWaiting = true,
     this.onTap,
+    this.read = false,
   });
 
   @override
@@ -56,7 +63,11 @@ class MessageBubble extends StatelessWidget {
       fontSize: 13,
       color: isMine ? colors.ink : colors.soft,
     );
-    final mark = isMine && waiting == null ? statusMark(message.status) : null;
+    final mark = !isMine || waiting != null
+        ? null
+        : read
+        ? readMark
+        : statusMark(message.status);
     final failed = mark?.icon == Icons.error_outline;
     const round = Radius.circular(20);
     const corner = Radius.circular(6);
@@ -124,7 +135,7 @@ class MessageBubble extends StatelessWidget {
                         child: Icon(
                           mark.icon,
                           size: 16,
-                          color: colors.ink,
+                          color: read ? colors.read : colors.ink,
                           // "Not sent" already stands beside it.
                           semanticLabel: failed ? null : mark.label,
                         ),

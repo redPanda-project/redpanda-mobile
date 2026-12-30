@@ -17,6 +17,7 @@ import 'package:redpanda/services/pairing_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/new_message_host.dart';
+import 'package:redpanda/shared/widgets/sign_visibility.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 Future<void> main() async {
@@ -171,8 +172,9 @@ class _MyAppState extends ConsumerState<MyApp> {
       theme: buildAppTheme(Brightness.light),
       darkTheme: buildAppTheme(Brightness.dark),
       routerConfig: router,
-      builder: (context, child) =>
-          NewMessageHost(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => SignVisibility(
+        child: NewMessageHost(child: child ?? const SizedBox.shrink()),
+      ),
     );
   }
 }

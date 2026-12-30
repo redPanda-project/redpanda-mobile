@@ -9,6 +9,7 @@ import 'package:redpanda/screens/settings/field_diagnostics_section.dart';
 import 'package:redpanda/screens/settings/text_dialog.dart';
 import 'package:redpanda/screens/settings/value_row.dart';
 import 'package:redpanda/services/field_logging.dart';
+import 'package:redpanda/services/sign_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/chat_avatar.dart';
@@ -60,6 +61,7 @@ class SettingsScreen extends ConsumerWidget {
                 const SectionTitle('Connection'),
                 const _NetworkRow(),
                 const SectionTitle('Privacy'),
+                const _SignSwitches(),
                 const CrashReportSection(),
                 const SectionTitle('For testers'),
                 const FieldDiagnosticsSection(),
@@ -95,6 +97,60 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Read receipts and "online", each both ways.
+class _SignSwitches extends ConsumerWidget {
+  const _SignSwitches();
+
+  Future<void> _set(BuildContext context, Future<void> Function() store) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await store();
+    } catch (e) {
+      debugPrint('Saving a switch failed (${e.runtimeType})');
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not save this.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final switches = ref.watch(signSwitchesProvider);
+    Widget row(
+      String title,
+      String sentence,
+      bool? value,
+      Future<void> Function(SignService, bool) store,
+    ) => SwitchListTile(
+      title: Text(title),
+      subtitle: Text(sentence),
+      value: value ?? false,
+      onChanged: value == null
+          ? null
+          : (on) =>
+                _set(context, () => store(ref.read(signServiceProvider), on)),
+    );
+    return Column(
+      children: [
+        row(
+          'Read receipts',
+          'You and your contacts see when a message was read; off, neither '
+              'side sees it.',
+          switches?.readReceipts,
+          (signs, on) => signs.setReadReceipts(on),
+        ),
+        row(
+          "Show when I'm online",
+          'You and your contacts see when the other is or was last online; '
+              'off, neither side sees it.',
+          switches?.showOnline,
+          (signs, on) => signs.setShowOnline(on),
+        ),
+      ],
     );
   }
 }

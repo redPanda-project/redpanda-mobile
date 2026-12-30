@@ -83,7 +83,8 @@ class Settings extends SignSettings {
       broken ? throw StateError('settings') : read = on;
 
   @override
-  Future<void> setShowOnline(bool on) async => online = on;
+  Future<void> setShowOnline(bool on) async =>
+      broken ? throw StateError('settings') : online = on;
 }
 
 /// Records what waiting messages were let go, sends nothing of its own.

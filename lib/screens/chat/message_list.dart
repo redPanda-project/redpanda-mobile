@@ -1,3 +1,5 @@
+import 'dart:math' show max, min;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:redpanda/database/database.dart';
@@ -29,6 +31,9 @@ class MessageList extends StatefulWidget {
   /// Called once the list stands at the newest after a jump.
   final VoidCallback onJumped;
 
+  /// Called when other bubbles may be in view: after a scroll or a layout.
+  final VoidCallback onMoved;
+
   const MessageList({
     super.key,
     required this.controller,
@@ -36,6 +41,7 @@ class MessageList extends StatefulWidget {
     required this.groupNames,
     required this.bubble,
     required this.onJumped,
+    required this.onMoved,
     this.footer,
   });
 
@@ -55,6 +61,28 @@ class MessageListState extends State<MessageList> {
 
   /// Whether the footer went away during this split.
   bool _footerHidden = false;
+
+  /// The built bubbles of incoming messages.
+  final _bubbles = <_SeeableState>{};
+
+  /// The incoming messages with at least half of their bubble, or of the
+  /// list, on screen.
+  List<String> seenIds() {
+    final list = context.findRenderObject();
+    if (list is! RenderBox || !list.hasSize) return const [];
+    final view = list.localToGlobal(Offset.zero) & list.size;
+    final ids = <String>[];
+    for (final bubble in _bubbles) {
+      final box = bubble.context.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      final shown = min(rect.bottom, view.bottom) - max(rect.top, view.top);
+      if (shown > 0 && shown * 2 >= min(rect.height, view.height)) {
+        ids.add(bubble.widget.messageId);
+      }
+    }
+    return ids;
+  }
 
   /// Rows and footer of the two lists as last built.
   int _newer = 0;
@@ -77,6 +105,7 @@ class MessageListState extends State<MessageList> {
   }
 
   void _onScroll() {
+    widget.onMoved();
     final atNewest = MessageList.isAtNewest(widget.controller);
     if (!atNewest && _anchor == null && widget.messages.isNotEmpty) {
       final newest = widget.messages.first;
@@ -202,6 +231,13 @@ class MessageListState extends State<MessageList> {
           ),
         if (message.type == MessageType.groupChange)
           line(groupLineText(message.content, widget.groupNames))
+        else if (message.direction == MessageDirection.incoming &&
+            message.messageId != null)
+          _Seeable(
+            messageId: message.messageId!,
+            bubbles: _bubbles,
+            child: widget.bubble(index),
+          )
         else
           widget.bubble(index),
       ],
@@ -294,6 +330,39 @@ class MessageListState extends State<MessageList> {
       ],
     );
   }
+}
+
+/// A bubble [MessageListState.seenIds] looks at.
+class _Seeable extends StatefulWidget {
+  final String messageId;
+  final Set<_SeeableState> bubbles;
+  final Widget child;
+
+  const _Seeable({
+    required this.messageId,
+    required this.bubbles,
+    required this.child,
+  });
+
+  @override
+  State<_Seeable> createState() => _SeeableState();
+}
+
+class _SeeableState extends State<_Seeable> {
+  @override
+  void initState() {
+    super.initState();
+    widget.bubbles.add(this);
+  }
+
+  @override
+  void dispose() {
+    widget.bubbles.remove(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _JumpDown extends StatelessWidget {

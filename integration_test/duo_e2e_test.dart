@@ -257,6 +257,32 @@ Future<void> compareWords(WidgetTester tester) async {
   log('words compared');
 }
 
+/// The ticks of a message the other one read.
+final readTicks = find.byWidgetPredicate(
+  (w) => w is Icon && w.semanticLabel == 'Read',
+);
+
+/// Leaves the app, or comes back to it, as far as the app can tell.
+Future<void> setAppVisible(WidgetTester tester, bool visible) async {
+  for (final state in [
+    AppLifecycleState.inactive,
+    visible ? AppLifecycleState.resumed : AppLifecycleState.hidden,
+  ]) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+  await tester.pump();
+}
+
+Future<void> expectSign(WidgetTester tester, Finder finder) async {
+  if (!await pumpUntilVisible(
+    tester,
+    finder,
+    timeout: const Duration(minutes: 3),
+  )) {
+    throw StateError('never shown: $finder');
+  }
+}
+
 Future<void> runAlice(WidgetTester tester) async {
   await completeOnboarding(tester, 'Alice');
 
@@ -376,6 +402,13 @@ Future<void> runAlice(WidgetTester tester) async {
     throw StateError('Bob reply never arrived');
   }
   log('received Bob reply in UI');
+
+  // Both have the chat open; then Bob leaves the app.
+  await expectSign(tester, find.text('Online'));
+  await expectSign(tester, readTicks);
+  writeAtomically('alice_signs', 'ok');
+  await expectSign(tester, find.textContaining('Last online'));
+  log('online, read and last online shown');
   writeResult(true, 'sent "$aliceMessage", received "$bobMessage"');
 }
 
@@ -464,6 +497,16 @@ Future<void> runBob(WidgetTester tester) async {
   log('received Alice message in UI');
 
   await sendChatMessage(tester, bobMessage);
+  await expectSign(tester, find.text('Online'));
+  if (await waitForFile(
+        tester,
+        'alice_signs',
+        timeout: const Duration(minutes: 14),
+      ) ==
+      null) {
+    throw StateError('Alice never saw the signs');
+  }
+  await setAppVisible(tester, false);
   writeResult(true, 'received "$aliceMessage", sent "$bobMessage"');
 
   // Stay alive until Alice confirms receipt — our reply may still need the
