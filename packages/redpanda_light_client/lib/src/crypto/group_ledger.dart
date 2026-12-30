@@ -395,18 +395,20 @@ class GroupLedger {
         } on GroupTooLargeException {
           intents.drop();
           outcome = GroupIntentOutcome.tooLarge;
-        } on FormatException {
+        } on FormatException catch (e) {
           if (intents.firstRequest != request) {
             // Made, but not finished: the answers so far still go out.
             if (results.isEmpty) rethrow;
+            RpLog.info('GroupLedger: group $groupId not settled: $e');
             break;
           }
           intents.drop();
           outcome = GroupIntentOutcome.nothingToDo;
-        } on ArgumentError {
+        } on ArgumentError catch (e) {
           if (intents.firstRequest != request) {
             // Made, but not finished: the answers so far still go out.
             if (results.isEmpty) rethrow;
+            RpLog.info('GroupLedger: group $groupId not settled: $e');
             break;
           }
           intents.drop();
