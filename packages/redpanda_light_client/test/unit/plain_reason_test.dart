@@ -1,5 +1,4 @@
 import 'package:redpanda_light_client/redpanda_light_client.dart';
-import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:test/test.dart';
 
 void main() {
