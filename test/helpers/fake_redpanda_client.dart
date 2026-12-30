@@ -25,6 +25,7 @@ class FakeRedPandaClient implements RedPandaClient {
   Future<void> sendPictureReport(
     String conversationId,
     PictureReport report, {
+    required int turn,
     DateTime? deadline,
   }) async {}
 

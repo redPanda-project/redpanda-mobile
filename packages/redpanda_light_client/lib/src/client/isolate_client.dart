@@ -913,6 +913,7 @@ class RedPandaIsolateClient implements RedPandaClient {
   Future<void> sendPictureReport(
     String conversationId,
     PictureReport report, {
+    required int turn,
     DateTime? deadline,
   }) async {
     // From the call on, also while no worker is ready.
@@ -925,6 +926,7 @@ class RedPandaIsolateClient implements RedPandaClient {
         requestId,
         conversationId,
         report,
+        turn: turn,
         deadlineMs: latest.millisecondsSinceEpoch,
       ),
     );
@@ -1408,6 +1410,7 @@ void runWorker(
           await client!.sendPictureReport(
             message.conversationId,
             message.report,
+            turn: message.turn,
             deadline: DateTime.fromMillisecondsSinceEpoch(message.deadlineMs),
           );
           mainSendPort.send(EventMessageSent(message.requestId, ''));

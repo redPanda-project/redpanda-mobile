@@ -211,11 +211,13 @@ class CmdSendPictureReport extends IsolateCommand {
   final int requestId;
   final String conversationId;
   final PictureReport report;
+  final int turn;
   final int deadlineMs;
   CmdSendPictureReport(
     this.requestId,
     this.conversationId,
     this.report, {
+    required this.turn,
     required this.deadlineMs,
   });
 }

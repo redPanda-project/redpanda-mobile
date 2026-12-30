@@ -2,9 +2,11 @@
 // its reference and the word that a mailbox is empty. Over the scripted node
 // of `v3_receive_test.dart`.
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fixnum/fixnum.dart' as fixnum;
+import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
@@ -13,6 +15,7 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
 import 'package:redpanda_light_client/src/crypto/group_wire.dart';
+import 'package:redpanda_light_client/src/crypto/picture_pieces.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
@@ -317,6 +320,112 @@ void main() {
     expect(of<MailboxDrained>(rig), isEmpty);
   });
 
+  test('a short answer of large items is followed up and says not '
+      'drained', () async {
+    final rig = await Rig.create();
+    rig.batches
+      ..add([for (var i = 0; i < 2; i++) rig.item(Uint8List(40 * 1024))])
+      ..add([rig.item(await rig.v4(chat(1, 'behind')))]);
+    await rig.client.restoreOutboundHandle(rig.ownOh);
+    await rig.client.fetchMessages(rig.ownOh);
+    await pumpEventQueue();
+    expect(of<MailboxDrained>(rig), isEmpty);
+
+    // Less than the shortest poll interval.
+    await waitFor(
+      () => of<DecryptedMessage>(rig).isNotEmpty,
+      timeout: const Duration(seconds: 4),
+      description: 'the text',
+    );
+    await waitFor(() => of<MailboxDrained>(rig).isNotEmpty);
+  });
+
+  test('drained comes after the messages of its batch', () async {
+    final rig = await Rig.create();
+    rig.client.awaitsStored = true;
+    rig.batches.add([rig.item(piece(1)), rig.item(await rig.v4(chat(1, 'a')))]);
+    final fetch = rig.client.fetchMessages(rig.ownOh);
+    final batch = await nextBatch(rig, 1);
+
+    expect(batch.updates.last, isA<MailboxDrained>());
+    expect(batch.updates.whereType<DecryptedMessage>(), hasLength(1));
+    rig.client.confirmReceived(batch.id);
+    await fetch;
+  });
+
+  test('a piece moves no ratchet: the next text follows the one '
+      'before', () async {
+    final rig = await Rig.create();
+    Future<int> sent(int n) async {
+      await rig.client.sendMessage(channelId, const MessageBody(text: 't'));
+      await waitFor(() => rig.depositsToPartner.length == n);
+      await rig.partner.decrypt(rig.depositsToPartner.last, channelId);
+      await pumpEventQueue();
+      return (jsonDecode(of<RatchetStateUpdate>(rig).last.stateJson)
+              as Map<String, dynamic>)['ns']
+          as int;
+    }
+
+    final before = await sent(1);
+    final states = of<RatchetStateUpdate>(rig).length;
+    await rig.client.sendPicturePiece(channelId, piece(1), turn: 0);
+    await waitFor(() => rig.depositsToPartner.length == 2);
+    rig.batches.add([rig.item(piece(2))]);
+    await rig.client.fetchMessages(rig.ownOh);
+    await pumpEventQueue();
+    expect(of<RatchetStateUpdate>(rig), hasLength(states));
+    expect(await sent(3), before + 1);
+  });
+
+  test('full batches which raise the cursor are followed up only so '
+      'often', () async {
+    final rig = await Rig.create();
+    var fetches = 0;
+    var cursor = 0;
+    rig.socket.onCommandFrame = (command, payload) {
+      if (command == 150) {
+        rig.socket.replyCommand(
+          151,
+          (RegisterOhResponse()..status = Status.OK).writeToBuffer(),
+        );
+      } else if (command == 152 &&
+          HEX.encode(FetchRequest.fromBuffer(payload).ohId) !=
+              HEX.encode(rig.ownOh.ohId)) {
+        // Of a mailbox the client added itself: empty.
+        rig.socket.replyCommand(
+          153,
+          (FetchResponse()..status = Status.OK).writeToBuffer(),
+        );
+      } else if (command == 152) {
+        fetches++;
+        cursor += RedPandaLightClient.fetchBatchLimit;
+        rig.socket.replyCommand(
+          153,
+          (FetchResponse()
+                ..status = Status.OK
+                ..nextCursor = fixnum.Int64(cursor)
+                ..items.addAll([
+                  for (var i = 0; i < RedPandaLightClient.fetchBatchLimit; i++)
+                    rig.item(piece(i)),
+                ]))
+              .writeToBuffer(),
+        );
+      }
+    };
+    await rig.client.restoreOutboundHandle(rig.ownOh);
+    await rig.client.fetchMessages(rig.ownOh);
+    await waitFor(
+      () => fetches >= RedPandaLightClient.maxFetchFollowUps + 2,
+      timeout: const Duration(seconds: 40),
+      description: 'the follow-ups',
+    );
+    final asked = fetches;
+    await Future<void>.delayed(const Duration(seconds: 3));
+
+    // At most a regular poll; follow-ups come twice a second.
+    expect(fetches - asked, lessThanOrEqualTo(1));
+  });
+
   test('a text behind 250 pieces is there within the follow-up '
       'fetches', () async {
     final rig = await Rig.create();
@@ -427,7 +536,7 @@ void main() {
     final batch = await nextBatch(rig, 1);
     var reported = false;
     final sending = rig.client
-        .sendPictureReport(channelId, report())
+        .sendPictureReport(channelId, report(), turn: 0)
         .then((_) => reported = true);
 
     await rig.client.sendPicturePiece(channelId, piece(1), turn: 0);
@@ -443,7 +552,7 @@ void main() {
 
   test('a report is encrypted and reads as a receipt of nothing', () async {
     final rig = await Rig.create();
-    await rig.client.sendPictureReport(channelId, report());
+    await rig.client.sendPictureReport(channelId, report(), turn: 0);
     await waitFor(() => rig.depositsToPartner.length == 1);
 
     final got = await rig.partner.decrypt(
@@ -457,13 +566,14 @@ void main() {
     expect(of<RatchetStateUpdate>(rig), hasLength(1));
   });
 
-  test('reports take the mailboxes in turns', () async {
+  test('a report goes to the mailbox of its turn', () async {
     final (client, sent, _) = await many(2);
-    for (var n = 0; n < 3; n++) {
-      await client.sendPictureReport(channelId, report());
+    const turns = [1, 1, 0, 3];
+    for (var n = 0; n < turns.length; n++) {
+      await client.sendPictureReport(channelId, report(), turn: turns[n]);
       await waitFor(() => sent.length == n + 1);
     }
-    expect(sent.map((s) => s.$1), [10, 11, 10]);
+    expect(sent.map((s) => s.$1), [11, 11, 10, 11]);
   });
 
   test('what cannot go says why', () async {
@@ -481,6 +591,18 @@ void main() {
       rig.client.sendPicturePiece(channelId, piece(1, 2048), turn: 0),
       deposit(DepositStatus.badRequest),
     );
+    // What is no piece.
+    for (final other in [
+      Uint8List(0),
+      Uint8List(100),
+      piece(1, PicturePieces.overhead),
+    ]) {
+      await expectLater(
+        rig.client.sendPicturePiece(channelId, other, turn: 0),
+        deposit(DepositStatus.badRequest),
+      );
+    }
+    expect(rig.depositsToPartner, isEmpty);
     rig.client.beforeSubmitForTesting = () => throw StateError('gone');
     await expectLater(
       rig.client.sendPicturePiece(channelId, piece(1), turn: 0),
@@ -491,6 +613,7 @@ void main() {
       rig.client.sendPictureReport(
         channelId,
         report(),
+        turn: 0,
         deadline: DateTime.now().subtract(const Duration(seconds: 1)),
       ),
       throwsA(

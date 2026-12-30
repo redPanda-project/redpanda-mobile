@@ -251,10 +251,12 @@ abstract class RedPandaClient {
 
   /// Deposits the sealed picture piece [bytes] in one mailbox of the contact,
   /// the one at [turn] modulo their number. No ACK, no reply path, no ratchet
-  /// step, and no wait for an open batch. Throws [UnknownCounterpartException]
+  /// step, and no wait for an open batch. A [TimeoutException] or
+  /// [WorkerRestartedError] of an app's client means that it may have been
+  /// sent; sending it again does no harm. Throws [UnknownCounterpartException]
   /// without a mailbox, [GroupNotRegisteredException] without the chat, and
-  /// [DepositException]: [DepositStatus.badRequest] if the item is too long
-  /// for the way (or for a group), which no retry changes,
+  /// [DepositException]: [DepositStatus.badRequest] if [bytes] are no piece,
+  /// too long for the way, or for a group, which no retry changes,
   /// [DepositStatus.noRoute] or [DepositStatus.lost] else.
   Future<void> sendPicturePiece(
     String conversationId,
@@ -262,14 +264,16 @@ abstract class RedPandaClient {
     required int turn,
   });
 
-  /// Sends [report] to the contact, encrypted, in turns over the known
-  /// mailboxes. Fails with [PictureReportSendException]; like [sendSign] it
+  /// Sends [report] to the contact, encrypted, to the known mailbox at [turn]
+  /// modulo their number; the caller counts the turns. Fails with [PictureReportSendException]; like [sendSign] it
   /// waits until what was received is stored and is not encrypted more than
   /// 5 s after the call, or after [deadline]. The caller counts it as a
-  /// re-send if it was encrypted.
+  /// re-send if it was encrypted, and also after a [TimeoutException] or
+  /// [WorkerRestartedError], which leave that open.
   Future<void> sendPictureReport(
     String conversationId,
     PictureReport report, {
+    required int turn,
     DateTime? deadline,
   });
 

@@ -108,6 +108,7 @@ void main() {
       13,
       'chan',
       PictureReport(const []),
+      turn: 0,
       deadlineMs: 0,
     ),
     'CmdRemoveChannel': CmdRemoveChannel(9, 'c1'),

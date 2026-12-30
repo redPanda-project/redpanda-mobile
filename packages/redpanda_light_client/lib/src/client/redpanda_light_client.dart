@@ -263,6 +263,11 @@ class RedPandaLightClient implements RedPandaClient {
   static const int fetchBatchLimit = 50;
   static const int reducedFetchBatchLimit = 5;
 
+  /// A protocol-23 answer above this may have been cut: the node fills one up
+  /// to 128 KiB with items of up to 64 KiB each. Below the half by the room
+  /// for the fields of an item.
+  static const int cutFetchAnswerBytes = 63 * 1024;
+
   /// Follow-up fetches of one mailbox in a row; after that the regular poll
   /// asks on.
   static const int maxFetchFollowUps = 32;
@@ -7879,18 +7884,22 @@ class RedPandaLightClient implements RedPandaClient {
       return [];
     }
 
-    // Whether more is likely waiting. A protocol-24 node also cuts an answer
-    // by length, so it is asked until one is empty. Else: a full batch. A
-    // full batch of the usual size, and any of protocol 24, has to raise the
-    // cursor, or the same items would be asked for again and again.
+    // Whether more is likely waiting. A node also cuts an answer by length. A
+    // protocol-24 node is asked until an answer is empty. Else: a full batch,
+    // or an answer of large items, which may have been cut. Except for a full
+    // reduced batch the cursor has to rise, or the same items would be asked
+    // for again and again.
+    final cut = responseBytes.length > cutFetchAnswerBytes;
     final rises = response.nextCursor > request.cursor;
     final more = activePeer.protocol24
         ? response.items.isNotEmpty && rises
-        : response.items.length >= limit && (limit < fetchBatchLimit || rises);
+        : response.items.length >= limit &&
+                  (limit < fetchBatchLimit || rises) ||
+              cut && rises;
     // The answer itself says that nothing more waits.
     final drained = activePeer.protocol24
         ? response.items.isEmpty
-        : response.items.length < limit;
+        : response.items.length < limit && !cut;
     // The node answered OK — the mailbox was checked, regardless of whether
     // the items can be decrypted below.
     _emitFetchStatus(oh, true);
@@ -8455,6 +8464,10 @@ class RedPandaLightClient implements RedPandaClient {
       );
     }
 
+    // With an app they are part of the batch; else who asked for the fetch
+    // hands them on.
+    if (_batches.enabled) run.messages.forEach(_emitState);
+
     if (drainedAtMs != null && group == null) {
       final drained = MailboxDrained(
         conversationId: oh.channelId!,
@@ -8469,10 +8482,6 @@ class RedPandaLightClient implements RedPandaClient {
         _stateController.add(drained);
       }
     }
-
-    // With an app they are part of the batch; else who asked for the fetch
-    // hands them on.
-    if (_batches.enabled) run.messages.forEach(_emitState);
     batch == null ? confirm(const {}) : batch.onStored(confirm);
   }
 
@@ -8751,6 +8760,7 @@ class RedPandaLightClient implements RedPandaClient {
   Future<void> sendPictureReport(
     String conversationId,
     PictureReport report, {
+    required int turn,
     DateTime? deadline,
   }) async {
     PictureReportSendException failed(String why, bool encrypted) =>
@@ -8769,8 +8779,6 @@ class RedPandaLightClient implements RedPandaClient {
       mailbox: () {
         final targets = _partnerMailboxes(conversationId);
         if (targets.isEmpty) return (ohId: null, endpoint: null, atHost: false);
-        final turn = _reportTurns[conversationId] ?? 0;
-        _reportTurns[conversationId] = turn + 1;
         final target = targets[turn % targets.length];
         return (
           ohId: target.ohId,
@@ -8792,9 +8800,6 @@ class RedPandaLightClient implements RedPandaClient {
       diagKind: 'picture-report',
     );
   }
-
-  /// The reports sent per chat, for the turn of the mailboxes.
-  final Map<String, int> _reportTurns = {};
 
   List<_CounterpartOh> _partnerMailboxes(String channelId) =>
       _channelCounterpartOhSet[channelId]
@@ -8889,7 +8894,7 @@ class RedPandaLightClient implements RedPandaClient {
     required int turn,
   }) async {
     if (_groups.containsKey(conversationId) ||
-        bytes.length > maxPictureItemBytes) {
+        PicturePieces.idOf(bytes) == null) {
       throw DepositException(DepositStatus.badRequest);
     }
     if (!_channelEncryptionKeys.containsKey(conversationId)) {
@@ -9043,7 +9048,6 @@ class RedPandaLightClient implements RedPandaClient {
     _creatorFirstPublishUsed.remove(channelId);
     _rendezvousPublishedOnce.remove(channelId);
     _pendingOhUpdates.remove(channelId);
-    _reportTurns.remove(channelId);
     _ohUpdateSendRequested.remove(channelId);
     _announcedAfterSwitch.remove(channelId);
     _failoversPutOff.remove(channelId);

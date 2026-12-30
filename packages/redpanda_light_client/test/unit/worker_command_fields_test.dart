@@ -468,7 +468,12 @@ void main() {
       ]);
       await answers<CmdSendPictureReport>(
         client
-            .sendPictureReport('chan-report', report, deadline: deadline)
+            .sendPictureReport(
+              'chan-report',
+              report,
+              turn: 5,
+              deadline: deadline,
+            )
             .then((_) => true),
         true,
       );
@@ -478,11 +483,13 @@ void main() {
         {
           'conversationId': 'chan-report',
           'report': PictureStanding.complete,
+          'turn': 5,
           'deadlineMs': deadline,
         },
         {
           'conversationId': reportCall.positional[0],
           'report': sentReport.pictures.single.standing,
+          'turn': reportCall.named['turn'],
           'deadlineMs': reportCall.named['deadline'],
         },
       );
