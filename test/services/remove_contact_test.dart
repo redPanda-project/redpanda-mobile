@@ -154,7 +154,7 @@ void main() {
     await sync.handleIncomingMessage(
       const DecryptedMessage(
         id: 'late',
-        content: 'late',
+        body: MessageBody(text: 'late'),
         receivedAtMs: 1,
         sentAtMs: 1,
         channelId: removed,
@@ -334,7 +334,10 @@ void main() {
     final messages = providers.read(messageRepositoryProvider);
 
     await messages.noteHeard(removed, '');
-    await messages.insertOutgoing(conversationId: removed, content: 'late');
+    await messages.insertOutgoing(
+      conversationId: removed,
+      body: const MessageBody(text: 'late'),
+    );
 
     expect(await db.select(db.messages).get(), isEmpty);
     expect(await db.select(db.messageReceipts).get(), isEmpty);

@@ -60,7 +60,7 @@ void main() {
         );
     final id = await messages.insertOutgoing(
       conversationId: channelId,
-      content: 'hallo',
+      body: const MessageBody(text: 'hallo'),
       messageId: messageIdHex,
     );
     await messages.updateMessageStatus(id, status);

@@ -191,7 +191,7 @@ void main() {
     await insertChannel('channel-1');
     final messageRow = await messages.insertOutgoing(
       conversationId: 'channel-1',
-      content: 'hi',
+      body: const MessageBody(text: 'hi'),
       messageId: 'ab12',
     );
     await messages.updateMessageStatus(messageRow, MessageStatus.sent);
@@ -219,7 +219,7 @@ void main() {
     await insertChannel('channel-1');
     final messageRow = await messages.insertOutgoing(
       conversationId: 'channel-1',
-      content: 'hi',
+      body: const MessageBody(text: 'hi'),
       messageId: 'cd34',
     );
     await messages.updateMessageStatus(messageRow, MessageStatus.sent);

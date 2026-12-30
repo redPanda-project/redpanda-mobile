@@ -3,6 +3,7 @@
 /// node, and what a policy of the node does.
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -388,7 +389,10 @@ void main() {
           counterpartOhSet: [await contact24(9)],
           isChannelCreator: true,
         );
-        await world.client.sendMessage(channel.id, 'still here');
+        await world.client.sendMessage(
+          channel.id,
+          const MessageBody(text: 'still here'),
+        );
         await world.settle();
         expect(
           world.socket.node.received.map((f) => f.type),
@@ -443,7 +447,10 @@ void main() {
       counterpartOhSet: [await contact24(9, endpoint: _other)],
       isChannelCreator: true,
     );
-    await world.client.sendMessage('the-routes', 'message');
+    await world.client.sendMessage(
+      'the-routes',
+      const MessageBody(text: 'message'),
+    );
 
     final routes = lines.where((l) => l.contains('returnPath=ackOh=')).toList();
     expect(routes, hasLength(1));
@@ -799,7 +806,10 @@ void main() {
       counterpartOhSet: [await contact24(9)],
       isChannelCreator: true,
     );
-    await world.client.sendMessage(channel.id, 'by the node itself');
+    await world.client.sendMessage(
+      channel.id,
+      const MessageBody(text: 'by the node itself'),
+    );
     await world.settle();
     final packets = [
       for (final frame in world.socket.node.received)

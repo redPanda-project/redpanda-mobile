@@ -2,6 +2,7 @@
 @Retry(2)
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
@@ -158,7 +159,10 @@ void main() async {
           isChannelCreator: true,
         );
 
-        final messageId = await alice.sendMessage(channel.id, 'Hello Bob!');
+        final messageId = await alice.sendMessage(
+          channel.id,
+          const MessageBody(text: 'Hello Bob!'),
+        );
         expect(messageId, isNotEmpty);
       },
       skip: jarAvailable ? null : 'RedPanda JAR not found',
@@ -203,7 +207,7 @@ void main() async {
       // 5. Alice sends encrypted message
       final messageId = await alice.sendMessage(
         aliceChannel.id,
-        'Secret message from Alice!',
+        const MessageBody(text: 'Secret message from Alice!'),
       );
       expect(messageId, isNotEmpty);
 

@@ -62,7 +62,10 @@ class _App {
   )..orderBy([(t) => drift.OrderingTerm.asc(t.timestamp)])).get();
 
   Future<void> write(String text) async {
-    await outbox.enqueue(conversationId: 'c', content: text);
+    await outbox.enqueue(
+      conversationId: 'c',
+      body: MessageBody(text: text),
+    );
     await outbox.settled;
   }
 
@@ -88,7 +91,7 @@ class _App {
 
 DecryptedMessage _incoming(String id, {DateTime? sent}) => DecryptedMessage(
   id: id,
-  content: id,
+  body: MessageBody(text: id),
   receivedAtMs: _now.millisecondsSinceEpoch,
   sentAtMs: sent?.millisecondsSinceEpoch,
   channelId: 'c',
@@ -318,7 +321,7 @@ void main() {
       await to.receive(
         DecryptedMessage(
           id: id,
-          content: sent.content,
+          body: MessageBody(text: sent.content),
           receivedAtMs: _now.millisecondsSinceEpoch,
           channelId: 'c',
         ),
@@ -355,7 +358,7 @@ void main() {
 
   test('a late copy lands in its old place and is announced once', () async {
     final announced = <String>[];
-    final sub = a.sync.newMessages.listen((m) => announced.add(m.content));
+    final sub = a.sync.newMessages.listen((m) => announced.add(m.body.text));
     addTearDown(sub.cancel);
     final sent = _now.subtract(const Duration(days: 2));
 
@@ -369,6 +372,7 @@ void main() {
 
   test('a member heard from gets what it has not confirmed, alone', () async {
     final me = 'a' * 64, one = 'b' * 64, two = 'c' * 64;
+    a.client.groupIds.add('c');
     final groups = GroupRepository(a.db);
     await groups.insertGroup(
       groupId: 'c',
@@ -396,7 +400,7 @@ void main() {
     await a.receive(
       DecryptedMessage(
         id: 'ee',
-        content: 'hi',
+        body: const MessageBody(text: 'hi'),
         receivedAtMs: _now.millisecondsSinceEpoch,
         channelId: 'c',
         senderMemberIdHex: one,
@@ -426,6 +430,7 @@ void main() {
   });
 
   Future<GroupRepository> group() async {
+    a.client.groupIds.add('c');
     final groups = GroupRepository(a.db);
     await groups.insertGroup(
       groupId: 'c',
@@ -468,7 +473,7 @@ void main() {
 
   DecryptedMessage from(String member, String id) => DecryptedMessage(
     id: id,
-    content: id,
+    body: MessageBody(text: id),
     receivedAtMs: _now.millisecondsSinceEpoch,
     channelId: 'c',
     senderMemberIdHex: member,
@@ -912,6 +917,7 @@ void main() {
   test(
     'written before the first key: all who are there with it get it',
     () async {
+      a.client.groupIds.add('c');
       final groups = GroupRepository(a.db);
       await groups.insertGroup(
         groupId: 'c',
@@ -1021,6 +1027,38 @@ void main() {
     expect(a.client.sentMessages.map((m) => m.content).toSet(), {
       for (var i = 0; i < 10; i++) 'f$i',
     });
+  });
+
+  // The client says "not registered" of any id it holds nothing of.
+  test('a chat without keys counts its try', () async {
+    a.down = true;
+    await a.write('m');
+    a.down = false;
+    for (var i = 0; i < 99; i++) {
+      await a.repo.noteResend('c', ['']);
+    }
+    a.client.sendError = GroupNotRegisteredException('c', 'no keys');
+    _now = _now.add(const Duration(days: 1));
+    await a.outbox.runPass();
+    expect((await a.repo.resendBound('c', [''])).isOver(''), isTrue);
+  });
+
+  test('a group not registered yet does not count its try', () async {
+    await group();
+    a.down = true;
+    await a.write('m');
+    a.down = false;
+    for (var i = 0; i < 99; i++) {
+      await a.repo.noteResend('c', [_one, _two]);
+    }
+    a.client.groupSendError = GroupNotRegisteredException('c', 'not yet');
+    _now = _now.add(const Duration(days: 1));
+    await a.outbox.runPass();
+    expect((await a.repo.resendBound('c', [_one, _two])).isOver(_two), isFalse);
+    a.client.groupSendError = StateError('unclear');
+    _now = _now.add(const Duration(days: 1));
+    await a.outbox.runPass();
+    expect((await a.repo.resendBound('c', [_one, _two])).isOver(_two), isTrue);
   });
 
   test('nothing is taken up again in a group one is out of', () async {
@@ -1292,7 +1330,10 @@ void main() {
     var n = 0;
     a.client.beforeSend = () async {
       if (++n == 2) {
-        await a.outbox.enqueue(conversationId: 'c', content: 'NEW');
+        await a.outbox.enqueue(
+          conversationId: 'c',
+          body: const MessageBody(text: 'NEW'),
+        );
       }
     };
 

@@ -2,6 +2,7 @@
 @Timeout(Duration(minutes: 30))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -142,8 +143,8 @@ bool _envFlag(String name) {
 class _Party {
   _Party(this.name, this.client, this._clock) {
     _messageSub = client.incomingMessages.listen((m) {
-      arrivals.putIfAbsent(m.content, () => _clock.elapsedMilliseconds);
-      _waiters.remove(m.content)?.complete();
+      arrivals.putIfAbsent(m.body.text, () => _clock.elapsedMilliseconds);
+      _waiters.remove(m.body.text)?.complete();
     });
     _ohSub = client.stateUpdates.of<CounterpartOhUpdate>().listen((_) {
       counterpartOhLearnedMs ??= _clock.elapsedMilliseconds;
@@ -261,7 +262,7 @@ Future<bool> _sendOnce(
   final sentMs = clock.elapsedMilliseconds;
   entry['sentAtMs'] = sentMs;
   try {
-    await sender.client.sendMessage(channelId, content);
+    await sender.client.sendMessage(channelId, MessageBody(text: content));
   } catch (e) {
     entry['sendError'] = e.toString();
     return false;
@@ -735,7 +736,7 @@ void main() {
         try {
           helloId = await bob.client.sendMessage(
             joined.id,
-            hello,
+            MessageBody(text: hello),
             messageId: helloId,
           );
           entry['result'] = 'sent';

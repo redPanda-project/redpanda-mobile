@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:test/test.dart';
 import 'package:hex/hex.dart';
 
@@ -72,7 +73,7 @@ void main() {
     final net = await start(relayCount: 6, hosting: 3);
     final others = ids(net, 3, 6);
 
-    await net.client.sendMessage('chan', 'hello');
+    await net.client.sendMessage('chan', const MessageBody(text: 'hello'));
     await waitFor(() => net.nodes.single.garlic.isNotEmpty);
 
     final sent = (await net.peeled()).single;
@@ -98,7 +99,7 @@ void main() {
       'first', () async {
     final net = await start(relayCount: 7, hosting: 3, targets: 2);
 
-    await net.client.sendMessage('chan', 'hello');
+    await net.client.sendMessage('chan', const MessageBody(text: 'hello'));
     await waitFor(() => net.nodes.single.garlic.length == 2);
 
     final routes = [for (final p in await net.peeled()) p.route.toSet()];
@@ -147,7 +148,7 @@ void main() {
   /// The forward routes of 20 messages.
   Future<List<Set<String>>> routes(ScriptedNetwork net) async {
     for (var i = 0; i < 20; i++) {
-      await net.client.sendMessage('chan', 'hello $i');
+      await net.client.sendMessage('chan', MessageBody(text: 'hello $i'));
     }
     int count() => net.nodes.fold(0, (sum, n) => sum + n.garlic.length);
     await waitFor(() => count() == 20);

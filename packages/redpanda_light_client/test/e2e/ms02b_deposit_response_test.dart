@@ -2,6 +2,7 @@
 @Retry(2)
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 
 import 'package:test/test.dart';
@@ -112,7 +113,10 @@ void main() async {
         addTearDown(inbox.cancel);
 
         final sending = Stopwatch()..start();
-        final messageId = await alice.sendMessage(sharedChannel.id, 'Hello!');
+        final messageId = await alice.sendMessage(
+          sharedChannel.id,
+          const MessageBody(text: 'Hello!'),
+        );
 
         expect(messageId, hasLength(32));
         expect(
@@ -147,7 +151,7 @@ void main() async {
         final oversize = 'x' * 70000;
 
         await expectLater(
-          alice.sendMessage(sharedChannel.id, oversize),
+          alice.sendMessage(sharedChannel.id, MessageBody(text: oversize)),
           throwsA(
             isA<DepositException>().having(
               (e) => e.isBadRequest,
@@ -187,7 +191,7 @@ void main() async {
 
         final messageId = await alice.sendMessage(
           bogusChannel.id,
-          'Best effort',
+          const MessageBody(text: 'Best effort'),
         );
         expect(messageId, hasLength(32));
       },

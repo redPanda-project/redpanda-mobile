@@ -35,6 +35,7 @@ export 'src/domain/channel_doctor_report.dart';
 export 'src/domain/garlic_session_update.dart';
 export 'src/domain/group_state.dart';
 export 'src/domain/loopback_result.dart';
+export 'src/domain/message_body.dart';
 export 'src/domain/oh_descriptor.dart';
 export 'src/domain/oh_registration.dart';
 export 'src/domain/pairing_received.dart';

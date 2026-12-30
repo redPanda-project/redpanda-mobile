@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
@@ -79,7 +80,7 @@ void main() {
     expect(fetchesOf(oh), 1);
     expect(node.registrations, hasLength(registrations));
     await expectLater(
-      client.sendMessage(channelId, 'late'),
+      client.sendMessage(channelId, const MessageBody(text: 'late')),
       throwsA(isA<StateError>()),
     );
   });
@@ -164,7 +165,7 @@ void main() {
     await pumpEventQueue();
     states.clear();
 
-    final send = client.sendMessage(id, 'late');
+    final send = client.sendMessage(id, const MessageBody(text: 'late'));
     final failed = expectLater(send, throwsStateError);
     await client.removeChannel(id);
 

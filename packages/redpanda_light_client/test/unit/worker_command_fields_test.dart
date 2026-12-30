@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -84,8 +85,6 @@ class _RecordingClient implements RedPandaLightClient {
         return Future<GroupChangeResult>.value(GroupChangeResult.done);
       case 'sendMessage':
         return Future<String>.value('sent-direct');
-      case 'sendGroupMessage':
-        return Future<String>.value('sent-group');
       case 'runLoopbackTest':
         return Future<LoopbackResult>.value(
           const LoopbackResult.ok(roundtripMs: 42, hopCount: 2),
@@ -391,21 +390,23 @@ void main() {
         await answers<CmdSendMessage>(
           client.sendMessage(
             'chan-send',
-            'text-send',
+            const MessageBody(text: 'text-send'),
             messageId: messageId,
             sentAtMs: messageId == null ? null : 7,
+            onlyMemberIds: messageId == null ? null : {'member'},
           ),
           'sent-direct',
         );
         await reaches<CmdSendMessage>(
           'sendMessage',
           {
-            'channelId': 'chan-send',
-            'content': 'text-send',
+            'conversationId': 'chan-send',
+            'body': const MessageBody(text: 'text-send'),
             'messageId': messageId,
             'sentAtMs': messageId == null ? null : 7,
+            'onlyMemberIds': messageId == null ? null : {'member'},
           },
-          ['channelId', 'content'],
+          ['conversationId', 'body'],
         );
       }
 
@@ -689,30 +690,6 @@ void main() {
         {'groupId': registration.groupId},
         {'groupId': unregistered.positional.single},
       );
-
-      for (final messageId in ['id-group', null]) {
-        await answers<CmdSendGroupMessage>(
-          client.sendGroupMessage(
-            'group-send',
-            'text-group',
-            messageId: messageId,
-            sentAtMs: messageId == null ? null : 8,
-            onlyMemberIds: messageId == null ? null : {'member'},
-          ),
-          'sent-group',
-        );
-        await reaches<CmdSendGroupMessage>(
-          'sendGroupMessage',
-          {
-            'groupId': 'group-send',
-            'content': 'text-group',
-            'messageId': messageId,
-            'sentAtMs': messageId == null ? null : 8,
-            'onlyMemberIds': messageId == null ? null : {'member'},
-          },
-          ['groupId', 'content'],
-        );
-      }
 
       for (final (rotate, deliver) in [
         (client.rotateGroupKey, true),

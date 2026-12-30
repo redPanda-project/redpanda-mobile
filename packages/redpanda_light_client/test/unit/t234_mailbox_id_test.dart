@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -425,7 +426,7 @@ void main() {
         counterpartOhSet: [target],
         isChannelCreator: true,
       );
-      await net.client.sendMessage('chan', 'hello');
+      await net.client.sendMessage('chan', const MessageBody(text: 'hello'));
       await waitFor(
         () => net.nodes.any((n) => n.garlic.isNotEmpty),
         description: 'garlic packet',
@@ -554,7 +555,7 @@ void main() {
     );
     final own = await mailbox(derived: true, channelId: channel.id);
     await net.client.restoreOutboundHandle(own);
-    await net.client.sendMessage(channel.id, 'hello');
+    await net.client.sendMessage(channel.id, const MessageBody(text: 'hello'));
     await waitFor(() => node.garlic.isNotEmpty, description: 'deposit');
     final deposit = (await net.peeled()).single;
 
@@ -596,7 +597,7 @@ void main() {
     /// The route of one message to the counterpart.
     Future<PeeledPacket> send() async {
       node.garlic.clear();
-      await net.client.sendMessage('chan', 'hello');
+      await net.client.sendMessage('chan', const MessageBody(text: 'hello'));
       await waitFor(() => node.garlic.isNotEmpty, description: 'deposit');
       return (await net.peeled()).first;
     }
@@ -666,7 +667,7 @@ void main() {
     /// One message to the counterpart, as it left.
     Future<PeeledPacket> send() async {
       node.garlic.clear();
-      await net.client.sendMessage('chan', 'hello');
+      await net.client.sendMessage('chan', const MessageBody(text: 'hello'));
       await waitFor(() => node.garlic.isNotEmpty, description: 'deposit');
       return (await net.peeled()).first;
     }

@@ -14,6 +14,7 @@ import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/crypto/policy/root.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
@@ -605,10 +606,11 @@ class RedPandaIsolateClient implements RedPandaClient {
 
   @override
   Future<String> sendMessage(
-    String channelId,
-    String content, {
+    String conversationId,
+    MessageBody body, {
     String? messageId,
     int? sentAtMs,
+    Set<String>? onlyMemberIds,
   }) async {
     await _isolateReady.future;
     final requestId = _nextRequestId++;
@@ -616,21 +618,21 @@ class RedPandaIsolateClient implements RedPandaClient {
     _pendingSends[requestId] = completer;
     final cmd = CmdSendMessage(
       requestId,
-      channelId,
-      content,
+      conversationId,
+      body,
       messageId: messageId,
       sentAtMs: sentAtMs,
+      onlyMemberIds: onlyMemberIds,
     );
+    // A group send goes to one member after the other.
+    final limit = Duration(seconds: _replay.hasGroup(conversationId) ? 60 : 15);
     _send(cmd);
     return completer.future.timeout(
-      const Duration(seconds: 15),
+      limit,
       onTimeout: () {
         _pendingSends.remove(requestId);
         _pending.remove(cmd);
-        throw TimeoutException(
-          'sendMessage timed out',
-          const Duration(seconds: 15),
-        );
+        throw TimeoutException('sendMessage timed out', limit);
       },
     );
   }
@@ -897,40 +899,6 @@ class RedPandaIsolateClient implements RedPandaClient {
     );
   }
 
-  @override
-  Future<String> sendGroupMessage(
-    String groupId,
-    String content, {
-    String? messageId,
-    int? sentAtMs,
-    Set<String>? onlyMemberIds,
-  }) async {
-    await _isolateReady.future;
-    final requestId = _nextRequestId++;
-    final completer = Completer<String>();
-    _pendingSends[requestId] = completer;
-    final cmd = CmdSendGroupMessage(
-      requestId,
-      groupId,
-      content,
-      messageId: messageId,
-      sentAtMs: sentAtMs,
-      onlyMemberIds: onlyMemberIds,
-    );
-    _send(cmd);
-    return completer.future.timeout(
-      const Duration(seconds: 60),
-      onTimeout: () {
-        _pendingSends.remove(requestId);
-        _pending.remove(cmd);
-        throw TimeoutException(
-          'sendGroupMessage timed out',
-          const Duration(seconds: 60),
-        );
-      },
-    );
-  }
-
   Future<GroupChangeResult?> _groupOp(
     IsolateCommand Function(int requestId) build,
   ) async {
@@ -1169,10 +1137,11 @@ void runWorker(
       } else if (message is CmdSendMessage) {
         try {
           final messageId = await client!.sendMessage(
-            message.channelId,
-            message.content,
+            message.conversationId,
+            message.body,
             messageId: message.messageId,
             sentAtMs: message.sentAtMs,
+            onlyMemberIds: message.onlyMemberIds,
           );
           mainSendPort.send(EventMessageSent(message.requestId, messageId));
         } catch (e) {
@@ -1282,23 +1251,6 @@ void runWorker(
       } else if (message is CmdRemoveChannel) {
         await client!.removeChannel(message.channelId);
         mainSendPort.send(EventChannelRemoved(message.removalId));
-      } else if (message is CmdSendGroupMessage) {
-        try {
-          final messageId = await client!.sendGroupMessage(
-            message.groupId,
-            message.content,
-            messageId: message.messageId,
-            sentAtMs: message.sentAtMs,
-            onlyMemberIds: message.onlyMemberIds,
-          );
-          mainSendPort.send(EventMessageSent(message.requestId, messageId));
-        } catch (e) {
-          _sendFailure(
-            mainSendPort,
-            e,
-            (error) => EventMessageSendFailed(message.requestId, error),
-          );
-        }
       } else if (message is CmdRotateGroupKey) {
         await _runGroupOp(
           mainSendPort,

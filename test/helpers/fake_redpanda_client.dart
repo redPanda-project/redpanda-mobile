@@ -26,7 +26,7 @@ class FakeRedPandaClient implements RedPandaClient {
   /// When set, [sendMessage] throws this error instead of succeeding.
   Object? sendError;
 
-  /// Awaited at the start of every [sendMessage]/[sendGroupMessage] — lets a
+  /// Awaited at the start of every [sendMessage] — lets a
   /// test hold a send open (T112: prove that a message enqueued during a
   /// running pass still goes out) or interleave an ACK with an in-flight
   /// send.
@@ -114,19 +114,34 @@ class FakeRedPandaClient implements RedPandaClient {
   /// Members no group send reaches.
   final Set<String> unreachable = {};
 
+  /// Ids which are groups without having been registered here.
+  final Set<String> groupIds = {};
+
+  /// One way out, as in the client: a group's sends are recorded apart.
   @override
   Future<String> sendMessage(
-    String channelId,
-    String content, {
+    String conversationId,
+    MessageBody body, {
     String? messageId,
     int? sentAtMs,
+    Set<String>? onlyMemberIds,
   }) async {
+    if (groupIds.contains(conversationId) ||
+        registeredGroups.any((g) => g.groupId == conversationId)) {
+      return _sendToGroup(
+        conversationId,
+        body,
+        messageId: messageId,
+        sentAtMs: sentAtMs,
+        onlyMemberIds: onlyMemberIds,
+      );
+    }
     await beforeSend?.call();
     final error = sendError;
     if (error != null) throw error;
     sentMessages.add((
-      channelId: channelId,
-      content: content,
+      channelId: conversationId,
+      content: body.text,
       messageId: messageId,
     ));
     sentTimes.add(sentAtMs);
@@ -275,7 +290,7 @@ class FakeRedPandaClient implements RedPandaClient {
   /// When set, [retryPendingRotations] throws this error instead of succeeding.
   Object? retryError;
 
-  /// When set, [sendGroupMessage] throws this error instead of succeeding.
+  /// When set, a group's [sendMessage] throws this error instead of succeeding.
   Object? groupSendError;
 
   /// When set, [sendGroupHandshake] throws this error instead of succeeding.
@@ -310,10 +325,9 @@ class FakeRedPandaClient implements RedPandaClient {
     unregisteredGroups.add(groupId);
   }
 
-  @override
-  Future<String> sendGroupMessage(
+  Future<String> _sendToGroup(
     String groupId,
-    String content, {
+    MessageBody body, {
     String? messageId,
     int? sentAtMs,
     Set<String>? onlyMemberIds,
@@ -323,7 +337,7 @@ class FakeRedPandaClient implements RedPandaClient {
     if (error != null) throw error;
     sentGroupMessages.add((
       groupId: groupId,
-      content: content,
+      content: body.text,
       messageId: messageId,
     ));
     sentTimes.add(sentAtMs);

@@ -123,14 +123,18 @@ void main() async {
       addTearDown(inbox.cancel);
       String? id;
       for (var attempt = 0; attempt < 8; attempt++) {
-        id = await from.sendMessage(channel.id, text, messageId: id);
+        id = await from.sendMessage(
+          channel.id,
+          MessageBody(text: text),
+          messageId: id,
+        );
         await inbox.waitUntil(
-          (m) => m.any((x) => x.content == text),
+          (m) => m.any((x) => x.body.text == text),
           timeout: const Duration(seconds: 12),
         );
-        if (inbox.messages.any((x) => x.content == text)) break;
+        if (inbox.messages.any((x) => x.body.text == text)) break;
       }
-      expect(inbox.messages.map((m) => m.content), contains(text));
+      expect(inbox.messages.map((m) => m.body.text), contains(text));
     }
 
     test('a record published by one client is found by another', () async {

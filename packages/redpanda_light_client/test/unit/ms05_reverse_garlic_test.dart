@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -169,7 +170,10 @@ void main() {
       );
       await restoreOwnOh(client, channel.id);
 
-      await client.sendMessage(channel.id, 'Hello with reply path!');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'Hello with reply path!'),
+      );
       await waitFor(
         () => frames.isNotEmpty,
         description: 'garlic frame written to the socket',
@@ -233,7 +237,10 @@ void main() {
         isChannelCreator: true,
       );
 
-      await client.sendMessage(channel.id, 'No reply path');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'No reply path'),
+      );
       await waitFor(
         () => frames.isNotEmpty,
         description: 'garlic frame written to the socket',
@@ -287,7 +294,10 @@ void main() {
         pendingRgbHex: HEX.encode(rgb.serialize()),
       );
 
-      await client.sendMessage(channel.id, 'Reply through your hops!');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'Reply through your hops!'),
+      );
       await waitFor(
         () => frames.isNotEmpty,
         description: 'garlic frame written to the socket',
@@ -329,7 +339,10 @@ void main() {
       expect(updates.last.pendingRgbHex, isNull);
 
       await expectLater(
-        client.sendMessage(channel.id, 'Second message'),
+        client.sendMessage(
+          channel.id,
+          const MessageBody(text: 'Second message'),
+        ),
         throwsA(isA<UnknownCounterpartException>()),
       );
       expect(
@@ -364,7 +377,7 @@ void main() {
       );
 
       await expectLater(
-        client.sendMessage(channel.id, 'x' * 1800),
+        client.sendMessage(channel.id, MessageBody(text: 'x' * 1800)),
         throwsA(isA<DepositException>()),
       );
       await pumpEventQueue();
@@ -397,7 +410,10 @@ void main() {
         pendingRgbHex: HEX.encode(expired.serialize()),
       );
 
-      await client.sendMessage(channel.id, 'Falls back');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'Falls back'),
+      );
       await waitFor(
         () => frames.isNotEmpty,
         description: 'garlic frame written to the socket',
@@ -497,7 +513,7 @@ void main() {
       final messages = await client.fetchMessages(oh);
 
       expect(messages, hasLength(1), reason: 'unknown tags are dropped');
-      expect(messages.single.content, 'Tagged reply');
+      expect(messages.single.body.text, 'Tagged reply');
       expect(messages.single.viaSessionTag, isTrue);
       expect(messages.single.channelId, channel.id);
 

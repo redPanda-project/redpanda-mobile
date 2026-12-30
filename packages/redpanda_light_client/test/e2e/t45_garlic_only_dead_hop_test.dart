@@ -9,6 +9,7 @@
 @Timeout(Duration(minutes: 10))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -221,7 +222,7 @@ void main() async {
         final deadId = relayKadIds[deadPort]!.toLowerCase();
         // Attempts of the current message through the dead relay.
         var deadForward = 0;
-        bool arrived() => received.messages.any((x) => x.content == content);
+        bool arrived() => received.messages.any((x) => x.body.text == content);
         while (sending.elapsed < sendBudget) {
           if (arrived()) {
             // Arrived without an attempt over the dead hop: a new message.
@@ -234,7 +235,7 @@ void main() async {
           sentEvents.clear();
           messageId = await alice.sendMessage(
             channel.id,
-            content,
+            MessageBody(text: content),
             messageId: messageId,
           );
           expect(
@@ -275,13 +276,13 @@ void main() async {
         );
 
         expect(
-          received.messages.map((m) => m.content),
+          received.messages.map((m) => m.body.text),
           contains(content),
           reason:
               'the garlic-routed message must reach Bob despite the dead hop',
         );
         expect(
-          received.messages.firstWhere((m) => m.content == content).id,
+          received.messages.firstWhere((m) => m.body.text == content).id,
           equals(messageId),
         );
         expect(

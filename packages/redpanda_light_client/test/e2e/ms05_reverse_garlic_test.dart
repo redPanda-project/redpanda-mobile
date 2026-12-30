@@ -3,6 +3,7 @@
 @Timeout(Duration(minutes: 10))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -168,7 +169,7 @@ void main() async {
       addTearDown(aliceInbox.cancel);
 
       bool hasContent(List<DecryptedMessage> m, String c) =>
-          m.any((x) => x.content == c);
+          m.any((x) => x.body.text == c);
 
       // ── Step 1: Alice → Bob over the forward garlic path, with RGB. ──
       // Garlic delivery is fire-and-forget (no R-ACK before MS06): re-send
@@ -180,7 +181,7 @@ void main() async {
       for (var attempt = 0; attempt < 8; attempt++) {
         helloId = await alice.sendMessage(
           channel.id,
-          hello,
+          MessageBody(text: hello),
           messageId: helloId,
         );
         expect(alice.lastSendHopCount, 3);
@@ -197,7 +198,7 @@ void main() async {
       }
 
       final helloMsgs = bobInbox.messages
-          .where((m) => m.content == hello)
+          .where((m) => m.body.text == hello)
           .toList();
       expect(helloMsgs, isNotEmpty);
       expect(
@@ -223,14 +224,22 @@ void main() async {
           // app layer would deduplicate; the point is Bob's poll re-fetches
           // and refreshes the pending RGB).
           final before = bobInbox.messages.length;
-          await alice.sendMessage(channel.id, hello, messageId: helloId);
+          await alice.sendMessage(
+            channel.id,
+            MessageBody(text: hello),
+            messageId: helloId,
+          );
           await bobInbox.waitUntil(
             (m) => m.length > before,
             timeout: const Duration(seconds: 14),
           );
         }
 
-        replyId = await bob.sendMessage(channel.id, reply, messageId: replyId);
+        replyId = await bob.sendMessage(
+          channel.id,
+          MessageBody(text: reply),
+          messageId: replyId,
+        );
         if (bob.lastSendViaRgb) {
           // T162: Alice's RGB is her 3 relays, closed by her own mailbox
           // host (the reply is deposited there, no DHT lookup on the way).
@@ -257,8 +266,10 @@ void main() async {
         reason:
             'Bob (no counterpart OH id) must reply via the RGB at least once',
       );
-      expect(aliceInbox.messages.map((m) => m.content), contains(reply));
-      final tagged = aliceInbox.messages.firstWhere((m) => m.content == reply);
+      expect(aliceInbox.messages.map((m) => m.body.text), contains(reply));
+      final tagged = aliceInbox.messages.firstWhere(
+        (m) => m.body.text == reply,
+      );
       expect(
         tagged.viaSessionTag,
         isTrue,
@@ -276,7 +287,7 @@ void main() async {
 
       followUpId = await alice.sendMessage(
         channel.id,
-        followUp,
+        MessageBody(text: followUp),
         messageId: followUpId,
       );
       expect(
@@ -293,10 +304,14 @@ void main() async {
         if (hasContent(bobInbox.messages, followUp)) break;
         // The single-use RGB is consumed; retries fall back to the forward
         // garlic path (OQ 3) with the same logical id.
-        await alice.sendMessage(channel.id, followUp, messageId: followUpId);
+        await alice.sendMessage(
+          channel.id,
+          MessageBody(text: followUp),
+          messageId: followUpId,
+        );
       }
 
-      expect(bobInbox.messages.map((m) => m.content), contains(followUp));
+      expect(bobInbox.messages.map((m) => m.body.text), contains(followUp));
     }, skip: jarAvailable ? null : 'RedPanda JAR not found');
   });
 }

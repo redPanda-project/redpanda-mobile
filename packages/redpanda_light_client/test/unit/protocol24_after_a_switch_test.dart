@@ -83,7 +83,7 @@ class _Net {
         for (final mailbox in side.client.registeredOutboundHandles) {
           if (mailbox.form == MailboxForm.v24) {
             final fetched = await side.client.fetchMessages(mailbox);
-            side.received.addAll(fetched.map((m) => m.content));
+            side.received.addAll(fetched.map((m) => m.body.text));
           }
         }
       }
@@ -127,7 +127,7 @@ class _Side23 {
     addTearDown(client.disconnect);
     addTearDown(
       client.incomingMessages
-          .listen((m) => side.received.add(m.content))
+          .listen((m) => side.received.add(m.body.text))
           .cancel,
     );
     client.addChannelKeys(
@@ -185,7 +185,7 @@ class _Side23 {
       }
     }
     received.addAll(
-      (await client.fetchMessages(mailbox)).map((m) => m.content),
+      (await client.fetchMessages(mailbox)).map((m) => m.body.text),
     );
   }
 }
@@ -300,7 +300,7 @@ class _Side {
     addTearDown(client.stateUpdates.listen(side.updates.add).cancel);
     addTearDown(
       client.incomingMessages
-          .listen((m) => side.received.add(m.content))
+          .listen((m) => side.received.add(m.body.text))
           .cancel,
     );
     await useMemoryCryptoStore(client);
@@ -598,7 +598,7 @@ void main() {
       final written = 'chat9';
       expect(searching, isNot(contains(written)));
       await expectLater(
-        client.sendMessage(written, 'hello'),
+        client.sendMessage(written, const MessageBody(text: 'hello')),
         throwsA(isA<UnknownCounterpartException>()),
       );
 
@@ -647,7 +647,7 @@ void main() {
         counterpartOhSet: [_descriptor(await _mailbox(protocol24: true))],
       );
       await expectLater(
-        client.sendMessage(_channel, 'waits'),
+        client.sendMessage(_channel, const MessageBody(text: 'waits')),
         throwsA(isA<UnknownCounterpartException>()),
       );
       await pumpEventQueue();
@@ -671,7 +671,7 @@ void main() {
         isChannelCreator: false,
         pendingRgbHex: HEX.encode(block.serialize()),
       );
-      await client.sendMessage(_channel, 'reply');
+      await client.sendMessage(_channel, const MessageBody(text: 'reply'));
       await v23.pumpUntil(() => node.garlic.isNotEmpty);
       expect(client.lastSendViaRgb, isTrue);
     });
@@ -705,8 +705,14 @@ void main() {
       }, timeout: const Duration(seconds: 60));
 
       await until(() => sides[0].knows(sides[1]) && sides[1].knows(sides[0]));
-      await sides[0].client.sendMessage(v23.chan, 'back');
-      await sides[1].client.sendMessage(v23.chan, 'again');
+      await sides[0].client.sendMessage(
+        v23.chan,
+        const MessageBody(text: 'back'),
+      );
+      await sides[1].client.sendMessage(
+        v23.chan,
+        const MessageBody(text: 'again'),
+      );
       await until(
         () =>
             sides[1].received.contains('back') &&
@@ -735,7 +741,11 @@ void main() {
         final first = await side(creatorFirst, firstMs);
         expect(first.client.counterpartOhIds(_channel), isEmpty);
         await expectLater(
-          first.client.sendMessage(_channel, 'waited', messageId: '01' * 16),
+          first.client.sendMessage(
+            _channel,
+            const MessageBody(text: 'waited'),
+            messageId: '01' * 16,
+          ),
           throwsA(isA<UnknownCounterpartException>()),
         );
         await pumpEventQueue();
@@ -756,10 +766,13 @@ void main() {
         );
         await first.client.sendMessage(
           _channel,
-          'waited',
+          const MessageBody(text: 'waited'),
           messageId: '01' * 16,
         );
-        await second.client.sendMessage(_channel, 'answer');
+        await second.client.sendMessage(
+          _channel,
+          const MessageBody(text: 'answer'),
+        );
         await net.until(
           () =>
               second.received.contains('waited') &&

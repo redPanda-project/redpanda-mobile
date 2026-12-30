@@ -153,11 +153,14 @@ void main() async {
       addTearDown(aliceInbox.cancel);
       addTearDown(bobInbox.cancel);
 
-      final sent = await alice.sendMessage(channel.id, 'to bob');
+      final sent = await alice.sendMessage(
+        channel.id,
+        const MessageBody(text: 'to bob'),
+      );
       expect(alice.lastSendHopCount, RedPandaLightClient.defaultHopCount);
       expect(alice.lastSendAckRequested, isTrue);
       await bobInbox.waitForCount(1, timeout: const Duration(seconds: 30));
-      expect(bobInbox.messages.map((m) => m.content), ['to bob']);
+      expect(bobInbox.messages.map((m) => m.body.text), ['to bob']);
       await waitFor(
         () => acks.any((a) => !a.timedOut && a.messageIdHex == sent),
         timeout: const Duration(seconds: 30),
@@ -168,10 +171,10 @@ void main() async {
         RoutingAck.statusStored,
       );
 
-      await bob.sendMessage(channel.id, 'to alice');
+      await bob.sendMessage(channel.id, const MessageBody(text: 'to alice'));
       expect(bob.lastSendViaRgb, isTrue);
       await aliceInbox.waitForCount(1, timeout: const Duration(seconds: 30));
-      expect(aliceInbox.messages.map((m) => m.content), ['to alice']);
+      expect(aliceInbox.messages.map((m) => m.body.text), ['to alice']);
     }
 
     for (final suite in onionSuites.keys) {

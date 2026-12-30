@@ -50,7 +50,7 @@ void main() {
     );
     await settle();
 
-    expect(returned.map((m) => m.content), ['caption']);
+    expect(returned.map((m) => m.body.text), ['caption']);
     expect(await rig.ackedIds(), ['02' * 16]);
   });
 }

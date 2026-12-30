@@ -2,6 +2,7 @@
 @Retry(2)
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
@@ -133,7 +134,10 @@ void main() async {
           counterpartOhEndpoint: descriptor.serverEndpoint,
           isChannelCreator: true,
         );
-        final msgId = await client.sendMessage(channel.id, 'Test message');
+        final msgId = await client.sendMessage(
+          channel.id,
+          const MessageBody(text: 'Test message'),
+        );
         expect(msgId, isNotEmpty);
       },
       skip: jarAvailable ? null : 'RedPanda JAR not found',

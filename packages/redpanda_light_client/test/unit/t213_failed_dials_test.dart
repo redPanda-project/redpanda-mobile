@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
@@ -211,7 +212,7 @@ void main() {
 
     await redials(net, relay, 3);
     for (var i = 0; i < 20; i++) {
-      await net.client.sendMessage('chan', 'hello $i');
+      await net.client.sendMessage('chan', MessageBody(text: 'hello $i'));
     }
     int count() => net.nodes.fold(0, (sum, n) => sum + n.garlic.length);
     await waitFor(() => count() == 20);

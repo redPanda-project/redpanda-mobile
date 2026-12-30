@@ -2,6 +2,7 @@
 @Timeout(Duration(minutes: 4))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -112,18 +113,18 @@ void main() async {
         for (var attempt = 0; attempt < 8; attempt++) {
           messageId = await alice.sendMessage(
             channel.id,
-            content,
+            MessageBody(text: content),
             messageId: messageId,
           );
           await received.waitUntil(
-            (m) => m.any((x) => x.content == content),
+            (m) => m.any((x) => x.body.text == content),
             timeout: const Duration(seconds: 8),
           );
-          if (received.messages.any((x) => x.content == content)) break;
+          if (received.messages.any((x) => x.body.text == content)) break;
         }
 
         expect(
-          received.messages.map((m) => m.content),
+          received.messages.map((m) => m.body.text),
           contains(content),
           reason: 'the self-hop garlic deposit must reach Bob on the one node',
         );

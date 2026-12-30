@@ -23,7 +23,7 @@ void main() {
 
     final returned = await rig.client.fetchMessages(rig.ownOh);
 
-    expect(returned.map((m) => m.content), ['loopback self-test']);
+    expect(returned.map((m) => m.body.text), ['loopback self-test']);
     expect(returned.single.id, HEX.encode(id(9)));
     await waitFor(
       () => rig.depositsToPartner.isNotEmpty,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -468,7 +469,10 @@ void main() {
         );
 
         // A follow-up send deposits into the NEW counterpart mailbox (over garlic).
-        await client.sendMessage('chan', 'hello after failover');
+        await client.sendMessage(
+          'chan',
+          const MessageBody(text: 'hello after failover'),
+        );
         await pumpUntil(
           () => depositOhIds.isNotEmpty,
           reason: 'the send after the oh_update never deposited',

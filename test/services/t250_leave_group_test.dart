@@ -74,7 +74,7 @@ void main() {
   Future<int> outgoing(int status, {String? messageId}) async {
     final id = await messages.insertOutgoing(
       conversationId: groupId,
-      content: 'x',
+      body: const MessageBody(text: 'x'),
       messageId: messageId,
     );
     await (db.update(db.messages)..where((t) => t.id.equals(id))).write(

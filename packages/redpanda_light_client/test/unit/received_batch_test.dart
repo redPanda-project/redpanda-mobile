@@ -1,6 +1,7 @@
 // What a client with an app behind it may do before the app says "stored":
 // nothing which tells anybody that it has received something.
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:math';
 
 import 'package:fixnum/fixnum.dart' as fixnum;
@@ -72,7 +73,7 @@ void main() {
     rig.client.confirmReceived('another');
     await settle();
 
-    expect(batch.updates.whereType<DecryptedMessage>().single.content, 'one');
+    expect(batch.updates.whereType<DecryptedMessage>().single.body.text, 'one');
     expect(batch.updates.whereType<RatchetStateUpdate>(), hasLength(1));
     expect(batch.updates.whereType<OhMailboxUpdate>(), hasLength(1));
     expect(returned, isFalse);
@@ -106,7 +107,7 @@ void main() {
     expect(rig.ownOh.lastCursor, 0);
     expect(await rig.client.fetchMessages(rig.ownOh), isEmpty);
     await expectLater(
-      rig.client.sendMessage(channelId, 'no'),
+      rig.client.sendMessage(channelId, const MessageBody(text: 'no')),
       throwsA(isA<DepositException>()),
     );
     await settle();
@@ -119,7 +120,7 @@ void main() {
     final (rig, fetch, batch) = await waiting();
     var sent = false;
     final send = rig.client
-        .sendMessage(channelId, 'back')
+        .sendMessage(channelId, const MessageBody(text: 'back'))
         .then((_) => sent = true);
     await settle();
     expect(sent, isFalse);
@@ -132,7 +133,10 @@ void main() {
 
   test('killed before the write: both can read each other after', () async {
     final (rig, fetch, _) = await waiting();
-    final send = rig.client.sendMessage(channelId, 'lost with the process');
+    final send = rig.client.sendMessage(
+      channelId,
+      const MessageBody(text: 'lost with the process'),
+    );
     send.ignore();
     await settle();
     final partner = rig.partner;
@@ -146,7 +150,7 @@ void main() {
     final refetch = again.client.fetchMessages(again.ownOh);
     again.client.confirmReceived((await nextBatch(again)).id);
     expect(await refetch, hasLength(1));
-    await again.client.sendMessage(channelId, 'back');
+    await again.client.sendMessage(channelId, const MessageBody(text: 'back'));
     await waitFor(() => again.depositsToPartner.length >= 2);
     for (final payload in List.of(again.depositsToPartner)) {
       await partner.decrypt(payload, channelId);

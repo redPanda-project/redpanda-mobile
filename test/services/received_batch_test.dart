@@ -65,7 +65,7 @@ void main() {
       onJoinAnswer: joins.add,
       firstRetry: const Duration(milliseconds: 1),
     )..start();
-    started.newMessages.listen((m) => announced.add(m.content));
+    started.newMessages.listen((m) => announced.add(m.body.text));
     return started;
   }
 
@@ -97,7 +97,7 @@ void main() {
 
   DecryptedMessage message(String id, String content) => DecryptedMessage(
     id: id,
-    content: content,
+    body: MessageBody(text: content),
     receivedAtMs: DateTime.now().millisecondsSinceEpoch,
     channelId: 'chat',
   );
@@ -258,7 +258,7 @@ void main() {
           ),
           const DecryptedMessage(
             id: 'early',
-            content: 'early',
+            body: MessageBody(text: 'early'),
             receivedAtMs: minInt,
             channelId: 'chat',
           ),
