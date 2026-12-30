@@ -545,32 +545,10 @@ class EventMessageSent extends IsolateEvent {
 
 class EventMessageSendFailed extends IsolateEvent {
   final int requestId;
-  final String error;
 
-  /// [DepositException.statusName] when the deposit was not made (MS02b),
-  /// e.g. 'BAD_REQUEST'. Null for generic failures (no peer, timeout). Travels
-  /// as a string so the event stays isolate-sendable; the main side rebuilds
-  /// a DepositException from it.
-  final String? statusCode;
-
-  /// MS08: member ids (hex) a group fan-out could not reach; the main side
-  /// rebuilds a GroupSendException from it. Null for 1:1 sends.
-  final List<String>? failedMemberIds;
-
-  /// MS08: the message id (hex) a partially delivered group fan-out used —
-  /// travels with the failure so the retry reuses it.
-  final String? messageIdHex;
-
-  /// Set when the group was not registered ([GroupNotRegisteredException]).
-  final String? unregisteredGroupId;
-  EventMessageSendFailed(
-    this.requestId,
-    this.error, {
-    this.unregisteredGroupId,
-    this.statusCode,
-    this.failedMemberIds,
-    this.messageIdHex,
-  });
+  /// What the send threw, with its type and fields.
+  final Object error;
+  EventMessageSendFailed(this.requestId, this.error);
 }
 
 /// Outcome of a loopback self-test (T20). Mirrors [LoopbackResult] as
@@ -626,59 +604,23 @@ class EventOhRegistered extends IsolateEvent {
 
 class EventOhRegisterFailed extends IsolateEvent {
   final int requestId;
-  final String error;
 
-  /// True when the node rejected the registration with RATE_LIMIT (MS02b);
-  /// the main side rebuilds a RateLimitException from it.
-  final bool rateLimited;
-
-  /// Proto Status name when the node rejected the registration otherwise; the
-  /// main side rebuilds a RegistrationRejectedException from it.
-  final String? rejectedStatus;
-  EventOhRegisterFailed(
-    this.requestId,
-    this.error, {
-    this.rateLimited = false,
-    this.rejectedStatus,
-  });
+  /// What the registration threw, with its type and fields.
+  final Object error;
+  EventOhRegisterFailed(this.requestId, this.error);
 }
 
 /// Completion of a group operation (rotate/retry/handshake/rename, MS08).
 class EventGroupOpDone extends IsolateEvent {
   final int requestId;
 
-  /// Null on success; otherwise the error description.
-  final String? error;
-
-  /// Set when the failure was a partial fan-out ([GroupSendException]).
-  final List<String>? failedMemberIds;
-
-  /// [DepositException.statusName] when the deposit was not made.
-  final String? statusCode;
-
-  /// Set when a rotation was too large ([GroupTooLargeException]).
-  final int? tooLargeMemberCount;
+  /// Null on success; otherwise what the operation threw.
+  final Object? error;
 
   /// The answer to [CmdChangeGroup].
   final GroupChangeResult? change;
 
-  /// Set when the group was not registered ([GroupNotRegisteredException]).
-  final String? unregisteredGroupId;
-
-  /// Set when a [CmdSendPairing] failed ([PairingSendException]): its channel
-  /// and whether the message had been encrypted.
-  final ({String channelId, bool encrypted})? pairing;
-
-  EventGroupOpDone(
-    this.requestId, {
-    this.error,
-    this.failedMemberIds,
-    this.statusCode,
-    this.tooLargeMemberCount,
-    this.change,
-    this.unregisteredGroupId,
-    this.pairing,
-  });
+  EventGroupOpDone(this.requestId, {this.error, this.change});
 }
 
 /// The ONE state event (see [StateUpdate]): every one-way state change the

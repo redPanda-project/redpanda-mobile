@@ -306,8 +306,9 @@ class WorkerReplayState {
   }
 
   /// The commands that re-establish the worker state, in the order they must
-  /// be sent (peers → channels → rendezvous → handles → groups → node
-  /// scores). The rendezvous state follows the channels because the worker
+  /// be sent (peers → channels → rendezvous → groups → handles → node
+  /// scores). A mailbox is fetched as soon as it is there, so the channel keys
+  /// and groups which read its items come first. The rendezvous state follows the channels because the worker
   /// registers a channel's rendezvous state in `addChannelKeys`; an entry for
   /// a channel that was never registered is silently ignored there.
   List<IsolateCommand> replayCommands() {
@@ -325,8 +326,8 @@ class WorkerReplayState {
       ..._channels.values,
       for (final entry in _rendezvousMergeState.entries)
         CmdRestoreRendezvousState(entry.key, entry.value),
-      ..._handles.values,
       ..._groups.values,
+      ..._handles.values,
       if (scores != null && scores.isNotEmpty) CmdRestoreNodeScores(scores),
     ];
   }
