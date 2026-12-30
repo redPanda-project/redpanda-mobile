@@ -816,7 +816,8 @@ void main() {
       expect(f.entry(dave).ohId, dave.ohId);
       expect(f.entry(f.carol).ohEndpoint, node);
       await Future<void>.delayed(const Duration(milliseconds: 100));
-      expect(await f.boxes(), hasLength(2));
+      // One box each, and the notice to who is no longer listed.
+      expect(await f.boxes(), hasLength(3));
     });
   });
 

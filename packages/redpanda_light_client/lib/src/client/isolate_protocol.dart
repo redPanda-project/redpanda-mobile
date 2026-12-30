@@ -4,6 +4,7 @@ import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
+import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
@@ -402,6 +403,18 @@ class CmdRotateGroupKey extends IsolateCommand {
   });
 }
 
+/// Asks for a change of a group; answered with [EventGroupOpDone].
+class CmdChangeGroup extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.queuedUntilWorkerReady;
+
+  @override
+  final int requestId;
+  final String groupId;
+  final GroupIntent intent;
+  CmdChangeGroup(this.requestId, this.groupId, this.intent);
+}
+
 /// Re-sends undelivered sealed rotation boxes (MS08); answered with
 /// [EventGroupOpDone].
 class CmdRetryPendingRotations extends IsolateCommand {
@@ -412,7 +425,13 @@ class CmdRetryPendingRotations extends IsolateCommand {
   final int requestId;
   final String groupId;
   final int? storedEpoch;
-  CmdRetryPendingRotations(this.requestId, this.groupId, {this.storedEpoch});
+  final int? storedRevision;
+  CmdRetryPendingRotations(
+    this.requestId,
+    this.groupId, {
+    this.storedEpoch,
+    this.storedRevision,
+  });
 }
 
 /// Sends a group handshake over a 1:1 channel (MS08, Decision 8); answered
@@ -500,9 +519,13 @@ class EventMessageSendFailed extends IsolateEvent {
   /// MS08: the message id (hex) a partially delivered group fan-out used —
   /// travels with the failure so the retry reuses it.
   final String? messageIdHex;
+
+  /// Set when the group was not registered ([GroupNotRegisteredException]).
+  final String? unregisteredGroupId;
   EventMessageSendFailed(
     this.requestId,
     this.error, {
+    this.unregisteredGroupId,
     this.statusCode,
     this.failedMemberIds,
     this.messageIdHex,
@@ -595,12 +618,20 @@ class EventGroupOpDone extends IsolateEvent {
   /// Set when a rotation was too large ([GroupTooLargeException]).
   final int? tooLargeMemberCount;
 
+  /// The answer to [CmdChangeGroup].
+  final GroupChangeResult? change;
+
+  /// Set when the group was not registered ([GroupNotRegisteredException]).
+  final String? unregisteredGroupId;
+
   EventGroupOpDone(
     this.requestId, {
     this.error,
     this.failedMemberIds,
     this.statusCode,
     this.tooLargeMemberCount,
+    this.change,
+    this.unregisteredGroupId,
   });
 }
 

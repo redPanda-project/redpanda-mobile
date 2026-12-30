@@ -21,6 +21,9 @@ class GroupHistory {
   /// How long a node keeps mail, and so how long a competitor may still come.
   static const int maxAgeMs = 7 * 24 * 60 * 60 * 1000;
 
+  /// Lost changes named to one member at most, the latest first.
+  static const int maxNamed = 8;
+
   /// The oldest received records off the path go beyond this number.
   static const int maxOffPath = 256;
 
@@ -56,11 +59,28 @@ class GroupHistory {
     // Stored records were within [maxAhead] when they arrived.
     records.forEach(_insert);
     _evict();
-    _see(_records.values);
+    _see();
   }
 
-  /// The highest epoch ever seen; the next own change goes above it.
-  int get highestEpoch => _highestEpoch;
+  /// The highest epoch of a valid record ever seen; the next own change goes
+  /// above it.
+  int get highestEpoch {
+    _see();
+    return _highestEpoch;
+  }
+
+  /// Who is an admin in a valid record.
+  Set<String> get knownAdmins => {
+    for (final r in _records.values)
+      if (isValid(r.id)) ...r.adminIds,
+  };
+
+  /// Ids a limit has thrown out, not yet reported by [prune].
+  Set<String> get evicted => _evicted.toSet();
+
+  void remove(String id) {
+    if (id != _base.id && _records.remove(id) != null) _changed();
+  }
 
   /// Whether the record is held afterwards. Not held are a list without a
   /// signer, one more than [maxAhead] above the head, one which is at once
@@ -70,24 +90,48 @@ class GroupHistory {
     if (_records.containsKey(record.id)) return true;
     if (record.epoch - _headEpoch > maxAhead) return false;
     if (record.parentId != null && record.parentId == _base.parentId) {
-      _see([record]);
+      // It lost against the base, but its epoch has been used.
+      final epoch = min(record.epoch, _headEpoch + maxRaise);
+      if (epoch > _highestEpoch) _highestEpoch = epoch;
       return false;
     }
     if (_insert(record)) {
       _evict();
-      if (_records.containsKey(record.id)) _see([record]);
+      _see();
     }
     return _records.containsKey(record.id);
+  }
+
+  GroupRecord? record(String id) => _records[id];
+
+  Iterable<GroupRecord> get records => _records.values;
+
+  /// Drops waiting records beyond [max], first those whose signer is an admin
+  /// in no valid one, the oldest first; [prune] reports them.
+  void limitWaiting(int max) {
+    final found = waiting;
+    if (found.length <= max) return;
+    final admins = knownAdmins;
+    int known(GroupRecord r) => admins.contains(r.signerIdHex) ? 1 : 0;
+    found.sort((a, b) {
+      final c = known(a).compareTo(known(b));
+      return c != 0 ? c : a.receivedAtMs.compareTo(b.receivedAtMs);
+    });
+    for (final old in found.take(found.length - max)) {
+      _records.remove(old.id);
+      _evicted.add(old.id);
+    }
+    _changed();
   }
 
   /// The head's epoch; a notice about a lost change does not count.
   int get _headEpoch => path.lastWhere((r) => r.lostId == null).epoch;
 
-  void _see(Iterable<GroupRecord> records) {
+  void _see() {
     final head = _headEpoch;
     if (head > _highestEpoch) _highestEpoch = head;
-    for (final r in records) {
-      if (r.lostId != null) continue;
+    for (final r in _records.values) {
+      if (r.lostId != null || !isValid(r.id)) continue;
       final epoch = min(r.epoch, head + maxRaise);
       if (epoch > _highestEpoch) _highestEpoch = epoch;
     }
@@ -143,6 +187,29 @@ class GroupHistory {
         (r) => _valid.contains(r.id) && !onPath.contains(r.id),
       ),
     );
+  }
+
+  /// Whether the losing record [id] arrived more than [graceMs] after the one
+  /// in force in its place: the sibling on the path of it or of what it was
+  /// built on, or else the head.
+  bool cameLate(String id, int graceMs) {
+    final record = _records[id];
+    final path = this.path;
+    if (record == null || path.any((r) => r.id == id)) return false;
+    GroupRecord? at = record;
+    GroupRecord? winner;
+    while (at != null && winner == null) {
+      final parentId = at.parentId;
+      if (parentId != null) {
+        winner = path
+            .skip(1)
+            .where((r) => !r.isNotice && r.parentId == parentId)
+            .firstOrNull;
+      }
+      final up = _records[parentId];
+      at = up != null && up.epoch < at.epoch ? up : null;
+    }
+    return record.receivedAtMs - (winner ?? head).receivedAtMs > graceMs;
   }
 
   /// Records that nothing makes valid yet.
@@ -256,14 +323,30 @@ class GroupHistory {
 
   List<GroupRecord> _computePath() {
     final path = _treePath();
-    final top = path.last;
-    final notices = _sorted(
-      _records.values.where(
-        (r) => r.lostId == top.id && top.adminIds.contains(r.signerIdHex),
-      ),
-    );
+    final notices = _lostNotices(path.last);
     if (notices.isNotEmpty) path.add(notices.first);
     return path;
+  }
+
+  /// The notices, by an admin of [top], that it lost.
+  List<GroupRecord> _lostNotices(GroupRecord top) => _sorted(
+    _records.values.where(
+      (r) => r.lostId == top.id && top.adminIds.contains(r.signerIdHex),
+    ),
+  );
+
+  /// The record of the path which [r] is, or is built on a chain down from,
+  /// a child of; null without one.
+  GroupRecord? forkOf(GroupRecord r) {
+    final onPath = {for (final p in path) p.id: p};
+    GroupRecord? at = r;
+    while (at != null) {
+      final fork = onPath[at.parentId];
+      if (fork != null) return fork;
+      final up = _records[at.parentId];
+      at = up != null && up.epoch < at.epoch ? up : null;
+    }
+    return null;
   }
 
   List<GroupRecord> _treePath() {
@@ -278,9 +361,12 @@ class GroupHistory {
     }
     final compared = <String>{};
     while (true) {
-      // A notice has no list: the admins before it still count.
-      final admins = path.lastWhere((r) => !r.isNotice, orElse: () => _base);
-      final adminIds = admins.adminIds;
+      // A notice has no list: the admins before it still count. A head which
+      // lost says nothing about who is one now: all those on the path count.
+      final headLost = _lostNotices(path.last).isNotEmpty;
+      final adminIds = !headLost
+          ? path.lastWhere((r) => !r.isNotice, orElse: () => _base).adminIds
+          : {for (final r in path) ...r.adminIds};
       List<GroupRecord>? tree, among;
       final open = [...groups.values];
       while (open.isNotEmpty) {
@@ -310,7 +396,9 @@ class GroupHistory {
           continue;
         }
         final chain = _descend(_winner(eligible, known, children), children);
-        if (chain.last.epoch <= path.last.epoch) continue;
+        // The list which won over a lost head may be of the same epoch.
+        final over = chain.last.epoch - path.last.epoch;
+        if (over < 0 || over == 0 && !headLost) continue;
         final first = chain.first, best = tree?.first;
         if (best == null ||
             first.epoch < best.epoch ||
@@ -328,13 +416,28 @@ class GroupHistory {
 
   Set<String> get _valid => _cachedValid ??= _computeValid();
 
+  /// A record with an unknown parent counts if an admin of the head signed it,
+  /// or an earlier one a sibling of such a record on the path. While the head
+  /// is a notice about a lost change, every earlier admin counts.
   Set<String> _computeValid() {
     final (:children, :roots, rejected: _) = _links;
-    final admins = {for (final r in path) ...r.adminIds};
+    final all = {for (final r in path) ...r.adminIds};
+    final admins = path.last.lostId != null
+        ? all
+        : path.lastWhere((r) => !r.isNotice, orElse: () => _base).adminIds;
+    final onPath = {for (final r in path) r.id};
+    final parents = {
+      for (final r in roots)
+        if (onPath.contains(r.id)) ?r.parentId,
+    };
     final valid = <String>{};
     final open = [
       ...path,
-      ...roots.where((r) => admins.contains(r.signerIdHex)),
+      ...roots.where(
+        (r) =>
+            admins.contains(r.signerIdHex) ||
+            parents.contains(r.parentId) && all.contains(r.signerIdHex),
+      ),
     ];
     while (open.isNotEmpty) {
       final r = open.removeLast();
@@ -368,9 +471,14 @@ class GroupHistory {
     return removed;
   }
 
+  /// Whether `path[k]` lost and what follows it was not built on it.
+  bool _lostBelowRoot(List<GroupRecord> path, int k) =>
+      path[k + 1].parentId != path[k].id && _lostNotices(path[k]).isNotEmpty;
+
   /// A step of [settle], which is what to call. Drops what is older than
   /// [maxAgeMs] without moving the head.
   List<String> prune(int nowMs) {
+    _see();
     final limit = nowMs - maxAgeMs;
     final removed = [..._evicted];
     _evicted.clear();
@@ -394,6 +502,11 @@ class GroupHistory {
             path.sublist(1, i + 1).any((r) => r.parentId == parent)) {
           i = j;
         }
+      }
+      // A root taken after a lost head hangs on all the lists before it:
+      // the base moves there in one step.
+      for (var k = i; k + 1 < path.length; k++) {
+        if (_lostBelowRoot(path, k)) i = k + 1;
       }
       while (i < path.length && path[i].isNotice) {
         i++;
@@ -424,10 +537,16 @@ class GroupHistory {
     // Rejected records, unused notices and trees apart from the path age by
     // themselves.
     final onPath = {for (final r in path) r.id};
+    // Such a root needs the notice as long as the lost list is kept.
+    final needed = {
+      for (var k = 0; k + 1 < path.length; k++)
+        if (_lostBelowRoot(path, k)) path[k].id,
+    };
     bool old(String id) => _records[id]!.receivedAtMs < limit;
     drop([
       for (final r in _records.values)
         if (!onPath.contains(r.id) &&
+            !needed.contains(r.lostId) &&
             (r.lostId != null || _links.rejected.contains(r.id)) &&
             old(r.id))
           r.id,
@@ -482,32 +601,60 @@ typedef _Links = ({
 });
 
 /// Whom to tell that a lost change does not hold: members listed in one but
-/// not in the head, each with the change to name. Only changes in which the
-/// own member is an admin, and only while it is in the head's group.
+/// not in the head, with each change to name, as nobody knows which of them
+/// they have in force. Only changes in which the own member is an admin. Also
+/// told is who such a change brought in, though listed again since: it may
+/// still be on it.
 List<({GroupMemberInfo member, GroupRecord lost})> strays(
   GroupHistory history,
 ) {
   final head = history.head;
   final me = history.myMemberId;
-  if (head.isNotice || !head.lists(me)) return const [];
+  // Who was removed only knows the list it was removed from, and speaks for
+  // its own changes alone: whom they added, nobody else may know of.
+  final removed = head.isNotice && head.lostId == null;
+  final kept = removed ? history.record(head.parentId ?? '') : head;
+  if (kept == null || kept.isNotice || !removed && !kept.lists(me)) {
+    return const [];
+  }
   // The latest first; of two made at once, the one the receiver ranks higher.
   String rank(GroupRecord r) => history._rank(r.parentId, r.signerIdHex!);
+  // Not for a list of a former admin which hangs on nothing known, whoever it
+  // names.
   final lost =
       history.losing
-          .where((r) => !r.isNotice && r.adminIds.contains(me))
+          .where(
+            (r) =>
+                !r.isNotice &&
+                (!removed || r.signerIdHex == me) &&
+                r.adminIds.contains(me) &&
+                (removed ||
+                    head.adminIds.contains(r.signerIdHex) ||
+                    history.forkOf(r) != null),
+          )
           .toList()
         ..sort((a, b) {
           var c = b.epoch.compareTo(a.epoch);
           if (c == 0) c = rank(a).compareTo(rank(b));
           return c != 0 ? c : a.id.compareTo(b.id);
         });
-  final found = <String, ({GroupMemberInfo member, GroupRecord lost})>{};
+  final found = <String, List<({GroupMemberInfo member, GroupRecord lost})>>{};
   for (final record in lost) {
+    final fork = removed ? null : history.forkOf(record);
     for (final m in record.members) {
-      if (!head.lists(m.memberIdHex)) {
-        found.putIfAbsent(m.memberIdHex, () => (member: m, lost: record));
+      final id = m.memberIdHex;
+      // Listed again: it needs the word only if the list in force is newer than
+      // the lost one, else it would be out without taking that list.
+      if (id == me ||
+          kept.lists(id) &&
+              (fork == null || fork.lists(id) || record.epoch >= kept.epoch)) {
+        continue;
+      }
+      final named = found[id] ??= [];
+      if (named.length < GroupHistory.maxNamed) {
+        named.add((member: m, lost: record));
       }
     }
   }
-  return [for (final id in found.keys.toList()..sort()) found[id]!];
+  return [for (final id in found.keys.toList()..sort()) ...found[id]!];
 }

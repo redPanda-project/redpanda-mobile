@@ -421,6 +421,20 @@ void main() {
       expect(h.head.id, again.id);
     });
 
+    test('after a lost head, who was admin on the way can go on', () {
+      // C was admin until the change before the lost one.
+      final q = _rec(p, 'A', 'A* B+ C D E+');
+      final gone = _rec(q, 'B', 'A* B+ C D E+ F');
+      final next = _rec(null, 'C', 'A* C+', epoch: 9, parentId: 'ee' * 16);
+      expect(_head(base, [p, q, gone, next]).id, gone.id);
+      expect(_head(base, [p, q, gone, next, out(gone, 'A')]).id, next.id);
+      // After a plain removal only the last list counts.
+      expect(
+        _head(base, [p, q, _gone(gone, q, 'A'), next]).id,
+        _gone(gone, q, 'A').id,
+      );
+    });
+
     test('strays are told by the admins of the lost change', () {
       final x = _rec(p, 'A', 'A* B+ C+ D E+ X');
       final y = _rec(p, 'B', 'A* B+ C+ D E+ Y');
@@ -436,7 +450,7 @@ void main() {
       expect(told('D'), isEmpty);
     });
 
-    test('the latest lost change is named', () {
+    test('every lost change is named, the latest first', () {
       final one = _rec(p, 'B', 'A* B+ C+ D E+ X');
       final two = _rec(one, 'B', 'A* B+ C+ E+ X');
       final won = _rec(p, 'A', 'A* B+ C+ D E+');
@@ -444,7 +458,8 @@ void main() {
       final third = _rec(more, 'E', 'A* B+ C+ D E+');
       final h = _history(base, [p, one, two, won, more, third]);
       expect(h.head.id, third.id);
-      expect(strays(h).single.lost.id, two.id);
+      // Nobody knows which of them X has in force.
+      expect(strays(h).map((s) => s.lost.id), [two.id, one.id]);
     });
   });
 
@@ -494,10 +509,18 @@ void main() {
     final far = _rec(p, 'B', 'A* B+', epoch: p.epoch + most + 1);
     expect(h.add(far), isFalse);
     expect(h.highestEpoch, p.epoch);
-    // One which does not take over does not push the own change out of reach.
+    // One which is not valid counts for nothing.
     expect(h.add(_rec(p, 'D', 'D*', epoch: p.epoch + most)), isTrue);
-    expect(h.highestEpoch, p.epoch + GroupHistory.maxRaise);
-    final own = _rec(p, 'A', 'A* B+', epoch: h.highestEpoch + 1);
+    expect(h.highestEpoch, p.epoch);
+    // One which does not take over does not push the own change out of reach.
+    final first = _rec(p, 'A', 'A* B+', epoch: p.epoch + 1);
+    final second = _rec(first, 'B', 'A* B+', epoch: p.epoch + 2);
+    expect(h.add(first), isTrue);
+    expect(h.add(second), isTrue);
+    expect(h.add(_rec(p, 'B', 'A* B+ C', epoch: p.epoch + most)), isTrue);
+    expect(h.head.id, second.id);
+    expect(h.highestEpoch, second.epoch + GroupHistory.maxRaise);
+    final own = _rec(second, 'A', 'A* B+', epoch: h.highestEpoch + 1);
     expect(h.add(own), isTrue);
     expect(h.head.id, own.id);
     // The limit moves with the head.

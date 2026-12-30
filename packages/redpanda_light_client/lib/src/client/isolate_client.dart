@@ -17,6 +17,7 @@ import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
+import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/loopback_result.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
@@ -141,7 +142,7 @@ class RedPandaIsolateClient implements RedPandaClient {
   final Map<int, Completer<String>> _pendingSends = {};
 
   // Pending group operations (rotate/retry/handshake/rename), by requestId.
-  final Map<int, Completer<void>> _pendingGroupOps = {};
+  final Map<int, Completer<GroupChangeResult?>> _pendingGroupOps = {};
 
   // Pending loopback self-tests (T20), by requestId.
   final Map<int, Completer<LoopbackResult>> _pendingLoopbackTests = {};
@@ -494,13 +495,16 @@ class RedPandaIsolateClient implements RedPandaClient {
       final completer = _pendingGroupOps.remove(event.requestId);
       if (completer != null && !completer.isCompleted) {
         if (event.error == null) {
-          completer.complete();
+          completer.complete(event.change);
         } else {
           final failedMemberIds = event.failedMemberIds;
           final statusCode = event.statusCode;
           final tooLarge = event.tooLargeMemberCount;
+          final unregistered = event.unregisteredGroupId;
           completer.completeError(
-            tooLarge != null
+            unregistered != null
+                ? GroupNotRegisteredException(unregistered, event.error!)
+                : tooLarge != null
                 ? GroupTooLargeException(tooLarge)
                 : failedMemberIds != null
                 ? GroupSendException(failedMemberIds, event.error)
@@ -813,6 +817,10 @@ class RedPandaIsolateClient implements RedPandaClient {
   /// Rebuilds the typed error a failed send carried across the isolate
   /// boundary.
   static Object _rebuildSendError(EventMessageSendFailed event) {
+    final unregistered = event.unregisteredGroupId;
+    if (unregistered != null) {
+      return GroupNotRegisteredException(unregistered, event.error);
+    }
     final failedMemberIds = event.failedMemberIds;
     if (failedMemberIds != null) {
       return GroupSendException(
@@ -878,10 +886,12 @@ class RedPandaIsolateClient implements RedPandaClient {
     );
   }
 
-  Future<void> _groupOp(IsolateCommand Function(int requestId) build) async {
+  Future<GroupChangeResult?> _groupOp(
+    IsolateCommand Function(int requestId) build,
+  ) async {
     await _isolateReady.future;
     final requestId = _nextRequestId++;
-    final completer = Completer<void>();
+    final completer = Completer<GroupChangeResult?>();
     _pendingGroupOps[requestId] = completer;
     final cmd = build(requestId);
     _send(cmd);
@@ -928,12 +938,28 @@ class RedPandaIsolateClient implements RedPandaClient {
   }
 
   @override
-  Future<void> retryPendingRotations(String groupId, {int? storedEpoch}) {
+  Future<GroupChangeResult> changeGroup(
+    String groupId,
+    GroupIntent intent,
+  ) async {
+    final result = await _groupOp(
+      (requestId) => CmdChangeGroup(requestId, groupId, intent),
+    );
+    return result!;
+  }
+
+  @override
+  Future<void> retryPendingRotations(
+    String groupId, {
+    int? storedEpoch,
+    int? storedRevision,
+  }) {
     return _groupOp(
       (requestId) => CmdRetryPendingRotations(
         requestId,
         groupId,
         storedEpoch: storedEpoch,
+        storedRevision: storedRevision,
       ),
     );
   }
@@ -1218,6 +1244,14 @@ void runWorker(
             messageId: message.messageId,
           );
           mainSendPort.send(EventMessageSent(message.requestId, messageId));
+        } on GroupNotRegisteredException catch (e) {
+          mainSendPort.send(
+            EventMessageSendFailed(
+              message.requestId,
+              e.message,
+              unregisteredGroupId: e.groupId,
+            ),
+          );
         } on GroupSendException catch (e) {
           mainSendPort.send(
             EventMessageSendFailed(
@@ -1258,7 +1292,19 @@ void runWorker(
           () => client!.retryPendingRotations(
             message.groupId,
             storedEpoch: message.storedEpoch,
+            storedRevision: message.storedRevision,
           ),
+        );
+      } else if (message is CmdChangeGroup) {
+        GroupChangeResult? result;
+        await _runGroupOp(
+          mainSendPort,
+          message.requestId,
+          () async => result = await client!.changeGroup(
+            message.groupId,
+            message.intent,
+          ),
+          change: () => result,
         );
       } else if (message is CmdSendGroupHandshake) {
         await _runGroupOp(
@@ -1328,11 +1374,12 @@ bool handleWorkerDiagnosticsCommand(Object? message) {
 Future<void> _runGroupOp(
   SendPort mainSendPort,
   int requestId,
-  Future<void> Function() op,
-) async {
+  Future<void> Function() op, {
+  GroupChangeResult? Function()? change,
+}) async {
   try {
     await op();
-    mainSendPort.send(EventGroupOpDone(requestId));
+    mainSendPort.send(EventGroupOpDone(requestId, change: change?.call()));
   } on GroupSendException catch (e) {
     mainSendPort.send(
       EventGroupOpDone(
@@ -1347,6 +1394,14 @@ Future<void> _runGroupOp(
         requestId,
         error: e.toString(),
         statusCode: e.statusName,
+      ),
+    );
+  } on GroupNotRegisteredException catch (e) {
+    mainSendPort.send(
+      EventGroupOpDone(
+        requestId,
+        error: e.message,
+        unregisteredGroupId: e.groupId,
       ),
     );
   } on GroupTooLargeException catch (e) {

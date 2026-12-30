@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
+import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/client/isolate_protocol.dart';
 import 'package:redpanda_light_client/src/client/pending_command_queue.dart';
 import 'package:redpanda_light_client/src/client/worker_replay_state.dart';
@@ -78,6 +79,7 @@ void main() {
     'CmdSendGroupMessage': CmdSendGroupMessage(5, 'g1', 'hi'),
     'CmdRotateGroupKey': CmdRotateGroupKey(6, 'g1', const []),
     'CmdRetryPendingRotations': CmdRetryPendingRotations(7, 'g1'),
+    'CmdChangeGroup': CmdChangeGroup(10, 'g1', const GroupIntent.leave()),
     'CmdSendGroupHandshake': CmdSendGroupHandshake(8, 'chan', const []),
     'CmdSendGroupInfoUpdate': CmdSendGroupInfoUpdate(9, 'g1', 'label'),
   };

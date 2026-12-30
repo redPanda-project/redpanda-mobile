@@ -303,6 +303,38 @@ void main() {
       );
     });
 
+    test('a join with a key anybody could open is not passed on', () async {
+      final rig = await Rig.create();
+
+      for (final key in ['00' * 32, '11' * 32]) {
+        rig.batches.add([
+          rig.item(
+            await rig.v4(
+              ChannelMessage(
+                messageId: id(key == '00' * 32 ? 8 : 9),
+                timestampMs: DateTime.now().millisecondsSinceEpoch,
+                content: '',
+                groupHandshake: GroupHandshake.accept(
+                  groupIdHex: 'a' * 64,
+                  memberIdHex: 'e' * 64,
+                  x25519PubHex: key,
+                  ohId: counterpartOhId,
+                  ohEndpoint: '127.0.0.1:4000',
+                ).encode(),
+              ),
+            ),
+          ),
+        ]);
+        await rig.client.fetchMessages(rig.ownOh);
+      }
+      await settle();
+
+      expect(
+        rig.states.whereType<GroupHandshakeEvent>().map((e) => e.x25519PubHex),
+        ['11' * 32],
+      );
+    });
+
     test('a v3 channel ACK does not update a message status', () async {
       final rig = await Rig.create();
 
