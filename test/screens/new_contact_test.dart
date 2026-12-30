@@ -62,6 +62,10 @@ void main() {
               NewContactScreen(injectedCode: state.extra as String?),
         ),
         GoRoute(path: '/chat/:id', builder: (_, _) => const Text('chat')),
+        GoRoute(
+          path: '/channels/:id/words',
+          builder: (_, _) => const Text('words'),
+        ),
       ],
     );
   });
@@ -257,7 +261,12 @@ void main() {
     await tester.runAsync(
       () => db
           .update(db.channels)
-          .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+          .write(
+            const ChannelsCompanion(
+              counterpartOhId: Value('00'),
+              pairing: Value(null),
+            ),
+          ),
     );
     await pumpUntil(tester, find.text('Who scanned your code?'));
     await tester.enterText(find.byType(TextField), 'Ben');
@@ -412,7 +421,12 @@ void main() {
     await tester.runAsync(
       () => db
           .update(db.channels)
-          .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+          .write(
+            const ChannelsCompanion(
+              counterpartOhId: Value('00'),
+              pairing: Value(null),
+            ),
+          ),
     );
     await pumpUntil(tester, find.text('Who scanned your code?'));
     expect(
@@ -480,7 +494,12 @@ void main() {
     await tester.runAsync(
       () => db
           .update(db.channels)
-          .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+          .write(
+            const ChannelsCompanion(
+              counterpartOhId: Value('00'),
+              pairing: Value(null),
+            ),
+          ),
     );
     await pumpUntil(tester, find.text('Who scanned your code?'));
     final other = (await tester.runAsync(

@@ -157,7 +157,10 @@ class _ShaderSky extends CustomPainter {
 
   @override
   bool shouldRepaint(_ShaderSky old) =>
-      old.shader != shader || old.look != look || old.power != power;
+      old.shader != shader ||
+      old.look != look ||
+      old.power != power ||
+      old.time != time;
 }
 
 class _PlainSky extends CustomPainter {

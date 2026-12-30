@@ -21,9 +21,11 @@ import 'package:redpanda/screens/chat/message_list.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/screens/contact/change_name_dialog.dart';
 import 'package:redpanda/screens/group/group_actions.dart';
+import 'package:redpanda/screens/pairing/words_screen.dart';
 import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda/services/pairing_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/page_on_top.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -335,6 +337,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           },
         );
 
+    final pairing = ref.watch(pairingViewProvider(id)).value;
     final isOut = group?.isOut ?? false;
     final suggestSecondAdmin =
         group != null &&
@@ -446,6 +449,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               id,
               channel.label,
             ),
+            if (pairing != null && pairing is! PairingNone)
+              'Compare words': () => context.push('/channels/$id/words'),
             'Status': () => context.push('/channels/$id/status'),
             'Connection doctor': () => context.push('/channels/$id/doctor'),
             'Remove contact': () => _removeContact(channel.label),

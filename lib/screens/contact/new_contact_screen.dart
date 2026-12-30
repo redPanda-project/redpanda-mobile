@@ -93,16 +93,15 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
 
       if (mounted) {
         messenger.hideCurrentSnackBar();
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              isNewChannel
-                  ? '${channel.label} added'
-                  : 'You already have this contact',
-            ),
-          ),
-        );
-        context.go('/');
+        if (!isNewChannel) {
+          messenger.showSnackBar(
+            const SnackBar(content: Text('You already have this contact')),
+          );
+          context.go('/');
+        } else if (ModalRoute.of(context)?.isCurrent ?? true) {
+          // Not once this page is being left.
+          context.pushReplacement('/channels/${channel.id}/words');
+        }
       }
     } on FormatException catch (e) {
       final otherVersion =
@@ -207,7 +206,9 @@ class _MyCodeOnceShownState extends State<_MyCodeOnceShown> {
   @override
   Widget build(BuildContext context) {
     _wasShown = _wasShown || widget.shown;
-    return _wasShown ? const MyCodeView() : const SizedBox.shrink();
+    return _wasShown
+        ? MyCodeView(shown: widget.shown)
+        : const SizedBox.shrink();
   }
 }
 

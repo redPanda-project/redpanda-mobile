@@ -10,6 +10,9 @@ import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/router.dart';
+import 'package:redpanda/screens/pairing/aurora_sky.dart';
+import 'package:redpanda/screens/pairing/words_screen.dart';
+import 'package:redpanda/services/pairing_service.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
 
@@ -138,6 +141,20 @@ final _pages = <_Page>[
     find.textContaining('Sent: '),
   ),
   (
+    'words',
+    '/channels/mia/words',
+    [],
+    find.text('Yes, the same'),
+    find.text('No, it is different'),
+  ),
+  (
+    'different words',
+    '/channels/mia/words',
+    [find.text('No, it is different')],
+    find.text('Do not write anything yet'),
+    find.text('Look again'),
+  ),
+  (
     'group chat',
     '/chat/hike',
     [],
@@ -228,7 +245,10 @@ final _onTheWay = <String, List<Finder>>{
 };
 
 void main() {
+  tearDown(AuroraSky.resetLoader);
   setUp(() {
+    // Drawing the program in software takes seconds for each frame.
+    AuroraSky.load = () async => throw StateError('not in this test');
     // The camera has no platform side here.
     for (final name in ['method', 'event', 'deviceOrientation']) {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -271,6 +291,15 @@ void main() {
               overrides: [
                 dbProvider.overrideWithValue(db),
                 redPandaClientProvider.overrideWithValue(client),
+                pairingViewProvider('mia').overrideWith(
+                  (_) => Stream.value(
+                    PairingWords(
+                      const ['umbrella', 'blanket', 'sandwich', 'mountain'],
+                      Uint8List(16),
+                      compared: false,
+                    ),
+                  ),
+                ),
               ],
               child: const MyApp(),
             ),

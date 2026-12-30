@@ -11,6 +11,7 @@ import 'package:redpanda/screens/channels/connection_doctor_screen.dart';
 import 'package:redpanda/screens/contact/new_contact_screen.dart';
 import 'package:redpanda/screens/group/create_group_screen.dart';
 import 'package:redpanda/screens/group/group_info_screen.dart';
+import 'package:redpanda/screens/pairing/words_screen.dart';
 import 'package:redpanda/shared/providers.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -63,6 +64,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) {
           final conversationId = state.pathParameters['conversationId']!;
           return ConnectionDoctorScreen(conversationId: conversationId);
+        },
+      ),
+      GoRoute(
+        path: '/channels/:conversationId/words',
+        builder: (context, state) {
+          final conversationId = state.pathParameters['conversationId']!;
+          return WordsScreen(conversationId: conversationId);
         },
       ),
       GoRoute(
