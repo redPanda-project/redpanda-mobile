@@ -263,7 +263,8 @@ void main() {
       await waitFor(
         () => world.got(Command24.outboundRegisterOhReq).isNotEmpty,
       );
-      final granted = node24Now * 1000 + 3600000;
+      // Shorter than asked for; a longer one would be cut.
+      final granted = DateTime.now().millisecondsSinceEpoch + 3600000;
       await world.answer(
         Command24.outboundRegisterOhRes,
         (RegisterOhResponse()
