@@ -17,18 +17,21 @@ network of nodes that anyone can run, even on a Raspberry Pi.
 
 | Your chats | One to one | Groups, in the dark | Invite by QR code |
 |:---:|:---:|:---:|:---:|
-| <img src="docs/images/screen-chats.png" alt="List of chats, each with a green health dot" width="200"> | <img src="docs/images/screen-chat.png" alt="Private chat with delivery ticks" width="200"> | <img src="docs/images/screen-group.png" alt="Group chat in dark mode" width="200"> | <img src="docs/images/screen-invite.png" alt="QR code that invites a friend" width="200"> |
+| <img src="docs/images/screen-chats.png" alt="List of chats with the newest message of each" width="200"> | <img src="docs/images/screen-chat.png" alt="Private chat with delivery ticks" width="200"> | <img src="docs/images/screen-group.png" alt="Group chat in dark mode" width="200"> | <img src="docs/images/screen-invite.png" alt="Your own QR code, ready for a new contact to scan" width="200"> |
 
 <sub>Rendered from the real app with made-up chats.</sub>
 
 ## What you can do today
 
-- **Add a friend by QR code.** Scan it and you are connected. No address book, no sign-up.
+- **Add a friend by QR code.** One of you shows a code, the other scans it, and you are connected. You can then
+  compare a few words to make sure nobody is in between. No address book, no sign-up.
 - **Chat privately.** End-to-end encrypted, with fresh keys as the conversation goes on (Double Ratchet).
 - **Chat in groups** of up to 20 people. When members change, the group gets new keys.
 - **See what happened to a message.** One tick: it is in your friend's mailbox. Two ticks: it is on their phone.
+  The list of chats tells you when a message is still waiting or was not sent.
 - **Write to someone who is offline.** Encrypted messages wait in a mailbox in the network.
-- **Find out what is wrong.** Every one-to-one chat has a health light and a connection doctor.
+- **Remove a contact**, together with your messages with them on your phone.
+- **Find out what is wrong.** Every one-to-one chat has a status page and a connection doctor.
 
 **Not there yet:** push notifications, photos and voice messages, using one identity on several devices.
 
@@ -67,7 +70,7 @@ dart run build_runner build --delete-conflicting-outputs
 flutter run --release
 ```
 
-Do the same on a second phone, create a channel on one, scan its QR code with the other, and say hi. The app
+Do the same on a second phone, tap "Show my code" on one and "Scan a code" on the other, and say hi. The app
 connects to our public test network by itself.
 
 Want to help carry the network? [Run a node](https://github.com/redPanda-project/redpandaj#run-a-node).
