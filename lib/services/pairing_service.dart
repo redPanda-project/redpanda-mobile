@@ -78,7 +78,12 @@ class PairingService {
 
   Timer? _timer;
   StreamSubscription<ConnectionStatus>? _connectionSub;
+  ConnectionStatus? _lastStatus;
   bool _stopped = false;
+
+  /// Chats whose last sends encrypted nothing: how many, and until when they
+  /// are left alone.
+  final Map<String, ({int failures, DateTime until})> _resting = {};
   final Set<Future<void>> _sending = {};
 
   /// The sends on their way.
@@ -89,7 +94,12 @@ class PairingService {
     _stopped = false;
     _timer ??= Timer.periodic(checkInterval, (_) => unawaited(_tickLogged()));
     _connectionSub ??= _client.connectionStatus.listen((status) {
-      if (status == ConnectionStatus.connected) unawaited(_tickLogged());
+      final wasConnected = _lastStatus == ConnectionStatus.connected;
+      _lastStatus = status;
+      if (status == ConnectionStatus.connected && !wasConnected) {
+        _resting.clear();
+        unawaited(_tickLogged());
+      }
     });
   }
 
@@ -99,6 +109,7 @@ class PairingService {
     _timer = null;
     unawaited(_connectionSub?.cancel());
     _connectionSub = null;
+    _lastStatus = null;
   }
 
   Stream<PairingView> watch(String conversationId) =>
@@ -139,16 +150,34 @@ class PairingService {
   Future<void> nudge(String conversationId) =>
       _advance(conversationId, repeat: true);
 
+  /// The contact has another mailbox.
+  Future<void> onContactMailbox(String conversationId) {
+    _resting.remove(conversationId);
+    return nudge(conversationId);
+  }
+
+  /// Drops what is remembered about a removed chat.
+  void forgetConversation(String conversationId) =>
+      _resting.remove(conversationId);
+
   /// Sends every repeat which is due.
   Future<void> tick() async {
-    final rows = await (_db.select(
-      _db.channels,
-    )..where((t) => t.pairing.isNotNull())).get();
-    for (final row in rows) {
-      if (_record(row)?.state.unfinished ?? false) {
-        await nudge(row.conversationId);
+    final channels = _db.channels;
+    final query = _db.selectOnly(channels)
+      ..addColumns([channels.conversationId, channels.pairing])
+      ..where(channels.pairing.isNotNull());
+    for (final row in await query.get()) {
+      final record = _parse(row.read(channels.pairing));
+      if (record?.state.unfinished ?? false) {
+        await nudge(row.read(channels.conversationId)!);
       }
     }
+  }
+
+  bool _isResting(String conversationId, DateTime now) {
+    final left = _resting[conversationId]?.until.difference(now);
+    // a longer one comes from a clock set back
+    return left != null && left > Duration.zero && left <= pairingMaxRest;
   }
 
   Future<void> _tickLogged() async {
@@ -206,18 +235,21 @@ class PairingService {
           : record.state.receive(message, binding);
       final state = step.state;
       final now = _now();
+      final changed = state.toJson() != record.state.toJson();
+      final due = pairingSendDue(
+        sends: record.sends,
+        sentAt: record.sentAt,
+        now: now,
+        signOfLife: signOfLife || step.reply,
+      );
+      // The first reply goes at once; all else waits for its time.
       final send =
           state.outgoing != null &&
-          (step.reply ||
-              (signOfLife || repeat) &&
-                  state.unfinished &&
-                  pairingSendDue(
-                    sends: record.sends,
-                    sentAt: record.sentAt,
-                    now: now,
-                    signOfLife: signOfLife,
-                  ));
-      if (!send && state.toJson() == record.state.toJson()) return;
+          (step.reply && changed ||
+              due &&
+                  !_isResting(conversationId, now) &&
+                  (step.reply || (signOfLife || repeat) && state.unfinished));
+      if (!send && !changed) return;
       final next = PairingRecord(
         state: state,
         sends: record.sends + (send ? 1 : 0),
@@ -267,6 +299,7 @@ class PairingService {
         commit: message.commit,
         nonce: message.nonce,
       );
+      _resting.remove(conversationId);
     } catch (e) {
       debugPrint('PairingService: not sent (${e.runtimeType})');
       if (e is PairingSendException && !e.encrypted && !_stopped) {
@@ -293,6 +326,11 @@ class PairingService {
             sent.sentAt?.millisecondsSinceEpoch) {
       return;
     }
+    final failures = (_resting[conversationId]?.failures ?? 0) + 1;
+    _resting[conversationId] = (
+      failures: failures,
+      until: _now().add(pairingRest(failures)),
+    );
     await _write(
       conversationId,
       PairingRecord(
@@ -313,8 +351,9 @@ class PairingService {
             ..where((t) => t.conversationId.equals(conversationId)))
           .write(ChannelsCompanion(pairing: Value(record.toColumn())));
 
-  static PairingRecord? _record(ChannelRow? row) {
-    final column = row?.pairing;
+  static PairingRecord? _record(ChannelRow? row) => _parse(row?.pairing);
+
+  static PairingRecord? _parse(String? column) {
     if (column == null) return null;
     try {
       return PairingRecord.fromColumn(column);

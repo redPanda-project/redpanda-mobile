@@ -3324,7 +3324,7 @@ class RedPandaLightClient implements RedPandaClient {
         } on FormatException catch (e) {
           RpLog.info(
             'RedPandaLightClient: discarding unreadable ratchet state for '
-            'channel $channelId ($e), the chat cannot go on',
+            'channel $channelId (${e.runtimeType}), the chat cannot go on',
           );
           // Not from the channel key again: whoever holds the QR code could
           // then read and write the chat.
@@ -9019,8 +9019,7 @@ class RedPandaLightClient implements RedPandaClient {
     if (pairing == null) {
       throw ArgumentError('sendPairing: one of commit and nonce, 32 bytes');
     }
-    // the answer is expected soon
-    _notePollActivity();
+    final removals = _unregistrations[channelId];
     // Everything is checked first: a send that cannot go out takes no
     // ratchet step.
     final sessionFuture = _ratchetSessions[channelId];
@@ -9037,7 +9036,6 @@ class RedPandaLightClient implements RedPandaClient {
             .toList(growable: false) ??
         const <_CounterpartOh>[];
     if (targets.isEmpty) {
-      unawaited(_recoverViaRendezvous(channelId));
       throw PairingSendException(channelId, 'no counterpart mailbox');
     }
     if (targets.every(
@@ -9051,6 +9049,8 @@ class RedPandaLightClient implements RedPandaClient {
     )) {
       throw PairingSendException(channelId, 'no garlic route');
     }
+    // the answer is expected soon
+    _notePollActivity();
     final message = ChannelMessage(
       messageId: crypto.random.bytes(16),
       timestampMs: DateTime.now().millisecondsSinceEpoch,
@@ -9060,6 +9060,9 @@ class RedPandaLightClient implements RedPandaClient {
     );
     final session = await sessionFuture;
     final payload = await session.encrypt(message, channelId);
+    if (_unregistrations[channelId] != removals) {
+      throw PairingSendException(channelId, 'removed', encrypted: true);
+    }
     _emitRatchetState(channelId, session);
     try {
       await _depositViaGarlicToAll(activePeer, targets, payload, channelId);

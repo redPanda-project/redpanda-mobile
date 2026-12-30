@@ -122,7 +122,8 @@ class MessageSyncService {
       (msg) => unawaited(
         handleIncomingMessage(msg).catchError(
           (Object e) => debugPrint(
-            'MessageSyncService: failed to persist incoming message: $e',
+            'MessageSyncService: failed to persist incoming message: '
+            '${e.runtimeType}',
           ),
         ),
       ),
@@ -136,7 +137,7 @@ class MessageSyncService {
           .catchError(
             (Object e) => debugPrint(
               'MessageSyncService: failed to persist '
-              '${update.runtimeType}: $e',
+              '${update.runtimeType}: ${e.runtimeType}',
             ),
           );
     });
@@ -188,8 +189,9 @@ class MessageSyncService {
         // T112: delivery lifecycle transitions belong to the outbox.
         await _outbox.onRoutingAck(update);
       case ChannelAckUpdate():
-        await _outbox.onChannelAck(update);
-        await pairing?.onSignOfLife(update.channelId);
+        if (await _outbox.onChannelAck(update)) {
+          await pairing?.onSignOfLife(update.channelId);
+        }
       case NodeScoreUpdate():
         await handleNodeScores(update.scores);
       case OwnOhSetUpdate():
@@ -205,7 +207,7 @@ class MessageSyncService {
           // write failed. Kicks a pass; does not wait for it.
           await _outbox.onCounterpartOhUpdate(update);
         }
-        await pairing?.nudge(update.channelId);
+        await pairing?.onContactMailbox(update.channelId);
       case GroupStateUpdate():
         await _groups.applyStateUpdate(update);
       case PolicyStoreRequest():
@@ -332,6 +334,7 @@ class MessageSyncService {
       },
     );
     _outbox.forgetConversation(id);
+    pairing?.forgetConversation(id);
     _registeredChannelIds.remove(id);
     return invitedTo;
   }

@@ -2,6 +2,7 @@
 // sessions, with a transport that loses, repeats and reorders, restarts from
 // what is stored, and a person in the middle who holds the QR secret.
 
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -269,6 +270,62 @@ void main() {
       }
     },
   );
+
+  test('somebody in between who relays all unchanged: other words', () async {
+    final joiner = await Side.create(isCreator: false);
+    final creator = await Side.create(isCreator: true);
+    final asCreator = (await Side.create(isCreator: true)).ratchet;
+    final asJoiner = (await Side.create(isCreator: false)).ratchet;
+
+    Future<void> relay(
+      Side from,
+      RatchetSession open,
+      RatchetSession seal,
+      Side to,
+    ) async {
+      final message = await open.decrypt(from.outbox.removeAt(0), channel);
+      await to.receive(
+        await seal.encrypt(
+          ChannelMessage(
+            messageId: message.messageId,
+            timestampMs: 1,
+            content: '',
+            pairingCommit: message.pairingCommit,
+            pairingNonce: message.pairingNonce,
+          ),
+          channel,
+        ),
+      );
+    }
+
+    await joiner.repeat();
+    await relay(joiner, asCreator, asJoiner, creator);
+    await relay(creator, asJoiner, asCreator, joiner);
+    await relay(joiner, asCreator, asJoiner, creator);
+
+    expect(joiner.shown, isNotNull);
+    expect(creator.shown, isNotNull);
+    expect(joiner.shown, isNot(creator.shown));
+  });
+
+  test('words and light of fixed values', () {
+    String hex(int byte) => HEX.encode(List.filled(32, byte));
+    final state = PairingState.fromJson(
+      jsonEncode({
+        'v': 1,
+        'channel': channel,
+        'creator': false,
+        'failed': false,
+        'own': hex(3),
+        'commit': null,
+        'peer': hex(2),
+        'binding': hex(1),
+      }),
+    );
+
+    expect(state.result!.words, ['rice', 'solid', 'sun', 'soft']);
+    expect(HEX.encode(state.result!.light), '97f17744b92f62521621b233586329eb');
+  });
 
   group('searching for equal words', () {
     // The person in between, reduced to the arithmetic, with words of 8 bits.
