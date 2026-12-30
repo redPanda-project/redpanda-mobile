@@ -29,6 +29,8 @@ class ChannelMessage extends $pb.GeneratedMessage {
     $core.List<$core.int>? groupHandshake,
     $core.List<$core.int>? groupControl,
     $core.List<$core.int>? ohUpdate,
+    $core.List<$core.int>? pairingCommit,
+    $core.List<$core.int>? pairingNonce,
   }) {
     final result = ChannelMessage._();
     if (messageId != null) result.messageId = messageId;
@@ -39,6 +41,8 @@ class ChannelMessage extends $pb.GeneratedMessage {
     if (groupHandshake != null) result.groupHandshake = groupHandshake;
     if (groupControl != null) result.groupControl = groupControl;
     if (ohUpdate != null) result.ohUpdate = ohUpdate;
+    if (pairingCommit != null) result.pairingCommit = pairingCommit;
+    if (pairingNonce != null) result.pairingNonce = pairingNonce;
     return result;
   }
 
@@ -70,6 +74,10 @@ class ChannelMessage extends $pb.GeneratedMessage {
         8, _omitFieldNames ? '' : 'groupControl', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         9, _omitFieldNames ? '' : 'ohUpdate', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        10, _omitFieldNames ? '' : 'pairingCommit', $pb.PbFieldType.OY)
+    ..a<$core.List<$core.int>>(
+        11, _omitFieldNames ? '' : 'pairingNonce', $pb.PbFieldType.OY)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -165,6 +173,25 @@ class ChannelMessage extends $pb.GeneratedMessage {
   $core.bool hasOhUpdate() => $_has(7);
   @$pb.TagNumber(9)
   void clearOhUpdate() => $_clearField(9);
+
+  /// Comparing words after pairing; at most one of the two is set, 32 bytes.
+  @$pb.TagNumber(10)
+  $core.List<$core.int> get pairingCommit => $_getN(8);
+  @$pb.TagNumber(10)
+  set pairingCommit($core.List<$core.int> value) => $_setBytes(8, value);
+  @$pb.TagNumber(10)
+  $core.bool hasPairingCommit() => $_has(8);
+  @$pb.TagNumber(10)
+  void clearPairingCommit() => $_clearField(10);
+
+  @$pb.TagNumber(11)
+  $core.List<$core.int> get pairingNonce => $_getN(9);
+  @$pb.TagNumber(11)
+  set pairingNonce($core.List<$core.int> value) => $_setBytes(9, value);
+  @$pb.TagNumber(11)
+  $core.bool hasPairingNonce() => $_has(9);
+  @$pb.TagNumber(11)
+  void clearPairingNonce() => $_clearField(11);
 }
 
 const $core.bool _omitFieldNames =

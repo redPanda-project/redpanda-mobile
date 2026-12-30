@@ -27,6 +27,8 @@ const ChannelMessage$json = {
     {'1': 'group_handshake', '3': 7, '4': 1, '5': 12, '10': 'groupHandshake'},
     {'1': 'group_control', '3': 8, '4': 1, '5': 12, '10': 'groupControl'},
     {'1': 'oh_update', '3': 9, '4': 1, '5': 12, '10': 'ohUpdate'},
+    {'1': 'pairing_commit', '3': 10, '4': 1, '5': 12, '10': 'pairingCommit'},
+    {'1': 'pairing_nonce', '3': 11, '4': 1, '5': 12, '10': 'pairingNonce'},
   ],
 };
 
@@ -37,4 +39,5 @@ final $typed_data.Uint8List channelMessageDescriptor = $convert.base64Decode(
     'CnJlcGx5X3BhdGgYBSABKAxSCXJlcGx5UGF0aBIkCg5hY2tfbWVzc2FnZV9pZBgGIAEoDFIMYW'
     'NrTWVzc2FnZUlkEicKD2dyb3VwX2hhbmRzaGFrZRgHIAEoDFIOZ3JvdXBIYW5kc2hha2USIwoN'
     'Z3JvdXBfY29udHJvbBgIIAEoDFIMZ3JvdXBDb250cm9sEhsKCW9oX3VwZGF0ZRgJIAEoDFIIb2'
-    'hVcGRhdGU=');
+    'hVcGRhdGUSJQoOcGFpcmluZ19jb21taXQYCiABKAxSDXBhaXJpbmdDb21taXQSIwoNcGFpcmlu'
+    'Z19ub25jZRgLIAEoDFIMcGFpcmluZ05vbmNl');
