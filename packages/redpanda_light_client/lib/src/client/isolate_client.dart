@@ -22,7 +22,6 @@ import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/loopback_result.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
-import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/garlic/node_scorer.dart';
 import 'package:redpanda_light_client/src/models/connection_status.dart';
@@ -464,14 +463,7 @@ class RedPandaIsolateClient implements RedPandaClient {
     } else if (event is EventOhRegisterFailed) {
       final completer = _pendingOhRegistrations.remove(event.requestId);
       if (completer != null && !completer.isCompleted) {
-        final rejected = event.rejectedStatus;
-        completer.completeError(
-          event.rateLimited
-              ? RateLimitException()
-              : rejected != null
-              ? RegistrationRejectedException(rejected)
-              : StateError(event.error),
-        );
+        completer.completeError(event.error);
       }
     } else if (event is EventMessageSent) {
       final completer = _pendingSends.remove(event.requestId);
@@ -501,38 +493,18 @@ class RedPandaIsolateClient implements RedPandaClient {
     } else if (event is EventMessageSendFailed) {
       final completer = _pendingSends.remove(event.requestId);
       if (completer != null && !completer.isCompleted) {
-        completer.completeError(_rebuildSendError(event));
+        completer.completeError(event.error);
       }
     } else if (event is EventChannelRemoved) {
       _pendingRemovals.remove(event.removalId)?.complete();
     } else if (event is EventGroupOpDone) {
       final completer = _pendingGroupOps.remove(event.requestId);
       if (completer != null && !completer.isCompleted) {
-        if (event.error == null) {
+        final error = event.error;
+        if (error == null) {
           completer.complete(event.change);
         } else {
-          final failedMemberIds = event.failedMemberIds;
-          final statusCode = event.statusCode;
-          final tooLarge = event.tooLargeMemberCount;
-          final unregistered = event.unregisteredGroupId;
-          final pairing = event.pairing;
-          completer.completeError(
-            pairing != null
-                ? PairingSendException(
-                    pairing.channelId,
-                    event.error!,
-                    encrypted: pairing.encrypted,
-                  )
-                : unregistered != null
-                ? GroupNotRegisteredException(unregistered, event.error!)
-                : tooLarge != null
-                ? GroupTooLargeException(tooLarge)
-                : failedMemberIds != null
-                ? GroupSendException(failedMemberIds, event.error)
-                : statusCode != null
-                ? DepositException(statusCode)
-                : StateError(event.error!),
-          );
+          completer.completeError(error);
         }
       }
     } else if (event is EventStateUpdate) {
@@ -842,28 +814,6 @@ class RedPandaIsolateClient implements RedPandaClient {
     // recorded first, so that a worker attached from now on starts with it
     if (stored) _replay.recordStoredPolicy(signedPolicy);
     _send(CmdPolicyPersisted(signedPolicy, stored: stored));
-  }
-
-  /// Rebuilds the typed error a failed send carried across the isolate
-  /// boundary.
-  static Object _rebuildSendError(EventMessageSendFailed event) {
-    final unregistered = event.unregisteredGroupId;
-    if (unregistered != null) {
-      return GroupNotRegisteredException(unregistered, event.error);
-    }
-    final failedMemberIds = event.failedMemberIds;
-    if (failedMemberIds != null) {
-      return GroupSendException(
-        failedMemberIds,
-        event.error,
-        event.messageIdHex,
-      );
-    }
-    final statusCode = event.statusCode;
-    if (statusCode != null) {
-      return DepositException(statusCode);
-    }
-    return StateError(event.error);
   }
 
   // -----------------------------------------------------------------------
@@ -1201,17 +1151,11 @@ void runWorker(
             sentAtMs: message.sentAtMs,
           );
           mainSendPort.send(EventMessageSent(message.requestId, messageId));
-        } on DepositException catch (e) {
-          mainSendPort.send(
-            EventMessageSendFailed(
-              message.requestId,
-              e.toString(),
-              statusCode: e.statusName,
-            ),
-          );
         } catch (e) {
-          mainSendPort.send(
-            EventMessageSendFailed(message.requestId, e.toString()),
+          _sendFailure(
+            mainSendPort,
+            e,
+            (error) => EventMessageSendFailed(message.requestId, error),
           );
         }
       } else if (message is CmdRunLoopbackTest) {
@@ -1250,25 +1194,11 @@ void runWorker(
               serverEndpoint: registration.serverEndpoint,
             ),
           );
-        } on RateLimitException catch (e) {
-          mainSendPort.send(
-            EventOhRegisterFailed(
-              message.requestId,
-              e.toString(),
-              rateLimited: true,
-            ),
-          );
-        } on RegistrationRejectedException catch (e) {
-          mainSendPort.send(
-            EventOhRegisterFailed(
-              message.requestId,
-              e.toString(),
-              rejectedStatus: e.statusName,
-            ),
-          );
         } catch (e) {
-          mainSendPort.send(
-            EventOhRegisterFailed(message.requestId, e.toString()),
+          _sendFailure(
+            mainSendPort,
+            e,
+            (error) => EventOhRegisterFailed(message.requestId, error),
           );
         }
       } else if (message is CmdAddChannelKeys) {
@@ -1332,34 +1262,11 @@ void runWorker(
             onlyMemberIds: message.onlyMemberIds,
           );
           mainSendPort.send(EventMessageSent(message.requestId, messageId));
-        } on GroupNotRegisteredException catch (e) {
-          mainSendPort.send(
-            EventMessageSendFailed(
-              message.requestId,
-              e.message,
-              unregisteredGroupId: e.groupId,
-            ),
-          );
-        } on GroupSendException catch (e) {
-          mainSendPort.send(
-            EventMessageSendFailed(
-              message.requestId,
-              e.message,
-              failedMemberIds: e.failedMemberIds,
-              messageIdHex: e.messageIdHex,
-            ),
-          );
-        } on DepositException catch (e) {
-          mainSendPort.send(
-            EventMessageSendFailed(
-              message.requestId,
-              e.toString(),
-              statusCode: e.statusName,
-            ),
-          );
         } catch (e) {
-          mainSendPort.send(
-            EventMessageSendFailed(message.requestId, e.toString()),
+          _sendFailure(
+            mainSendPort,
+            e,
+            (error) => EventMessageSendFailed(message.requestId, error),
           );
         }
       } else if (message is CmdRotateGroupKey) {
@@ -1467,8 +1374,22 @@ bool handleWorkerDiagnosticsCommand(Object? message) {
   return true;
 }
 
-/// Runs a group operation and reports its outcome as [EventGroupOpDone],
-/// preserving the typed failure across the isolate boundary.
+/// Sends the failure of a request with the thrown object itself, so that the
+/// caller gets its type and fields. An object that cannot cross the isolate
+/// boundary goes as a [StateError] with its text: the request must not hang.
+void _sendFailure(
+  SendPort mainSendPort,
+  Object error,
+  IsolateEvent Function(Object error) event,
+) {
+  try {
+    mainSendPort.send(event(error));
+  } on ArgumentError {
+    mainSendPort.send(event(StateError(error.toString())));
+  }
+}
+
+/// Runs a group operation and reports its outcome as [EventGroupOpDone].
 Future<void> _runGroupOp(
   SendPort mainSendPort,
   int requestId,
@@ -1478,47 +1399,11 @@ Future<void> _runGroupOp(
   try {
     await op();
     mainSendPort.send(EventGroupOpDone(requestId, change: change?.call()));
-  } on PairingSendException catch (e) {
-    mainSendPort.send(
-      EventGroupOpDone(
-        requestId,
-        error: e.message,
-        pairing: (channelId: e.channelId, encrypted: e.encrypted),
-      ),
-    );
-  } on GroupSendException catch (e) {
-    mainSendPort.send(
-      EventGroupOpDone(
-        requestId,
-        error: e.message,
-        failedMemberIds: e.failedMemberIds,
-      ),
-    );
-  } on DepositException catch (e) {
-    mainSendPort.send(
-      EventGroupOpDone(
-        requestId,
-        error: e.toString(),
-        statusCode: e.statusName,
-      ),
-    );
-  } on GroupNotRegisteredException catch (e) {
-    mainSendPort.send(
-      EventGroupOpDone(
-        requestId,
-        error: e.message,
-        unregisteredGroupId: e.groupId,
-      ),
-    );
-  } on GroupTooLargeException catch (e) {
-    mainSendPort.send(
-      EventGroupOpDone(
-        requestId,
-        error: e.toString(),
-        tooLargeMemberCount: e.memberCount,
-      ),
-    );
   } catch (e) {
-    mainSendPort.send(EventGroupOpDone(requestId, error: e.toString()));
+    _sendFailure(
+      mainSendPort,
+      e,
+      (error) => EventGroupOpDone(requestId, error: error),
+    );
   }
 }

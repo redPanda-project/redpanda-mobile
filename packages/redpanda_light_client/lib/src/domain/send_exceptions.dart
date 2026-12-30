@@ -1,8 +1,7 @@
 /// Typed failures for the send/register paths (MS02b).
 ///
-/// These exceptions carry a plain string so they can cross the isolate
-/// boundary (only primitives travel through the isolate protocol) and be
-/// reconstructed on the main side.
+/// The network worker sends the thrown object itself to the app isolate, so
+/// these hold only fields that can cross: strings, numbers and lists of them.
 library;
 
 /// Status names a [DepositException] can carry, mirroring the proto Status
