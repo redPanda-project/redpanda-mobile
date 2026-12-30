@@ -407,9 +407,14 @@ void main() {
     await pumpUntil(tester, find.text('Could not make a new code.'));
 
     codes.next = Completer<Channel>();
-    await tester.pump(const Duration(seconds: 5));
+    // Out of the way of the button.
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
+        .removeCurrentSnackBar();
     await tester.pumpAndSettle();
+    final asked = codes.asked;
     await tapNewCode();
+    expect(codes.asked, asked + 1);
     await tester.runAsync(
       () => db
           .update(db.channels)
@@ -421,7 +426,13 @@ void main() {
     ))!;
     await tester.runAsync(() => DriftChannelRepository(db).addOpenCode(other));
     codes.next.complete(other);
-    await tester.pump();
+    // Long enough for the page to take the new code, if it wrongly did.
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
     await tester.enterText(find.byType(TextField), 'Ben');
     await tester.pump();
     await tester.ensureVisible(find.text('Save'));
@@ -461,7 +472,11 @@ class _SlowCodes extends ContactCodeService {
   _SlowCodes(super.channels, super.register, super.handles, super.client);
 
   Completer<Channel> next = Completer<Channel>();
+  int asked = 0;
 
   @override
-  Future<Channel> newCode() => next.future;
+  Future<Channel> newCode() {
+    asked++;
+    return next.future;
+  }
 }
