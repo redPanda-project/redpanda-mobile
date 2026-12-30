@@ -45,6 +45,18 @@ class _App {
     };
   }
 
+  /// The 1:1 chat 'c'; without its row nothing from it is stored.
+  Future<void> addChat() => db
+      .into(db.channels)
+      .insert(
+        ChannelsCompanion.insert(
+          conversationId: 'c',
+          label: 'Ben',
+          encryptionKey: '01' * 32,
+          authPublicKey: '02' * 32,
+        ),
+      );
+
   Future<List<Message>> rows() => (db.select(
     db.messages,
   )..orderBy([(t) => drift.OrderingTerm.asc(t.timestamp)])).get();
@@ -94,9 +106,10 @@ final _me = 'a' * 64, _one = 'b' * 64, _two = 'c' * 64, _late = 'd' * 64;
 void main() {
   late _App a;
 
-  setUp(() {
+  setUp(() async {
     _now = DateTime(2030, 6, 1, 12);
     a = _App();
+    await a.addChat();
   });
 
   tearDown(() => a.close());
@@ -277,6 +290,7 @@ void main() {
 
   test('two apps do not wake each other for ever', () async {
     final b = _App();
+    await b.addChat();
     addTearDown(b.close);
     a.down = b.down = true;
     for (var i = 0; i < 5; i++) {

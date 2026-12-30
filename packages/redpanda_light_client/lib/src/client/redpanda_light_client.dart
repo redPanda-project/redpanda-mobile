@@ -319,6 +319,10 @@ class RedPandaLightClient implements RedPandaClient {
   /// Cleared by [disconnect] together with the state it guards.
   final Set<String> _restoredChannels = {};
 
+  @visibleForTesting
+  Map<String, int> sessionTagsForTesting(String channelId) =>
+      _sessionTagStore.tagsForChannel(channelId);
+
   /// Whether this worker already holds live state for [channelId] (T111) —
   /// i.e. whether a further [addChannelKeys] would be a re-registration.
   bool knowsChannel(String channelId) => _restoredChannels.contains(channelId);
@@ -7525,6 +7529,10 @@ class RedPandaLightClient implements RedPandaClient {
 
   Future<List<DecryptedMessage>> _fetchMessagesInTurn(OHRegistration oh) async {
     if (_disconnected || _givenUp[oh] == true) return [];
+    // Also a removal which did not find the mailbox here counts.
+    final removals = _unregistrations[oh.channelId];
+    bool gone() =>
+        _givenUp[oh] == true || _unregistrations[oh.channelId] != removals;
     // Phase telemetry (T27): durations only, logged at the end.
     final fetchStarted = DateTime.now();
     Duration sinceStart() => DateTime.now().difference(fetchStarted);
@@ -7814,7 +7822,7 @@ class RedPandaLightClient implements RedPandaClient {
     var garlicStateChanged = false;
     if (RpDiag.enabled) _diagFetchStats.items += response.items.length;
     for (final item in response.items) {
-      if (_givenUp[oh] == true) break;
+      if (gone()) break;
       // T180: exactly one `fetch.item` per item, emitted once its handler
       // returned (or threw) — see [_DiagItem].
       final diag = _DiagItem();
@@ -7903,7 +7911,7 @@ class RedPandaLightClient implements RedPandaClient {
             ratchetAdvanced = true;
             channelMessage = await session.decrypt(item.payload, oh.channelId!);
             // removed meanwhile: nothing of this item is applied
-            if (_givenUp[oh] == true) break;
+            if (gone()) break;
           } else {
             // T20: v3 envelopes are accepted only for the loopback self-test
             // — an untagged item whose message id has a pending loopback
@@ -8040,7 +8048,7 @@ class RedPandaLightClient implements RedPandaClient {
     }
     // The group or channel may have been removed while its items were
     // processed.
-    if (_givenUp[oh] == true) return [];
+    if (gone()) return [];
     if (ratchetAdvanced && session != null) {
       _emitRatchetState(oh.channelId!, session);
     }

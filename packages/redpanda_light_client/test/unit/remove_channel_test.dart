@@ -10,8 +10,8 @@ import 'package:redpanda_light_client/src/client/worker_replay_state.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
-import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
@@ -19,6 +19,7 @@ import 'package:redpanda_light_client/src/network/active_peer.dart';
 import '../helpers/derived_registration.dart';
 import '../helpers/scripted_node.dart';
 import '../helpers/wait_for.dart';
+import 't160_t161_pairing_test.dart' as pairing;
 
 /// A removed 1:1 channel is forgotten by the network client.
 void main() {
@@ -131,21 +132,96 @@ void main() {
   });
 
   test('the same id added again starts afresh', () async {
+    final id = 'ef' * 32;
     client.addChannelKeys(
-      channelId,
+      id,
       key,
       isChannelCreator: true,
       sessionTags: {'aa' * 16: DateTime.now().millisecondsSinceEpoch},
     );
-    await client.removeChannel(channelId);
+    expect(client.sessionTagsForTesting(id), hasLength(1));
+
+    await client.removeChannel(id);
+    expect(client.sessionTagsForTesting(id), isEmpty);
     final other = List<int>.filled(32, 9);
+    client.addChannelKeys(id, other, isChannelCreator: false);
 
-    client.addChannelKeys(channelId, other, isChannelCreator: false);
-
-    expect(client.channelEncryptionKeyOf(channelId), other);
-    await client.registerOutboundHandle(channelId: channelId);
+    expect(client.channelEncryptionKeyOf(id), other);
+    expect(client.sessionTagsForTesting(id), isEmpty);
+    await client.registerOutboundHandle(channelId: id);
     expect(client.registeredOutboundHandles, hasLength(1));
-    expect(states.whereType<GarlicSessionUpdate>(), isEmpty);
+  });
+
+  test('a send under way leaves no state behind', () async {
+    final id = 'ef' * 32;
+    client.addChannelKeys(
+      id,
+      key,
+      isChannelCreator: true,
+      counterpartOhId: List.filled(20, 3),
+      counterpartOhEndpoint: 'partner:1',
+    );
+    await pumpEventQueue();
+    states.clear();
+
+    final send = client.sendMessage(id, 'late');
+    final failed = expectLater(send, throwsStateError);
+    await client.removeChannel(id);
+
+    await failed;
+    await pumpEventQueue();
+    expect(states.whereType<RatchetStateUpdate>(), isEmpty);
+  });
+
+  test('a lookup which is out and the armed timers do nothing', () async {
+    final (joiner, scripted, relays) = await pairing.connectedClient();
+    addTearDown(joiner.disconnect);
+    final seen = <StateUpdate>[];
+    joiner.stateUpdates.listen(seen.add);
+    joiner.addChannelKeys(
+      pairing.chan,
+      pairing.channelKey,
+      channelSecret: pairing.channelSecret,
+      isChannelCreator: false,
+    );
+    await joiner.registerOutboundHandle(channelId: pairing.chan);
+    await pairing.pumpUntil(
+      () async =>
+          (await pairing.peelAll(scripted, relays)).any((s) => s.isLookup),
+    );
+    expect(joiner.pairingLookupsActive(pairing.chan), isTrue);
+
+    await joiner.removeChannel(pairing.chan);
+    final sent = scripted.garlic.length;
+    seen.clear();
+    // past the hold and every pairing step
+    await Future<void>.delayed(pairing.testHold * 4);
+
+    expect(scripted.garlic, hasLength(sent));
+    expect(joiner.outstandingLookupsForTesting, 0);
+    expect(joiner.pairingLookupsActive(pairing.chan), isFalse);
+    expect(seen, isEmpty);
+  });
+
+  test('late updates do not bring it back into a restarted worker', () async {
+    final replay = WorkerReplayState()
+      ..recordChannelKeys(
+        CmdAddChannelKeys(channelId, key, isChannelCreator: true),
+      )
+      ..forgetChannel(channelId);
+    final oh = await derivedRegistration(
+      channelId: channelId,
+      serverEndpoint: 'node:1',
+    );
+
+    replay
+      ..apply(OwnOhSetUpdate(channelId: channelId, handles: [oh]))
+      ..apply(RatchetStateUpdate(channelId: channelId, stateJson: '{}'))
+      ..apply(
+        RendezvousStateUpdate(channelId: channelId, mergeStateJson: '[]'),
+      );
+
+    expect(replay.replayCommands(), isEmpty);
   });
 
   test('a restarted worker is told nothing of it', () {

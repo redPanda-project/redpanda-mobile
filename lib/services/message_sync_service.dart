@@ -10,7 +10,9 @@ import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/crypto_state_store.dart';
+import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -84,8 +86,16 @@ class MessageSyncService {
     this._outboundHandles,
     this._db,
     this._groups,
-    this._outbox,
-  );
+    this._outbox, {
+    this.dismissInvite,
+    this.onContactRemoved,
+  });
+
+  /// Drops an invite of a removed contact, as dismissing it does.
+  final Future<void> Function(String groupId)? dismissInvite;
+
+  /// Drops what the UI keeps about a removed contact.
+  final void Function(String conversationId)? onContactRemoved;
 
   /// Mailbox overflow warnings; the chat UI surfaces these to the user.
   Stream<OhMailboxUpdate> get overflowEvents => _overflowController.stream;
@@ -226,28 +236,67 @@ class MessageSyncService {
   /// can reach a channel added again under the same id.
   Future<void> removeContact(String conversationId) async {
     _removing.add(conversationId);
+    var invitedTo = <String>[];
     try {
-      await _client.removeChannel(conversationId);
-      final deleted = _persistPending.then((_) => _delete(conversationId));
+      try {
+        await _client.removeChannel(conversationId);
+      } on TimeoutException {
+        // The client no longer counts the channel as its own and the worker
+        // drops it when it gets there.
+        debugPrint('MessageSyncService: no answer to a channel removal');
+      }
+      final deleted = _persistPending.then((_) async {
+        try {
+          invitedTo = await _delete(conversationId);
+        } catch (_) {
+          // In the chain: behind it, the row holds the newest state.
+          await _giveBack(conversationId);
+          rethrow;
+        }
+      });
       _persistPending = deleted.catchError((Object _) {});
       await deleted;
-    } catch (_) {
+    } finally {
       _removing.remove(conversationId);
-      // The row is still there: the client gets the channel back.
-      _registeredChannelIds.remove(conversationId);
-      await registerChannel(conversationId);
-      rethrow;
     }
-    _removing.remove(conversationId);
+    onContactRemoved?.call(conversationId);
+    for (final groupId in invitedTo) {
+      try {
+        await dismissInvite?.call(groupId);
+      } catch (e) {
+        debugPrint('Dropping an invite failed (${e.runtimeType})');
+      }
+    }
   }
 
-  Future<void> _delete(String id) async {
+  /// Hands a channel whose rows could not be deleted to the client again.
+  Future<void> _giveBack(String id) async {
+    _removing.remove(id);
+    _registeredChannelIds.remove(id);
+    try {
+      await registerChannel(id);
+      for (final row in await _outboundHandles.getValidAndRecentlyExpired()) {
+        if (row.conversationId != id) continue;
+        await _client.restoreOutboundHandle(
+          await _outboundHandles.toRegistration(row),
+        );
+      }
+    } catch (e) {
+      debugPrint('Restoring the channel failed (${e.runtimeType})');
+    }
+  }
+
+  /// Returns the groups the contact had invited to.
+  Future<List<String>> _delete(String id) async {
+    var invitedTo = <String>[];
+    _messages.noteRemoved(id);
     await _outboundHandles.forgetConversation(
       id,
       alsoDelete: () async {
-        await (_db.delete(
-          _db.channels,
-        )..where((t) => t.conversationId.equals(id))).go();
+        final invites = await (_db.select(
+          _db.groupInvites,
+        )..where((t) => t.conversationId.equals(id))).get();
+        invitedTo = [for (final invite in invites) invite.groupId];
         await (_db.delete(
           _db.messages,
         )..where((t) => t.conversationId.equals(id))).go();
@@ -266,11 +315,15 @@ class MessageSyncService {
         await (_db.delete(
           _db.unsentInvites,
         )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.channels,
+        )..where((t) => t.conversationId.equals(id))).go();
         return true;
       },
     );
     _outbox.forgetConversation(id);
     _registeredChannelIds.remove(id);
+    return invitedTo;
   }
 
   Future<bool> _hasChannel(String id) async =>
@@ -580,6 +633,10 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     ref.watch(dbProvider),
     ref.watch(groupRepositoryProvider),
     ref.watch(outboxServiceProvider),
+    dismissInvite: (groupId) =>
+        ref.read(groupServiceProvider).dismissInvite(groupId),
+    onContactRemoved: (id) =>
+        ref.read(channelFetchInfoProvider.notifier).forget(id),
   );
   ref.onDispose(service.disposeCryptoState);
   return service;

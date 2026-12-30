@@ -43,6 +43,10 @@ class ChannelFetchInfoNotifier extends Notifier<Map<String, ChannelFetchInfo>> {
     return const {};
   }
 
+  /// Drops what is known about a removed chat.
+  void forget(String conversationId) =>
+      state = {...state}..remove(conversationId);
+
   void _onStatus(OhFetchStatus status) {
     final conversationId = status.channelId;
     if (conversationId == null) return;

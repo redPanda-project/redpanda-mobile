@@ -236,7 +236,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  bool _removingContact = false;
+
   Future<void> _removeContact(String name) async {
+    if (_removingContact) return;
     final remove = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -261,6 +264,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (remove != true || !mounted) return;
     // This page is left while the removal ends.
     final messenger = ScaffoldMessenger.of(context);
+    _removingContact = true;
     try {
       await ref
           .read(messageSyncServiceProvider)
@@ -270,6 +274,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       messenger.showSnackBar(
         const SnackBar(content: Text('Could not remove the contact.')),
       );
+    } finally {
+      _removingContact = false;
     }
   }
 

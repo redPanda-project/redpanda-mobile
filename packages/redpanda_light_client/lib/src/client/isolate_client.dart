@@ -166,6 +166,8 @@ class RedPandaIsolateClient implements RedPandaClient {
   /// The seed pins of protocol 24; handed to every worker.
   final String seedPins;
 
+  final Duration removalTimeout;
+
   RedPandaIsolateClient({
     NodeId? selfNodeId,
     KeyPair? selfKeys,
@@ -176,6 +178,8 @@ class RedPandaIsolateClient implements RedPandaClient {
     // worker that would die of it again and again.
     this.seedPins = '',
     void Function(SendPort)? workerEntryPoint,
+    // How long a channel removal waits for the worker (tests).
+    this.removalTimeout = const Duration(seconds: 15),
   }) : _explicitNodeId = selfNodeId,
        _explicitKeys = selfKeys,
        _workerEntryPointOverride = workerEntryPoint {
@@ -901,13 +905,10 @@ class RedPandaIsolateClient implements RedPandaClient {
     _pendingRemovals[removalId] = completer;
     _send(CmdRemoveChannel(removalId, channelId));
     return completer.future.timeout(
-      const Duration(seconds: 15),
+      removalTimeout,
       onTimeout: () {
         _pendingRemovals.remove(removalId);
-        throw TimeoutException(
-          'removeChannel timed out',
-          const Duration(seconds: 15),
-        );
+        throw TimeoutException('removeChannel timed out', removalTimeout);
       },
     );
   }
