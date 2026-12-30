@@ -14,6 +14,7 @@ import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/crypto_state_store.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda/services/pairing_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -89,7 +90,11 @@ class MessageSyncService {
     this._outbox, {
     this.dismissInvite,
     this.onContactRemoved,
+    this.pairing,
   });
+
+  /// The comparison of words; its steps follow what is written here.
+  final PairingService? pairing;
 
   /// Drops an invite of a removed contact, as dismissing it does.
   final Future<void> Function(String groupId)? dismissInvite;
@@ -174,6 +179,9 @@ class MessageSyncService {
         await handleMailboxUpdate(update);
       case RatchetStateUpdate():
         await handleRatchetStateUpdate(update);
+        await pairing?.onRatchetState(update.channelId);
+      case PairingReceived():
+        await pairing?.onReceived(update);
       case GarlicSessionUpdate():
         await handleGarlicSessionUpdate(update);
       case RoutingAckUpdate():
@@ -181,6 +189,7 @@ class MessageSyncService {
         await _outbox.onRoutingAck(update);
       case ChannelAckUpdate():
         await _outbox.onChannelAck(update);
+        await pairing?.onSignOfLife(update.channelId);
       case NodeScoreUpdate():
         await handleNodeScores(update.scores);
       case OwnOhSetUpdate():
@@ -196,6 +205,7 @@ class MessageSyncService {
           // write failed. Kicks a pass; does not wait for it.
           await _outbox.onCounterpartOhUpdate(update);
         }
+        await pairing?.nudge(update.channelId);
       case GroupStateUpdate():
         await _groups.applyStateUpdate(update);
       case PolicyStoreRequest():
@@ -376,6 +386,7 @@ class MessageSyncService {
         conversationId,
         memberId: msg.senderMemberIdHex,
       );
+      await pairing?.onSignOfLife(conversationId);
     }
   }
 
@@ -514,6 +525,9 @@ class MessageSyncService {
       }
 
       for (final channel in channels) {
+        await _checkRatchet(channel);
+      }
+      for (final channel in channels) {
         _registerChannel(channel, {
           for (final tag in allTags)
             if (tag.conversationId == channel.conversationId)
@@ -566,9 +580,23 @@ class MessageSyncService {
     final tags = await (_db.select(
       _db.sessionTags,
     )..where((t) => t.conversationId.equals(conversationId))).get();
+    await _checkRatchet(channel);
     _registerChannel(channel, {
       for (final tag in tags) tag.tag: tag.createdAt.millisecondsSinceEpoch,
     });
+    await pairing?.nudge(conversationId);
+  }
+
+  /// Before the client gets an unreadable ratchet, which it replaces.
+  Future<void> _checkRatchet(ChannelRow channel) async {
+    final service = pairing;
+    // no pause for a readable one
+    if (service == null || service.isReadable(channel)) return;
+    try {
+      await service.failUnreadable(channel.conversationId);
+    } catch (e) {
+      debugPrint('MessageSyncService: comparison not ended (${e.runtimeType})');
+    }
   }
 
   /// The ONE place that translates a persisted channel row into the network
@@ -633,6 +661,7 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     ref.watch(dbProvider),
     ref.watch(groupRepositoryProvider),
     ref.watch(outboxServiceProvider),
+    pairing: ref.watch(pairingServiceProvider),
     dismissInvite: (groupId) =>
         ref.read(groupServiceProvider).dismissInvite(groupId),
     onContactRemoved: (id) =>

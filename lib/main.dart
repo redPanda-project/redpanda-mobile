@@ -12,6 +12,7 @@ import 'package:redpanda/services/foreground_service.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda/services/pairing_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/new_message_host.dart';
@@ -107,6 +108,8 @@ class _MyAppState extends ConsumerState<MyApp> {
     );
     // Also re-queues what the previous process left `sent` (TD137).
     ref.read(outboxServiceProvider).start();
+    // Repeats of the comparison of words.
+    _pairing = ref.read(pairingServiceProvider)..start();
 
     // T16: keep the process (and with it the network isolate) alive in the
     // background on Android once there is at least one channel to receive
@@ -125,6 +128,7 @@ class _MyAppState extends ConsumerState<MyApp> {
     _lifecycleListener = AppLifecycleListener(onStateChange: _onStateChanged);
   }
 
+  late final PairingService _pairing;
   final _foregroundService = ForegroundReceptionService();
   ProviderSubscription<AsyncValue<CryptoPolicyStatus>>? _cryptoStatus;
   ProviderSubscription<AsyncValue<List<Channel>>>? _channelsSubscription;
@@ -156,6 +160,7 @@ class _MyAppState extends ConsumerState<MyApp> {
     _channelsSubscription?.close();
     _cryptoStatus?.close();
     _fetchInfo?.close();
+    _pairing.stop();
     _lifecycleListener.dispose();
     super.dispose();
   }

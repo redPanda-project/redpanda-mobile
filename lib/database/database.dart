@@ -82,6 +82,10 @@ class Channels extends Table {
   // Made by "My code" and not yet named: reused while nobody has used it.
   BoolColumn get openCode => boolean().withDefault(const Constant(false))();
 
+  // The comparison of words after pairing (`PairingRecord`). Null: this chat
+  // cannot be compared.
+  TextColumn get pairing => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {conversationId};
 }
@@ -402,7 +406,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 23;
+  static const int currentSchemaVersion = 24;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -699,6 +703,13 @@ class AppDatabase extends _$AppDatabase {
           }
           // What is there at the update counts as read.
           await m.database.customStatement(readAllStored);
+        }
+        if (from < 24 && to >= 24) {
+          // The comparison of words — non-destructive. Below v17 `channels`
+          // was just created with it.
+          if (from >= 17) {
+            await m.addColumn(channels, channels.pairing);
+          }
         }
       }),
     );
