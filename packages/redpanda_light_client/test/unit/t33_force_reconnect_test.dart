@@ -149,8 +149,10 @@ void main() {
     return oh;
   }
 
-  Future<void> redialed(int count) async {
-    await pumpUntil(() => sockets.length == count, reason: 'no redial');
+  /// Waits for a connection beyond the [before] ones. There can be more than
+  /// one: the client fetches again by itself, which times out as well.
+  Future<void> redialed({required int before}) async {
+    await pumpUntil(() => sockets.length > before, reason: 'no redial');
     await pumpUntil(
       () => client.activePeerAddresses.isNotEmpty,
       reason: 'redialed connection never became handshake-verified',
@@ -165,7 +167,7 @@ void main() {
 
       expect(await client.fetchMessages(oh), isEmpty);
       expect(sockets.first.destroyed, isTrue);
-      await redialed(2);
+      await redialed(before: 1);
     }),
   );
 
@@ -175,11 +177,12 @@ void main() {
       await connectClient(answersFetch: false);
       final oh = await restored();
 
-      for (var dials = 2; dials <= 4; dials++) {
-        // Past the pause after a second unanswered fetch.
-        elapsedOffset += const Duration(seconds: 20);
+      for (var round = 0; round < 3; round++) {
+        // Past any pause after unanswered fetches.
+        elapsedOffset += const Duration(hours: 1);
+        final before = sockets.length;
         await client.fetchMessages(oh);
-        await redialed(dials);
+        await redialed(before: before);
       }
     }),
   );
