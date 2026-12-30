@@ -110,8 +110,14 @@ abstract class RedPandaClient {
   void beginStateRestore();
   void completeStateRestore();
 
-  /// Stream of incoming messages from background polling.
-  Stream<DecryptedMessage> get incomingMessages;
+  /// Says what became of the [ReceivedBatch] [batchId]: stored, but for the
+  /// messages in [notStored], or with [stored] false not at all. Only then
+  /// does the client confirm it and fetch on.
+  void confirmReceived(
+    String batchId, {
+    bool stored = true,
+    Set<String> notStored = const {},
+  });
 
   /// **The** state channel: every one-way state change the network layer
   /// publishes — ratchet and garlic session state (MS03b/MS05), OH mailbox
@@ -292,4 +298,10 @@ abstract class RedPandaClient {
 
   /// Admin only: broadcasts a rename to the group (GroupControl over v5).
   Future<void> sendGroupInfoUpdate(String groupId, String label);
+}
+
+extension RedPandaClientMessages on RedPandaClient {
+  /// The messages among [RedPandaClient.stateUpdates].
+  Stream<DecryptedMessage> get incomingMessages =>
+      stateUpdates.of<DecryptedMessage>();
 }

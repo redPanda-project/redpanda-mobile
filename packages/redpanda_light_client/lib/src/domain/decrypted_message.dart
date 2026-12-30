@@ -1,5 +1,7 @@
+import 'package:redpanda_light_client/src/domain/state_update.dart';
+
 /// A message that has been fetched from an OH mailbox and decrypted.
-class DecryptedMessage {
+class DecryptedMessage extends StateUpdate {
   /// Sender-chosen message id (hex of the 16-byte ChannelMessage.message_id).
   /// Stable across the sender's retries, so it is the deduplication key.
   final String id;

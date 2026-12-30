@@ -41,8 +41,6 @@ class _ThrowingClient implements RedPandaLightClient {
   @override
   Stream<Never> get peerCountStream => const Stream.empty();
   @override
-  Stream<Never> get incomingMessages => const Stream.empty();
-  @override
   List<PeerStats> getDebugPeerStats() => const [];
   @override
   Set<String> get activePeerAddresses => const {};

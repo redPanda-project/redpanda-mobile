@@ -1,6 +1,8 @@
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/garlic/node_scorer.dart';
 
+import 'package:redpanda_light_client/src/domain/received_batch.dart';
+
 /// Base type of every one-way state change the network layer publishes to the
 /// app layer — "this piece of state changed, persist and/or display it".
 ///
@@ -16,8 +18,6 @@ import 'package:redpanda_light_client/src/garlic/node_scorer.dart';
 /// - request/response pairs correlated by a request id (send, OH
 ///   registration, loopback self-test, channel doctor, group operations) —
 ///   they answer exactly one caller and complete a `Future`;
-/// - the incoming-message stream ([RedPandaClient.incomingMessages]) — it
-///   carries domain entities, not state deltas;
 /// - connection/telemetry streams (status, peer count, peer stats) — they are
 ///   seeded "current value" streams, not a persistence feed.
 ///
@@ -34,7 +34,15 @@ extension StateUpdateStream on Stream<StateUpdate> {
   /// Replaces the former per-event streams — `client.stateUpdates.of<
   /// RatchetStateUpdate>()` is exactly what `client.ratchetStateUpdates` was,
   /// but costs nothing per new event type.
-  Stream<T> of<T extends StateUpdate>() => where((u) => u is T).cast<T>();
+  ///
+  /// A [ReceivedBatch] is unpacked, so whoever reads one type sees no batch.
+  Stream<T> of<T extends StateUpdate>() => expand(
+    (u) => u is T
+        ? [u]
+        : u is ReceivedBatch
+        ? u.updates.whereType<T>()
+        : <T>[],
+  );
 }
 
 /// R-ACK-based node reliability snapshot (MS06), emitted whenever a score

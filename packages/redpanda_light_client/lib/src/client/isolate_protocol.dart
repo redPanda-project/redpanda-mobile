@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
-import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/crypto/group_intents.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
@@ -324,6 +323,22 @@ class CmdRestoreCryptoState extends IsolateCommand {
   CmdRestoreCryptoState(this.state);
 }
 
+/// What the app did with a [ReceivedBatch].
+class CmdReceivedStored extends IsolateCommand {
+  // a new worker does not know the batch
+  @override
+  CommandRecovery get recovery => CommandRecovery.reestablishedOnWorkerReady;
+
+  final String batchId;
+  final bool stored;
+  final Set<String> notStored;
+  CmdReceivedStored(
+    this.batchId, {
+    required this.stored,
+    required this.notStored,
+  });
+}
+
 /// See `RedPandaClient.confirmPolicyPersisted`. A confirmed policy is part of
 /// [CmdRestoreCryptoState] for a later worker, and a failed write concerns
 /// only the worker that asked.
@@ -575,11 +590,6 @@ class EventChannelDoctorResult extends IsolateEvent {
   final int requestId;
   final ChannelDoctorReport report;
   EventChannelDoctorResult({required this.requestId, required this.report});
-}
-
-class EventIncomingMessage extends IsolateEvent {
-  final DecryptedMessage message;
-  EventIncomingMessage(this.message);
 }
 
 /// Successful OH registration. Carries only isolate-sendable primitives;

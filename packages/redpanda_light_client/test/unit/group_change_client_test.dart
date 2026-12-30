@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
