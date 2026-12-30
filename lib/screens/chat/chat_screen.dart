@@ -12,6 +12,7 @@ import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/repositories/sign_repository.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/screens/chat/chat_composer.dart';
 import 'package:redpanda/screens/chat/chat_header.dart';
@@ -22,16 +23,21 @@ import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/screens/contact/change_name_dialog.dart';
 import 'package:redpanda/screens/contact/remove_contact_dialog.dart';
 import 'package:redpanda/screens/group/group_actions.dart';
+import 'package:redpanda/screens/home/chat_time.dart';
 import 'package:redpanda/screens/pairing/words_screen.dart';
 import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/services/pairing_service.dart';
+import 'package:redpanda/services/sign_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/page_on_top.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart'
     show ConnectionStatus, MessageBody;
+
+/// The time the header of a chat counts its days from.
+final chatClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
 class ChatScreen extends ConsumerStatefulWidget {
   final String conversationId;
@@ -63,6 +69,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   int _latestId = 0;
   int _readId = 0;
   late final StreamSubscription<DeliveryAttempt> _attemptSubscription;
+  late final SignService _signs;
+
+  /// Whether this is a 1:1 chat, and whether the signs were told it is shown.
+  bool _oneToOne = false;
+  bool _shown = false;
+
+  /// Looks at the bubbles in view at most this often.
+  static const _lookEvery = Duration(milliseconds: 250);
+  Timer? _lookTimer;
+  final _reported = <String>{};
+
+  /// What was in view at the last look: a bubble counts at the second one in
+  /// a row, so what flies by does not.
+  Set<String> _inView = {};
+
+  /// Renews the day in the header.
+  Timer? _midnight;
 
   @override
   void initState() {
@@ -77,6 +100,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _chatState = ref.read(chatStateRepositoryProvider);
     _messageController.addListener(_onText);
     unawaited(_loadDraft());
+    _signs = ref.read(signServiceProvider);
     _router = ref.read(routerProvider);
     _router.routerDelegate.addListener(_onRoute);
     WidgetsBinding.instance.addObserver(this);
@@ -123,12 +147,62 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (!mounted) return;
     if (!isOnTop(_router, '/chat/${widget.conversationId}')) _flushDraft();
     _markReadIfSeen();
+    _reportShown();
   });
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _flushDraft();
+    if (state != AppLifecycleState.resumed) {
+      _flushDraft();
+      _inView = {};
+    }
     _markReadIfSeen();
+    if (state == AppLifecycleState.resumed) {
+      _lookSoon();
+      // Timers may have slept over midnight.
+      setState(() {});
+    }
+  }
+
+  /// Tells the signs when this chat opens, is covered or comes back. A dialog
+  /// or sheet above it is no page and keeps it open.
+  void _reportShown() {
+    if (!mounted) return;
+    final shown =
+        _oneToOne && isOnTop(_router, '/chat/${widget.conversationId}');
+    if (shown != _shown) {
+      _shown = shown;
+      _inView = {};
+      unawaited(
+        shown
+            ? _signs.chatShown(widget.conversationId)
+            : _signs.chatHidden(widget.conversationId),
+      );
+    }
+    _lookSoon();
+  }
+
+  void _lookSoon() {
+    if (_shown) _lookTimer ??= Timer(_lookEvery, _reportSeen);
+  }
+
+  /// The incoming messages on screen were seen by the reader.
+  void _reportSeen() {
+    _lookTimer = null;
+    if (!mounted || !_shown) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    if (!isOnTop(_router, '/chat/${widget.conversationId}')) return;
+    final before = _inView;
+    _inView = {...?_list.currentState?.seenIds()};
+    final ids = [
+      for (final id in _inView)
+        if (before.contains(id) && _reported.add(id)) id,
+    ];
+    // What came into view since the last look gets its second one.
+    if (_inView.any((id) => !_reported.contains(id))) _lookSoon();
+    if (ids.isNotEmpty) unawaited(_signs.seen(widget.conversationId, ids));
   }
 
   /// Messages count as read while they are in view: this page on top, the app
@@ -156,6 +230,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void dispose() {
     unawaited(_attemptSubscription.cancel());
     _flushDraft();
+    _lookTimer?.cancel();
+    _midnight?.cancel();
+    if (_shown) unawaited(_signs.chatHidden(widget.conversationId));
     _messageController.removeListener(_onText);
     _messageController.dispose();
     _router.routerDelegate.removeListener(_onRoute);
@@ -228,6 +305,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       case null:
         return null;
     }
+  }
+
+  /// "Online", when the contact was last there, or nothing.
+  String? _presenceLine(ContactPresence? presence, SignSwitches? switches) {
+    _midnight?.cancel();
+    if (presence == null || !(switches?.showOnline ?? false)) return null;
+    if (presence.online) return 'Online';
+    final last = presence.lastOnline;
+    if (last == null) return null;
+    final now = ref.read(chatClockProvider)();
+    _midnight = Timer(
+      DateTime(now.year, now.month, now.day + 1).difference(now),
+      () => setState(() {}),
+    );
+    return lastOnlineLabel(last, now, clock: (t) => clockTime(context, t));
   }
 
   Future<void> _showQrCode(ChannelRow channel) async {
@@ -328,6 +420,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         (ref.watch(suggestSecondAdminProvider(group.groupId)).value ?? false);
     final left = isOut && (ref.watch(groupLeftProvider(id)).value ?? false);
 
+    final oneToOne =
+        ref.watch(groupsProvider).hasValue && group == null && channel != null;
+    _oneToOne = oneToOne;
+    // After the layout: what is on screen is known then.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reportShown());
+    final switches = ref.watch(signSwitchesProvider);
+    final presence = oneToOne
+        ? ref.watch(contactPresenceProvider(id)).value
+        : null;
+    bool readByContact(Message msg) =>
+        oneToOne &&
+        (switches?.readReceipts ?? false) &&
+        msg.direction == MessageDirection.outgoing &&
+        msg.readState == ReadState.readByContact;
+
     // Unknown counts as connected: nothing is claimed before it is known.
     final connection = ref.watch(connectionStatusProvider).value;
     final connected =
@@ -372,7 +479,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final waiting = [
       for (final msg in messages)
         msg.direction == MessageDirection.outgoing &&
-                msg.type == MessageType.text
+                msg.type == MessageType.text &&
+                !readByContact(msg)
             ? waitingText(
                 msg,
                 now: now,
@@ -405,7 +513,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ConnectionStatus.offline || ConnectionStatus.disconnected => 'Offline',
         ConnectionStatus.connecting || null => 'Connecting…',
         ConnectionStatus.connected =>
-          mailboxUnknown ? 'Waiting for your contact' : 'Connected',
+          mailboxUnknown
+              ? 'Waiting for your contact'
+              : _presenceLine(presence, switches),
       };
     }
 
@@ -462,6 +572,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             key: _list,
             controller: _scroll,
             onJumped: _markReadIfSeen,
+            onMoved: _lookSoon,
             messages: messages,
             groupNames: groupNames,
             footer: suggestSecondAdmin ? SecondAdminCard(groupId: id) : null,
@@ -470,6 +581,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               // T114: the message says which way it went.
               final isMine = msg.direction == MessageDirection.outgoing;
               final text = waiting[index];
+              final read = readByContact(msg);
               return MessageBubble(
                 message: msg,
                 isMine: isMine,
@@ -478,6 +590,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     ? groupNames.of(msg.senderMemberId!)
                     : null,
                 waiting: text,
+                read: read,
                 // Once per run of messages waiting for the same.
                 showWaiting: index == 0 || waiting[index - 1] != text,
                 onTap: () => showDeliveryDetails(
@@ -486,6 +599,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   isOut: isOut,
                   waiting: text,
                   onRetry: () => _retryNow(msg.id),
+                  read: read,
                 ),
               );
             },

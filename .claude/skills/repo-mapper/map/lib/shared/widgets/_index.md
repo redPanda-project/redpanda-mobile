@@ -13,6 +13,7 @@
 * 📄 **field_diagnostics_indicator.dart** — Hinweis, solange die Felddiagnose Daten an Sentry sendet.
 
 * 📄 **new_message_host.dart** — Entscheidet, wann die Einblendung neuer Nachrichten erscheint.
+* 📄 **sign_visibility.dart** — Meldet `SignService`, ob die App zu sehen ist (`resumed`; `inactive` ändert nichts).
 
 * 📄 **new_message_strip.dart** — Aussehen der Einblendung neuer Nachrichten.
 

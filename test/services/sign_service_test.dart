@@ -10,11 +10,22 @@ import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/message_sync_service.dart';
+import 'package:redpanda/services/sign_settings.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/sign_world.dart';
 
 Duration s(int n) => Duration(seconds: n);
+
+/// Takes nothing.
+class _Full implements SharedPreferences {
+  @override
+  Future<bool> setBool(String key, bool value) async => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 int asks(Side side) => side.sent.where((sign) => sign.ask).length;
 
@@ -53,8 +64,17 @@ void main() {
   test('an unanswered question is asked again after 20 s at another mailbox, '
       'then there is silence until a sign of life', () async {
     final w = await World.create();
-
+    // Ben answered once; from then on what he sends is lost.
+    await w.ben.service.appVisible(true);
     await w.mia.show();
+    await w.advance(s(3));
+    await w.mia.service.chatHidden(chat);
+    w.loss[w.ben] = 1;
+    await w.advance(s(60));
+    w.mia.sent.clear();
+    w.mia.otherMailbox.clear();
+
+    await w.mia.service.chatShown(chat);
     await w.advance(s(19));
     expect(w.mia.sent, hasLength(1));
     await w.advance(s(2));
@@ -63,9 +83,99 @@ void main() {
     expect(w.mia.sent, hasLength(2));
     expect(w.mia.service.hasTimer, isFalse);
 
+    w.loss.clear();
     await w.ben.write();
     await w.advance(s(2));
     expect(asks(w.mia), 3);
+  });
+
+  test('a contact who never answered gets one question per opening, and the '
+      'next only after a "here" of theirs', () async {
+    final w = await World.create();
+
+    await w.mia.show();
+    await w.advance(const Duration(minutes: 2));
+    await w.ben.write();
+    await w.advance(const Duration(minutes: 2));
+    expect(asks(w.mia), 1);
+
+    await w.mia.service.chatHidden(chat);
+    await w.mia.service.chatShown(chat);
+    await w.advance(const Duration(minutes: 2));
+    expect(asks(w.mia), 2);
+    expect(w.mia.service.hasTimer, isFalse);
+
+    // Ben's app comes up: it tells of itself.
+    await w.ben.show();
+    await w.advance(const Duration(seconds: 30));
+    expect(asks(w.mia), greaterThan(2));
+    expect((await w.mia.presence).online, isTrue);
+  });
+
+  // Two texts a second apart share one read report. With every text reported
+  // by itself the bound is reached at about the hundredth.
+  test(
+    '100 texts in pairs, one report a pair, of a contact who shows no '
+    '"online": under the resend bound, the last read within a minute',
+    () async {
+      final w = await World.create();
+      w.ben.settings.online = false;
+      await w.ben.restart();
+      await w.ben.service.appVisible(true);
+      await w.mia.show();
+
+      var last = '';
+      for (var burst = 0; burst < 50; burst++) {
+        for (var i = 0; i < 2; i++) {
+          last = await w.ben.write();
+          await w.advance(s(1));
+          await w.mia.see();
+        }
+        await w.advance(s(43));
+      }
+      await w.advance(s(60));
+
+      expect(await w.mia.resends, lessThan(100));
+      expect((await w.ben.message(last)).readState, 1);
+    },
+  );
+
+  test('a switch the platform could not store is a failure', () async {
+    final settings = SignSettings(preferences: () async => _Full());
+
+    await expectLater(settings.setReadReceipts(false), throwsStateError);
+    await expectLater(settings.setShowOnline(false), throwsStateError);
+  });
+
+  test('a switch for "online" which cannot be stored keeps its state and '
+      'says so', () async {
+    final w = await World.create();
+    w.mia.settings.broken = true;
+
+    await expectLater(w.mia.service.setShowOnline(false), throwsStateError);
+
+    expect(w.mia.service.showOnline, isTrue);
+  });
+
+  test('an unread message on opening: online within 10 s, though the question '
+      'and the read report are fetched at once', () async {
+    for (var offset = 0; offset < 5; offset++) {
+      final w = await World.create();
+      w
+        ..poll = s(5)
+        ..delay = const Duration(milliseconds: 100);
+      await w.ben.service.appVisible(true);
+      await w.ben.write();
+      await w.advance(s(20 + offset));
+
+      // The question goes at once, the bubbles are looked at just after.
+      await w.mia.show();
+      await w.advance(const Duration(milliseconds: 250));
+      await w.mia.see();
+      await w.advance(s(10));
+
+      expect((await w.mia.presence).online, isTrue, reason: 'offset $offset');
+    }
   });
 
   test('no question without a connection, one when it is back', () async {
@@ -470,6 +580,14 @@ void main() {
   test('over the bound a sign goes only after something of the contact and '
       '10 min apart, and heals once the way is back', () async {
     final w = await World.create();
+    // Ben answered once: he is asked again after each sign of life.
+    await w.ben.service.appVisible(true);
+    await w.mia.show();
+    await w.advance(s(3));
+    await w.mia.hide();
+    await w.ben.service.appVisible(false);
+    await w.advance(const Duration(minutes: 11));
+    w.mia.sent.clear();
     for (var i = 0; i < 150; i++) {
       await w.mia.messages.noteResend(chat, ['']);
     }

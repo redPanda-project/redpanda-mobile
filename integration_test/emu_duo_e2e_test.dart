@@ -167,6 +167,12 @@ Future<String> detectRole() async {
 // Pump helpers (real frames, real time — the app keeps networking)
 // ---------------------------------------------------------------------------
 
+/// Pumps a frame, or only waits a moment while the app is not visible: no frame
+/// is drawn then, and `pump` would wait for one forever.
+Future<void> pumpFrame(WidgetTester tester) => tester.binding.framesEnabled
+    ? tester.pump()
+    : Future<void>.delayed(const Duration(milliseconds: 50));
+
 Future<bool> pumpUntil(
   WidgetTester tester,
   bool Function() condition, {
@@ -180,7 +186,7 @@ Future<bool> pumpUntil(
   final deadline = DateTime.now().add(timeout);
   var nextProgress = DateTime.now().add(const Duration(seconds: 15));
   while (DateTime.now().isBefore(deadline)) {
-    await tester.pump();
+    await pumpFrame(tester);
     try {
       if (condition()) return true;
     } catch (_) {
@@ -282,7 +288,7 @@ class ConnectionWatcher {
 Future<void> pumpFor(WidgetTester tester, Duration duration) async {
   final end = DateTime.now().add(duration);
   while (DateTime.now().isBefore(end)) {
-    await tester.pump();
+    await pumpFrame(tester);
     await Future<void>.delayed(const Duration(milliseconds: 250));
   }
 }
@@ -322,7 +328,7 @@ Future<String?> waitForKv(
 }) async {
   final deadline = DateTime.now().add(timeout);
   while (DateTime.now().isBefore(deadline)) {
-    await tester.pump();
+    await pumpFrame(tester);
     try {
       final value = await kvGet(name);
       if (value != null) return value;
@@ -516,6 +522,40 @@ Future<void> compareWords(WidgetTester tester) async {
   log('words compared');
 }
 
+/// The ticks of a message the other one read.
+final readTicks = find.byWidgetPredicate(
+  (w) => w is Icon && w.semanticLabel == 'Read',
+);
+
+/// Leaves the app, or comes back to it, as far as the app can tell.
+Future<void> setAppVisible(WidgetTester tester, bool visible) async {
+  for (final state in [
+    AppLifecycleState.inactive,
+    visible ? AppLifecycleState.resumed : AppLifecycleState.hidden,
+  ]) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+  await pumpFrame(tester);
+}
+
+Future<void> expectSign(WidgetTester tester, Finder finder) async {
+  if (!await pumpUntilVisible(
+    tester,
+    finder,
+    timeout: const Duration(minutes: 3),
+    what: '$finder',
+  )) {
+    throw StateError('never shown: $finder');
+  }
+}
+
+Future<void> expectKv(WidgetTester tester, String key) async {
+  if (await waitForKv(tester, key, timeout: const Duration(minutes: 5)) ==
+      null) {
+    throw StateError('$key never came');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Roles
 // ---------------------------------------------------------------------------
@@ -610,6 +650,15 @@ Future<void> runAlice(WidgetTester tester) async {
     throw StateError('Bob never confirmed receipt of the S1 message');
   }
   log('S1 delivered');
+
+  // Both have the chat open; then Bob leaves the app for a moment.
+  await expectSign(tester, find.text('Online'));
+  await expectSign(tester, readTicks);
+  await expectKv(tester, 'bob_online');
+  await kvPut('alice_signs', '1');
+  await expectSign(tester, find.textContaining('Last online'));
+  await kvPut('alice_saw_gone', '1');
+  log('online, read and last online shown');
 
   // --- S2: ping-pong, Alice sends the odd messages ---
   if (runS2) {
@@ -816,6 +865,13 @@ Future<void> runBob(WidgetTester tester) async {
     s1Message,
     timeout: const Duration(minutes: 10),
   );
+
+  await expectSign(tester, find.text('Online'));
+  await kvPut('bob_online', '1');
+  await expectKv(tester, 'alice_signs');
+  await setAppVisible(tester, false);
+  await expectKv(tester, 'alice_saw_gone');
+  await setAppVisible(tester, true);
 
   // --- S2: ping-pong, Bob sends the even messages ---
   if (runS2) {

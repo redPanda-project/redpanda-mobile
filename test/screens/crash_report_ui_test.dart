@@ -8,10 +8,17 @@ import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/screens/settings/settings_screen.dart';
 import 'package:redpanda/services/crash_reports.dart';
+import 'package:redpanda/services/sign_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
+
+/// The switches of the signs are not what these tests are about.
+class _NoSwitches extends SignSwitchesNotifier {
+  @override
+  SignSwitches? build() => null;
+}
 
 void main() {
   tearDown(RpDiag.resetForTesting);
@@ -44,6 +51,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          signSwitchesProvider.overrideWith(_NoSwitches.new),
           crashReportServiceProvider.overrideWithValue(service),
           redPandaClientProvider.overrideWithValue(client),
           channelsProvider.overrideWith((ref) => Stream.value(channels)),

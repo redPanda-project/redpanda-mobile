@@ -22,6 +22,9 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color wall;
   final Color sheet;
   final Color online;
+
+  /// The ticks of a read message, on the own bubble.
+  final Color read;
   final Color brand;
   final Color strip;
   final Color onStrip;
@@ -50,6 +53,7 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.wall,
     required this.sheet,
     required this.online,
+    required this.read,
     required this.strip,
     this.brand = const Color(0xFFFF9150),
     this.onStrip = const Color(0xFFFFFFFF),
@@ -77,6 +81,7 @@ class AppColors extends ThemeExtension<AppColors> {
     wall: Color(0xFFFAF5F1),
     sheet: Color(0xFFFFFFFF),
     online: Color(0xFF23794F),
+    read: Color(0xFF1565C0),
     strip: Color(0xFF1B120E),
   );
 
@@ -98,6 +103,7 @@ class AppColors extends ThemeExtension<AppColors> {
     wall: Color(0xFF17110E),
     sheet: Color(0xFF17110E),
     online: Color(0xFF2E9E6B),
+    read: Color(0xFF8AC4FF),
     // Pale: a dark strip would hardly show on the dark pages.
     strip: Color(0xFFFFEFE4),
     onStrip: Color(0xFF1B120E),
