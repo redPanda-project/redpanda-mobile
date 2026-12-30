@@ -198,14 +198,13 @@ ResendPlan planResend(
   return ResendPlan(expired, send, routedProbes);
 }
 
-/// Where an incoming message belongs in the chat: the time the sender names
-/// if it was sent well before it reached the mailbox (a later try), else the
-/// mailbox's time, which does not depend on the sender's clock.
-int placedAtMs({required int? sentAtMs, required int receivedAtMs}) {
-  if (sentAtMs == null || sentAtMs <= 0) return receivedAtMs;
-  final age = receivedAtMs - sentAtMs;
-  final late =
-      age > const Duration(minutes: 10).inMilliseconds &&
-      age <= (resendPeriod + const Duration(days: 1)).inMilliseconds;
-  return late ? sentAtMs : receivedAtMs;
+/// How far ahead of the own clock a sender's time may be.
+const Duration clockTolerance = Duration(minutes: 2);
+
+/// Where an incoming message belongs in the chat: the time the sender names,
+/// or [nowMs], the own time of receiving it, if none is named or it is more
+/// than [clockTolerance] ahead.
+int placedAtMs({required int? sentAtMs, required int nowMs}) {
+  if (sentAtMs == null || sentAtMs <= 0) return nowMs;
+  return sentAtMs - nowMs > clockTolerance.inMilliseconds ? nowMs : sentAtMs;
 }

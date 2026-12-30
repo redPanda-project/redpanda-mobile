@@ -159,6 +159,10 @@ class Messages extends Table {
   // in MessageRepository set it.
   IntColumn get direction =>
       integer().withDefault(const Constant(MessageDirection.outgoing))();
+
+  // When an incoming message was stored here, by the own clock. Null for own
+  // messages and for those stored before schema 27.
+  DateTimeColumn get arrivedAt => dateTime().nullable()();
 }
 
 // MS08: one row per group this device is a member of. The crypto state
@@ -426,7 +430,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 26;
+  static const int currentSchemaVersion = 27;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -741,6 +745,13 @@ class AppDatabase extends _$AppDatabase {
           if (from >= 17) {
             await m.addColumn(channels, channels.nameByHand);
             await m.database.customStatement(namesByHand);
+          }
+        }
+        if (from < 27 && to >= 27) {
+          // When an incoming message arrived — non-destructive. Below v17
+          // `messages` was just created with it.
+          if (from >= 17) {
+            await m.addColumn(messages, messages.arrivedAt);
           }
         }
       }),

@@ -9,9 +9,6 @@ class DecryptedMessage extends StateUpdate {
 
   final MessageBody body;
 
-  /// When the Full Node received this item (server clock), in ms since epoch.
-  final int receivedAtMs;
-
   /// The time the sender names, by their clock; a later try of a message
   /// names the same one.
   final int? sentAtMs;
@@ -31,7 +28,6 @@ class DecryptedMessage extends StateUpdate {
   const DecryptedMessage({
     required this.id,
     required this.body,
-    required this.receivedAtMs,
     this.sentAtMs,
     this.channelId,
     this.viaSessionTag = false,

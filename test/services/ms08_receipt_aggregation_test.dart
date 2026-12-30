@@ -158,7 +158,6 @@ void main() {
       DecryptedMessage(
         id: 'ffee' * 8,
         body: const MessageBody(text: 'hi von bob'),
-        receivedAtMs: DateTime.now().millisecondsSinceEpoch,
         channelId: groupId,
         senderMemberIdHex: bob,
       ),

@@ -511,13 +511,18 @@ class MessageSyncService {
           : !await _hasChannel(conversationId)) {
         return;
       }
+      final arrivedAt = _messages.now();
       stored = await _messages.insertIncomingIfNew(
         messageId: msg.id,
         conversationId: conversationId,
         body: msg.body,
         timestamp: dateFromMs(
-          placedAtMs(sentAtMs: msg.sentAtMs, receivedAtMs: msg.receivedAtMs),
+          placedAtMs(
+            sentAtMs: msg.sentAtMs,
+            nowMs: arrivedAt.millisecondsSinceEpoch,
+          ),
         ),
+        arrivedAt: arrivedAt,
         // MS08: group messages carry their authenticated sender; null for 1:1
         // messages, whose author is the counterpart (T143).
         senderMemberId: msg.senderMemberIdHex,

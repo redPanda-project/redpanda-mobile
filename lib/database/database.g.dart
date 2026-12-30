@@ -1447,6 +1447,17 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
     requiredDuringInsert: false,
     defaultValue: const Constant(MessageDirection.outgoing),
   );
+  static const VerificationMeta _arrivedAtMeta = const VerificationMeta(
+    'arrivedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> arrivedAt = GeneratedColumn<DateTime>(
+    'arrived_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1460,6 +1471,7 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
     lastRetryAt,
     senderMemberId,
     direction,
+    arrivedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1555,6 +1567,12 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         direction.isAcceptableOrUnknown(data['direction']!, _directionMeta),
       );
     }
+    if (data.containsKey('arrived_at')) {
+      context.handle(
+        _arrivedAtMeta,
+        arrivedAt.isAcceptableOrUnknown(data['arrived_at']!, _arrivedAtMeta),
+      );
+    }
     return context;
   }
 
@@ -1608,6 +1626,10 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         DriftSqlType.int,
         data['${effectivePrefix}direction'],
       )!,
+      arrivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}arrived_at'],
+      ),
     );
   }
 
@@ -1629,6 +1651,7 @@ class Message extends DataClass implements Insertable<Message> {
   final DateTime? lastRetryAt;
   final String? senderMemberId;
   final int direction;
+  final DateTime? arrivedAt;
   const Message({
     required this.id,
     required this.conversationId,
@@ -1641,6 +1664,7 @@ class Message extends DataClass implements Insertable<Message> {
     this.lastRetryAt,
     this.senderMemberId,
     required this.direction,
+    this.arrivedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1662,6 +1686,9 @@ class Message extends DataClass implements Insertable<Message> {
       map['sender_member_id'] = Variable<String>(senderMemberId);
     }
     map['direction'] = Variable<int>(direction);
+    if (!nullToAbsent || arrivedAt != null) {
+      map['arrived_at'] = Variable<DateTime>(arrivedAt);
+    }
     return map;
   }
 
@@ -1684,6 +1711,9 @@ class Message extends DataClass implements Insertable<Message> {
           ? const Value.absent()
           : Value(senderMemberId),
       direction: Value(direction),
+      arrivedAt: arrivedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(arrivedAt),
     );
   }
 
@@ -1704,6 +1734,7 @@ class Message extends DataClass implements Insertable<Message> {
       lastRetryAt: serializer.fromJson<DateTime?>(json['lastRetryAt']),
       senderMemberId: serializer.fromJson<String?>(json['senderMemberId']),
       direction: serializer.fromJson<int>(json['direction']),
+      arrivedAt: serializer.fromJson<DateTime?>(json['arrivedAt']),
     );
   }
   @override
@@ -1721,6 +1752,7 @@ class Message extends DataClass implements Insertable<Message> {
       'lastRetryAt': serializer.toJson<DateTime?>(lastRetryAt),
       'senderMemberId': serializer.toJson<String?>(senderMemberId),
       'direction': serializer.toJson<int>(direction),
+      'arrivedAt': serializer.toJson<DateTime?>(arrivedAt),
     };
   }
 
@@ -1736,6 +1768,7 @@ class Message extends DataClass implements Insertable<Message> {
     Value<DateTime?> lastRetryAt = const Value.absent(),
     Value<String?> senderMemberId = const Value.absent(),
     int? direction,
+    Value<DateTime?> arrivedAt = const Value.absent(),
   }) => Message(
     id: id ?? this.id,
     conversationId: conversationId ?? this.conversationId,
@@ -1750,6 +1783,7 @@ class Message extends DataClass implements Insertable<Message> {
         ? senderMemberId.value
         : this.senderMemberId,
     direction: direction ?? this.direction,
+    arrivedAt: arrivedAt.present ? arrivedAt.value : this.arrivedAt,
   );
   Message copyWithCompanion(MessagesCompanion data) {
     return Message(
@@ -1772,6 +1806,7 @@ class Message extends DataClass implements Insertable<Message> {
           ? data.senderMemberId.value
           : this.senderMemberId,
       direction: data.direction.present ? data.direction.value : this.direction,
+      arrivedAt: data.arrivedAt.present ? data.arrivedAt.value : this.arrivedAt,
     );
   }
 
@@ -1788,7 +1823,8 @@ class Message extends DataClass implements Insertable<Message> {
           ..write('retryCount: $retryCount, ')
           ..write('lastRetryAt: $lastRetryAt, ')
           ..write('senderMemberId: $senderMemberId, ')
-          ..write('direction: $direction')
+          ..write('direction: $direction, ')
+          ..write('arrivedAt: $arrivedAt')
           ..write(')'))
         .toString();
   }
@@ -1806,6 +1842,7 @@ class Message extends DataClass implements Insertable<Message> {
     lastRetryAt,
     senderMemberId,
     direction,
+    arrivedAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -1821,7 +1858,8 @@ class Message extends DataClass implements Insertable<Message> {
           other.retryCount == this.retryCount &&
           other.lastRetryAt == this.lastRetryAt &&
           other.senderMemberId == this.senderMemberId &&
-          other.direction == this.direction);
+          other.direction == this.direction &&
+          other.arrivedAt == this.arrivedAt);
 }
 
 class MessagesCompanion extends UpdateCompanion<Message> {
@@ -1836,6 +1874,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
   final Value<DateTime?> lastRetryAt;
   final Value<String?> senderMemberId;
   final Value<int> direction;
+  final Value<DateTime?> arrivedAt;
   const MessagesCompanion({
     this.id = const Value.absent(),
     this.conversationId = const Value.absent(),
@@ -1848,6 +1887,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.lastRetryAt = const Value.absent(),
     this.senderMemberId = const Value.absent(),
     this.direction = const Value.absent(),
+    this.arrivedAt = const Value.absent(),
   });
   MessagesCompanion.insert({
     this.id = const Value.absent(),
@@ -1861,6 +1901,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.lastRetryAt = const Value.absent(),
     this.senderMemberId = const Value.absent(),
     this.direction = const Value.absent(),
+    this.arrivedAt = const Value.absent(),
   }) : conversationId = Value(conversationId),
        content = Value(content),
        timestamp = Value(timestamp),
@@ -1878,6 +1919,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Expression<DateTime>? lastRetryAt,
     Expression<String>? senderMemberId,
     Expression<int>? direction,
+    Expression<DateTime>? arrivedAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -1891,6 +1933,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       if (lastRetryAt != null) 'last_retry_at': lastRetryAt,
       if (senderMemberId != null) 'sender_member_id': senderMemberId,
       if (direction != null) 'direction': direction,
+      if (arrivedAt != null) 'arrived_at': arrivedAt,
     });
   }
 
@@ -1906,6 +1949,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Value<DateTime?>? lastRetryAt,
     Value<String?>? senderMemberId,
     Value<int>? direction,
+    Value<DateTime?>? arrivedAt,
   }) {
     return MessagesCompanion(
       id: id ?? this.id,
@@ -1919,6 +1963,7 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       lastRetryAt: lastRetryAt ?? this.lastRetryAt,
       senderMemberId: senderMemberId ?? this.senderMemberId,
       direction: direction ?? this.direction,
+      arrivedAt: arrivedAt ?? this.arrivedAt,
     );
   }
 
@@ -1958,6 +2003,9 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     if (direction.present) {
       map['direction'] = Variable<int>(direction.value);
     }
+    if (arrivedAt.present) {
+      map['arrived_at'] = Variable<DateTime>(arrivedAt.value);
+    }
     return map;
   }
 
@@ -1974,7 +2022,8 @@ class MessagesCompanion extends UpdateCompanion<Message> {
           ..write('retryCount: $retryCount, ')
           ..write('lastRetryAt: $lastRetryAt, ')
           ..write('senderMemberId: $senderMemberId, ')
-          ..write('direction: $direction')
+          ..write('direction: $direction, ')
+          ..write('arrivedAt: $arrivedAt')
           ..write(')'))
         .toString();
   }
@@ -8560,6 +8609,7 @@ typedef $$MessagesTableCreateCompanionBuilder =
       Value<DateTime?> lastRetryAt,
       Value<String?> senderMemberId,
       Value<int> direction,
+      Value<DateTime?> arrivedAt,
     });
 typedef $$MessagesTableUpdateCompanionBuilder =
     MessagesCompanion Function({
@@ -8574,6 +8624,7 @@ typedef $$MessagesTableUpdateCompanionBuilder =
       Value<DateTime?> lastRetryAt,
       Value<String?> senderMemberId,
       Value<int> direction,
+      Value<DateTime?> arrivedAt,
     });
 
 final class $$MessagesTableReferences
@@ -8662,6 +8713,11 @@ class $$MessagesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<DateTime> get arrivedAt => $composableBuilder(
+    column: $table.arrivedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$ChannelsTableFilterComposer get conversationId {
     final $$ChannelsTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -8745,6 +8801,11 @@ class $$MessagesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<DateTime> get arrivedAt => $composableBuilder(
+    column: $table.arrivedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ChannelsTableOrderingComposer get conversationId {
     final $$ChannelsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -8814,6 +8875,9 @@ class $$MessagesTableAnnotationComposer
   GeneratedColumn<int> get direction =>
       $composableBuilder(column: $table.direction, builder: (column) => column);
 
+  GeneratedColumn<DateTime> get arrivedAt =>
+      $composableBuilder(column: $table.arrivedAt, builder: (column) => column);
+
   $$ChannelsTableAnnotationComposer get conversationId {
     final $$ChannelsTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -8877,6 +8941,7 @@ class $$MessagesTableTableManager
                 Value<DateTime?> lastRetryAt = const Value.absent(),
                 Value<String?> senderMemberId = const Value.absent(),
                 Value<int> direction = const Value.absent(),
+                Value<DateTime?> arrivedAt = const Value.absent(),
               }) => MessagesCompanion(
                 id: id,
                 conversationId: conversationId,
@@ -8889,6 +8954,7 @@ class $$MessagesTableTableManager
                 lastRetryAt: lastRetryAt,
                 senderMemberId: senderMemberId,
                 direction: direction,
+                arrivedAt: arrivedAt,
               ),
           createCompanionCallback:
               ({
@@ -8903,6 +8969,7 @@ class $$MessagesTableTableManager
                 Value<DateTime?> lastRetryAt = const Value.absent(),
                 Value<String?> senderMemberId = const Value.absent(),
                 Value<int> direction = const Value.absent(),
+                Value<DateTime?> arrivedAt = const Value.absent(),
               }) => MessagesCompanion.insert(
                 id: id,
                 conversationId: conversationId,
@@ -8915,6 +8982,7 @@ class $$MessagesTableTableManager
                 lastRetryAt: lastRetryAt,
                 senderMemberId: senderMemberId,
                 direction: direction,
+                arrivedAt: arrivedAt,
               ),
           withReferenceMapper: (p0) => p0
               .map(

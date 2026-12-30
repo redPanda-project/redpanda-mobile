@@ -170,6 +170,9 @@ class ActivePeer {
   /// Connection-Notify inbound commands (160 SubscribeRes, 161 Notify).
   void Function(int command, List<int> payload)? onCommandResponse;
 
+  /// The most a node may send in one protocol-23 packet.
+  static const int maxPacketBytes = 1024 * 1024;
+
   Socket? _socket;
   final List<int> _buffer = [];
 
@@ -618,17 +621,9 @@ class ActivePeer {
             }
           } else if (command == _cmdSendPeerList) {
             RpLog.debug('ActivePeer($address): Received sendPeerList');
-            if (_buffer.length < 1 + 4) {
-              break; // wait for length
-            }
-            // Peek length
-            final lengthData = Uint8List.fromList(_buffer.sublist(1, 5));
-            final length = ByteData.view(
-              lengthData.buffer,
-            ).getInt32(0, Endian.big);
-
-            if (_buffer.length < 1 + 4 + length) {
-              break; // wait for full payload
+            final length = _namedLength();
+            if (length == null || _buffer.length < 1 + 4 + length) {
+              break; // wait for length and payload
             }
 
             _buffer.removeAt(0); // Remove Command
@@ -651,16 +646,9 @@ class ActivePeer {
               command == _cmdOutboundRegisterOhReq ||
               command == _cmdOutboundFetchReq) {
             // These commands all follow the pattern: [CMD] [Length: 4 bytes] [Protobuf Data]
-            if (_buffer.length < 1 + 4) {
-              break; // wait for length
-            }
-            final lengthData = Uint8List.fromList(_buffer.sublist(1, 5));
-            final length = ByteData.view(
-              lengthData.buffer,
-            ).getInt32(0, Endian.big);
-
-            if (_buffer.length < 1 + 4 + length) {
-              break; // wait for full payload
+            final length = _namedLength();
+            if (length == null || _buffer.length < 1 + 4 + length) {
+              break; // wait for length and payload
             }
 
             // print('ActivePeer($address): Ignored command $command with payload ($length bytes).');
@@ -674,12 +662,8 @@ class ActivePeer {
               command == _cmdFlaschenpostPutRes ||
               command == _cmdOutboundSubscribeRes ||
               command == _cmdOutboundNotify) {
-            if (_buffer.length < 1 + 4) break;
-            final lengthData = Uint8List.fromList(_buffer.sublist(1, 5));
-            final length = ByteData.view(
-              lengthData.buffer,
-            ).getInt32(0, Endian.big);
-            if (_buffer.length < 1 + 4 + length) break;
+            final length = _namedLength();
+            if (length == null || _buffer.length < 1 + 4 + length) break;
             _buffer.removeAt(0);
             _buffer.removeRange(0, 4);
             final payload = _buffer.sublist(0, length);
@@ -700,6 +684,20 @@ class ActivePeer {
     } finally {
       _isProcessingBuffer = false;
     }
+  }
+
+  /// The payload length behind the command byte in [_buffer], null while it is
+  /// not all there. Throws on one outside 0..[maxPacketBytes], which ends the
+  /// connection before any of the payload is waited for.
+  int? _namedLength() {
+    if (_buffer.length < 1 + 4) return null;
+    final length = ByteData.view(
+      Uint8List.fromList(_buffer.sublist(1, 5)).buffer,
+    ).getInt32(0, Endian.big);
+    if (length < 0 || length > maxPacketBytes) {
+      throw FormatException('packet length $length');
+    }
+    return length;
   }
 
   void _processHandshake() {
