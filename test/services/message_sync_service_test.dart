@@ -373,6 +373,42 @@ void main() {
       expect(client.restoreSteps, ['begin', 'handle', 'complete']);
     });
 
+    test(
+      'what the groups ask for afterwards comes after the bracket',
+      () async {
+        final sync = await withGroups(
+          restoreGroups: () async =>
+              () async => client.restoreSteps.add('follow-up'),
+        );
+        await sync.restorePersistedState();
+
+        expect(client.restoreSteps, ['begin', 'complete', 'follow-up']);
+      },
+    );
+
+    test(
+      'an unreadable channel keeps back neither groups nor mailboxes',
+      () async {
+        await insertChannel('channel-1');
+        await (db.update(db.channels)).write(
+          const ChannelsCompanion(encryptionKey: drift.Value('not hex')),
+        );
+        await insertChannel('channel-2');
+        await insertHandle(channelId: 'channel-2');
+        await insertGroup('c' * 64);
+
+        await (await withGroups()).restorePersistedState();
+
+        expect(client.restoreSteps, [
+          'begin',
+          'channel',
+          'group',
+          'handle',
+          'complete',
+        ]);
+      },
+    );
+
     test('registers channel keys and restores valid OHs with cursor', () async {
       await insertChannel('channel-1');
       await insertHandle(channelId: 'channel-1');

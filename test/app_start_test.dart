@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -97,6 +99,38 @@ void main() {
       },
     );
   }
+
+  test('the one restore of the start brings the stored groups back', () async {
+    final db = createTestDatabase();
+    final client = _Client();
+    final container = ProviderContainer(
+      overrides: [
+        dbProvider.overrideWithValue(db),
+        redPandaClientProvider.overrideWithValue(client),
+      ],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await client.disconnect();
+      await db.close();
+    });
+    await container
+        .read(groupRepositoryProvider)
+        .insertGroup(
+          groupId: 'a' * 64,
+          label: 'Group',
+          isAdmin: false,
+          myMemberId: 'b' * 64,
+          mySignSeed: '01' * 32,
+          myX25519Priv: '02' * 32,
+          keyEpoch: 0,
+          members: const [],
+        );
+
+    await container.read(messageSyncServiceProvider).restorePersistedState();
+
+    expect(client.registeredGroups.single.groupId, 'a' * 64);
+  });
 
   testWidgets('a mailbox check is kept from the start on', (tester) async {
     final db = createTestDatabase();

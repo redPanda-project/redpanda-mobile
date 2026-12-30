@@ -666,11 +666,16 @@ class MessageSyncService {
         await _checkRatchet(channel);
       }
       for (final channel in channels) {
-        _registerChannel(channel, {
-          for (final tag in allTags)
-            if (tag.conversationId == channel.conversationId)
-              tag.tag: tag.createdAt.millisecondsSinceEpoch,
-        });
+        try {
+          _registerChannel(channel, {
+            for (final tag in allTags)
+              if (tag.conversationId == channel.conversationId)
+                tag.tag: tag.createdAt.millisecondsSinceEpoch,
+          });
+        } catch (e) {
+          // Holds back neither the other channels nor the groups.
+          debugPrint('Skipping an unreadable channel row (${e.runtimeType})');
+        }
       }
       try {
         afterGroups = await restoreGroups?.call();
