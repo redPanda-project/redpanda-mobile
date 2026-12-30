@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda/shared/widgets/chat_avatar.dart';
+import 'package:redpanda/shared/widgets/section_title.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// Creates a new group (MS08): pick a name plus initial members from the
@@ -127,7 +129,6 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
   @override
   Widget build(BuildContext context) {
     final channelsAsync = ref.watch(contactsProvider);
-    final nameError = GroupService.nameError(_nameController.text.trim());
 
     return Scaffold(
       appBar: AppBar(title: const Text('New Group')),
@@ -140,82 +141,96 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
           ];
           return Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: TextField(
-                  controller: _nameController,
-                  maxLength: GroupService.maxNameLength,
-                  decoration: InputDecoration(
-                    labelText: 'Group name',
-                    errorText: nameError,
-                    errorMaxLines: 2,
-                  ),
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Members (from your channels, max. ${maxNewGroupMembers - 1})',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                ),
-              ),
               Expanded(
-                child: invitable.isEmpty
-                    ? const Center(
-                        child: Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Text(
-                            'No channels with a known mailbox yet — group '
-                            'invites travel over existing 1:1 channels.',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        itemCount: invitable.length,
-                        itemBuilder: (context, index) {
-                          final channel = invitable[index];
-                          final selected = _selectedChannelIds.contains(
-                            channel.id,
+                child: ListView(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: ValueListenableBuilder(
+                        valueListenable: _nameController,
+                        builder: (context, value, _) {
+                          final error = GroupService.nameError(
+                            value.text.trim(),
                           );
-                          return CheckboxListTile(
-                            value: selected,
-                            title: Text(channel.label),
-                            onChanged: (checked) {
-                              setState(() {
-                                if (checked == true) {
-                                  if (_selectedChannelIds.length + 1 <
-                                      maxNewGroupMembers) {
-                                    _selectedChannelIds.add(channel.id);
-                                  }
-                                } else {
-                                  _selectedChannelIds.remove(channel.id);
-                                }
-                              });
-                            },
+                          return TextField(
+                            controller: _nameController,
+                            maxLength: GroupService.maxNameLength,
+                            decoration: InputDecoration(
+                              labelText: 'Group name',
+                              errorText: error,
+                              errorMaxLines: 3,
+                            ),
                           );
                         },
                       ),
+                    ),
+                    const SectionTitle(
+                      'Members (from your chats, max. '
+                      '${maxNewGroupMembers - 1})',
+                    ),
+                    if (invitable.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Text(
+                          'No chats with a known mailbox yet — group '
+                          'invites travel over existing 1:1 chats.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    for (final channel in invitable)
+                      CheckboxListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 24,
+                        ),
+                        value: _selectedChannelIds.contains(channel.id),
+                        secondary: ChatAvatar(
+                          conversationId: channel.id,
+                          label: channel.label,
+                          size: 44,
+                        ),
+                        title: Text(channel.label),
+                        onChanged: (checked) {
+                          setState(() {
+                            if (checked == true) {
+                              if (_selectedChannelIds.length + 1 <
+                                  maxNewGroupMembers) {
+                                _selectedChannelIds.add(channel.id);
+                              }
+                            } else {
+                              _selectedChannelIds.remove(channel.id);
+                            }
+                          });
+                        },
+                      ),
+                  ],
+                ),
               ),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: _creating || nameError != null
-                        ? null
-                        : () => _createGroup(channels),
-                    child: _creating
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Create group'),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: ValueListenableBuilder(
+                      valueListenable: _nameController,
+                      builder: (context, value, _) => FilledButton(
+                        onPressed:
+                            _creating ||
+                                GroupService.nameError(value.text.trim()) !=
+                                    null
+                            ? null
+                            : () => _createGroup(channels),
+                        child: _creating
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Create group'),
+                      ),
+                    ),
                   ),
                 ),
               ),

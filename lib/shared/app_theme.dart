@@ -13,6 +13,11 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color mine;
   final Color theirs;
   final Color warn;
+
+  /// States of a check: working, limited, needing attention.
+  final Color ok;
+  final Color attention;
+  final Color error;
   final Color header;
   final Color wall;
   final Color sheet;
@@ -35,6 +40,9 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.mine,
     required this.theirs,
     required this.warn,
+    required this.ok,
+    required this.attention,
+    required this.error,
     required this.header,
     required this.wall,
     required this.sheet,
@@ -58,6 +66,9 @@ class AppColors extends ThemeExtension<AppColors> {
     mine: Color(0xFFFFD9C2),
     theirs: Color(0xFFFFFFFF),
     warn: Color(0xFF9A3B00),
+    ok: Color(0xFF1E6B45),
+    attention: Color(0xFF7A5900),
+    error: Color(0xFFB3261E),
     header: Color(0xFFFFEFE4),
     wall: Color(0xFFFAF5F1),
     sheet: Color(0xFFFFFFFF),
@@ -76,6 +87,9 @@ class AppColors extends ThemeExtension<AppColors> {
     mine: Color(0xFF7A3413),
     theirs: Color(0xFF2A211C),
     warn: Color(0xFFFFB48A),
+    ok: Color(0xFF6FD3A0),
+    attention: Color(0xFFF5C451),
+    error: Color(0xFFFF8A80),
     header: Color(0xFF271B15),
     wall: Color(0xFF17110E),
     sheet: Color(0xFF17110E),
@@ -142,6 +156,8 @@ ThemeData buildAppTheme(Brightness brightness) {
         surfaceContainerHigh: c.tint,
         surfaceContainerHighest: c.tint,
         outlineVariant: c.line,
+        error: c.error,
+        onError: c.bg,
         inverseSurface: c.strip,
         onInverseSurface: c.onStrip,
         inversePrimary: c.brand,

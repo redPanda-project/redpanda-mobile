@@ -62,7 +62,6 @@ class _ChangeNameDialogState extends State<_ChangeNameDialog> {
         maxLength: maxContactNameLength,
         textCapitalization: TextCapitalization.words,
         decoration: const InputDecoration(labelText: 'Name of your contact'),
-        onChanged: (_) => setState(() {}),
         onSubmitted: (_) => _save(),
       ),
       actions: [
@@ -70,9 +69,12 @@ class _ChangeNameDialogState extends State<_ChangeNameDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
-        TextButton(
-          onPressed: _name.text.trim().isEmpty ? null : _save,
-          child: const Text('Save'),
+        ValueListenableBuilder(
+          valueListenable: _name,
+          builder: (context, value, _) => TextButton(
+            onPressed: value.text.trim().isEmpty ? null : _save,
+            child: const Text('Save'),
+          ),
         ),
       ],
     );

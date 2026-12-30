@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/screens/channels/connection_doctor_screen.dart';
+import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -93,10 +94,14 @@ void main() {
     expect(find.text('1.2 s'), findsOneWidget);
     expect(find.text('3 ms'), findsOneWidget);
 
-    // Traffic-light colours: green ok, amber warn, red fail.
-    expect(hasIcon(tester, Icons.check_circle, Colors.green), isTrue);
-    expect(hasIcon(tester, Icons.warning, Colors.amber), isTrue);
-    expect(hasIcon(tester, Icons.error, Colors.red), isTrue);
+    // Traffic-light colours: ok, limited, attention needed.
+    const colors = AppColors.light;
+    expect(hasIcon(tester, Icons.check_circle_outline, colors.ok), isTrue);
+    expect(
+      hasIcon(tester, Icons.warning_amber_outlined, colors.attention),
+      isTrue,
+    );
+    expect(hasIcon(tester, Icons.error_outline, colors.error), isTrue);
   });
 
   testWidgets('runs on open and re-runs on button tap', (tester) async {

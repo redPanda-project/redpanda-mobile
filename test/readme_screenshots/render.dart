@@ -51,7 +51,6 @@ Future<void> _loadFonts() async {
     roboto.addFont(read('Roboto-$style.ttf'));
   }
   await roboto.load();
-  await (FontLoader('Courier')..addFont(read('Roboto-Regular.ttf'))).load();
   await (FontLoader(
     'MaterialIcons',
   )..addFont(read('MaterialIcons-Regular.otf'))).load();
@@ -179,13 +178,6 @@ void main() {
   }) async {
     WidgetsApp.debugAllowBannerOverride = false;
     debugDisableShadows = false;
-    // The glass tiles report a debug-only note about their ink.
-    final report = FlutterError.onError;
-    FlutterError.onError = (details) {
-      if (!'${details.exception}'.contains('ink splashes')) {
-        report?.call(details);
-      }
-    };
     tester.view
       ..physicalSize = _size * _pixelRatio
       ..devicePixelRatio = _pixelRatio
@@ -248,7 +240,6 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     await client.disconnect();
     await db.close();
-    FlutterError.onError = report;
     debugDisableShadows = true;
     WidgetsApp.debugAllowBannerOverride = true;
   }
@@ -278,7 +269,11 @@ void main() {
       // Not a valid secret on purpose: the QR code in the picture must not
       // open a channel.
       channelSecret: 'demo-code-from-the-readme',
-      before: () => tester.tap(find.byIcon(Icons.qr_code)),
+      before: () async {
+        await tester.tap(find.byTooltip('More'));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.text('QR code'));
+      },
     );
   });
 }

@@ -7,6 +7,9 @@ import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/screens/group/group_actions.dart';
 import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda/shared/app_theme.dart';
+import 'package:redpanda/shared/widgets/chat_avatar.dart';
+import 'package:redpanda/shared/widgets/section_title.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart'
     show GroupChangeResult, maxNewGroupMembers;
 
@@ -69,6 +72,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text('Remove $displayName?'),
         content: const Text(
           'They can no longer read new messages or write to the group.',
@@ -107,6 +111,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
   Future<void> _refuseLeave(BuildContext context) => showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
+      scrollable: true,
       title: const Text('Make someone else admin first'),
       content: const Text('Then you can leave the group.'),
       actions: [
@@ -152,6 +157,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: const Text('Leave without telling the others?'),
           content: const Text(
             'This group is too large to tell them that you left, so they will '
@@ -186,6 +192,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(isOut ? 'Delete group?' : 'Leave group?'),
         content: Text(
           '${tellsFirst ? 'You leave the group. It is deleted from this '
@@ -282,7 +289,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
         actions: [
           if (isAdmin)
             IconButton(
-              icon: const Icon(Icons.edit),
+              icon: const Icon(Icons.edit_outlined),
               tooltip: 'Rename group',
               onPressed: () => _rename(context, ref),
             ),
@@ -296,6 +303,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
             final admin = adminEntry(member);
             if (!isAdmin || self && (!admin || admins < 2)) return null;
             return PopupMenuButton<VoidCallback>(
+              tooltip: 'Options for ${nameOf(member)}',
               onSelected: (action) => action(),
               itemBuilder: (_) => [
                 PopupMenuItem(
@@ -328,7 +336,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
             children: [
               if (group != null)
                 ListTile(
-                  leading: const Icon(Icons.people),
+                  leading: const Icon(Icons.group_outlined),
                   title: Text(
                     isOut
                         ? groupOutText(left: left)
@@ -349,27 +357,28 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                   ),
                 ),
               if (stuck)
-                const ListTile(
-                  leading: Icon(Icons.warning, color: Colors.orange),
-                  title: Text(
+                ListTile(
+                  leading: Icon(
+                    Icons.warning_amber_outlined,
+                    color: AppColors.of(context).attention,
+                  ),
+                  title: const Text(
                     'This group is too large for the last change. New '
                     'messages no longer reach the other members. Removing a '
                     'member may help; otherwise create a new group with up to '
                     '$maxNewGroupMembers members.',
                   ),
                 ),
-              const Divider(),
+              const SectionTitle('Members'),
               // Out of the group, the own entry may still be listed.
               for (final member in members.where(
                 (m) => !isOut || m.memberId != group?.myMemberId,
               ))
                 ListTile(
-                  leading: CircleAvatar(
-                    child: Text(
-                      nameOf(member).isNotEmpty
-                          ? nameOf(member)[0].toUpperCase()
-                          : '?',
-                    ),
+                  leading: ChatAvatar(
+                    conversationId: member.memberId,
+                    label: nameOf(member),
+                    size: 44,
                   ),
                   title: Text(
                     member.memberId == group?.myMemberId
@@ -396,12 +405,12 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
               else
                 ListTile(
                   leading: Icon(
-                    isOut ? Icons.delete : Icons.logout,
-                    color: Colors.red,
+                    isOut ? Icons.delete_outline : Icons.logout,
+                    color: AppColors.of(context).error,
                   ),
                   title: Text(
                     isOut ? 'Delete group' : 'Leave group',
-                    style: const TextStyle(color: Colors.red),
+                    style: TextStyle(color: AppColors.of(context).error),
                   ),
                   onTap: () => _once(
                     () => isOut
@@ -454,15 +463,22 @@ class _RenameGroupDialogState extends State<_RenameGroupDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final nameError = GroupService.nameError(_controller.text.trim());
+    return ValueListenableBuilder(
+      valueListenable: _controller,
+      builder: (context, value, _) =>
+          _dialog(GroupService.nameError(value.text.trim())),
+    );
+  }
+
+  Widget _dialog(String? nameError) {
     return AlertDialog(
+      scrollable: true,
       title: const Text('Rename group'),
       content: TextField(
         controller: _controller,
         autofocus: true,
         maxLength: GroupService.maxNameLength,
         decoration: InputDecoration(errorText: nameError, errorMaxLines: 2),
-        onChanged: (_) => setState(() {}),
       ),
       actions: [
         TextButton(
