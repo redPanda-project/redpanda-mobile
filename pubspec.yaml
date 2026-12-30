@@ -77,6 +77,9 @@ flutter:
   assets:
     - assets/panda.png
 
+  shaders:
+    - shaders/aurora.frag
+
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
 

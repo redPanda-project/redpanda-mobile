@@ -13,6 +13,7 @@ import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/screens/contact/change_name_dialog.dart';
 import 'package:redpanda/screens/contact/new_contact_screen.dart';
+import 'package:redpanda/screens/contact/scan_view.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/screens/onboarding/onboarding_screen.dart';
 import 'package:redpanda/services/contact_code_service.dart';
@@ -29,6 +30,19 @@ class _UnsavableNames extends DriftChannelRepository {
   @override
   Future<void> setName(String conversationId, String name) async =>
       throw StateError('disk full');
+}
+
+/// Holds the storing of a scanned channel back.
+class _SlowAdds extends DriftChannelRepository {
+  _SlowAdds(super.db, this.gate);
+
+  final Future<void> gate;
+
+  @override
+  Future<bool> addChannel(Channel channel) async {
+    await gate;
+    return super.addChannel(channel);
+  }
 }
 
 void main() {
@@ -62,6 +76,10 @@ void main() {
               NewContactScreen(injectedCode: state.extra as String?),
         ),
         GoRoute(path: '/chat/:id', builder: (_, _) => const Text('chat')),
+        GoRoute(
+          path: '/channels/:id/words',
+          builder: (_, _) => const Text('words'),
+        ),
       ],
     );
   });
@@ -257,7 +275,12 @@ void main() {
     await tester.runAsync(
       () => db
           .update(db.channels)
-          .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+          .write(
+            const ChannelsCompanion(
+              counterpartOhId: Value('00'),
+              pairing: Value(null),
+            ),
+          ),
     );
     await pumpUntil(tester, find.text('Who scanned your code?'));
     await tester.enterText(find.byType(TextField), 'Ben');
@@ -376,6 +399,39 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('a scan done under another page is said, and the scanner '
+      'goes on', (tester) async {
+    Future<String> code(int seed) async => (await tester.runAsync(
+      () => Channel.fromSecret(
+        'Nora $seed',
+        List.filled(32, seed),
+        isCreator: false,
+      ),
+    ))!.toJson();
+    final first = await code(1);
+    final second = await code(2);
+    final gate = Completer<void>();
+    await pumpApp(tester, channels: _SlowAdds(db, gate.future));
+    unawaited(router.push('/join', extra: first));
+    await pumpUntil(tester, find.byType(ScanView));
+    await tester.pump(const Duration(seconds: 1));
+    unawaited(
+      showDialog<void>(
+        context: router.routerDelegate.navigatorKey.currentContext!,
+        builder: (_) => const AlertDialog(title: Text('over it')),
+      ),
+    );
+    gate.complete();
+    await pumpUntil(tester, find.text('Nora 1 added'));
+    expect(find.text('words'), findsNothing);
+    Navigator.of(tester.element(find.text('over it'))).pop();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    tester.widget<ScanView>(find.byType(ScanView)).onCode(second);
+    await pumpUntil(tester, find.text('words'));
+    await unmount(tester);
+  });
+
   testWidgets('the own code is refused', (tester) async {
     final code = (await tester.runAsync(() async {
       await pumpApp(tester);
@@ -412,7 +468,12 @@ void main() {
     await tester.runAsync(
       () => db
           .update(db.channels)
-          .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+          .write(
+            const ChannelsCompanion(
+              counterpartOhId: Value('00'),
+              pairing: Value(null),
+            ),
+          ),
     );
     await pumpUntil(tester, find.text('Who scanned your code?'));
     expect(
@@ -480,7 +541,12 @@ void main() {
     await tester.runAsync(
       () => db
           .update(db.channels)
-          .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+          .write(
+            const ChannelsCompanion(
+              counterpartOhId: Value('00'),
+              pairing: Value(null),
+            ),
+          ),
     );
     await pumpUntil(tester, find.text('Who scanned your code?'));
     final other = (await tester.runAsync(

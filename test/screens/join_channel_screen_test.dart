@@ -26,6 +26,10 @@ void main() {
       routes: [
         GoRoute(path: '/', builder: (_, _) => const Text('home')),
         GoRoute(
+          path: '/channels/:id/words',
+          builder: (_, _) => const Text('words'),
+        ),
+        GoRoute(
           path: '/channels/join',
           builder: (_, state) =>
               NewContactScreen(injectedCode: state.extra as String?),
@@ -88,10 +92,14 @@ void main() {
 
     await pumpUntil(
       tester,
-      () => find.text('home').evaluate().isNotEmpty,
-      'join navigated back home',
+      () => find.text('words').evaluate().isNotEmpty,
+      'join led to the words',
     );
-
+    // The page of the words took the place of the scanner.
+    await tester.pump(const Duration(seconds: 1));
+    router.pop();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
     expect(find.text('home'), findsOneWidget);
     final rows = (await tester.runAsync(() => db.select(db.channels).get()))!;
     expect(rows.map((r) => r.conversationId), [channel.id]);

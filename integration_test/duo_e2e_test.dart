@@ -224,6 +224,37 @@ ProviderContainer containerOf(WidgetTester tester) {
   );
 }
 
+/// Passes the page with the words: both sides show the same ones, compared
+/// over the rendezvous directory, and both say so.
+Future<void> compareWords(WidgetTester tester) async {
+  final words = find.byKey(const Key('pairing-words'));
+  if (!await pumpUntilVisible(
+    tester,
+    words,
+    timeout: const Duration(minutes: 5),
+    what: 'the words to compare',
+  )) {
+    throw StateError('the words never appeared');
+  }
+  final mine = tester.widget<Text>(words).data!;
+  writeAtomically('${role}_words', mine);
+  final other = role == 'alice' ? 'bob' : 'alice';
+  final theirs = await waitForFile(
+    tester,
+    '${other}_words',
+    timeout: const Duration(minutes: 6),
+  );
+  if (theirs != mine) {
+    throw StateError('different words: "$mine" here, "$theirs" there');
+  }
+  final yes = find.text('Yes, the same');
+  await tester.ensureVisible(yes);
+  await pumpFor(tester, const Duration(seconds: 1));
+  await tester.tap(yes);
+  await tester.pump();
+  log('words compared');
+}
+
 Future<void> runAlice(WidgetTester tester) async {
   await completeOnboarding(tester, 'Alice');
 
@@ -310,7 +341,8 @@ Future<void> runAlice(WidgetTester tester) async {
         ratchetState: row.ratchetState,
       );
 
-  // Somebody used the code: the page asks who it was.
+  // Somebody used the code: the words, then the question who it was.
+  await compareWords(tester);
   if (!await pumpUntilVisible(
     tester,
     find.text('Who scanned your code?'),
@@ -417,6 +449,11 @@ Future<void> runBob(WidgetTester tester) async {
   writeAtomically('bob_qr.json', channel.toJson());
   writeAtomically('bob_oh.json', ownDesc.toJson());
   log('own QR + OH exported');
+
+  await tester.tap(find.byTooltip('More'));
+  await pumpFor(tester, const Duration(seconds: 1));
+  await tester.tap(find.text('Compare words'));
+  await compareWords(tester);
 
   if (!await pumpUntilVisible(
     tester,

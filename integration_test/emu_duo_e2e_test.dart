@@ -45,6 +45,7 @@ import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/screens/contact/new_contact_screen.dart';
+import 'package:redpanda/screens/pairing/words_screen.dart';
 import 'package:redpanda/services/field_logging.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -483,6 +484,37 @@ ProviderContainer containerOf(WidgetTester tester) {
   );
 }
 
+/// Passes the page with the words: both phones show the same ones, compared
+/// over the coord server, and both say so.
+Future<void> compareWords(WidgetTester tester) async {
+  final words = find.byKey(const Key('pairing-words'));
+  if (!await pumpUntilVisible(
+    tester,
+    words,
+    timeout: const Duration(minutes: 5),
+    what: 'the words to compare',
+  )) {
+    throw StateError('the words never appeared');
+  }
+  final mine = tester.widget<Text>(words).data!;
+  await kvPut('${role}_words', mine);
+  final other = role == 'alice' ? 'bob' : 'alice';
+  final theirs = await waitForKv(
+    tester,
+    '${other}_words',
+    timeout: const Duration(minutes: 6),
+  );
+  if (theirs != mine) {
+    throw StateError('different words: "$mine" here, "$theirs" there');
+  }
+  final yes = find.text('Yes, the same');
+  await tester.ensureVisible(yes);
+  await pumpFor(tester, const Duration(seconds: 1));
+  await tester.tap(yes);
+  await tester.pump();
+  log('words compared');
+}
+
 // ---------------------------------------------------------------------------
 // Roles
 // ---------------------------------------------------------------------------
@@ -548,7 +580,8 @@ Future<void> runAlice(WidgetTester tester) async {
   await attachCounterpartOh(container, myChannel.id, desc);
   log('Bob OH imported: ${desc.serverEndpoint}');
 
-  // Somebody used the code: the page asks who it was.
+  // Somebody used the code: the words, then the question who it was.
+  await compareWords(tester);
   if (!await pumpUntilVisible(
     tester,
     find.text('Who scanned your code?'),
@@ -676,18 +709,15 @@ Future<void> runBob(WidgetTester tester) async {
   GoRouter.of(
     tester.element(find.text('Add your first contact')),
   ).push('/channels/join', extra: aliceQr);
-  // Done = the screen has navigated back home itself (context.go('/') after
-  // registerChannel) AND the tile is there. The tile alone is not enough: it
-  // can appear on the still-onstage home route during the push transition,
-  // before the handler finished — a later go('/') would then pop the chat.
+  // Done = the page with the words has taken the screen's place.
   final joinScreen = find.byType(NewContactScreen, skipOffstage: false);
   if (!await pumpUntil(
     tester,
     () =>
         joinScreen.evaluate().isEmpty &&
-        find.byKey(ValueKey('chat-row-$chatLabel')).evaluate().isNotEmpty,
+        find.byType(WordsScreen).evaluate().isNotEmpty,
     timeout: const Duration(seconds: 90),
-    what: 'join screen done + channel tile on home',
+    what: 'join screen replaced by the words page',
   )) {
     dumpVisibleTexts(tester);
     throw StateError('join via NewContactScreen never completed');
@@ -695,19 +725,6 @@ Future<void> runBob(WidgetTester tester) async {
   final container = containerOf(tester);
   final channelId = (await Channel.fromJson(aliceQr)).id;
   log('joined channel from Alice QR via NewContactScreen');
-  // The screen's "Joined channel" snackbar lives on the root
-  // ScaffoldMessenger and outlasts the route: for ~4 s it covers the chat's
-  // send button, and a tap there is silently swallowed (first T140 gate run:
-  // s2-02 never left Bob). Let it run out, as a user would.
-  if (!await pumpUntil(
-    tester,
-    () => find.byType(SnackBar).evaluate().isEmpty,
-    timeout: const Duration(seconds: 20),
-    what: 'join snackbar dismissed',
-  )) {
-    throw StateError('join snackbar never went away');
-  }
-
   // QR v4 carries only the secret; Alice's OH arrives out of band (stands in
   // for the rendezvous DHT) and is attached as the counterpart descriptor.
   await attachCounterpartOh(
@@ -715,8 +732,6 @@ Future<void> runBob(WidgetTester tester) async {
     channelId,
     OHDescriptor.fromJson(aliceOhJson),
   );
-
-  await openChat(tester);
 
   // Wait until the client is actually connected — attempting an OH
   // registration earlier just burns node-side rate-limit budget
@@ -787,6 +802,16 @@ Future<void> runBob(WidgetTester tester) async {
   await kvPut('bob_qr', channel.toJson());
   await kvPut('bob_oh', ownDesc.toJson());
   log('own QR exported');
+
+  await compareWords(tester);
+  if (!await pumpUntilVisible(
+    tester,
+    find.byTooltip('Send'),
+    timeout: const Duration(seconds: 60),
+    what: 'chat after comparing',
+  )) {
+    throw StateError('chat screen never appeared');
+  }
 
   // --- S1 ---
   await awaitChatMessage(

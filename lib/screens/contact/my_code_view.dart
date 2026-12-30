@@ -8,8 +8,9 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
-import 'package:redpanda/screens/contact/change_name_dialog.dart';
+import 'package:redpanda/screens/contact/contact_name_prompt.dart';
 import 'package:redpanda/services/contact_code_service.dart';
+import 'package:redpanda/services/pairing_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/panda_page.dart';
@@ -17,18 +18,21 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// Our code; once somebody has used it, the question who that was.
 class MyCodeView extends ConsumerStatefulWidget {
-  const MyCodeView({super.key});
+  /// Whether this is what the page shows.
+  final bool shown;
+
+  const MyCodeView({super.key, this.shown = true});
 
   @override
   ConsumerState<MyCodeView> createState() => _MyCodeViewState();
 }
 
 class _MyCodeViewState extends ConsumerState<MyCodeView> {
-  final _name = TextEditingController();
   Channel? _channel;
   String? _qrData;
   bool _ready = false;
   bool _used = false;
+  bool _askName = false;
   bool _failed = false;
   StreamSubscription<bool>? _usedSubscription;
   StreamSubscription<bool>? _readySubscription;
@@ -65,7 +69,7 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
         _qrData = contactCode(ownName, HEX.encode(channel.channelSecret));
       });
       _usedSubscription = channels.watchCodeUsed(channel.id).listen((used) {
-        if (used && !_used && mounted) setState(() => _used = true);
+        if (used && !_used && mounted) unawaited(_onUsed(channel.id));
       });
       _readySubscription = handles.watchHasMailbox(channel.id).listen((ready) {
         if (mounted) setState(() => _ready = ready);
@@ -90,23 +94,24 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
     await ref.read(contactCodeServiceProvider).ensureMailbox(channel.id);
   }
 
-  Future<void> _save() async {
-    final name = _name.text.trim();
-    if (name.isEmpty) return;
-    final id = _channel!.id;
+  /// On to the words if this is still being looked at, else the name.
+  Future<void> _onUsed(String id) async {
+    _used = true;
+    var compare = false;
     try {
-      await ref.read(channelRepositoryProvider).setName(id, name);
+      final view = await ref.read(pairingServiceProvider).watch(id).first;
+      compare = view is! PairingNone;
     } catch (e) {
-      // The text of a database error carries the name.
-      debugPrint('Saving the name failed: ${e.runtimeType}');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not save the name.')),
-        );
-      }
-      return;
+      debugPrint('Reading the comparison failed (${e.runtimeType})');
     }
-    if (mounted) context.pushReplacement('/chat/$id');
+    if (!mounted) return;
+    if (compare &&
+        widget.shown &&
+        (ModalRoute.of(context)?.isCurrent ?? true)) {
+      context.pushReplacement('/channels/$id/words');
+    } else {
+      setState(() => _askName = true);
+    }
   }
 
   @override
@@ -114,7 +119,6 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
     _retry?.cancel();
     unawaited(_usedSubscription?.cancel());
     unawaited(_readySubscription?.cancel());
-    _name.dispose();
     super.dispose();
   }
 
@@ -128,7 +132,12 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
     });
     final colors = AppColors.of(context);
     final data = _qrData;
-    if (_used) return _namePrompt(colors);
+    if (_askName) {
+      return ContactNamePrompt(
+        conversationId: _channel!.id,
+        onSaved: () => context.pushReplacement('/chat/${_channel!.id}'),
+      );
+    }
     if (data == null) {
       return Center(
         child: _failed
@@ -235,37 +244,6 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
           ),
         );
       },
-    );
-  }
-
-  Widget _namePrompt(AppColors colors) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SheetTitle('Who scanned your code?'),
-          const SizedBox(height: 20),
-          TextField(
-            controller: _name,
-            autofocus: true,
-            maxLength: maxContactNameLength,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-              labelText: 'Name of your contact',
-            ),
-            onSubmitted: (_) => _save(),
-          ),
-          const SizedBox(height: 12),
-          ValueListenableBuilder(
-            valueListenable: _name,
-            builder: (_, value, _) => FilledButton(
-              onPressed: value.text.trim().isEmpty ? null : _save,
-              child: const Text('Save'),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

@@ -57,6 +57,8 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
   Future<void> _processCode(String code) async {
     // One at a time: the camera reports a code many times a second.
     if (_isProcessing || code == _refused) return;
+    // Nothing is opened over another page.
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
     _isProcessing = true;
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -91,16 +93,20 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
             .ensureOwnDescriptor(ref.read(redPandaClientProvider), channel.id),
       );
 
-      if (mounted) {
-        messenger.hideCurrentSnackBar();
+      messenger.hideCurrentSnackBar();
+      if (isNewChannel &&
+          mounted &&
+          (ModalRoute.of(context)?.isCurrent ?? true)) {
+        context.pushReplacement('/channels/${channel.id}/words');
+      } else if (isNewChannel) {
+        // Left or covered meanwhile: only said, and ready for the next code.
         messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              isNewChannel
-                  ? '${channel.label} added'
-                  : 'You already have this contact',
-            ),
-          ),
+          SnackBar(content: Text('${channel.label} added')),
+        );
+        _isProcessing = false;
+      } else if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('You already have this contact')),
         );
         context.go('/');
       }
@@ -207,7 +213,9 @@ class _MyCodeOnceShownState extends State<_MyCodeOnceShown> {
   @override
   Widget build(BuildContext context) {
     _wasShown = _wasShown || widget.shown;
-    return _wasShown ? const MyCodeView() : const SizedBox.shrink();
+    return _wasShown
+        ? MyCodeView(shown: widget.shown)
+        : const SizedBox.shrink();
   }
 }
 
