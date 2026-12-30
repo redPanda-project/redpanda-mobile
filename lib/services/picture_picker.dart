@@ -20,43 +20,46 @@ class PicturePickException implements Exception {
 
 /// Takes a picture with the camera or lets the user choose one.
 ///
-/// On Android and iOS the plugin hands over a copy in the app's own cache or
-/// temp directory, which is deleted once read. A file anywhere else is never
-/// touched.
+/// On Android and iOS the plugin works with copies in the app's own cache or
+/// temp directory. They carry the metadata of the photo, so every call removes
+/// all of them at its end, also those of an earlier call that was cancelled,
+/// failed or was cut off with the app.
 class PicturePicker {
   PicturePicker({
     ImagePicker? picker,
     bool? android,
-    bool? handsOverCopies,
-    Future<List<Directory>> Function()? ownDirectories,
+    Future<Directory?> Function()? copies,
   }) : _picker = picker ?? ImagePicker(),
        _android = android ?? Platform.isAndroid,
-       // The desktop plugins return the user's own file.
-       _handsOverCopies =
-           handsOverCopies ?? (Platform.isAndroid || Platform.isIOS),
-       _ownDirectories = ownDirectories ?? _appDirectories;
+       _copies = copies ?? _copiesDirectory;
 
   final ImagePicker _picker;
   final bool _android;
-  final bool _handsOverCopies;
-  final Future<List<Directory>> Function() _ownDirectories;
+  final Future<Directory?> Function() _copies;
 
-  static Future<List<Directory>> _appDirectories() async => [
-    // Android: the cache directory, where the plugin writes.
-    await getTemporaryDirectory(),
-    // iOS: the plugin writes to NSTemporaryDirectory, not to Caches.
-    if (Platform.isIOS) Directory.systemTemp,
-  ];
+  /// Where the plugin puts its copies, or null on the desktop, where it hands
+  /// over the user's own file.
+  static Future<Directory?> _copiesDirectory() async {
+    if (Platform.isAndroid) return getTemporaryDirectory();
+    if (Platform.isIOS) return Directory.systemTemp;
+    return null;
+  }
+
+  /// The names the plugin gives: a random id as a folder or in front of
+  /// ".jpg" on Android, "image_picker_..." on iOS.
+  static final RegExp _copyName = RegExp(
+    r'^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(-?\d+\.jpg)?$|image_picker_)',
+  );
 
   /// The picture's bytes, or null if the user cancelled.
   Future<Uint8List?> pick(ImageSource source) => _guard(() async {
     // No size limit here: if the Android plugin scales, it leaves the full copy
-    // with all its metadata in the cache and does not tell us where.
+    // behind as well.
     final file = await _picker.pickImage(
       source: source,
       requestFullMetadata: false,
     );
-    return file == null ? null : _consume(file);
+    return file?.readAsBytes();
   });
 
   /// Android may end the app while the camera or the gallery is open. This
@@ -67,15 +70,17 @@ class PicturePicker {
       final response = await _picker.retrieveLostData();
       final error = response.exception;
       if (error != null) throw error;
-      final file = response.file;
-      return file == null ? null : _consume(file);
+      return response.file?.readAsBytes();
     });
   }
 
   Future<Uint8List?> _guard(Future<Uint8List?> Function() action) async {
+    var ended = true;
     try {
       return await action();
     } on PlatformException catch (e) {
+      // Another call is still open and needs its copy.
+      ended = e.code != 'already_active';
       // camera_access_denied, camera_access_restricted, photo_access_denied...
       throw PicturePickException(
         e.code.contains('access')
@@ -85,31 +90,26 @@ class PicturePicker {
     } catch (_) {
       // Dropped: the message may contain a path.
       throw const PicturePickException(PicturePickFailure.failed);
-    }
-  }
-
-  Future<Uint8List> _consume(XFile file) async {
-    try {
-      return await file.readAsBytes();
     } finally {
-      await _deleteCopy(file.path);
+      if (ended) await _removeCopies();
     }
   }
 
-  Future<void> _deleteCopy(String path) async {
-    if (!_handsOverCopies) return;
+  Future<void> _removeCopies() async {
     try {
-      // Links are resolved first, so that only the real place counts.
-      final file = await File(path).resolveSymbolicLinks();
-      for (final directory in await _ownDirectories()) {
-        final root = await directory.resolveSymbolicLinks();
-        if (file.startsWith('$root${Platform.pathSeparator}')) {
-          await File(file).delete();
-          return;
+      final directory = await _copies();
+      if (directory == null) return;
+      await for (final entry in directory.list(followLinks: false)) {
+        final name = entry.path.split(Platform.pathSeparator).last;
+        if (!_copyName.hasMatch(name)) continue;
+        try {
+          await entry.delete(recursive: true);
+        } on FileSystemException {
+          // The next call tries again.
         }
       }
-    } on FileSystemException {
-      // The system empties these directories on its own.
+    } catch (_) {
+      // Must not hide the picture or the error of the call itself.
     }
   }
 }

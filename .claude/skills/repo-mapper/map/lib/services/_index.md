@@ -24,6 +24,6 @@
 
 * 📄 **picture_preparation.dart** — `preparePicture`: neues JPEG bis `maxPictureBytes` aus den nackten Bildpunkten (ohne Metadaten).
 
-* 📄 **picture_picker.dart** — `PicturePicker`: Kamera oder Galerie, löscht die temporäre Kopie des Plugins.
+* 📄 **picture_picker.dart** — `PicturePicker`: Kamera oder Galerie, räumt danach die temporären Kopien des Plugins weg.
 
 * 📄 **gallery_saver.dart** — `GallerySaver`: Bild in die Galerie speichern (nur Hinzufügen-Recht).

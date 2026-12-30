@@ -31,6 +31,8 @@ const _secrets = [
   'MadeUpOwner',
 ];
 
+Uint8List _half(Uint8List bytes) => bytes.sublist(0, bytes.length ~/ 2);
+
 /// A JPEG with made-up device, time and GPS data.
 Uint8List _photo(img.Image image, {int orientation = 1}) {
   image.exif.imageIfd
@@ -168,8 +170,25 @@ void main() {
     _expectColor(result, 32, 10, (127, 127, 127));
   });
 
+  test('a small file with a huge size is refused', () async {
+    final huge = img.encodePng(
+      img.Image(
+        width: 8000,
+        height: 8000,
+        format: img.Format.uint1,
+        numChannels: 1,
+      ),
+    );
+    expect(huge.length, lessThan(200 * 1024));
+    await expectLater(
+      preparePicture(huge),
+      throwsA(isA<PictureUnreadableException>()),
+    );
+  });
+
   for (final (name, bytes) in [
     ('empty input', Uint8List(0)),
+    ('half a photo', _half(_photo(_quarters(400, 300)))),
     ('garbage', Uint8List.fromList(List.generate(2000, (i) => i * 31 % 251))),
     ('a cut off header', Uint8List.fromList([0xFF, 0xD8, 0xFF])),
   ]) {

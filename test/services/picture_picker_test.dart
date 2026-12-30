@@ -30,23 +30,23 @@ class _FakePicker extends Fake implements ImagePicker {
 }
 
 void main() {
-  late Directory base, cache, outside;
+  late Directory base, cache;
   late _FakePicker plugin;
 
   setUp(() {
     base = Directory.systemTemp.createTempSync('picker');
     cache = Directory('${base.path}/cache')..createSync();
-    outside = Directory('${base.path}/cache-not')..createSync();
     plugin = _FakePicker();
   });
   tearDown(() => base.deleteSync(recursive: true));
+
+  const id = '0b5f3f0e-7c1d-4a52-9d0e-2f6a1c9b8e77';
 
   PicturePicker picker({bool android = true, bool copies = true}) =>
       PicturePicker(
         picker: plugin,
         android: android,
-        handsOverCopies: copies,
-        ownDirectories: () async => [cache],
+        copies: () async => copies ? cache : null,
       );
 
   File write(String path) => File(path)
@@ -54,7 +54,7 @@ void main() {
     ..writeAsBytesSync([1, 2, 3]);
 
   test('returns the bytes and deletes the copy in the own cache', () async {
-    final copy = write('${cache.path}/uuid/photo.jpg');
+    final copy = write('${cache.path}/$id/photo.jpg');
     plugin.file = XFile(copy.path);
 
     final bytes = await picker().pick(ImageSource.camera);
@@ -64,31 +64,60 @@ void main() {
     expect(plugin.asked, (ImageSource.camera, null, null, false));
   });
 
-  test('never deletes a file outside the own directories', () async {
-    final original = write('${outside.path}/photo.jpg');
-    final dotted = write('${base.path}/other.jpg');
-    final linked = write('${outside.path}/linked.jpg');
-    Link('${cache.path}/link.jpg').createSync(linked.path);
+  test('removes what earlier calls left, and nothing else', () async {
+    final others = [
+      write('${base.path}/$id/photo.jpg'),
+      write('${cache.path}/photo.jpg'),
+      write('${cache.path}/other/$id/photo.jpg'),
+      write('${cache.path}/$id-notes.txt'),
+    ];
+    final target = write('${base.path}/linked/photo.jpg');
 
-    for (final path in [
-      original.path,
-      '${cache.path}/../other.jpg',
-      '${cache.path}/link.jpg',
+    for (final (ends, throws) in [
+      (() => plugin.file = null, false),
+      (() => plugin.error = PlatformException(code: 'no_camera'), true),
     ]) {
-      plugin.file = XFile(path);
-      expect(await picker().pick(ImageSource.gallery), isNotNull);
+      final left = [
+        write('${cache.path}/$id/IMG_1.jpg'),
+        write('${cache.path}/${id}8123456789.jpg'),
+        write('${cache.path}/image_picker_4711.jpg'),
+      ];
+      Link(
+        '${cache.path}/${id.replaceFirst('0', '1')}',
+      ).createSync(target.parent.path);
+      ends();
+      final call = picker().pick(ImageSource.gallery);
+      await (throws
+          ? expectLater(call, throwsA(isA<PicturePickException>()))
+          : call);
+
+      for (final file in left) {
+        expect(file.existsSync(), isFalse, reason: file.path);
+      }
     }
 
-    expect(original.existsSync(), isTrue);
-    expect(dotted.existsSync(), isTrue);
-    expect(linked.existsSync(), isTrue);
+    for (final file in [...others, target]) {
+      expect(file.existsSync(), isTrue, reason: file.path);
+    }
+  });
+
+  test('leaves the copy of a call that is still open', () async {
+    final copy = write('${cache.path}/${id}1.jpg');
+    plugin.error = PlatformException(code: 'already_active');
+
+    await expectLater(
+      picker().pick(ImageSource.camera),
+      throwsA(isA<PicturePickException>()),
+    );
+
+    expect(copy.existsSync(), isTrue);
   });
 
   test('deletes nothing where the plugin returns the original', () async {
-    final original = write('${cache.path}/photo.jpg');
+    final original = write('${cache.path}/$id/photo.jpg');
     plugin.file = XFile(original.path);
 
-    await picker(copies: false).pick(ImageSource.gallery);
+    expect(await picker(copies: false).pick(ImageSource.gallery), isNotNull);
 
     expect(original.existsSync(), isTrue);
   });
@@ -124,7 +153,7 @@ void main() {
   test('a picture chosen before Android ended the app', () async {
     expect(await picker().retrieveLost(), isNull);
 
-    final copy = write('${cache.path}/lost.jpg');
+    final copy = write('${cache.path}/$id/lost.jpg');
     plugin.lost = LostDataResponse(file: XFile(copy.path));
     expect(await picker(android: false).retrieveLost(), isNull);
     expect(await picker().retrieveLost(), [1, 2, 3]);

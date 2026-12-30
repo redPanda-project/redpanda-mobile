@@ -8,6 +8,10 @@ import 'package:image/image.dart' as img;
 /// Upper limit for the JPEG a chat picture is sent as.
 const int maxPictureBytes = 50 * 1024;
 
+/// Only JPEG is scaled while it is decoded. Everything else is held in full
+/// first, so a small file with a huge size could take all the memory.
+const int _maxPixelsInFull = 50 * 1000 * 1000;
+
 const List<int> _sides = [1280, 960, 720, 480, 360, 240];
 const List<int> _qualities = [80, 70, 60, 50, 40];
 
@@ -40,11 +44,16 @@ Future<Uint8List> preparePicture(Uint8List original) async {
 /// The premultiplied RGBA pixels, upright, no side above the largest of
 /// [_sides].
 Future<(Uint8List, int, int)> _decode(Uint8List original) async {
+  final isJpeg =
+      original.length > 2 && original[0] == 0xff && original[1] == 0xd8;
   final buffer = await ui.ImmutableBuffer.fromUint8List(original);
   // Takes over the buffer and disposes it.
   final codec = await ui.instantiateImageCodecWithSize(
     buffer,
     getTargetSize: (width, height) {
+      if (!isJpeg && width * height > _maxPixelsInFull) {
+        throw const PictureUnreadableException();
+      }
       final longer = max(width, height);
       if (longer <= _sides.first) return const ui.TargetImageSize();
       final scale = _sides.first / longer;
