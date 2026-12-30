@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:hex/hex.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/screens/contact/change_name_dialog.dart';
 import 'package:redpanda/services/contact_code_service.dart';
@@ -30,27 +31,43 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
   bool _used = false;
   bool _failed = false;
   StreamSubscription<bool>? _usedSubscription;
+  StreamSubscription<bool>? _readySubscription;
+  Timer? _retry;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_open());
+    unawaited(_open(ref.read(contactCodeServiceProvider).openCode));
+    // A failed registration says nothing and no event may follow.
+    _retry = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (ref.read(connectionStatusProvider).value ==
+          ConnectionStatus.connected) {
+        unawaited(_ensureMailbox());
+      }
+    });
   }
 
-  Future<void> _open() async {
-    final codes = ref.read(contactCodeServiceProvider);
+  /// Shows the code [make] gives.
+  Future<void> _open(Future<Channel> Function() make) async {
+    final handles = ref.read(outboundHandleRepositoryProvider);
     final channels = ref.read(channelRepositoryProvider);
     final profile = ref.read(profileRepositoryProvider);
     try {
-      final channel = await codes.openCode();
+      final channel = await make();
       final ownName = await profile.ownName();
       if (!mounted) return;
+      unawaited(_usedSubscription?.cancel());
+      unawaited(_readySubscription?.cancel());
       setState(() {
+        _ready = false;
         _channel = channel;
         _qrData = contactCode(ownName, HEX.encode(channel.channelSecret));
       });
       _usedSubscription = channels.watchCodeUsed(channel.id).listen((used) {
         if (used && !_used && mounted) setState(() => _used = true);
+      });
+      _readySubscription = handles.watchHasMailbox(channel.id).listen((ready) {
+        if (mounted) setState(() => _ready = ready);
       });
       await _ensureMailbox();
     } catch (e) {
@@ -62,10 +79,7 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
   Future<void> _ensureMailbox() async {
     final channel = _channel;
     if (channel == null || _ready) return;
-    final ready = await ref
-        .read(contactCodeServiceProvider)
-        .ensureMailbox(channel.id);
-    if (ready && mounted) setState(() => _ready = true);
+    await ref.read(contactCodeServiceProvider).ensureMailbox(channel.id);
   }
 
   Future<void> _save() async {
@@ -78,7 +92,9 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
 
   @override
   void dispose() {
+    _retry?.cancel();
     unawaited(_usedSubscription?.cancel());
+    unawaited(_readySubscription?.cancel());
     _name.dispose();
     super.dispose();
   }
@@ -177,7 +193,19 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
                     ),
                 ],
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 12),
+              Text(
+                'Already shown it to someone else?',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 15, color: colors.soft),
+              ),
+              TextButton(
+                onPressed: () => unawaited(
+                  _open(ref.read(contactCodeServiceProvider).newCode),
+                ),
+                child: const Text('New code'),
+              ),
+              const SizedBox(height: 10),
               Text(
                 'Show it only to the person you want to chat with. '
                 'The code is for one contact.',

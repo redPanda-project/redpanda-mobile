@@ -106,6 +106,34 @@ void main() {
     expect((await service.openCode()).id, isNot(second.id));
   });
 
+  test('a new code replaces the shown one; the old one still counts', () async {
+    final service = newService();
+    final first = await service.openCode();
+    final second = await service.newCode();
+    expect(second.id, isNot(first.id));
+    expect((await service.openCode()).id, second.id);
+    expect(await channels.watchUnusedCodes().first, {first.id, second.id});
+  });
+
+  test('a code older than seven days is not shown again', () async {
+    final service = newService();
+    final first = await service.openCode();
+    Future<void> createdAt(Duration age) => db
+        .update(db.channels)
+        .write(
+          ChannelsCompanion(lastSeen: Value(DateTime.now().subtract(age))),
+        );
+
+    // A clock set back.
+    await createdAt(const Duration(days: -30));
+    expect((await service.openCode()).id, first.id);
+    await createdAt(const Duration(days: 6));
+    expect((await service.openCode()).id, first.id);
+    await createdAt(const Duration(days: 8));
+    expect((await service.openCode()).id, isNot(first.id));
+    expect(await channels.watchUnusedCodes().first, contains(first.id));
+  });
+
   test('a channel of an earlier version is never reused', () async {
     final old = await Channel.generate('Mia');
     await channels.addChannel(old);
@@ -127,5 +155,8 @@ void main() {
   test('the code carries the own name', () {
     final code = jsonDecode(contactCode('Nora', 'ab')) as Map<String, dynamic>;
     expect(code, {'v': 4, 'l': 'Nora', 'sk': 'ab'});
+    // A longer name stored by an earlier version is cut.
+    final long = jsonDecode(contactCode('a' * 40, 'ab')) as Map;
+    expect(long['l'], 'a' * 16);
   });
 }

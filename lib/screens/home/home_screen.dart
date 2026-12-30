@@ -37,8 +37,17 @@ class HomeScreen extends ConsumerWidget {
     ref.watch(
       healthTickProvider.select((_) => DateUtils.dateOnly(DateTime.now())),
     );
+    // Not while loading with nothing known yet: it would show and leave again.
+    final hasSomething =
+        (channelsAsync.value?.isNotEmpty ?? false) ||
+        (invites.value?.isNotEmpty ?? false) ||
+        (groups.value?.isNotEmpty ?? false) ||
+        channelsAsync.hasError ||
+        invites.hasError ||
+        groups.hasError;
     final colors = AppColors.of(context);
 
+    if (isEmpty) return const Scaffold(body: FirstContact());
     return Scaffold(
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -48,27 +57,24 @@ class HomeScreen extends ConsumerWidget {
             child: SafeArea(
               top: false,
               bottom: false,
-              child: isEmpty
-                  ? const FirstContact()
-                  : channelsAsync.when(
-                      data: (channels) => _ChatList(channels),
-                      loading: () =>
-                          const Center(child: CircularProgressIndicator()),
-                      error: (err, stack) {
-                        debugPrint('Loading the chats failed: $err');
-                        return Center(
-                          child: Text(
-                            'Could not load your chats.',
-                            style: TextStyle(color: colors.ink),
-                          ),
-                        );
-                      },
+              child: channelsAsync.when(
+                data: (channels) => _ChatList(channels),
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (err, stack) {
+                  debugPrint('Loading the chats failed: $err');
+                  return Center(
+                    child: Text(
+                      'Could not load your chats.',
+                      style: TextStyle(color: colors.ink),
                     ),
+                  );
+                },
+              ),
             ),
           ),
         ],
       ),
-      floatingActionButton: loaded && !isEmpty ? const NewChatButton() : null,
+      floatingActionButton: hasSomething ? const NewChatButton() : null,
     );
   }
 }

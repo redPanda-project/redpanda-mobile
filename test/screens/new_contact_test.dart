@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/screens/contact/new_contact_screen.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
@@ -13,6 +14,7 @@ import 'package:redpanda/screens/onboarding/onboarding_screen.dart';
 import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
@@ -161,6 +163,152 @@ void main() {
           .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
     );
     await pumpUntil(tester, find.text('New contact'));
+    await unmount(tester);
+  });
+
+  testWidgets('a replaced code which is used turns up; the page does not '
+      'ask for its name', (tester) async {
+    router.go('/code');
+    await pumpApp(tester);
+    await pumpUntil(tester, find.text('New code'));
+    Future<List<ChannelRow>> rows() async =>
+        (await tester.runAsync(() => db.select(db.channels).get()))!;
+    final first = (await rows()).single.conversationId;
+
+    await tester.ensureVisible(find.text('New code'));
+    await tester.pump();
+    await tester.tap(find.text('New code'));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(await rows(), hasLength(2));
+
+    await tester.runAsync(
+      () =>
+          (db.update(db.channels)..where((t) => t.conversationId.equals(first)))
+              .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+    );
+    router.go('/');
+    await pumpUntil(tester, find.text('New contact'));
+    expect(find.text('Who scanned your code?'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('the replaced code being used leaves the newer one shown', (
+    tester,
+  ) async {
+    router.go('/code');
+    await pumpApp(tester);
+    await pumpUntil(tester, find.text('New code'));
+    final first = (await tester.runAsync(
+      () => db.select(db.channels).getSingle(),
+    ))!.conversationId;
+    await tester.ensureVisible(find.text('New code'));
+    await tester.pump();
+    await tester.tap(find.text('New code'));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.runAsync(
+      () =>
+          (db.update(db.channels)..where((t) => t.conversationId.equals(first)))
+              .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Who scanned your code?'), findsNothing);
+    expect(find.text('New code'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  Future<OHRegistration> registration(String? channelId) async {
+    final keypair = await OHKeypair.generate();
+    return OHRegistration(
+      ohId: OHRegistration.idFor(keypair.publicKeyBytes, protocol24: false),
+      keypair: keypair,
+      expiresAtMs: DateTime.now()
+          .add(const Duration(days: 7))
+          .millisecondsSinceEpoch,
+      channelId: channelId,
+      serverEndpoint: 'localhost:59558',
+    );
+  }
+
+  testWidgets('the code is ready once a mailbox is stored', (tester) async {
+    router.go('/code');
+    await pumpApp(tester);
+    await pumpUntil(tester, find.text('Getting your code ready…'));
+    await tester.runAsync(() async {
+      final channel = await db.select(db.channels).getSingle();
+      await OutboundHandleRepository(
+        db,
+      ).save(await registration(channel.conversationId));
+    });
+    await pumpUntil(tester, find.text('Let your contact scan this'));
+    await unmount(tester);
+  });
+
+  testWidgets('a failed registration is tried again while the page is open', (
+    tester,
+  ) async {
+    router.go('/code');
+    await pumpApp(tester);
+    await pumpUntil(tester, find.text('Getting your code ready…'));
+    client.ohRegistrationFactory = registration;
+    await tester.pump(const Duration(seconds: 11));
+    await pumpUntil(tester, find.text('Let your contact scan this'));
+    await unmount(tester);
+  });
+
+  testWidgets('back from the settings, a refused camera is tried again', (
+    tester,
+  ) async {
+    var asked = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('dev.steenbakker.mobile_scanner/scanner/method'),
+      (call) async {
+        if (call.method == 'state') return 0;
+        if (call.method == 'request') {
+          asked++;
+          return false;
+        }
+        return null;
+      },
+    );
+    router.go('/join');
+    await pumpApp(tester);
+    await pumpUntil(tester, find.textContaining('Allow the camera'));
+    expect(asked, 1);
+
+    Future<void> go(List<AppLifecycleState> states) async {
+      for (final state in states) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    // The question for the permission itself only makes the app inactive.
+    await go([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    expect(asked, 1);
+    await go([
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
+    expect(asked, 2);
     await unmount(tester);
   });
 

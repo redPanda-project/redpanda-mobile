@@ -15,8 +15,12 @@ class ScanView extends StatefulWidget {
   State<ScanView> createState() => _ScanViewState();
 }
 
-class _ScanViewState extends State<ScanView> {
+class _ScanViewState extends State<ScanView> with WidgetsBindingObserver {
   MobileScannerController? _controller;
+
+  /// The app was left, as for a visit to the settings of the phone. The
+  /// question for the permission does not count: it would be asked again.
+  bool _wasHidden = false;
 
   @override
   void initState() {
@@ -24,16 +28,37 @@ class _ScanViewState extends State<ScanView> {
     if (!widget.useCamera) return;
     // Started here and not by the scanner widget: left again at once (the
     // other side of the switch), its start would fail uncaught.
-    final controller = _controller = MobileScannerController(autoStart: false);
+    _controller = MobileScannerController(autoStart: false);
+    WidgetsBinding.instance.addObserver(this);
+    _start();
+  }
+
+  void _start() {
     unawaited(
-      controller.start().catchError((Object e) {
+      _controller!.start().catchError((Object e) {
         debugPrint('Starting the camera failed (${e.runtimeType})');
       }),
     );
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _wasHidden = true;
+    } else if (state == AppLifecycleState.resumed && _wasHidden) {
+      _wasHidden = false;
+      // The permission may have been given meanwhile.
+      if (_controller?.value.error?.errorCode ==
+          MobileScannerErrorCode.permissionDenied) {
+        _start();
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller?.dispose();
     super.dispose();
   }
@@ -55,48 +80,52 @@ class _ScanViewState extends State<ScanView> {
         final side = (constraints.maxWidth - 96).clamp(0.0, 280.0);
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
-          child: Column(
-            children: [
-              CustomPaint(
-                foregroundPainter: _Corners(AppColors.of(context).brand),
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(32),
-                    child: ColoredBox(
-                      color: AppColors.scanBox,
-                      child: SizedBox.square(
-                        dimension: side,
-                        child: controller == null
-                            ? const Center(child: CircularProgressIndicator())
-                            : MobileScanner(
-                                controller: controller,
-                                onDetect: _onDetect,
-                                errorBuilder: (context, error) =>
-                                    _CameraError(error),
-                              ),
+          // Full width: the column would be as narrow as its widest child.
+          child: SizedBox(
+            width: double.infinity,
+            child: Column(
+              children: [
+                CustomPaint(
+                  foregroundPainter: _Corners(AppColors.of(context).brand),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(32),
+                      child: ColoredBox(
+                        color: AppColors.scanBox,
+                        child: SizedBox.square(
+                          dimension: side,
+                          child: controller == null
+                              ? const Center(child: CircularProgressIndicator())
+                              : MobileScanner(
+                                  controller: controller,
+                                  onDetect: _onDetect,
+                                  errorBuilder: (context, error) =>
+                                      _CameraError(error),
+                                ),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 32),
-              const Text(
-                'Point at your contact’s code',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.onContact,
+                const SizedBox(height: 32),
+                const Text(
+                  'Point at your contact’s code',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.onContact,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'They find it under plus, Show my code',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 15, color: AppColors.onScanSoft),
-              ),
-            ],
+                const SizedBox(height: 6),
+                const Text(
+                  'They find it under plus, Show my code',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 15, color: AppColors.onScanSoft),
+                ),
+              ],
+            ),
           ),
         );
       },

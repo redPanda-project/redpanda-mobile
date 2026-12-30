@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:redpanda/screens/home/home_header.dart';
 import 'package:redpanda/screens/home/home_notices.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/widgets/crash_report_card.dart';
@@ -14,9 +15,22 @@ class FirstContact extends StatelessWidget {
     final colors = AppColors.of(context);
     return PandaPage(
       notices: const [
-        UpdateNotice(),
-        PlatformNotice(),
-        Padding(padding: EdgeInsets.only(top: 8), child: CrashReportCard()),
+        HomeHeader(onBrand: true),
+        SafeArea(
+          top: false,
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              UpdateNotice(),
+              PlatformNotice(),
+              Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: CrashReportCard(),
+              ),
+            ],
+          ),
+        ),
       ],
       children: [
         const SheetTitle('Add your first contact'),

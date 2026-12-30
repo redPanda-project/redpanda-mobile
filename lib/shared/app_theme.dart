@@ -149,7 +149,10 @@ ThemeData buildAppTheme(Brightness brightness) {
   const minTarget = Size(48, 48);
   RoundedRectangleBorder rounded(double radius) =>
       RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
-  final titleStyle = TextStyle(
+  // Styles handed to a component theme replace the ones of the text theme:
+  // built from it, they keep the font of the phone.
+  final text = ThemeData(useMaterial3: true, colorScheme: scheme).textTheme;
+  final titleStyle = text.titleLarge!.copyWith(
     color: c.ink,
     fontSize: 22,
     fontWeight: FontWeight.w700,
@@ -189,7 +192,10 @@ ThemeData buildAppTheme(Brightness brightness) {
         minimumSize: const Size(64, 56),
         shape: rounded(20),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-        textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        textStyle: text.labelLarge!.copyWith(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+        ),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -220,7 +226,10 @@ ThemeData buildAppTheme(Brightness brightness) {
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: c.strip,
-      contentTextStyle: TextStyle(color: c.onStrip, fontSize: 15),
+      contentTextStyle: text.bodyMedium!.copyWith(
+        color: c.onStrip,
+        fontSize: 15,
+      ),
       actionTextColor: c.brand,
     ),
     switchTheme: SwitchThemeData(

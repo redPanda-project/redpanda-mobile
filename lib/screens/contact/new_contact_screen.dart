@@ -40,6 +40,9 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
   late NewContactTab _tab = widget.initialTab;
   bool _isProcessing = false;
 
+  /// The refused code whose message still shows.
+  String? _refused;
+
   @override
   void initState() {
     super.initState();
@@ -53,7 +56,7 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
 
   Future<void> _processCode(String code) async {
     // One at a time: the camera reports a code many times a second.
-    if (_isProcessing) return;
+    if (_isProcessing || code == _refused) return;
     _isProcessing = true;
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -61,7 +64,7 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
       final channel = await Channel.fromJson(code);
       final channels = ref.read(channelRepositoryProvider);
       if (await channels.isOwnUnusedCode(channel.id)) {
-        await _refuse(messenger, 'This is your own code.');
+        await _refuse(messenger, code, 'This is your own code.');
         return;
       }
 
@@ -89,6 +92,7 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
       );
 
       if (mounted) {
+        messenger.hideCurrentSnackBar();
         messenger.showSnackBar(
           SnackBar(
             content: Text(
@@ -106,20 +110,31 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
           !e.message.startsWith('Unsupported channel version: null');
       await _refuse(
         messenger,
+        code,
         otherVersion
             ? 'This code is from another version of the app.'
             : 'This is not a redPanda code.',
       );
     } catch (e) {
       debugPrint('Adding the contact failed (${e.runtimeType})');
-      await _refuse(messenger, 'Could not add this contact.');
+      await _refuse(messenger, code, 'Could not add this contact.');
     }
   }
 
   /// Says why a code was not taken and goes on scanning after a moment.
-  Future<void> _refuse(ScaffoldMessengerState messenger, String why) async {
+  Future<void> _refuse(
+    ScaffoldMessengerState messenger,
+    String code,
+    String why,
+  ) async {
     if (!mounted) return;
-    messenger.showSnackBar(SnackBar(content: Text(why)));
+    messenger.hideCurrentSnackBar();
+    _refused = code;
+    unawaited(
+      messenger.showSnackBar(SnackBar(content: Text(why))).closed.then((_) {
+        if (_refused == code) _refused = null;
+      }),
+    );
     await Future<void>.delayed(const Duration(seconds: 2));
     _isProcessing = false;
   }

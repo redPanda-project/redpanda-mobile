@@ -9,7 +9,10 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// "Chats", the state of the connection and the way to the settings.
 class HomeHeader extends ConsumerWidget {
-  const HomeHeader({super.key});
+  /// On the orange of the first start: no title, everything in the dark ink.
+  final bool onBrand;
+
+  const HomeHeader({super.key, this.onBrand = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -20,12 +23,13 @@ class HomeHeader extends ConsumerWidget {
       ConnectionStatus.offline ||
       ConnectionStatus.disconnected => (colors.soft, 'Offline'),
     };
+    final ink = onBrand ? AppColors.light.ink : colors.ink;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: Theme.of(context).brightness == Brightness.dark
+      value: !onBrand && Theme.of(context).brightness == Brightness.dark
           ? SystemUiOverlayStyle.light
           : SystemUiOverlayStyle.dark,
       child: Material(
-        color: colors.header,
+        color: onBrand ? colors.brand : colors.header,
         child: SafeArea(
           bottom: false,
           child: Padding(
@@ -37,22 +41,23 @@ class HomeHeader extends ConsumerWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Semantics(
-                        header: true,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            'Chats',
-                            style: TextStyle(
-                              fontSize: 32,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.8,
-                              height: 1.15,
-                              color: colors.ink,
+                      if (!onBrand)
+                        Semantics(
+                          header: true,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Chats',
+                              style: TextStyle(
+                                fontSize: 32,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.8,
+                                height: 1.15,
+                                color: colors.ink,
+                              ),
                             ),
                           ),
                         ),
-                      ),
                       Semantics(
                         button: true,
                         label: 'Connection: $state',
@@ -72,7 +77,7 @@ class HomeHeader extends ConsumerWidget {
                                   width: 8,
                                   height: 8,
                                   decoration: BoxDecoration(
-                                    color: dot,
+                                    color: onBrand ? ink : dot,
                                     shape: BoxShape.circle,
                                   ),
                                 ),
@@ -83,7 +88,7 @@ class HomeHeader extends ConsumerWidget {
                                     style: TextStyle(
                                       fontSize: 14,
                                       fontWeight: FontWeight.w500,
-                                      color: colors.soft,
+                                      color: onBrand ? ink : colors.soft,
                                     ),
                                   ),
                                 ),
@@ -98,7 +103,7 @@ class HomeHeader extends ConsumerWidget {
                 const FieldDiagnosticsIndicator(),
                 IconButton(
                   tooltip: 'Settings',
-                  icon: Icon(Icons.tune, color: colors.ink),
+                  icon: Icon(Icons.tune, color: ink),
                   onPressed: () => context.push('/debug-stats'),
                 ),
               ],
