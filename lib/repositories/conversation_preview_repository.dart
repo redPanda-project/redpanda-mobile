@@ -136,6 +136,28 @@ class ConversationPreviewRepository {
       .watch()
       .map((rows) => [for (final row in rows) _db.messages.map(row.data)]);
 
+  /// The given up messages with no own message after them, in the chat's
+  /// order, which did get through.
+  @visibleForTesting
+  static const String failedQuery =
+      'SELECT * FROM messages f WHERE f.status = ${MessageStatus.failed} '
+      'AND f.direction = ${MessageDirection.outgoing} '
+      'AND f.type = ${MessageType.text} '
+      'AND NOT EXISTS (SELECT 1 FROM messages t '
+      'WHERE t.conversation_id = f.conversation_id '
+      'AND t.direction = ${MessageDirection.outgoing} '
+      'AND t.type = ${MessageType.text} '
+      'AND t.status IN (${MessageStatus.sent}, ${MessageStatus.routed}, '
+      '${MessageStatus.delivered}) '
+      'AND (t.timestamp > f.timestamp '
+      'OR (t.timestamp = f.timestamp AND t.id > f.id)))';
+
+  /// The rows of [failedQuery].
+  Stream<List<Message>> watchFailed() => _db
+      .customSelect(failedQuery, readsFrom: {_db.messages})
+      .watch()
+      .map((rows) => [for (final row in rows) _db.messages.map(row.data)]);
+
   /// Name of the conversation, or null when it is gone.
   Future<ConversationLabel?> labelOf(String conversationId) async {
     final group = await (_db.select(
@@ -215,4 +237,31 @@ class WaitingChats extends Notifier<Set<String>> {
 
 final waitingChatsProvider = NotifierProvider<WaitingChats, Set<String>>(
   WaitingChats.new,
+);
+
+/// The rows of [ConversationPreviewRepository.watchFailed].
+final failedRowsProvider = StreamProvider<List<Message>>(
+  (ref) => ref.watch(conversationPreviewRepositoryProvider).watchFailed(),
+);
+
+/// The conversations in which an own message was not sent and will not be
+/// taken up again by itself; such a one counts as waiting.
+class FailedChats extends Notifier<Set<String>> {
+  @override
+  Set<String> build() {
+    final rows = ref.watch(failedRowsProvider).value ?? const [];
+    final now = DateTime.now();
+    return {
+      for (final row in rows)
+        if (!isRevivable(row, now)) row.conversationId,
+    };
+  }
+
+  @override
+  bool updateShouldNotify(Set<String> previous, Set<String> next) =>
+      !setEquals(previous, next);
+}
+
+final failedChatsProvider = NotifierProvider<FailedChats, Set<String>>(
+  FailedChats.new,
 );

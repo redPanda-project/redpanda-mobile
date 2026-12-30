@@ -472,7 +472,7 @@ class GroupService {
   /// group and registers it with the network client. With [outAs], the own
   /// member id of a group this device is out of, that group gives way to it,
   /// keeping the chat, only once both are there. Null if by then it no longer
-  /// is that, and nothing was replaced.
+  /// is that or the invite is gone, and nothing was stored.
   Future<GroupMemberInfo?> _joinLocally(
     GroupInviteRow invite, {
     required String? outAs,
@@ -528,11 +528,24 @@ class GroupService {
       inviterChannel: invite.conversationId,
     );
     if (fresh == null) {
-      await store();
+      final stored = await _groups.database.transaction(() async {
+        // Removing the contact takes the invite with it.
+        if (await _groups.getInvite(groupId) == null) return false;
+        await store();
+        return true;
+      });
+      if (!stored) {
+        await _discardGroup(
+          groupId,
+          onlyIf: () async => await _groups.getInvite(groupId) == null,
+        );
+        return null;
+      }
     } else {
       Future<bool> replace() => _groups.database.transaction(() async {
         // A removal may have lost since the invite was accepted.
         final now = await _groups.getGroup(groupId);
+        if (await _groups.getInvite(groupId) == null) return false;
         if (now != null && !now.isOut) await _groups.deleteInvite(groupId);
         if (now == null || !now.isOut || now.myMemberId != outAs) return false;
         // What still waited was written for the membership which ended.

@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_direction.dart';
@@ -19,8 +20,10 @@ import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/services/channel_health.dart';
+import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
@@ -29,12 +32,38 @@ const _size = Size(390, 780);
 const _pixelRatio = 2.0;
 const _outDir = 'docs/images';
 
-// A contact's id is the hash of its public key; this one belongs to 01 01 01 …
+// A contact's id is the hash of its public key; these belong to 01 01 01 …,
+// 02 02 02 … and 03 03 03 …
 const _mia = '72cd6e8422c407fb6d098690f1130b7ded7ec2f7f5e1d30bd9d521f015363793';
+const _benChat =
+    '75877bb41d393b5fb8455ce60ecd8dda001d06316496b14dfa7f895656eeca4a';
+const _noraChat =
+    '648aa5c579fb30f38af744d97d6ec840c7a91277a499a0d780f3e7314eca090b';
 const _group = 'weekend-hike';
 const _me = 'member-me';
 const _ben = 'member-ben';
 const _miaMember = 'member-mia';
+
+/// A code whose secret is not a valid one on purpose: the QR code in the
+/// picture must not open a chat.
+class _DemoCode implements ContactCodeService {
+  static final _channel = Channel(
+    label: unnamedContact,
+    channelSecret: 'demo-code-from-the-readme'.codeUnits,
+    encryptionKey: List.filled(32, 1),
+    // Of no contact, or the code would count as used.
+    authPublicKey: List.filled(32, 9),
+  );
+
+  @override
+  Future<Channel> openCode() async => _channel;
+
+  @override
+  Future<Channel> newCode() async => _channel;
+
+  @override
+  Future<bool> ensureMailbox(String conversationId) async => true;
+}
 
 class _DemoClient extends FakeRedPandaClient {
   @override
@@ -60,7 +89,7 @@ Future<void> _loadFonts() async {
 Future<void> _seed(AppDatabase db, String channelSecret) async {
   await db
       .into(db.users)
-      .insert(UsersCompanion.insert(uuid: 'me', username: 'Alex'));
+      .insert(UsersCompanion.insert(uuid: 'me', username: 'Tom'));
   // Each contact needs a key of its own: the overview knows its rows by id.
   Future<void> channel(String id, String label, String keyByte) => db
       .into(db.channels)
@@ -74,9 +103,8 @@ Future<void> _seed(AppDatabase db, String channelSecret) async {
         ),
       );
   await channel(_mia, 'Mia', '01');
-  await channel('ben', 'Ben', '02');
-  await channel('grandma', 'Grandma', '03');
-  await channel('neighbours', 'Next door', '04');
+  await channel(_benChat, 'Ben', '02');
+  await channel(_noraChat, 'Nora', '03');
 
   await db
       .into(db.groupChannels)
@@ -90,11 +118,7 @@ Future<void> _seed(AppDatabase db, String channelSecret) async {
           keyEpoch: const Value(1),
         ),
       );
-  for (final (id, name) in [
-    (_me, 'Alex'),
-    (_miaMember, 'Mia'),
-    (_ben, 'Ben'),
-  ]) {
+  for (final (id, name) in [(_me, 'Tom'), (_miaMember, 'Mia'), (_ben, 'Ben')]) {
     await db
         .into(db.groupMembers)
         .insert(
@@ -131,6 +155,9 @@ Future<void> _seed(AppDatabase db, String channelSecret) async {
         ),
       );
 
+  await message(_benChat, 'See you at practice', mine: true);
+  await message(_noraChat, 'Thanks for the recipe!');
+
   await message(_mia, 'Hey! Is this the new messenger you told me about?');
   await message(_mia, 'Yes! No phone number, no account.', mine: true);
   await message(_mia, 'So who runs the server?');
@@ -165,6 +192,18 @@ Future<void> _seed(AppDatabase db, String channelSecret) async {
     mine: true,
     status: MessageStatus.routed,
   );
+
+  // All read but Nora's.
+  for (final chat in [_mia, _group]) {
+    await db
+        .into(db.chatStates)
+        .insert(
+          ChatStatesCompanion.insert(
+            conversationId: chat,
+            readUpTo: const Value(1000),
+          ),
+        );
+  }
 }
 
 void main() {
@@ -175,7 +214,7 @@ void main() {
     required String name,
     required String location,
     Brightness brightness = Brightness.light,
-    String? channelSecret,
+    List<Override> overrides = const [],
     Future<void> Function()? before,
   }) async {
     WidgetsApp.debugAllowBannerOverride = false;
@@ -190,7 +229,30 @@ void main() {
 
     final db = createTestDatabase();
     final client = _DemoClient();
-    await _seed(db, channelSecret ?? '00' * 32);
+    await _seed(db, '00' * 32);
+    // The code of the invite picture and its mailbox: in no chat list.
+    await db
+        .into(db.channels)
+        .insert(
+          ChannelsCompanion.insert(
+            conversationId: _DemoCode._channel.id,
+            label: unnamedContact,
+            encryptionKey: '00' * 32,
+            authPublicKey: '09' * 32,
+            openCode: const Value(true),
+          ),
+        );
+    await db
+        .into(db.outboundHandles)
+        .insert(
+          OutboundHandlesCompanion.insert(
+            ohId: '07' * 20,
+            keypairBytes: Uint8List(32),
+            serverEndpoint: 'node:1',
+            expiresAt: DateTime.now().add(const Duration(days: 7)),
+            conversationId: Value(_DemoCode._channel.id),
+          ),
+        );
 
     final key = GlobalKey();
     await tester.pumpWidget(
@@ -198,6 +260,7 @@ void main() {
         key: key,
         child: ProviderScope(
           overrides: [
+            ...overrides,
             dbProvider.overrideWithValue(db),
             redPandaClientProvider.overrideWithValue(client),
             channelHealthProvider.overrideWith(
@@ -213,8 +276,18 @@ void main() {
     );
     Future<void> settle() async {
       for (var i = 0; i < 10; i++) {
+        // Database answers and picture files arrive outside the fake time.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
         await tester.pump(const Duration(milliseconds: 100));
       }
+      for (final element in find.byType(Image).evaluate().toList()) {
+        await tester.runAsync(
+          () => precacheImage((element.widget as Image).image, element),
+        );
+      }
+      await tester.pump();
     }
 
     await settle();
@@ -267,15 +340,10 @@ void main() {
     await shoot(
       tester,
       name: 'invite',
-      location: '/chat/$_mia',
-      // Not a valid secret on purpose: the QR code in the picture must not
-      // open a channel.
-      channelSecret: 'demo-code-from-the-readme',
-      before: () async {
-        await tester.tap(find.byTooltip('More'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('QR code'));
-      },
+      location: '/channels/create',
+      overrides: [
+        contactCodeServiceProvider.overrideWith((ref) => _DemoCode()),
+      ],
     );
   });
 }

@@ -18,6 +18,25 @@ void main() {
     await db.close();
   });
 
+  group('MessageRepository: resends', () {
+    test('nothing is written for a removed chat', () async {
+      Future<String> rows() async =>
+          '${await db.select(db.messageReceipts).get()}';
+      await repo.noteResend('gone', ['']);
+      final before = await rows();
+      repo.noteRemoved('gone');
+
+      await repo.noteResend('gone', ['']);
+      expect(await rows(), before);
+      await repo.takeBackResend('gone', ['']);
+      expect(await rows(), before);
+      await db.delete(db.messageReceipts).go();
+      // A group, which has no channel row, is written as before.
+      await repo.noteResend('group', ['ben']);
+      expect(await db.select(db.messageReceipts).get(), hasLength(1));
+    });
+  });
+
   group('MessageRepository: outgoing messages', () {
     test('insertOutgoing stores a pending message', () async {
       final id = await repo.insertOutgoing(

@@ -390,6 +390,7 @@ class MessageRepository {
   /// One more such encryption; it moves the chain for all of [members].
   Future<void> noteResend(String conversationId, Iterable<String> members) {
     return _db.transaction(() async {
+      if (await _isRemoved(conversationId)) return;
       final sent = await _marks(conversationId, _resends);
       await _setMarks(conversationId, _resends, {
         for (final m in members) m: (sent[m] ?? 0) + 1,
@@ -400,6 +401,7 @@ class MessageRepository {
   /// Takes back a [noteResend] for a try which encrypted nothing.
   Future<void> takeBackResend(String conversationId, Iterable<String> members) {
     return _db.transaction(() async {
+      if (await _isRemoved(conversationId)) return;
       final sent = await _marks(conversationId, _resends);
       await _setMarks(conversationId, _resends, {
         for (final m in members)

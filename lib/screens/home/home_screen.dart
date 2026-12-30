@@ -100,6 +100,8 @@ class _ChatList extends ConsumerWidget {
     final added = ref.watch(channelTimesProvider).value ?? const {};
     final unread = ref.watch(unreadCountsProvider).value ?? const {};
     final waiting = ref.watch(waitingChatsProvider);
+    final failed = ref.watch(failedChatsProvider);
+    final errorColor = AppColors.of(context).error;
     final drafts = ref.watch(draftsProvider).value ?? const {};
 
     /// What the chat is ordered by, and its row.
@@ -123,6 +125,15 @@ class _ChatList extends ConsumerWidget {
           isGroup: isGroup,
           preview:
               state ??
+              (failed.contains(id)
+                  ? Text(
+                      'Not sent',
+                      style: TextStyle(
+                        color: errorColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    )
+                  : null) ??
               (drafts[id] != null && (unread[id] ?? 0) == 0
                   ? DraftPreview(drafts[id]!)
                   : LastMessagePreview(message: last)),

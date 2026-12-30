@@ -61,6 +61,24 @@ void main() {
     expect(tester.binding.transientCallbackCount, 1);
   });
 
+  for (final hertz in [60, 90, 120]) {
+    testWidgets('at $hertz frames a second it draws about 30 pictures', (
+      tester,
+    ) async {
+      addTearDown(AuroraSky.resetClock);
+      var changes = 0;
+      AuroraSky.clock = () => (changes++).toDouble();
+      AuroraSky.load = () async => throw StateError('no shader');
+      await tester.pumpWidget(sky());
+      await tester.pump();
+      changes = 0;
+      for (var i = 0; i < hertz; i++) {
+        await tester.pump(Duration(microseconds: 1000000 ~/ hertz));
+      }
+      expect(changes, inInclusiveRange(28, 30));
+    });
+  }
+
   testWidgets('with less movement it is one still picture', (tester) async {
     await tester.pumpWidget(sky(less: true));
     await loaded(tester);
