@@ -77,6 +77,7 @@ void main() {
     ),
     'CmdUnregisterGroup': CmdUnregisterGroup('g1'),
     'CmdReleaseOutboundHandle': CmdReleaseOutboundHandle(const [1]),
+    'CmdSendPairing': CmdSendPairing(9, 'chan', nonce: const [1]),
     'CmdSendGroupMessage': CmdSendGroupMessage(5, 'g1', 'hi'),
     'CmdRotateGroupKey': CmdRotateGroupKey(6, 'g1', const []),
     'CmdRetryPendingRotations': CmdRetryPendingRotations(7, 'g1'),

@@ -30,7 +30,9 @@ import 'package:redpanda_light_client/src/crypto/group_ledger.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v3.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v4.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
+import 'package:redpanda_light_client/src/crypto/pairing.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
+import 'package:redpanda_light_client/src/domain/pairing_received.dart';
 import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/logging/logger.dart';
@@ -3317,7 +3319,14 @@ class RedPandaLightClient implements RedPandaClient {
         } on FormatException catch (e) {
           RpLog.info(
             'RedPandaLightClient: discarding unreadable ratchet state for '
-            'channel $channelId ($e), starting a fresh session',
+            'channel $channelId ($e), the chat cannot go on',
+          );
+          // Not from the channel key again: whoever holds the QR code could
+          // then read and write the chat.
+          return RatchetSession.create(
+            channelKey: crypto.random.bytes(crypto.e2e.aead.keyLength),
+            isChannelCreator: isChannelCreator,
+            pairable: false,
           );
         }
       }
@@ -3436,7 +3445,7 @@ class RedPandaLightClient implements RedPandaClient {
   /// can persist it (on-device only).
   void _emitRatchetState(String channelId, RatchetSession session) {
     _emitState(
-      RatchetStateUpdate(channelId: channelId, stateJson: session.toJson()),
+      RatchetStateUpdate(channelId: channelId, stateJson: session.toStored()),
     );
   }
 
@@ -7763,6 +7772,7 @@ class RedPandaLightClient implements RedPandaClient {
     // channel ratchet; v3 is decrypted with the static K_enc and accepted
     // only for the T20 loopback self-test.
     final messages = <DecryptedMessage>[];
+    final pairings = <PairingReceived>[];
     final ackedMessageIds = <Uint8List>[];
     final ackedGroupMessageIds = <Uint8List>[];
     RatchetSession? session;
@@ -7913,6 +7923,31 @@ class RedPandaLightClient implements RedPandaClient {
             diag.accept();
             continue;
           }
+          // Comparing words after pairing: never a chat message, never
+          // channel-ACKed.
+          if (channelMessage.isPairing) {
+            diag
+              ..kind = 'pairing'
+              ..msg = _hexEncode(channelMessage.messageId);
+            final pairing = await PairingMessage.received(
+              channelMessage,
+              session,
+              item.payload,
+            );
+            if (pairing == null) {
+              diag.drop('pairing_refused');
+              continue;
+            }
+            pairings.add(
+              PairingReceived(
+                channelId: oh.channelId!,
+                commit: pairing.commit,
+                nonce: pairing.nonce,
+              ),
+            );
+            diag.accept();
+            continue;
+          }
           // T21: an in-band mailbox failover announcement — apply the new
           // counterpart OH and swallow the item (never a chat message).
           if (channelMessage.isOhUpdate) {
@@ -7995,6 +8030,9 @@ class RedPandaLightClient implements RedPandaClient {
     if (ratchetAdvanced && session != null) {
       _emitRatchetState(oh.channelId!, session);
     }
+    // After the ratchet state: the receiver reads the binding from it.
+    if (pairings.isNotEmpty) _notePollActivity();
+    pairings.forEach(_emitState);
     if (garlicStateChanged) {
       _emitGarlicSession(oh.channelId!);
     }
@@ -8862,6 +8900,65 @@ class RedPandaLightClient implements RedPandaClient {
         failed,
         'rotation boxes still pending for ${failed.length} member(s)',
       );
+    }
+  }
+
+  @override
+  Future<void> sendPairing(
+    String channelId, {
+    List<int>? commit,
+    List<int>? nonce,
+  }) async {
+    final pairing = PairingMessage.of(commit, nonce);
+    if (pairing == null) {
+      throw ArgumentError('sendPairing: one of commit and nonce, 32 bytes');
+    }
+    // the answer is expected soon
+    _notePollActivity();
+    // Everything is checked first: a send that cannot go out takes no
+    // ratchet step.
+    final sessionFuture = _ratchetSessions[channelId];
+    if (sessionFuture == null) {
+      throw PairingSendException(channelId, 'no keys registered');
+    }
+    final activePeer = _sendablePeers.firstOrNull;
+    if (activePeer == null) {
+      throw PairingSendException(channelId, 'no active peer available');
+    }
+    final targets =
+        _channelCounterpartOhSet[channelId]
+            ?.where((t) => t.ohId.length == GarlicHop.nodeIdLength)
+            .toList(growable: false) ??
+        const <_CounterpartOh>[];
+    if (targets.isEmpty) {
+      unawaited(_recoverViaRendezvous(channelId));
+      throw PairingSendException(channelId, 'no counterpart mailbox');
+    }
+    if (targets.every(
+      (t) =>
+          _garlicRoute(
+            activePeer,
+            ohEndpoint: t.endpoint,
+            endAtHost: _endsAtHost(t),
+          ) ==
+          null,
+    )) {
+      throw PairingSendException(channelId, 'no garlic route');
+    }
+    final message = ChannelMessage(
+      messageId: crypto.random.bytes(16),
+      timestampMs: DateTime.now().millisecondsSinceEpoch,
+      content: '',
+      pairingCommit: pairing.commit,
+      pairingNonce: pairing.nonce,
+    );
+    final session = await sessionFuture;
+    final payload = await session.encrypt(message, channelId);
+    _emitRatchetState(channelId, session);
+    try {
+      await _depositViaGarlicToAll(activePeer, targets, payload, channelId);
+    } catch (e) {
+      throw PairingSendException(channelId, '$e', encrypted: true);
     }
   }
 

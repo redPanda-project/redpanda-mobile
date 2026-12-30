@@ -449,6 +449,20 @@ class CmdRetryPendingRotations extends IsolateCommand {
   });
 }
 
+/// Sends a message of the comparison of words; answered with
+/// [EventGroupOpDone] like the other operations without a result.
+class CmdSendPairing extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.queuedUntilWorkerReady;
+
+  @override
+  final int requestId;
+  final String channelId;
+  final List<int>? commit;
+  final List<int>? nonce;
+  CmdSendPairing(this.requestId, this.channelId, {this.commit, this.nonce});
+}
+
 /// Sends a group handshake over a 1:1 channel (MS08, Decision 8); answered
 /// with [EventGroupOpDone].
 class CmdSendGroupHandshake extends IsolateCommand {
@@ -639,6 +653,10 @@ class EventGroupOpDone extends IsolateEvent {
   /// Set when the group was not registered ([GroupNotRegisteredException]).
   final String? unregisteredGroupId;
 
+  /// Set when a [CmdSendPairing] failed ([PairingSendException]): its channel
+  /// and whether the message had been encrypted.
+  final ({String channelId, bool encrypted})? pairing;
+
   EventGroupOpDone(
     this.requestId, {
     this.error,
@@ -647,6 +665,7 @@ class EventGroupOpDone extends IsolateEvent {
     this.tooLargeMemberCount,
     this.change,
     this.unregisteredGroupId,
+    this.pairing,
   });
 }
 
