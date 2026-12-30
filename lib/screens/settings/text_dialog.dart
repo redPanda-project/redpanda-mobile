@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Asks for one line of text; null when cancelled. [error] says what is wrong
 /// with the trimmed text and keeps it from being saved.

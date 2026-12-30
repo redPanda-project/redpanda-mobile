@@ -1,6 +1,6 @@
 import 'dart:math' show max;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
 /// The bar below the messages. It stands above the keyboard and the home

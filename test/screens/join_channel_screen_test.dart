@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -121,6 +121,9 @@ void main() {
     );
 
     expect(find.textContaining('This is not a redPanda code.'), findsOneWidget);
+    // The page transition has to end before the page below is hidden.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
     expect(find.text('home'), findsNothing);
     final rows = (await tester.runAsync(() => db.select(db.channels).get()))!;
     expect(rows, isEmpty);

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
