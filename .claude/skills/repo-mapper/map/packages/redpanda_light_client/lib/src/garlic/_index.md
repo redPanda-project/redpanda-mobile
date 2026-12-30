@@ -17,3 +17,5 @@
 * 📄 **rgb_builder.dart** — `RgbBuilder`: baut Reverse Garlic Blocks zum eigenen OH (MS05).
 
 * 📄 **session_tag_store.dart** — `SessionTagStore`: Session-Tag → Kanal für Reverse-Garlic-Replies (MS05).
+
+* 📄 **picture_piece_size.dart** — `picturePieceSize`: Bildbytes je Stück, berechnet für vier Stationen über Protokoll 23 und 24.

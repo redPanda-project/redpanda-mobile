@@ -29,6 +29,22 @@ const ChannelMessage$json = {
     {'1': 'oh_update', '3': 9, '4': 1, '5': 12, '10': 'ohUpdate'},
     {'1': 'pairing_commit', '3': 10, '4': 1, '5': 12, '10': 'pairingCommit'},
     {'1': 'pairing_nonce', '3': 11, '4': 1, '5': 12, '10': 'pairingNonce'},
+    {
+      '1': 'picture',
+      '3': 12,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.client.v1.Picture',
+      '10': 'picture'
+    },
+    {
+      '1': 'picture_report',
+      '3': 13,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.client.v1.PictureReport',
+      '10': 'pictureReport'
+    },
   ],
 };
 
@@ -40,4 +56,108 @@ final $typed_data.Uint8List channelMessageDescriptor = $convert.base64Decode(
     'NrTWVzc2FnZUlkEicKD2dyb3VwX2hhbmRzaGFrZRgHIAEoDFIOZ3JvdXBIYW5kc2hha2USIwoN'
     'Z3JvdXBfY29udHJvbBgIIAEoDFIMZ3JvdXBDb250cm9sEhsKCW9oX3VwZGF0ZRgJIAEoDFIIb2'
     'hVcGRhdGUSJQoOcGFpcmluZ19jb21taXQYCiABKAxSDXBhaXJpbmdDb21taXQSIwoNcGFpcmlu'
-    'Z19ub25jZRgLIAEoDFIMcGFpcmluZ05vbmNl');
+    'Z19ub25jZRgLIAEoDFIMcGFpcmluZ05vbmNlEjgKB3BpY3R1cmUYDCABKAsyHi5pbS5yZWRwYW'
+    '5kYS5jbGllbnQudjEuUGljdHVyZVIHcGljdHVyZRJLCg5waWN0dXJlX3JlcG9ydBgNIAEoCzIk'
+    'LmltLnJlZHBhbmRhLmNsaWVudC52MS5QaWN0dXJlUmVwb3J0Ug1waWN0dXJlUmVwb3J0');
+
+@$core.Deprecated('Use pictureDescriptor instead')
+const Picture$json = {
+  '1': 'Picture',
+  '2': [
+    {'1': 'version', '3': 1, '4': 1, '5': 13, '10': 'version'},
+    {'1': 'key', '3': 2, '4': 1, '5': 12, '10': 'key'},
+    {'1': 'size', '3': 3, '4': 1, '5': 13, '10': 'size'},
+    {'1': 'sha256', '3': 4, '4': 1, '5': 12, '10': 'sha256'},
+    {
+      '1': 'mailbox',
+      '3': 5,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.client.v1.MailboxPieces',
+      '9': 0,
+      '10': 'mailbox'
+    },
+  ],
+  '8': [
+    {'1': 'place'},
+  ],
+};
+
+/// Descriptor for `Picture`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List pictureDescriptor = $convert.base64Decode(
+    'CgdQaWN0dXJlEhgKB3ZlcnNpb24YASABKA1SB3ZlcnNpb24SEAoDa2V5GAIgASgMUgNrZXkSEg'
+    'oEc2l6ZRgDIAEoDVIEc2l6ZRIWCgZzaGEyNTYYBCABKAxSBnNoYTI1NhJACgdtYWlsYm94GAUg'
+    'ASgLMiQuaW0ucmVkcGFuZGEuY2xpZW50LnYxLk1haWxib3hQaWVjZXNIAFIHbWFpbGJveEIHCg'
+    'VwbGFjZQ==');
+
+@$core.Deprecated('Use mailboxPiecesDescriptor instead')
+const MailboxPieces$json = {
+  '1': 'MailboxPieces',
+  '2': [
+    {'1': 'id', '3': 1, '4': 1, '5': 12, '10': 'id'},
+    {'1': 'count', '3': 2, '4': 1, '5': 13, '10': 'count'},
+    {'1': 'piece_size', '3': 3, '4': 1, '5': 13, '10': 'pieceSize'},
+  ],
+};
+
+/// Descriptor for `MailboxPieces`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List mailboxPiecesDescriptor = $convert.base64Decode(
+    'Cg1NYWlsYm94UGllY2VzEg4KAmlkGAEgASgMUgJpZBIUCgVjb3VudBgCIAEoDVIFY291bnQSHQ'
+    'oKcGllY2Vfc2l6ZRgDIAEoDVIJcGllY2VTaXpl');
+
+@$core.Deprecated('Use pictureReportDescriptor instead')
+const PictureReport$json = {
+  '1': 'PictureReport',
+  '2': [
+    {'1': 'version', '3': 1, '4': 1, '5': 13, '10': 'version'},
+    {
+      '1': 'pictures',
+      '3': 2,
+      '4': 3,
+      '5': 11,
+      '6': '.im.redpanda.client.v1.PictureState',
+      '10': 'pictures'
+    },
+  ],
+};
+
+/// Descriptor for `PictureReport`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List pictureReportDescriptor = $convert.base64Decode(
+    'Cg1QaWN0dXJlUmVwb3J0EhgKB3ZlcnNpb24YASABKA1SB3ZlcnNpb24SPwoIcGljdHVyZXMYAi'
+    'ADKAsyIy5pbS5yZWRwYW5kYS5jbGllbnQudjEuUGljdHVyZVN0YXRlUghwaWN0dXJlcw==');
+
+@$core.Deprecated('Use pictureStateDescriptor instead')
+const PictureState$json = {
+  '1': 'PictureState',
+  '2': [
+    {'1': 'id', '3': 1, '4': 1, '5': 12, '10': 'id'},
+    {
+      '1': 'state',
+      '3': 2,
+      '4': 1,
+      '5': 14,
+      '6': '.im.redpanda.client.v1.PictureState.State',
+      '10': 'state'
+    },
+    {'1': 'missing', '3': 3, '4': 1, '5': 12, '10': 'missing'},
+  ],
+  '4': [PictureState_State$json],
+};
+
+@$core.Deprecated('Use pictureStateDescriptor instead')
+const PictureState_State$json = {
+  '1': 'State',
+  '2': [
+    {'1': 'UNSPECIFIED', '2': 0},
+    {'1': 'MISSING', '2': 1},
+    {'1': 'COMPLETE', '2': 2},
+    {'1': 'REFUSED', '2': 3},
+  ],
+};
+
+/// Descriptor for `PictureState`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List pictureStateDescriptor = $convert.base64Decode(
+    'CgxQaWN0dXJlU3RhdGUSDgoCaWQYASABKAxSAmlkEj8KBXN0YXRlGAIgASgOMikuaW0ucmVkcG'
+    'FuZGEuY2xpZW50LnYxLlBpY3R1cmVTdGF0ZS5TdGF0ZVIFc3RhdGUSGAoHbWlzc2luZxgDIAEo'
+    'DFIHbWlzc2luZyJACgVTdGF0ZRIPCgtVTlNQRUNJRklFRBAAEgsKB01JU1NJTkcQARIMCghDT0'
+    '1QTEVURRACEgsKB1JFRlVTRUQQAw==');

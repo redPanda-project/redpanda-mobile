@@ -26,6 +26,7 @@ export 'src/garlic/node_scorer.dart';
 export 'src/garlic/onion_router.dart' show OnionBudgets;
 export 'src/garlic/onion_router_v24.dart' show OnionBudgets24;
 export 'src/garlic/onion_router_v23.dart' show OnionBudgets23;
+export 'src/garlic/picture_piece_size.dart' show picturePieceSize;
 export 'src/garlic/return_path.dart';
 export 'src/garlic/rgb_builder.dart';
 export 'src/garlic/session_tag_store.dart';
@@ -37,6 +38,18 @@ export 'src/domain/loopback_result.dart';
 export 'src/domain/oh_descriptor.dart';
 export 'src/domain/oh_registration.dart';
 export 'src/domain/pairing_received.dart';
+export 'src/domain/picture_reference.dart'
+    show
+        MailboxPieces,
+        PictureFault,
+        PictureLimits,
+        PicturePlace,
+        PictureReference,
+        PictureReport,
+        PictureStanding,
+        PictureStatus,
+        ShownPicture,
+        UnshownPicture;
 export 'src/domain/oh_fetch_status.dart';
 export 'src/domain/plain_reason.dart';
 export 'src/domain/oh_mailbox_update.dart';
@@ -61,6 +74,7 @@ export 'src/crypto/group_lines.dart';
 export 'src/crypto/message_crypto_v3.dart';
 export 'src/crypto/message_crypto_v4.dart';
 export 'src/crypto/pairing.dart';
+export 'src/crypto/picture_pieces.dart' show PicturePiece, PicturePieces;
 export 'src/crypto/ratchet.dart';
 export 'src/generated/commands.pb.dart';
 export 'src/generated/outbound.pb.dart' hide RoutingAck;
