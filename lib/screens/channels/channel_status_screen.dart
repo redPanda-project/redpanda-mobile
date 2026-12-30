@@ -304,7 +304,7 @@ class _LoopbackTileState extends ConsumerState<_LoopbackTile> {
         : (
             Icon(Icons.error_outline, color: colors.error),
             'Loopback test failed',
-            result.error ?? 'unknown error',
+            plainReason(result.error ?? ''),
           );
     return ListTile(
       leading: _running

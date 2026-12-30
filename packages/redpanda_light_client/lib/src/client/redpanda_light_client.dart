@@ -43,6 +43,7 @@ import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/loopback_result.dart';
 import 'package:redpanda_light_client/src/domain/oh_fetch_status.dart';
 import 'package:redpanda_light_client/src/domain/oh_mailbox_update.dart';
+import 'package:redpanda_light_client/src/domain/plain_reason.dart';
 import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
@@ -3916,7 +3917,7 @@ class RedPandaLightClient implements RedPandaClient {
           'Own mailbox announced',
           DoctorStatus.fail,
           sw,
-          'No own mailbox registered for this channel.',
+          'No own mailbox for this chat yet.',
         ),
       );
     } else {
@@ -4109,7 +4110,7 @@ class RedPandaLightClient implements RedPandaClient {
               name: 'Loopback self-test',
               status: DoctorStatus.fail,
               durationMs: loopbackMs,
-              detail: 'Failed: ${loopback.error ?? 'unknown error'}',
+              detail: 'Failed. ${plainReason(loopback.error ?? '')}',
             ),
     );
 
@@ -4149,8 +4150,8 @@ class RedPandaLightClient implements RedPandaClient {
           'Rendezvous',
           DoctorStatus.warn,
           sw,
-          'No channel secret registered — DHT rendezvous is unavailable '
-              '(re-pair with a v4 QR code).',
+          'This chat cannot be found again if the mailbox nodes go down. '
+              'Add your contact again to fix that.',
         ),
       );
     } else if (_ownDescriptorsFor(channelId).isEmpty) {
@@ -4159,8 +4160,8 @@ class RedPandaLightClient implements RedPandaClient {
           'Rendezvous',
           DoctorStatus.warn,
           sw,
-          'Channel secret known, but no own mailbox is published yet — the '
-              'DHT record cannot advertise a reply address.',
+          'No own mailbox is published yet, so your contact cannot look '
+              'it up.',
         ),
       );
     } else {
@@ -4169,8 +4170,8 @@ class RedPandaLightClient implements RedPandaClient {
           'Rendezvous',
           DoctorStatus.ok,
           sw,
-          'Own mailbox set is published to the DHT rendezvous record; the '
-              'channel can heal even if every host node goes down.',
+          'Your contact can look up your mailboxes; the chat can recover '
+              'even if every mailbox node goes down.',
         ),
       );
     }
