@@ -1,9 +1,10 @@
 import 'dart:async';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:isolate';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
-import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
+import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/models/peer_stats.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
@@ -41,8 +42,6 @@ class _ThrowingClient implements RedPandaLightClient {
   @override
   Stream<Never> get peerCountStream => const Stream.empty();
   @override
-  Stream<Never> get incomingMessages => const Stream.empty();
-  @override
   List<PeerStats> getDebugPeerStats() => const [];
   @override
   Set<String> get activePeerAddresses => const {};
@@ -57,7 +56,6 @@ class _ThrowingClient implements RedPandaLightClient {
       return Future<Never>(() => throw _thrown(channelId));
     }
     if (name == #sendMessage ||
-        name == #sendGroupMessage ||
         name == #sendPairing ||
         name == #rotateGroupKey) {
       final first = invocation.positionalArguments.first as String;
@@ -111,16 +109,22 @@ void main() {
   tearDown(() => client.dispose());
 
   final requests = <String, Future<Object?> Function(String name)>{
-    'a send': (name) => client.sendMessage(name, 'text'),
-    'a group send': (name) => client.sendGroupMessage(name, 'text'),
+    'a send': (name) =>
+        client.sendMessage(name, const MessageBody(text: 'text')),
     'a group operation': (name) =>
         client.rotateGroupKey(name, members: const []),
     'a pairing message': (name) => client.sendPairing(name),
     'a registration': (name) => client.registerOutboundHandle(channelId: name),
   };
   const thrown = {
-    'a send': ['unknown', 'deposit', 'timeout', 'state'],
-    'a group send': ['groupSend', 'noGroup', 'deposit', 'timeout'],
+    'a send': [
+      'unknown',
+      'deposit',
+      'timeout',
+      'state',
+      'groupSend',
+      'noGroup',
+    ],
     'a group operation': [
       'groupSend',
       'noGroup',
@@ -132,6 +136,38 @@ void main() {
     'a pairing message': ['pairing', 'timeout'],
     'a registration': ['rateLimit', 'rejected', 'timeout', 'state'],
   };
+
+  test('a send to a group is given longer than one to a chat', () async {
+    Future<Duration> limit(String id) async {
+      final limits = <Duration>[];
+      final send = runZoned(
+        () => client.sendMessage(id, const MessageBody(text: 'text')),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) {
+            limits.add(duration);
+            return parent.createTimer(zone, duration, callback);
+          },
+        ),
+      );
+      await expectLater(send, throwsA(anything));
+      return limits.where((d) => d >= const Duration(seconds: 1)).single;
+    }
+
+    client.registerGroup(
+      const GroupRegistration(
+        groupId: 'state',
+        label: 'g',
+        isAdmin: true,
+        myMemberIdHex: 'aa',
+        mySignSeed: <int>[],
+        myX25519Priv: <int>[],
+        keyEpoch: 1,
+        members: <GroupMemberInfo>[],
+      ),
+    );
+    expect(await limit('state'), const Duration(seconds: 60));
+    expect(await limit('unknown'), const Duration(seconds: 15));
+  });
 
   /// What [request] fails with, well before its own time limit.
   Future<Object> failure(Future<Object?> request) => request

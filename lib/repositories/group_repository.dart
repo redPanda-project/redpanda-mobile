@@ -131,7 +131,12 @@ class GroupRepository {
   /// Applies a [GroupStateUpdate] snapshot from the network isolate:
   /// label, epoch, crypto state, pending rotations, member list and the
   /// unknown-epoch item buffer are replaced wholesale.
-  Future<void> applyStateUpdate(GroupStateUpdate update) async {
+  Future<void> applyStateUpdate(GroupStateUpdate update) async =>
+      (await storeStateUpdate(update))?.call();
+
+  /// [applyStateUpdate] without the announcement on [stored], which is
+  /// returned to be run once a surrounding transaction is through.
+  Future<void Function()?> storeStateUpdate(GroupStateUpdate update) async {
     final applied = await _db.transaction(() async {
       final before = await getGroup(update.groupId);
       if (before == null) return false; // the group was left
@@ -197,6 +202,8 @@ class GroupRepository {
             .go();
       }
       await _replaceMembers(update.groupId, update.members);
+      // In the same step: a removal later on must find no answer left.
+      await forgetAnswered(update);
       await (_db.delete(
         _db.groupPendingItems,
       )..where((t) => t.groupId.equals(update.groupId))).go();
@@ -213,7 +220,7 @@ class GroupRepository {
       }
       return true;
     });
-    if (applied) _stored.add(update);
+    return applied ? () => _stored.add(update) : null;
   }
 
   /// Keeps the chat lines in step with [update]: one row per change in force,
@@ -660,6 +667,9 @@ class GroupRepository {
       )..where((t) => t.conversationId.equals(groupId))).go();
       await deleteInvite(groupId);
       await deleteUnsentInvites(groupId);
+      await (_db.delete(
+        _db.joinAnswers,
+      )..where((t) => t.groupId.equals(groupId))).go();
       // The draft goes in any case; how far was read stays with the messages.
       final state = _db.chatStates.conversationId.equals(groupId);
       if (keepMessages) {
@@ -678,6 +688,138 @@ class GroupRepository {
   // -----------------------------------------------------------------------
   // Invites (Decision 8)
   // -----------------------------------------------------------------------
+
+  static const int maxJoinAnswersPerContact = 5;
+  static const int maxJoinAnswers = 100;
+  static const Duration joinAnswerLifetime = Duration(days: 7);
+
+  /// Writes what a handshake leaves to do: an invite for a proposal, a row of
+  /// `join_answers` for an answer on the admin device. True for the latter.
+  Future<bool> storeHandshake(
+    GroupHandshakeEvent event, {
+    required bool Function(String conversationId) isForgotten,
+  }) {
+    final groupId = event.groupIdHex;
+    return _db.transaction(() async {
+      // The contact may have been removed meanwhile.
+      if (isForgotten(event.channelId) && !await _hasChannel(event.channelId)) {
+        return false;
+      }
+      final group = await getGroup(groupId);
+      if (event.isProposal) {
+        // Ignore proposals for groups we are already in (re-sent invites).
+        // Out of one, an admin may invite again.
+        if (group != null && (!group.isOut || await isLeaving(group))) {
+          return false;
+        }
+        // A group id is never the id of a 1:1 channel.
+        if (await _hasChannel(groupId)) return false;
+        await insertInvite(
+          groupId: groupId,
+          groupName: event.groupName ?? 'Group',
+          adminMemberId: event.adminMemberIdHex ?? '',
+          conversationId: event.channelId,
+        );
+        return false;
+      }
+      if (group == null || !group.isAdmin) return false;
+      final memberId = event.memberIdHex;
+      final x25519Pub = event.x25519PubHex;
+      final ohId = event.ohId;
+      if (memberId == null || x25519Pub == null || ohId == null) return false;
+      if ((await getMembers(groupId)).any((m) => m.memberId == memberId)) {
+        return false;
+      }
+      final answer = GroupHandshake.accept(
+        groupIdHex: groupId,
+        memberIdHex: memberId,
+        x25519PubHex: x25519Pub,
+        ohId: ohId,
+        ohEndpoint: event.ohEndpoint ?? '',
+      );
+      // Who answers again has given up the earlier membership.
+      await (_db.delete(_db.joinAnswers)..where(
+            (t) =>
+                t.groupId.equals(groupId) &
+                t.conversationId.equals(event.channelId),
+          ))
+          .go();
+      await _db
+          .into(_db.joinAnswers)
+          .insert(
+            JoinAnswersCompanion.insert(
+              groupId: groupId,
+              memberId: memberId,
+              conversationId: event.channelId,
+              handshake: Uint8List.fromList(answer.encode()),
+              receivedAt: DateTime.now(),
+            ),
+            mode: drift.InsertMode.insertOrReplace,
+          );
+      await _keepNewestJoinAnswers(
+        maxJoinAnswersPerContact,
+        of: event.channelId,
+      );
+      await _keepNewestJoinAnswers(maxJoinAnswers);
+      return true;
+    });
+  }
+
+  Future<bool> _hasChannel(String id) async =>
+      await (_db.select(
+        _db.channels,
+      )..where((t) => t.conversationId.equals(id))).getSingleOrNull() !=
+      null;
+
+  Future<void> _keepNewestJoinAnswers(int count, {String? of}) =>
+      _db.customUpdate(
+        'DELETE FROM join_answers WHERE rowid IN (SELECT rowid FROM '
+        'join_answers ${of == null ? '' : 'WHERE conversation_id = ? '}'
+        'ORDER BY received_at DESC, rowid DESC LIMIT -1 OFFSET $count)',
+        variables: [if (of != null) drift.Variable.withString(of)],
+        updates: {_db.joinAnswers},
+      );
+
+  /// The groups with join answers to deal with.
+  Future<Set<String>> joinAnswerGroups() async => {
+    for (final row in await _db.select(_db.joinAnswers).get()) row.groupId,
+  };
+
+  Future<List<JoinAnswerRow>> getJoinAnswers(String groupId) {
+    return (_db.select(_db.joinAnswers)
+          ..where((t) => t.groupId.equals(groupId))
+          ..orderBy([(t) => drift.OrderingTerm.asc(t.receivedAt)]))
+        .get();
+  }
+
+  Future<bool> hasJoinAnswer(String groupId, String memberId) async =>
+      (await getJoinAnswers(groupId)).any((r) => r.memberId == memberId);
+
+  Future<void> deleteJoinAnswer(String groupId, String memberId) async {
+    await (_db.delete(_db.joinAnswers)..where(
+          (t) => t.groupId.equals(groupId) & t.memberId.equals(memberId),
+        ))
+        .go();
+  }
+
+  Future<void> dropOldJoinAnswers() async {
+    await (_db.delete(_db.joinAnswers)..where(
+          (t) => t.receivedAt.isSmallerThanValue(
+            DateTime.now().subtract(joinAnswerLifetime),
+          ),
+        ))
+        .go();
+  }
+
+  /// Drops the join answers of those [update] lists as members.
+  Future<void> forgetAnswered(GroupStateUpdate update) async {
+    await (_db.delete(_db.joinAnswers)..where(
+          (t) =>
+              t.groupId.equals(update.groupId) &
+              t.memberId.isIn([for (final m in update.members) m.memberIdHex]),
+        ))
+        .go();
+  }
 
   Future<void> insertInvite({
     required String groupId,

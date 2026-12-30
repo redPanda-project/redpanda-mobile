@@ -3,6 +3,7 @@
 @Timeout(Duration(minutes: 10))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -207,13 +208,13 @@ void main() async {
         }
         String? id;
         bool all() => inboxes.every(
-          (inbox) => inbox.messages.any((m) => m.content == text),
+          (inbox) => inbox.messages.any((m) => m.body.text == text),
         );
         for (var attempt = 0; attempt < 6 && !all(); attempt++) {
           try {
-            id = await people[from]!.sendGroupMessage(
+            id = await people[from]!.sendMessage(
               groupId,
-              text,
+              MessageBody(text: text),
               messageId: id,
             );
           } on GroupSendException catch (e) {
@@ -221,7 +222,7 @@ void main() async {
           }
           for (final inbox in inboxes) {
             await inbox.waitUntil(
-              (m) => m.any((x) => x.content == text),
+              (m) => m.any((x) => x.body.text == text),
               timeout: const Duration(seconds: 12),
             );
           }

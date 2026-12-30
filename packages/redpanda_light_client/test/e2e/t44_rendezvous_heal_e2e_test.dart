@@ -4,6 +4,7 @@
 @Timeout(Duration(minutes: 10))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -157,15 +158,19 @@ void main() async {
       const hello = 'hello over the healed channel';
       String? id;
       for (var attempt = 0; attempt < 8; attempt++) {
-        id = await bob.sendMessage(channelId, hello, messageId: id);
+        id = await bob.sendMessage(
+          channelId,
+          MessageBody(text: hello),
+          messageId: id,
+        );
         await aliceInbox.waitUntil(
-          (m) => m.any((x) => x.content == hello),
+          (m) => m.any((x) => x.body.text == hello),
           timeout: const Duration(seconds: 12),
         );
-        if (aliceInbox.messages.any((x) => x.content == hello)) break;
+        if (aliceInbox.messages.any((x) => x.body.text == hello)) break;
       }
       expect(
-        aliceInbox.messages.map((m) => m.content),
+        aliceInbox.messages.map((m) => m.body.text),
         contains(hello),
         reason: 'delivery must succeed over the DHT-discovered mailbox',
       );
@@ -325,7 +330,10 @@ void main() async {
         final deadline = DateTime.now().add(const Duration(minutes: 2));
         while (counterpartOhMoves.isEmpty) {
           try {
-            await bob.sendMessage(channel.id, 'heal me over the DHT');
+            await bob.sendMessage(
+              channel.id,
+              const MessageBody(text: 'heal me over the DHT'),
+            );
           } catch (_) {
             // Expected until the counterpart OH is recovered from the DHT record.
           }

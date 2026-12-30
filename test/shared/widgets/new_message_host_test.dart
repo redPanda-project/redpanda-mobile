@@ -1,4 +1,5 @@
 import 'package:flutter/semantics.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -123,7 +124,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  const hello = NewMessage(conversationId: 'chan-mia', content: 'See you soon');
+  const hello = NewMessage(
+    conversationId: 'chan-mia',
+    body: MessageBody(text: 'See you soon'),
+  );
 
   testWidgets('shows nothing when no message arrives', (tester) async {
     await pumpApp(tester);
@@ -153,7 +157,7 @@ void main() {
     await arrive(tester, [
       const NewMessage(
         conversationId: groupId,
-        content: 'Bring a towel',
+        body: MessageBody(text: 'Bring a towel'),
         senderMemberId: miaMember,
       ),
     ]);
@@ -181,7 +185,7 @@ void main() {
     await arrive(tester, [
       const NewMessage(
         conversationId: groupId,
-        content: 'hello',
+        body: MessageBody(text: 'hello'),
         senderMemberId: 'member-first',
       ),
     ]);
@@ -199,7 +203,10 @@ void main() {
     expect(find.text('M'), findsOneWidget);
 
     await arrive(tester, [
-      const NewMessage(conversationId: groupId, content: 'Bring a towel'),
+      const NewMessage(
+        conversationId: groupId,
+        body: MessageBody(text: 'Bring a towel'),
+      ),
     ]);
     expect(find.byType(ChatAvatar), findsNothing);
     expect(find.byIcon(Icons.forum_outlined), findsOneWidget);
@@ -314,8 +321,14 @@ void main() {
     await pumpApp(tester);
     await arrive(tester, [
       hello,
-      const NewMessage(conversationId: 'chan-mia', content: 'Are you there?'),
-      const NewMessage(conversationId: 'chan-mia', content: 'Hello?'),
+      const NewMessage(
+        conversationId: 'chan-mia',
+        body: MessageBody(text: 'Are you there?'),
+      ),
+      const NewMessage(
+        conversationId: 'chan-mia',
+        body: MessageBody(text: 'Hello?'),
+      ),
     ]);
 
     expect(find.byType(NewMessageStrip), findsOneWidget);
@@ -334,7 +347,7 @@ void main() {
       hello,
       const NewMessage(
         conversationId: groupId,
-        content: 'Hi',
+        body: MessageBody(text: 'Hi'),
         senderMemberId: miaMember,
       ),
     ]);
@@ -455,7 +468,10 @@ void main() {
     await pumpApp(tester);
     await arrive(tester, [
       hello,
-      const NewMessage(conversationId: 'gone', content: 'ghost'),
+      const NewMessage(
+        conversationId: 'gone',
+        body: MessageBody(text: 'ghost'),
+      ),
     ]);
 
     expect(find.text('See you soon'), findsOneWidget);

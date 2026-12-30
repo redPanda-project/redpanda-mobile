@@ -21,9 +21,19 @@ import '../helpers/test_database.dart';
 /// Per fixture: its schema, its tables and the ones added since.
 const _fixtures = [
   // twelve tables and sqlite_sequence
-  (19, 13, {'stored_policies', 'key_bundles', 'unsent_invites', 'chat_states'}),
-  (20, 15, {'unsent_invites', 'chat_states'}),
-  (21, 16, {'chat_states'}),
+  (
+    19,
+    13,
+    {
+      'stored_policies',
+      'key_bundles',
+      'unsent_invites',
+      'chat_states',
+      'join_answers',
+    },
+  ),
+  (20, 15, {'unsent_invites', 'chat_states', 'join_answers'}),
+  (21, 16, {'chat_states', 'join_answers'}),
 ];
 
 /// Columns of `group_channels` added by schema 22, with their value in rows

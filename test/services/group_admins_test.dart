@@ -94,8 +94,15 @@ class _Device {
       channelId: channelId,
       serverEndpoint: 'localhost:59558',
     );
-    sync = MessageSyncService(client, messages, handles, db, groups, outbox)
-      ..start();
+    sync = MessageSyncService(
+      client,
+      messages,
+      handles,
+      db,
+      groups,
+      outbox,
+      onJoinAnswer: (id) => service.onJoinAnswer(id),
+    )..start();
     service = GroupService(client, groups, handles)..start();
   }
 
@@ -408,8 +415,14 @@ void main() {
 
     // Out of the group nothing is sent, but the removal may still lose: what
     // was written waits, until it can no longer.
-    await loser.outbox.enqueue(conversationId: id, content: 'still there?');
-    await loser.outbox.enqueue(conversationId: id, content: 'long ago');
+    await loser.outbox.enqueue(
+      conversationId: id,
+      body: const MessageBody(text: 'still there?'),
+    );
+    await loser.outbox.enqueue(
+      conversationId: id,
+      body: const MessageBody(text: 'long ago'),
+    );
     await (loser.db.update(loser.db.messages)
           ..where((t) => t.content.equals('long ago')))
         .write(MessagesCompanion(timestamp: Value(DateTime(2000))));

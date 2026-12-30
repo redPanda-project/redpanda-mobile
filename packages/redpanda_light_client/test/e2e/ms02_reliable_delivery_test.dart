@@ -2,6 +2,7 @@
 @Retry(2)
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 
 import 'package:test/test.dart';
@@ -116,13 +117,16 @@ void main() async {
         final delivery = DeliveryCollector(bob);
         addTearDown(delivery.cancel);
 
-        await alice.sendMessage(sharedChannel.id, 'Reliable hello!');
+        await alice.sendMessage(
+          sharedChannel.id,
+          const MessageBody(text: 'Reliable hello!'),
+        );
 
         // Delivered via the poll loop (Connection-Notify auto-fetch), which
         // also sends the AckFetch automatically.
         final messages = await delivery.waitForCount(1);
         expect(messages, hasLength(1));
-        expect(messages.first.content, equals('Reliable hello!'));
+        expect(messages.first.body.text, equals('Reliable hello!'));
         expect(messages.first.channelId, equals(sharedChannel.id));
         expect(bobOH.lastCursor, greaterThan(0));
 
@@ -226,14 +230,20 @@ void main() async {
         final delivery = DeliveryCollector(bob);
         addTearDown(delivery.cancel);
 
-        final id1 = await alice.sendMessage(sharedChannel.id, 'First message');
-        final id2 = await alice.sendMessage(sharedChannel.id, 'Second message');
+        final id1 = await alice.sendMessage(
+          sharedChannel.id,
+          const MessageBody(text: 'First message'),
+        );
+        final id2 = await alice.sendMessage(
+          sharedChannel.id,
+          const MessageBody(text: 'Second message'),
+        );
         expect(id1, isNot(equals(id2)));
 
         // Both messages are delivered via the poll loop (Connection-Notify).
         final received = await delivery.waitForCount(2);
 
-        final contents = received.map((m) => m.content).toSet();
+        final contents = received.map((m) => m.body.text).toSet();
         expect(
           contents,
           containsAll(['First message', 'Second message']),
@@ -258,8 +268,15 @@ void main() async {
 
         // Simulate a retry: send the SAME logical message id twice with fresh
         // IVs (the network layer re-encrypts each attempt).
-        final id = await alice.sendMessage(sharedChannel.id, 'Only once');
-        await alice.sendMessage(sharedChannel.id, 'Only once', messageId: id);
+        final id = await alice.sendMessage(
+          sharedChannel.id,
+          const MessageBody(text: 'Only once'),
+        );
+        await alice.sendMessage(
+          sharedChannel.id,
+          const MessageBody(text: 'Only once'),
+          messageId: id,
+        );
 
         // Wait for the first copy, then give a possible second copy time to
         // land too (the node does not dedup, so both may arrive on the wire).
@@ -306,10 +323,13 @@ void main() async {
         // The renewed handle must still accept deposits and fetches.
         final delivery = DeliveryCollector(bob);
         addTearDown(delivery.cancel);
-        await alice.sendMessage(sharedChannel.id, 'After renewal');
+        await alice.sendMessage(
+          sharedChannel.id,
+          const MessageBody(text: 'After renewal'),
+        );
         final messages = await delivery.waitForCount(1);
         expect(messages, hasLength(1));
-        expect(messages.first.content, equals('After renewal'));
+        expect(messages.first.body.text, equals('After renewal'));
       },
       skip: jarAvailable ? null : 'RedPanda JAR not found',
     );

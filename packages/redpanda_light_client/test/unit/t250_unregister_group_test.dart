@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
@@ -11,6 +12,7 @@ import 'package:redpanda_light_client/src/crypto/group_crypto.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_registration.dart';
+import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
@@ -215,7 +217,10 @@ void main() {
       ],
     );
 
-    final send = client.sendGroupMessage(groupId, 'hi'); // encrypting
+    final send = client.sendMessage(
+      groupId,
+      const MessageBody(text: 'hi'),
+    ); // encrypting
     client.unregisterGroup(groupId);
 
     await expectLater(send, throwsA(isA<GroupSendException>()));
@@ -244,15 +249,11 @@ void main() {
     client.unregisterGroup(groupId);
 
     expect(client.registeredOutboundHandles, hasLength(1));
+    // The group is gone, so a send under the id is one to the channel, which
+    // has no mailbox of a partner yet.
     await expectLater(
-      client.sendGroupMessage(groupId, 'hi'),
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          contains('not registered'),
-        ),
-      ),
+      client.sendMessage(groupId, const MessageBody(text: 'hi')),
+      throwsA(isA<UnknownCounterpartException>()),
     );
   });
 
@@ -278,7 +279,7 @@ void main() {
 
     // The new registration applies: it waits for its first key.
     await expectLater(
-      client.sendGroupMessage(groupId, 'hi'),
+      client.sendMessage(groupId, const MessageBody(text: 'hi')),
       throwsA(
         isA<StateError>().having(
           (e) => e.message,

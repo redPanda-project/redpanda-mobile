@@ -1,6 +1,7 @@
 /// `changeGroup` on the client, against the scripted node.
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
@@ -8,6 +9,7 @@ import 'dart:typed_data';
 import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
@@ -437,9 +439,9 @@ void main() {
         ..receivedAtMs = fixnum.Int64(1),
     );
     final got = <String>[];
-    f.client.incomingMessages.listen((m) => got.add(m.content));
+    f.client.incomingMessages.listen((m) => got.add(m.body.text));
     got.addAll(
-      (await f.client.fetchMessages(f.previous)).map((m) => m.content),
+      (await f.client.fetchMessages(f.previous)).map((m) => m.body.text),
     );
     await pumpEventQueue();
     expect(got, ['kept']);
@@ -456,7 +458,7 @@ void main() {
     final got = <String>[];
     final times = <int?>[];
     f.client.incomingMessages.listen((m) {
-      got.add(m.content);
+      got.add(m.body.text);
       times.add(m.sentAtMs);
     });
     await f.client.changeGroup(groupId, GroupIntent.add(f.carol.info(1)));
@@ -549,7 +551,10 @@ void main() {
       notRegistered,
     );
     await expectLater(client.retryPendingRotations(groupId), notRegistered);
-    await expectLater(client.sendGroupMessage(groupId, 'x'), notRegistered);
+    await expectLater(
+      client.sendMessage(groupId, const MessageBody(text: 'x')),
+      notRegistered,
+    );
   });
 
   test('a restarted worker gets the queued change of the group', () async {

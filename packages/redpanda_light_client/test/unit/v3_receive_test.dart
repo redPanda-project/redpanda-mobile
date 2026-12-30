@@ -97,6 +97,9 @@ class Rig {
   static Future<Rig> create({
     Map<String, int>? sessionTags,
     String? pendingRgbHex,
+    // What a restarted app hands back, with the partner going on.
+    String? ratchetState,
+    RatchetSession? partner,
   }) async {
     final (client, socket, relays) = await connectedClient();
     addTearDown(client.disconnect);
@@ -110,6 +113,7 @@ class Rig {
       isChannelCreator: false,
       sessionTags: sessionTags,
       pendingRgbHex: pendingRgbHex,
+      ratchetState: ratchetState,
     );
     final ownOh = OHRegistration(
       ohId: List<int>.generate(20, (i) => 60 + i),
@@ -119,11 +123,13 @@ class Rig {
           .millisecondsSinceEpoch,
       channelId: channelId,
     );
-    final partner = await RatchetSession.create(
-      channelKey: channelKey,
-      isChannelCreator: true,
-    );
-    return Rig._(client, socket, relays, ownOh, partner, states);
+    final other =
+        partner ??
+        await RatchetSession.create(
+          channelKey: channelKey,
+          isChannelCreator: true,
+        );
+    return Rig._(client, socket, relays, ownOh, other, states);
   }
 
   void _handle(int command, Uint8List payload) {
@@ -180,7 +186,7 @@ class Rig {
   /// Everything a fetch changed beyond the mailbox cursor: surfaced
   /// messages, emitted channel state and deposits sent back to the partner.
   List<String> effects(List<DecryptedMessage> returned) => [
-    for (final m in returned) 'message surfaced: "${m.content}" (${m.id})',
+    for (final m in returned) 'message surfaced: "${m.body.text}" (${m.id})',
     for (final s in states)
       if (s is ChannelAckUpdate)
         'ChannelAckUpdate for ${s.messageIdHex}'
@@ -458,7 +464,7 @@ void main() {
         rig.item(await rig.v4(chat(6, 'v4 reply')), sessionTagHex: tagHex),
       ]);
       final second = await rig.client.fetchMessages(rig.ownOh);
-      expect(second.map((m) => m.content), ['v4 reply']);
+      expect(second.map((m) => m.body.text), ['v4 reply']);
       expect(second.single.viaSessionTag, isTrue);
     });
   });
@@ -656,7 +662,7 @@ void main() {
       final returned = await rig.client.fetchMessages(rig.ownOh);
 
       expect(first, isEmpty);
-      expect(returned.map((m) => m.content), ['v4 text']);
+      expect(returned.map((m) => m.body.text), ['v4 text']);
       expect(rig.fetchRequests.last.cursor.toInt(), 1);
       await waitFor(
         () => rig.depositsToPartner.isNotEmpty,
@@ -694,7 +700,7 @@ void main() {
       ]);
       final messages = await rig.client.fetchMessages(rig.ownOh);
       await pumpEventQueue();
-      expect(messages.map((m) => m.content), ['hello']);
+      expect(messages.map((m) => m.body.text), ['hello']);
       expect(rig.states.whereType<GarlicSessionUpdate>(), isEmpty);
     },
   );
@@ -709,6 +715,6 @@ void main() {
     );
     rig.batches.add([rig.item(await rig.v4(chat(1, 'hello')))]);
     final messages = await rig.client.fetchMessages(rig.ownOh);
-    expect(messages.map((m) => m.content), ['hello']);
+    expect(messages.map((m) => m.body.text), ['hello']);
   });
 }

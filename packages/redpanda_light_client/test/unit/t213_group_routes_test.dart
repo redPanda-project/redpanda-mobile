@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
@@ -150,7 +151,7 @@ void main() {
         'garlic and asks for an R-ACK', () async {
       final g = await Group.start();
 
-      await g.client.sendGroupMessage(groupId, 'hello');
+      await g.client.sendMessage(groupId, const MessageBody(text: 'hello'));
 
       final sent = await g.deposits(GroupCryptoSession.versionGroupMessage);
       expect(sent.single.route, [HEX.encode(g.net.nodes.single.hop.nodeId)]);
@@ -205,7 +206,7 @@ void main() {
         final g = await Group.start(relayCount: relayCount);
 
         await expectLater(
-          g.client.sendGroupMessage(groupId, 'x' * 3000),
+          g.client.sendMessage(groupId, MessageBody(text: 'x' * 3000)),
           throwsA(isBadRequest),
         );
         expect(g.net.nodes.single.directPuts, isEmpty);
@@ -218,7 +219,7 @@ void main() {
 
       late final String id;
       await expectLater(
-        g.client.sendGroupMessage(groupId, 'hello'),
+        g.client.sendMessage(groupId, const MessageBody(text: 'hello')),
         throwsA(
           isA<GroupSendException>().having(
             (e) => id = e.messageIdHex!,
@@ -239,7 +240,11 @@ void main() {
         ),
       );
       expect(
-        await g.client.sendGroupMessage(groupId, 'hello', messageId: id),
+        await g.client.sendMessage(
+          groupId,
+          const MessageBody(text: 'hello'),
+          messageId: id,
+        ),
         id,
       );
       await waitFor(() => g.net.nodes.single.garlic.isNotEmpty);
@@ -288,7 +293,7 @@ void main() {
       final g = await Group.start(more: [null]);
 
       await expectLater(
-        g.client.sendGroupMessage(groupId, 'x' * 3000),
+        g.client.sendMessage(groupId, MessageBody(text: 'x' * 3000)),
         throwsA(isA<GroupSendException>()),
       );
     });
@@ -302,7 +307,7 @@ void main() {
       Object? failure;
       for (var length = 2000; length > 0; length -= 10) {
         try {
-          await g.client.sendGroupMessage(groupId, 'x' * length);
+          await g.client.sendMessage(groupId, MessageBody(text: 'x' * length));
           failure = null;
         } catch (e) {
           failure = e;

@@ -62,9 +62,9 @@ class _RecordingSyncService extends MessageSyncService {
   }
 
   @override
-  Future<void> handleMailboxUpdate(OhMailboxUpdate update) async {
+  Future<void> storeMailboxUpdate(OhMailboxUpdate update) async {
     order.add('mailbox:start');
-    await super.handleMailboxUpdate(update);
+    await super.storeMailboxUpdate(update);
     order.add('mailbox:done');
   }
 }
@@ -191,7 +191,7 @@ void main() {
     await insertChannel('channel-1');
     final messageRow = await messages.insertOutgoing(
       conversationId: 'channel-1',
-      content: 'hi',
+      body: const MessageBody(text: 'hi'),
       messageId: 'ab12',
     );
     await messages.updateMessageStatus(messageRow, MessageStatus.sent);
@@ -219,7 +219,7 @@ void main() {
     await insertChannel('channel-1');
     final messageRow = await messages.insertOutgoing(
       conversationId: 'channel-1',
-      content: 'hi',
+      body: const MessageBody(text: 'hi'),
       messageId: 'cd34',
     );
     await messages.updateMessageStatus(messageRow, MessageStatus.sent);
@@ -306,8 +306,8 @@ void main() {
   test('updates the sync service does not own are ignored', () async {
     service.start();
 
-    // Owned by channel_health (UI) and GroupService respectively — they must
-    // not reach a persistence handler and must not break the chain.
+    // Owned by channel_health (UI), and an invite, which only goes to its own
+    // table: neither reaches a handler above nor breaks the chain.
     client.stateController.add(
       OhFetchStatus(
         ohId: HEX.decode(ohIdHex),

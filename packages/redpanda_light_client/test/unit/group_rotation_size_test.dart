@@ -16,6 +16,7 @@
 // are also left out when only that way the box can ask for a delivery
 // confirmation. Those tests run the client against a scripted node.
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -236,7 +237,7 @@ class Device {
     );
     // No mailbox move and no announcement in between.
     net.client.ignoresGroupMailboxesForTesting = true;
-    net.client.incomingMessages.listen((m) => device.incoming.add(m.content));
+    net.client.incomingMessages.listen((m) => device.incoming.add(m.body.text));
     net.client.stateUpdates.listen((u) {
       if (u is GroupStateUpdate) device.states.add(u);
     });
@@ -279,7 +280,7 @@ class Device {
       ..receivedAtMs = fixnum.Int64(DateTime.now().millisecondsSinceEpoch);
     if (sessionTag != null) item.sessionTag = sessionTag;
     net.nodes.single.mailbox.add(item);
-    incoming.addAll((await client.fetchMessages(own)).map((m) => m.content));
+    incoming.addAll((await client.fetchMessages(own)).map((m) => m.body.text));
     await waitFor(() => net.nodes.single.mailbox.isEmpty);
     await Future<void>.delayed(const Duration(milliseconds: 200));
   }
@@ -400,7 +401,7 @@ void main() {
     expect(admin.states, isEmpty);
     expect(await admin.net.peeled(), isEmpty);
 
-    await admin.client.sendGroupMessage(groupId, 'hello');
+    await admin.client.sendMessage(groupId, const MessageBody(text: 'hello'));
     final sent = await admin.deposits(GroupCryptoSession.versionGroupMessage);
     expect(sent, hasLength(maxGroupMembers - 1));
     final state = admin.states.last;
@@ -469,7 +470,7 @@ void main() {
     await joiner.deliver(box);
     expect(joiner.states.last.keyEpoch, 2);
     expect(joiner.states.last.members, wire);
-    await joiner.client.sendGroupMessage(groupId, 'hello');
+    await joiner.client.sendMessage(groupId, const MessageBody(text: 'hello'));
     final sent = await joiner.deposits(GroupCryptoSession.versionGroupMessage);
     expect(sent.map((p) => HEX.encode(p.ohId)).toSet(), {
       for (var i = 0; i < count; i++)
@@ -749,7 +750,7 @@ void main() {
     expect(admin.states, hasLength(before));
     expect(await admin.net.peeled(), isEmpty);
     // The group is still on epoch 1 with every box.
-    await admin.client.sendGroupMessage(groupId, 'hi');
+    await admin.client.sendMessage(groupId, const MessageBody(text: 'hi'));
     await waitFor(() => admin.states.length > before);
     expect(admin.states.last.keyEpoch, 1);
     final boxes = admin.states.last.pendingRotations;

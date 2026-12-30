@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:typed_data';
 
 import 'package:hex/hex.dart';
@@ -308,7 +309,10 @@ void main() {
       if (cmd == 142) frames.add(payload);
     };
     final channel = await channelWithOwnOh(client);
-    await client.sendMessage(channel.id, 'x' * contentLength);
+    await client.sendMessage(
+      channel.id,
+      MessageBody(text: 'x' * contentLength),
+    );
     await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
     final peeled = await peelAny(frames.single, [...relays, host]);
     return (
@@ -372,7 +376,10 @@ void main() {
       };
       final channel = await channelWithOwnOh(client);
 
-      await client.sendMessage(channel.id, 'reply to me');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'reply to me'),
+      );
       await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
 
       final relayIds = relays.map((h) => HEX.encode(h.nodeId)).toSet();
@@ -449,7 +456,10 @@ void main() {
       };
       final channel = await channelWithOwnOh(client);
 
-      await client.sendMessage(channel.id, 'no host key');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'no host key'),
+      );
       await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
 
       final (_, returnHops, payload) = await peel(frames.single, relays);
@@ -481,7 +491,10 @@ void main() {
       };
       final channel = await channelWithOwnOh(client);
 
-      await client.sendMessage(channel.id, 'single node');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'single node'),
+      );
       await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
 
       // Self-hop through the connected node (= our host); the R-ACK must
@@ -511,7 +524,7 @@ void main() {
         final channel = await channelWithOwnOh(client);
         final hostId = HEX.encode(host.nodeId);
 
-        await client.sendMessage(channel.id, 'alias $round');
+        await client.sendMessage(channel.id, MessageBody(text: 'alias $round'));
         await waitFor(() => frames.isNotEmpty, description: 'frame $round');
         final peeled = await peelAny(frames.single, [...relays, host]);
         final rgb = (await rgbIn(peeled.payload, channel))!;
@@ -564,7 +577,10 @@ void main() {
       };
       final channel = await channelWithOwnOh(client);
 
-      await client.sendMessage(channel.id, 'repo only');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'repo only'),
+      );
       await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
       final peeled = await peelAny(frames.single, [...relays, host]);
       final rgb = (await rgbIn(peeled.payload, channel))!;
@@ -596,7 +612,10 @@ void main() {
         };
         final channel = await channelWithOwnOh(client);
 
-        await client.sendMessage(channel.id, 'poisoned peer list');
+        await client.sendMessage(
+          channel.id,
+          const MessageBody(text: 'poisoned peer list'),
+        );
         await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
         final peeled = await peelAny(frames.single, [...relays, host]);
         final rgb = (await rgbIn(peeled.payload, channel))!;
@@ -691,7 +710,7 @@ void main() {
         withCounterpart: false,
         pendingRgbHex: HEX.encode(partnerRgb.serialize()),
       );
-      await client.sendMessage(channel.id, 'x' * n);
+      await client.sendMessage(channel.id, MessageBody(text: 'x' * n));
       await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
       expect(client.lastSendViaRgb, isTrue);
       final peeled = await peelAny(frames.single, [...relays, host]);
@@ -714,7 +733,10 @@ void main() {
         // No counterpart mailbox known → the send fails and kicks off the
         // rendezvous recovery (record lookups over garlic).
         await expectLater(
-          client.sendMessage(channel.id, 'who is there?'),
+          client.sendMessage(
+            channel.id,
+            const MessageBody(text: 'who is there?'),
+          ),
           throwsA(isA<UnknownCounterpartException>()),
         );
         await waitFor(
@@ -741,7 +763,10 @@ void main() {
       socket.onCommandFrame = (cmd, payload) {
         if (cmd == 142) frames.add(payload);
       };
-      await client.sendMessage(channel.id, 'please ack');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'please ack'),
+      );
       await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
       final peeled = await peelAny(frames.single, [...relays, host]);
       expect(peeled.returnHops!.last, HEX.encode(host.nodeId));
@@ -867,7 +892,7 @@ void main() {
         pendingRgbHex: HEX.encode(partnerRgb.serialize()),
       );
 
-      await client.sendMessage(channel.id, 'x' * n);
+      await client.sendMessage(channel.id, MessageBody(text: 'x' * n));
       await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
       expect(client.lastSendViaRgb, isFalse, reason: 'forward path');
       expect(client.lastSendAckRequested, isTrue, reason: 'R-ACK kept');
@@ -877,7 +902,7 @@ void main() {
 
       // the unused partner RGB is still pending: a short message takes it
       final before = frames.length;
-      await client.sendMessage(channel.id, 'short');
+      await client.sendMessage(channel.id, const MessageBody(text: 'short'));
       await waitFor(
         () => frames.length > before,
         description: 'second garlic frame',
@@ -903,7 +928,10 @@ void main() {
         };
         final channel = await channelWithOwnOh(client);
 
-        await client.sendMessage(channel.id, 'who closes?');
+        await client.sendMessage(
+          channel.id,
+          const MessageBody(text: 'who closes?'),
+        );
         await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
         final peeled = await peelAny(frames.single, [...relays, host]);
         final rgb = (await rgbIn(peeled.payload, channel))!;
@@ -935,7 +963,10 @@ void main() {
       };
       final channel = await channelWithOwnOh(client);
 
-      await client.sendMessage(channel.id, 'single node');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'single node'),
+      );
       await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
       // peeling with the host's real private key only works if the layer
       // was encrypted to the handshake key, not to the overwritten one
@@ -950,10 +981,13 @@ void main() {
       addTearDown(client.disconnect);
       socket.onCommandFrame = (cmd, payload) {};
       final channel = await channelWithOwnOh(client);
-      await client.sendMessage(channel.id, 'first');
+      await client.sendMessage(channel.id, const MessageBody(text: 'first'));
       expect(client.lastOwnRgbShape, OwnReplyPathShape.hostClosed);
       await expectLater(
-        client.sendMessage('unknown-channel', 'no keys'),
+        client.sendMessage(
+          'unknown-channel',
+          const MessageBody(text: 'no keys'),
+        ),
         throwsA(isA<StateError>()),
       );
       expect(client.lastOwnRgbShape, OwnReplyPathShape.none);
@@ -1005,7 +1039,10 @@ void main() {
         late OHRegistration oh;
         final channel = await channelWithOwnOh(client, onOh: (o) => oh = o);
 
-        final messageId = await client.sendMessage(channel.id, 'trace me');
+        final messageId = await client.sendMessage(
+          channel.id,
+          const MessageBody(text: 'trace me'),
+        );
         await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
         final peeled = await peelAny(frames.single, [...relays, host]);
         final (path, _, _) = await peel(frames.single, relays);
@@ -1090,7 +1127,10 @@ void main() {
         socket.onCommandFrame = (cmd, payload) {
           if (cmd == 142) frames.add(payload);
         };
-        final lost = await client.sendMessage(channel.id, 'lost');
+        final lost = await client.sendMessage(
+          channel.id,
+          const MessageBody(text: 'lost'),
+        );
         client.reapExpiredAcksForTesting(
           DateTime.now()
               .add(RedPandaLightClient.ackTimeout)
@@ -1126,7 +1166,10 @@ void main() {
       };
       late OHRegistration oh;
       final channel = await channelWithOwnOh(client, onOh: (o) => oh = o);
-      await client.sendMessage(channel.id, 'needs an ack tag');
+      await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'needs an ack tag'),
+      );
       await waitFor(() => frames.isNotEmpty, description: 'garlic frame');
       final peeled = await peelAny(frames.single, [...relays, host]);
       events.clear();

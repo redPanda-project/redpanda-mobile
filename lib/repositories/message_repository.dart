@@ -3,10 +3,12 @@ import 'dart:math';
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 // T112: the status constants and the lifecycle rule live in the domain file
 // now; re-exported here so the ~20 existing `MessageStatus` importers keep
@@ -17,6 +19,13 @@ export 'package:redpanda/domain/message_lifecycle.dart'
 // T114: direction is a property of the message, not something the UI derives
 // from the former sender id/status. Re-exported here for the same reason as the status.
 export 'package:redpanda/domain/message_direction.dart' show MessageDirection;
+
+/// The body a stored row holds.
+MessageBody messageBodyOf(Message row) => MessageBody(text: row.content);
+
+/// The columns a body is stored in.
+({int type, String content}) _bodyColumns(MessageBody body) =>
+    (type: MessageType.text, content: body.text);
 
 /// Data access for chat messages: pending-send queries, retry bookkeeping
 /// and deduplicated inserts of fetched messages.
@@ -35,9 +44,10 @@ class MessageRepository {
   /// Returns 0, storing nothing, for a removed chat.
   Future<int> insertOutgoing({
     required String conversationId,
-    required String content,
+    required MessageBody body,
     String? messageId,
   }) {
+    final columns = _bodyColumns(body);
     return _db.transaction(() async {
       if (await _isRemoved(conversationId)) return 0;
       return _db
@@ -45,10 +55,10 @@ class MessageRepository {
           .insert(
             MessagesCompanion.insert(
               conversationId: conversationId,
-              content: content,
+              content: columns.content,
               timestamp: now(),
               status: MessageStatus.pending,
-              type: 0,
+              type: columns.type,
               direction: const drift.Value(MessageDirection.outgoing),
               messageId: drift.Value(messageId),
             ),
@@ -84,10 +94,11 @@ class MessageRepository {
   Future<bool> insertIncomingIfNew({
     required String messageId,
     required String conversationId,
-    required String content,
+    required MessageBody body,
     required DateTime timestamp,
     String? senderMemberId,
   }) {
+    final columns = _bodyColumns(body);
     return _db.transaction(() async {
       if (messageId.isNotEmpty) {
         final exists = await messageExists(
@@ -102,10 +113,10 @@ class MessageRepository {
           .insert(
             MessagesCompanion.insert(
               conversationId: conversationId,
-              content: content,
+              content: columns.content,
               timestamp: timestamp,
               status: MessageStatus.received,
-              type: 0,
+              type: columns.type,
               direction: const drift.Value(MessageDirection.incoming),
               // Store NULL (not empty string) for empty ids so the unique
               // index never groups malformed items together.

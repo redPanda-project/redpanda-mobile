@@ -10,6 +10,7 @@
 @Timeout(Duration(minutes: 10))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -190,7 +191,7 @@ void main() async {
       for (var attempt = 0; attempt < 6; attempt++) {
         helloId = await alice.sendMessage(
           channel.id,
-          hello,
+          MessageBody(text: hello),
           messageId: helloId,
         );
         expect(alice.lastSendHopCount, 3);
@@ -200,12 +201,12 @@ void main() async {
           reason: 'Alice has her own OH, so the send requests an R-ACK',
         );
         await bobInbox.waitUntil(
-          (m) => m.any((x) => x.content == hello),
+          (m) => m.any((x) => x.body.text == hello),
           timeout: const Duration(seconds: 12),
         );
-        if (bobInbox.messages.any((x) => x.content == hello)) break;
+        if (bobInbox.messages.any((x) => x.body.text == hello)) break;
       }
-      expect(bobInbox.messages.map((m) => m.content), contains(hello));
+      expect(bobInbox.messages.map((m) => m.body.text), contains(hello));
 
       // ── Step 2: the R-ACK lands in Alice's mailbox; her poll fetches and
       // correlates it, firing routingAckUpdates. ───────────────────────

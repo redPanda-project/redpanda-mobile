@@ -17,12 +17,16 @@ import 'package:redpanda/services/crypto_state_store.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/services/pairing_service.dart';
+import 'package:redpanda/services/storage_error.dart';
+import 'package:redpanda/shared/date_from_ms.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// The app's persistence channel: it owns the ONE subscription to the network
 /// client's [RedPandaClient.stateUpdates] and writes every state change to the
-/// local database, plus the incoming-message stream and the startup restore.
+/// local database, plus the startup restore.
+/// What a fetch reports comes as one [ReceivedBatch], written in one
+/// transaction before the client may confirm it.
 ///
 /// - persists fetched messages (deduplicated by network message id),
 /// - persists OH fetch cursors and renewed expiries,
@@ -39,10 +43,11 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 /// in the app hands channel state to the worker; the chat screen used to do
 /// it from `build()` with a subset of the arguments.
 ///
-/// T110: a new state event is handled by adding one `case` to [_persist] —
+/// T110: a new state event is handled by adding one `case` to [_store] —
 /// there is no protocol class, isolate-client branch or facade stream to
-/// extend. State this service does NOT own stays out of [_persist]
-/// (fetch status → `channel_health`, group handshakes → `GroupService`).
+/// extend. State this service does NOT own stays out of [_store]
+/// (fetch status → `channel_health`). Of group handshakes it writes what is
+/// left to do; `GroupService` works off the join answers.
 class MessageSyncService {
   final RedPandaClient _client;
   final MessageRepository _messages;
@@ -53,7 +58,6 @@ class MessageSyncService {
 
   final _overflowController = StreamController<OhMailboxUpdate>.broadcast();
   final _newMessageController = StreamController<NewMessage>.broadcast();
-  StreamSubscription<DecryptedMessage>? _messageSub;
   StreamSubscription<StateUpdate>? _stateSub;
   StreamSubscription<String?>? _ownNameSub;
   StreamSubscription<List<String>>? _conversationIdsSub;
@@ -95,7 +99,19 @@ class MessageSyncService {
     this.onContactRemoved,
     this.pairing,
     this.restoreGroups,
+    this.onJoinAnswer,
+    this.firstRetry = const Duration(seconds: 1),
   });
+
+  /// Told the group once a join answer for it is stored.
+  final void Function(String groupId)? onJoinAnswer;
+
+  /// The first pause before a batch which could not be written is tried again.
+  final Duration firstRetry;
+
+  /// Ends the pause between two tries.
+  Completer<void> _wake = Completer();
+  bool _stopped = false;
 
   /// Registers the persisted groups and returns what may follow the restore.
   final Future<Future<void> Function()> Function()? restoreGroups;
@@ -123,18 +139,7 @@ class MessageSyncService {
   void disposeCryptoState() => _cryptoState.dispose();
 
   void start() {
-    // Guard the async handlers: a persistence failure for one event must
-    // not become an unhandled zone error or kill the subscription.
-    _messageSub ??= _client.incomingMessages.listen(
-      (msg) => unawaited(
-        handleIncomingMessage(msg).catchError(
-          (Object e) => debugPrint(
-            'MessageSyncService: failed to persist incoming message: '
-            '${e.runtimeType}',
-          ),
-        ),
-      ),
-    );
+    _stopped = false;
     // At the start and on every change, from the settings or the first start.
     _ownNameSub ??= ProfileRepository(_db).watchOwnName().distinct().listen((
       name,
@@ -147,7 +152,11 @@ class MessageSyncService {
     // and nothing anywhere else in the isolate/protocol/facade plumbing.
     _stateSub ??= _client.stateUpdates.listen((update) {
       _persistPending = _persistPending
-          .then((_) => _persist(update))
+          .then(
+            (_) => update is ReceivedBatch
+                ? _persistBatch(update)
+                : _persist(update),
+          )
           .catchError(
             (Object e) => debugPrint(
               'MessageSyncService: failed to persist '
@@ -185,31 +194,56 @@ class MessageSyncService {
         });
   }
 
-  /// Applies one state update to the local database. The single dispatch
-  /// point of the persistence channel; runs inside [_persistPending], so
-  /// writes never interleave and a failure cannot break the chain.
+  /// Applies one state update to the local database. Runs inside
+  /// [_persistPending], so writes never interleave and a failure cannot break
+  /// the chain.
   Future<void> _persist(StateUpdate update) async {
+    try {
+      await (await _store(update))?.call();
+    } catch (_) {
+      await _onUnwritten(update);
+      rethrow;
+    }
+  }
+
+  /// The client holds the new mailboxes already, so the channel's waiting
+  /// messages are sendable even if the write failed.
+  Future<void> _onUnwritten(StateUpdate update) async {
+    if (update is CounterpartOhUpdate) {
+      await _outbox.onCounterpartOhUpdate(update);
+    }
+  }
+
+  /// The single dispatch point of the persistence channel: writes [update] to
+  /// the database and nothing else, and returns what follows from it, to be
+  /// run once the write is committed.
+  Future<Future<void> Function()?> _store(StateUpdate update) async {
     switch (update) {
+      case DecryptedMessage():
+        return _storeMessage(update);
       case OhMailboxUpdate():
-        await handleMailboxUpdate(update);
+        await storeMailboxUpdate(update);
+        return () async => _reportOverflow(update);
       case RatchetStateUpdate():
         await handleRatchetStateUpdate(update);
-        await pairing?.onRatchetState(update.channelId);
+        return () async => pairing?.onRatchetState(update.channelId);
       case ContactNameUpdate():
         await DriftChannelRepository(
           _db,
         ).takeContactName(update.channelId, update.name);
       case PairingReceived():
-        await pairing?.onReceived(update);
+        return () async => pairing?.onReceived(update);
       case GarlicSessionUpdate():
         await handleGarlicSessionUpdate(update);
       case RoutingAckUpdate():
         // T112: delivery lifecycle transitions belong to the outbox.
-        await _outbox.onRoutingAck(update);
+        return () => _outbox.onRoutingAck(update);
       case ChannelAckUpdate():
-        if (await _outbox.onChannelAck(update)) {
-          await pairing?.onSignOfLife(update.channelId);
-        }
+        return () async {
+          if (await _outbox.onChannelAck(update)) {
+            await pairing?.onSignOfLife(update.channelId);
+          }
+        };
       case NodeScoreUpdate():
         await handleNodeScores(update.scores);
       case OwnOhSetUpdate():
@@ -217,38 +251,126 @@ class MessageSyncService {
       case OwnOhRemovedUpdate():
         await _outboundHandles.delete(HEX.encode(update.ohId));
       case CounterpartOhUpdate():
-        try {
-          await handleCounterpartOhUpdate(update);
-        } finally {
-          // T164: the client already holds the new set in memory, so the
-          // channel's waiting messages are sendable now — even if this
-          // write failed. Kicks a pass; does not wait for it.
+        await handleCounterpartOhUpdate(update);
+        return () async {
           await _outbox.onCounterpartOhUpdate(update);
-        }
-        await pairing?.onContactMailbox(update.channelId);
+          await pairing?.onContactMailbox(update.channelId);
+        };
       case GroupStateUpdate():
-        await _groups.applyStateUpdate(update);
+        final announce = await _groups.storeStateUpdate(update);
+        return () async => announce?.call();
+      case GroupHandshakeEvent():
+        if (await _groups.storeHandshake(
+          update,
+          isForgotten: _outboundHandles.isForgotten,
+        )) {
+          return () async => onJoinAnswer?.call(update.groupIdHex);
+        }
       case PolicyStoreRequest():
         await _cryptoState.storePolicy(update);
       case BundleCacheUpdate():
         await _cryptoState.storeBundles(update);
       default:
         // Not persisted here: OhFetchStatus (UI-only, channel_health),
-        // GroupHandshakeEvent (owned by GroupService), CryptoPolicyStatus
-        // (UI-only) and
-        // RendezvousStateUpdate (consumed by the isolate client's worker
-        // -restore projection, TD117 — it never needs to outlive the app).
+        // CryptoPolicyStatus (UI-only) and RendezvousStateUpdate (consumed by
+        // the isolate client's worker-restore projection, TD117 — it never
+        // needs to outlive the app).
         break;
+    }
+    return null;
+  }
+
+  /// Writes [batch] in one transaction and tells the client, which confirms it
+  /// to partner and node only then. A full or locked storage is tried again
+  /// for as long as it takes; nothing is fetched meanwhile.
+  Future<void> _persistBatch(ReceivedBatch batch) async {
+    // Only the newest state of a group counts.
+    final groups = {
+      for (final u in batch.updates.whereType<GroupStateUpdate>()) u.groupId: u,
+    };
+    final updates = [
+      for (final u in batch.updates)
+        if (u is! GroupStateUpdate || identical(groups[u.groupId], u)) u,
+    ];
+    var pause = firstRetry;
+    var failures = 0;
+    // A removed contact takes its batch with it.
+    while (!_removing.contains(batch.channelId)) {
+      final follows = <Future<void> Function()>[];
+      final notStored = <String>{};
+      try {
+        await _db.transaction(() async {
+          for (final update in updates) {
+            try {
+              // a savepoint of its own
+              final follow = await _db.transaction(() => _store(update));
+              if (follow != null) follows.add(follow);
+            } catch (e) {
+              // Only a message, a handshake or a name can be left out: a state that
+              // is missing would not fit what is stored beyond it.
+              if (update is! DecryptedMessage &&
+                      update is! GroupHandshakeEvent &&
+                      update is! ContactNameUpdate ||
+                  isStorageError(e)) {
+                rethrow;
+              }
+              debugPrint(
+                'MessageSyncService: ${update.runtimeType} left out '
+                '(${e.runtimeType})',
+              );
+              if (update is DecryptedMessage) notStored.add(update.id);
+            }
+          }
+          // Also of a state a later one replaces: who was listed and then
+          // removed is not added again.
+          for (final state in batch.updates.whereType<GroupStateUpdate>()) {
+            await _groups.forgetAnswered(state);
+          }
+        });
+      } catch (e) {
+        debugPrint('MessageSyncService: batch not stored (${e.runtimeType})');
+        if (isStorageError(e)) {
+          if (_wake.isCompleted) _wake = Completer();
+          final timer = Timer(pause, _wakeUp);
+          await _wake.future;
+          timer.cancel();
+          if (_stopped) return;
+          if (pause < const Duration(seconds: 60)) pause *= 2;
+          continue;
+        }
+        if (++failures < 3) continue;
+        _client.confirmReceived(batch.id, stored: false);
+        for (final update in updates) {
+          await _onUnwritten(update);
+        }
+        return;
+      }
+      // Before what follows: nothing there may wait for a fetch.
+      _client.confirmReceived(batch.id, notStored: notStored);
+      for (final follow in follows) {
+        try {
+          await follow();
+        } catch (e) {
+          debugPrint('MessageSyncService: follow-up (${e.runtimeType})');
+        }
+      }
+      return;
     }
   }
 
+  void _wakeUp() {
+    if (!_wake.isCompleted) _wake.complete();
+  }
+
   Future<void> stop() async {
+    _stopped = true;
+    _wakeUp();
     disposeCryptoState();
-    await _messageSub?.cancel();
+    // What is already on its way to the listener is still written.
+    await Future<void>.value();
     await _stateSub?.cancel();
     await _ownNameSub?.cancel();
     await _conversationIdsSub?.cancel();
-    _messageSub = null;
     _stateSub = null;
     _ownNameSub = null;
     _conversationIdsSub = null;
@@ -268,6 +390,7 @@ class MessageSyncService {
   /// can reach a channel added again under the same id.
   Future<void> removeContact(String conversationId) async {
     _removing.add(conversationId);
+    _wakeUp();
     var invitedTo = <String>[];
     try {
       try {
@@ -348,6 +471,9 @@ class MessageSyncService {
           _db.unsentInvites,
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
+          _db.joinAnswers,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
           _db.channels,
         )..where((t) => t.conversationId.equals(id))).go();
         return true;
@@ -367,11 +493,14 @@ class MessageSyncService {
 
   /// Persists a fetched message unless it was already stored (dedup via
   /// network-level message id — covers re-deliveries after failed AckFetch).
-  Future<void> handleIncomingMessage(DecryptedMessage msg) async {
+  Future<void> handleIncomingMessage(DecryptedMessage msg) async =>
+      (await _storeMessage(msg))?.call();
+
+  Future<Future<void> Function()?> _storeMessage(DecryptedMessage msg) async {
     final conversationId = msg.channelId;
     if (conversationId == null) {
       // Without a channel association the message cannot be shown anywhere.
-      return;
+      return null;
     }
     var stored = false;
     await _db.transaction(() async {
@@ -385,8 +514,8 @@ class MessageSyncService {
       stored = await _messages.insertIncomingIfNew(
         messageId: msg.id,
         conversationId: conversationId,
-        content: msg.content,
-        timestamp: DateTime.fromMillisecondsSinceEpoch(
+        body: msg.body,
+        timestamp: dateFromMs(
           placedAtMs(sentAtMs: msg.sentAtMs, receivedAtMs: msg.receivedAtMs),
         ),
         // MS08: group messages carry their authenticated sender; null for 1:1
@@ -394,33 +523,43 @@ class MessageSyncService {
         senderMemberId: msg.senderMemberIdHex,
       );
     });
+    if (!stored) return null;
     // After the commit, so the strip never announces a row that rolled back.
-    if (stored && !_newMessageController.isClosed) {
-      _newMessageController.add(
-        NewMessage(
-          conversationId: conversationId,
-          content: msg.content,
-          senderMemberId: msg.senderMemberIdHex,
-        ),
-      );
-    }
-    if (stored) {
+    return () async {
+      if (!_newMessageController.isClosed) {
+        _newMessageController.add(
+          NewMessage(
+            conversationId: conversationId,
+            body: msg.body,
+            senderMemberId: msg.senderMemberIdHex,
+          ),
+        );
+      }
       await _outbox.onMessageFrom(
         conversationId,
         memberId: msg.senderMemberIdHex,
       );
       await pairing?.onSignOfLife(conversationId);
-    }
+    };
   }
 
   /// Persists cursor/expiry after fetches and renewals; forwards overflow.
   Future<void> handleMailboxUpdate(OhMailboxUpdate update) async {
+    await storeMailboxUpdate(update);
+    _reportOverflow(update);
+  }
+
+  @visibleForTesting
+  Future<void> storeMailboxUpdate(OhMailboxUpdate update) async {
     final ohIdHex = HEX.encode(update.ohId);
     await _outboundHandles.updateCursor(ohIdHex, update.lastCursor);
     await _outboundHandles.updateExpiry(
       ohIdHex,
-      DateTime.fromMillisecondsSinceEpoch(update.expiresAtMs),
+      dateFromMs(update.expiresAtMs),
     );
+  }
+
+  void _reportOverflow(OhMailboxUpdate update) {
     if (update.mailboxOverflow && !_overflowController.isClosed) {
       _overflowController.add(update);
     }
@@ -683,14 +822,14 @@ class MessageSyncService {
 /// A message that was just stored for the first time.
 class NewMessage {
   final String conversationId;
-  final String content;
+  final MessageBody body;
 
   /// Hex member id for a group message, null in 1:1 chats.
   final String? senderMemberId;
 
   const NewMessage({
     required this.conversationId,
-    required this.content,
+    required this.body,
     this.senderMemberId,
   });
 }
@@ -706,6 +845,8 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     pairing: ref.watch(pairingServiceProvider),
     restoreGroups: () =>
         ref.read(groupServiceProvider).registerPersistedGroups(),
+    onJoinAnswer: (groupId) =>
+        ref.read(groupServiceProvider).onJoinAnswer(groupId),
     dismissInvite: (groupId) =>
         ref.read(groupServiceProvider).dismissInvite(groupId),
     onContactRemoved: (id) =>

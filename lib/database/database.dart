@@ -255,6 +255,22 @@ class GroupInvites extends Table {
   Set<Column> get primaryKey => {groupId};
 }
 
+// Answers to invites the admin device has not dealt with yet, one row per
+// group and newcomer.
+@DataClassName('JoinAnswerRow')
+class JoinAnswers extends Table {
+  TextColumn get groupId => text()();
+  TextColumn get memberId => text()();
+  // The 1:1 conversation the answer arrived on.
+  TextColumn get conversationId => text()();
+  // The encoded handshake.
+  BlobColumn get handshake => blob()();
+  DateTimeColumn get receivedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {groupId, memberId};
+}
+
 // T251: group invites the admin has not been able to send yet, one row per
 // group and 1:1 conversation, deleted once the invite went out.
 @DataClassName('UnsentInviteRow')
@@ -393,6 +409,7 @@ class OutboundHandles extends Table {
     GroupMembers,
     GroupPendingItems,
     GroupInvites,
+    JoinAnswers,
     MessageReceipts,
     StoredPolicies,
     KeyBundles,
@@ -409,7 +426,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 25;
+  static const int currentSchemaVersion = 26;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -715,6 +732,10 @@ class AppDatabase extends _$AppDatabase {
           }
         }
         if (from < 25 && to >= 25) {
+          // Join answers kept until dealt with, a new table — non-destructive.
+          await m.createTable(joinAnswers);
+        }
+        if (from < 26 && to >= 26) {
           // Where a name comes from — non-destructive. Below v17 `channels`
           // was just created with it, and is empty.
           if (from >= 17) {

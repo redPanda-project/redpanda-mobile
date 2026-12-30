@@ -59,29 +59,32 @@ void main() {
     await db.close();
   });
 
-  Future<void> insertGroup(String id, {int keyEpoch = 1}) => groups.insertGroup(
-    groupId: id,
-    label: 'Runde',
-    isAdmin: false,
-    myMemberId: 'a' * 64,
-    mySignSeed: 'b' * 64,
-    myX25519Priv: 'c' * 64,
-    keyEpoch: keyEpoch,
-    members: [
-      GroupMemberInfo(
-        memberIdHex: 'a' * 64,
-        displayName: 'Me',
-        x25519PubHex: '',
-        role: GroupMemberInfo.roleMember,
-      ),
-      GroupMemberInfo(
-        memberIdHex: 'd' * 64,
-        displayName: 'Other',
-        x25519PubHex: '',
-        role: GroupMemberInfo.roleMember,
-      ),
-    ],
-  );
+  Future<void> insertGroup(String id, {int keyEpoch = 1}) {
+    client.groupIds.add(id);
+    return groups.insertGroup(
+      groupId: id,
+      label: 'Runde',
+      isAdmin: false,
+      myMemberId: 'a' * 64,
+      mySignSeed: 'b' * 64,
+      myX25519Priv: 'c' * 64,
+      keyEpoch: keyEpoch,
+      members: [
+        GroupMemberInfo(
+          memberIdHex: 'a' * 64,
+          displayName: 'Me',
+          x25519PubHex: '',
+          role: GroupMemberInfo.roleMember,
+        ),
+        GroupMemberInfo(
+          memberIdHex: 'd' * 64,
+          displayName: 'Other',
+          x25519PubHex: '',
+          role: GroupMemberInfo.roleMember,
+        ),
+      ],
+    );
+  }
 
   Future<void> insertChannel(String id) => db
       .into(db.channels)
@@ -105,7 +108,7 @@ void main() {
       sync.handleIncomingMessage(
         DecryptedMessage(
           id: (++nextOh).toRadixString(16).padLeft(32, '0'),
-          content: 'in',
+          body: const MessageBody(text: 'in'),
           receivedAtMs: 1000,
           channelId: conversationId,
           senderMemberIdHex: sender,
@@ -117,7 +120,7 @@ void main() {
     for (final status in MessageStatus.all) {
       final row = await messages.insertOutgoing(
         conversationId: id,
-        content: 'out',
+        body: const MessageBody(text: 'out'),
         messageId: '$status'.padLeft(32, 'f'),
       );
       await (db.update(db.messages)..where((t) => t.id.equals(row))).write(
@@ -226,7 +229,10 @@ void main() {
 
       await incoming(groupId, sender: 'b' * 64);
       await incoming(chat);
-      await outbox.enqueue(conversationId: groupId, content: 'again');
+      await outbox.enqueue(
+        conversationId: groupId,
+        body: const MessageBody(text: 'again'),
+      );
       await outbox.settled;
 
       expect(await db.select(db.messages).get(), hasLength(3));
@@ -277,7 +283,10 @@ void main() {
     final leaving = service.leaveGroup(groupId);
     final added = db.transaction(() async {
       await insertChannel(groupId);
-      await messages.insertOutgoing(conversationId: groupId, content: 'new');
+      await messages.insertOutgoing(
+        conversationId: groupId,
+        body: const MessageBody(text: 'new'),
+      );
       await OutboundHandleRepository(db).save(mailbox);
     });
     await Future.wait([leaving, added]);
@@ -287,7 +296,10 @@ void main() {
   });
 
   test('dismissing an invite without a group removes no messages', () async {
-    await messages.insertOutgoing(conversationId: groupId, content: 'old');
+    await messages.insertOutgoing(
+      conversationId: groupId,
+      body: const MessageBody(text: 'old'),
+    );
     await insertInvite(groupId);
 
     await service.dismissInvite(groupId);

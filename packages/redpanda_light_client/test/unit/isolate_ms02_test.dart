@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
 import 'package:redpanda_light_client/src/crypto/oh_keypair.dart';
 import 'package:redpanda_light_client/src/domain/oh_mailbox_update.dart';
@@ -14,7 +15,7 @@ void main() {
       final client = RedPandaIsolateClient(seeds: const []);
 
       await expectLater(
-        client.sendMessage('unknown-channel', 'hello'),
+        client.sendMessage('unknown-channel', const MessageBody(text: 'hello')),
         throwsA(
           isA<StateError>().having(
             (e) => e.message,
@@ -32,10 +33,10 @@ void main() {
 
       final results = await Future.wait([
         client
-            .sendMessage('channel-a', 'one')
+            .sendMessage('channel-a', const MessageBody(text: 'one'))
             .then((_) => 'ok', onError: (Object e) => 'error-a'),
         client
-            .sendMessage('channel-b', 'two')
+            .sendMessage('channel-b', const MessageBody(text: 'two'))
             .then((_) => 'ok', onError: (Object e) => 'error-b'),
       ]);
 
@@ -66,7 +67,10 @@ void main() {
         // channel still fails (no keys/peers) which proves the isolate stayed
         // responsive after processing the restore command.
         await expectLater(
-          client.sendMessage('restored-channel', 'ping'),
+          client.sendMessage(
+            'restored-channel',
+            const MessageBody(text: 'ping'),
+          ),
           throwsA(isA<StateError>()),
         );
 

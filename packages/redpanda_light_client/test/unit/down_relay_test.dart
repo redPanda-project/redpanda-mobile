@@ -1,6 +1,7 @@
 /// Relays that went down after the client was connected to them.
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
@@ -196,7 +197,7 @@ void main() {
         ],
         isChannelCreator: true,
       );
-      await net.client.sendMessage('chan', 'first');
+      await net.client.sendMessage('chan', const MessageBody(text: 'first'));
       await waitFor(() => net.nodes.any((n) => n.garlic.isNotEmpty));
       final submit = net.nodes.firstWhere((n) => n.garlic.isNotEmpty);
       for (final node in net.nodes) {
@@ -215,7 +216,7 @@ void main() {
         node.garlic.clear();
       }
       for (var i = 0; i < 40; i++) {
-        await net.client.sendMessage('chan', 'hello $i');
+        await net.client.sendMessage('chan', MessageBody(text: 'hello $i'));
       }
       int count() => net.nodes.fold(0, (sum, n) => sum + n.garlic.length);
       await waitFor(() => count() == 40);

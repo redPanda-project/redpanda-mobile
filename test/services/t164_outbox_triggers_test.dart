@@ -114,7 +114,10 @@ void main() {
   /// and the network id the fake client assigned.
   Future<(int, String)> sentMessage() async {
     await insertChannel(channelId);
-    final id = await outbox.enqueue(conversationId: channelId, content: 'hi');
+    final id = await outbox.enqueue(
+      conversationId: channelId,
+      body: const MessageBody(text: 'hi'),
+    );
     await outbox.settled;
     final msg = await messageById(id);
     expect(msg.status, MessageStatus.sent);
@@ -128,7 +131,7 @@ void main() {
       client.sendError = UnknownCounterpartException(channelId);
       final id = await outbox.enqueue(
         conversationId: channelId,
-        content: 'hallo',
+        body: const MessageBody(text: 'hallo'),
       );
       await outbox.settled;
       var msg = await messageById(id);
@@ -348,31 +351,37 @@ void main() {
     final bob = 'bb' * 32;
     final carol = 'cc' * 32;
 
-    Future<void> insertGroup() => groups.insertGroup(
-      groupId: groupId,
-      label: 'Runde',
-      isAdmin: true,
-      myMemberId: me,
-      mySignSeed: '11' * 32,
-      myX25519Priv: '22' * 32,
-      keyEpoch: 1,
-      members: [
-        for (final (id, name) in [(me, 'Me'), (bob, 'Bob'), (carol, 'Carol')])
-          GroupMemberInfo(
-            memberIdHex: id,
-            displayName: name,
-            x25519PubHex: '33' * 32,
-            role: id == me
-                ? GroupMemberInfo.roleAdmin
-                : GroupMemberInfo.roleMember,
-          ),
-      ],
-    );
+    Future<void> insertGroup() {
+      client.groupIds.add(groupId);
+      return groups.insertGroup(
+        groupId: groupId,
+        label: 'Runde',
+        isAdmin: true,
+        myMemberId: me,
+        mySignSeed: '11' * 32,
+        myX25519Priv: '22' * 32,
+        keyEpoch: 1,
+        members: [
+          for (final (id, name) in [(me, 'Me'), (bob, 'Bob'), (carol, 'Carol')])
+            GroupMemberInfo(
+              memberIdHex: id,
+              displayName: name,
+              x25519PubHex: '33' * 32,
+              role: id == me
+                  ? GroupMemberInfo.roleAdmin
+                  : GroupMemberInfo.roleMember,
+            ),
+        ],
+      );
+    }
 
     /// A group message whose first fan-out succeeded.
     Future<(int, String)> sentGroupMessage() async {
       await insertGroup();
-      final id = await outbox.enqueue(conversationId: groupId, content: 'g');
+      final id = await outbox.enqueue(
+        conversationId: groupId,
+        body: const MessageBody(text: 'g'),
+      );
       await outbox.settled;
       final msg = await messageById(id);
       expect(msg.status, MessageStatus.sent);
@@ -512,7 +521,10 @@ void main() {
       final local = OutboxService(flaky, client, groups);
       addTearDown(local.dispose);
       await insertChannel(channelId);
-      final id = await local.enqueue(conversationId: channelId, content: 'x');
+      final id = await local.enqueue(
+        conversationId: channelId,
+        body: const MessageBody(text: 'x'),
+      );
       await local.settled;
       final netId = (await messageById(id)).messageId!;
 

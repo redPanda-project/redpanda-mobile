@@ -52,29 +52,32 @@ void main() {
     await db.close();
   });
 
-  Future<void> insertGroup(String id) => groups.insertGroup(
-    groupId: id,
-    label: 'Runde',
-    isAdmin: false,
-    myMemberId: 'a' * 64,
-    mySignSeed: 'b' * 64,
-    myX25519Priv: 'c' * 64,
-    keyEpoch: 1,
-    members: [
-      for (final id in ['a' * 64, 'd' * 64])
-        GroupMemberInfo(
-          memberIdHex: id,
-          displayName: id[0],
-          x25519PubHex: 'e' * 64,
-          role: GroupMemberInfo.roleMember,
-        ),
-    ],
-  );
+  Future<void> insertGroup(String id) {
+    client.groupIds.add(id);
+    return groups.insertGroup(
+      groupId: id,
+      label: 'Runde',
+      isAdmin: false,
+      myMemberId: 'a' * 64,
+      mySignSeed: 'b' * 64,
+      myX25519Priv: 'c' * 64,
+      keyEpoch: 1,
+      members: [
+        for (final id in ['a' * 64, 'd' * 64])
+          GroupMemberInfo(
+            memberIdHex: id,
+            displayName: id[0],
+            x25519PubHex: 'e' * 64,
+            role: GroupMemberInfo.roleMember,
+          ),
+      ],
+    );
+  }
 
   Future<int> outgoing(int status, {String? messageId}) async {
     final id = await messages.insertOutgoing(
       conversationId: groupId,
-      content: 'x',
+      body: const MessageBody(text: 'x'),
       messageId: messageId,
     );
     await (db.update(db.messages)..where((t) => t.id.equals(id))).write(
@@ -96,6 +99,7 @@ void main() {
 
     expect(await db.select(db.messages).get(), isEmpty);
     expect(client.sentGroupMessages, isEmpty);
+    expect(client.sentMessages, isEmpty);
   });
 
   for (final succeeds in [true, false]) {
@@ -195,11 +199,9 @@ void main() {
 
   test('an invite naming a 1:1 channel as its group is not stored', () async {
     await insertChannel();
-    service.start();
-    addTearDown(service.stop);
 
     for (final id in [groupId, 'd' * 64]) {
-      client.stateController.add(
+      await service.handleHandshake(
         GroupHandshakeEvent(
           channelId: 'chan-1',
           isProposal: true,
@@ -208,8 +210,6 @@ void main() {
         ),
       );
     }
-    await pumpEventQueue();
-
     expect((await db.select(db.groupInvites).get()).map((i) => i.groupId), [
       'd' * 64,
     ]);

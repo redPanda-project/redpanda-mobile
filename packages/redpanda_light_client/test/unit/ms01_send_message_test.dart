@@ -1,4 +1,6 @@
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
+import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
@@ -33,9 +35,12 @@ void main() {
 
       // MS02: failures must surface so the retry queue can re-send later.
       expect(
-        () => client.sendMessage(channel.id, 'Hello World'),
+        () => client.sendMessage(
+          channel.id,
+          const MessageBody(text: 'Hello World'),
+        ),
         throwsA(
-          isA<StateError>().having(
+          isA<GroupNotRegisteredException>().having(
             (e) => e.message,
             'message',
             contains('no encryption keys'),
@@ -55,7 +60,8 @@ void main() {
         );
 
         expect(
-          () => client.sendMessage(channel.id, 'Hello'),
+          () =>
+              client.sendMessage(channel.id, const MessageBody(text: 'Hello')),
           throwsA(
             isA<StateError>().having(
               (e) => e.message,
@@ -80,7 +86,7 @@ void main() {
       addTearDown(sub.cancel);
 
       await expectLater(
-        client.sendMessage(channel.id, 'Hello'),
+        client.sendMessage(channel.id, const MessageBody(text: 'Hello')),
         throwsStateError,
       );
       await Future<void>.delayed(Duration.zero);

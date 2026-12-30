@@ -3,6 +3,7 @@
 @Timeout(Duration(minutes: 8))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -154,7 +155,7 @@ void main() async {
       for (var attempt = 0; attempt < 6; attempt++) {
         messageId = await alice.sendMessage(
           channel.id,
-          content,
+          MessageBody(text: content),
           messageId: messageId,
         );
         expect(
@@ -163,19 +164,19 @@ void main() async {
           reason: 'the message must travel the full 3-hop garlic path',
         );
         await received.waitUntil(
-          (m) => m.any((x) => x.content == content),
+          (m) => m.any((x) => x.body.text == content),
           timeout: const Duration(seconds: 12),
         );
-        if (received.messages.any((x) => x.content == content)) break;
+        if (received.messages.any((x) => x.body.text == content)) break;
       }
 
       expect(
-        received.messages.map((m) => m.content),
+        received.messages.map((m) => m.body.text),
         contains(content),
         reason: 'the garlic-routed message must reach Bob\'s OH mailbox',
       );
       expect(
-        received.messages.firstWhere((m) => m.content == content).id,
+        received.messages.firstWhere((m) => m.body.text == content).id,
         equals(messageId),
       );
     }, skip: jarAvailable ? null : 'RedPanda JAR not found');

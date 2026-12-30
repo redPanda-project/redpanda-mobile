@@ -11,6 +11,7 @@ import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v4.dart';
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/contact_name_update.dart';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/pairing_received.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
@@ -82,7 +83,7 @@ void main() {
 
     await rig.client.sendPairing(channelId, commit: number);
     await deposited(rig, 1);
-    await rig.client.sendMessage(channelId, 'first');
+    await rig.client.sendMessage(channelId, MessageBody(text: 'first'));
     await deposited(rig, 2);
     await rig.client.sendPairing(channelId, nonce: number);
     await deposited(rig, 3);
@@ -93,7 +94,7 @@ void main() {
     }
 
     await answer(rig);
-    await rig.client.sendMessage(channelId, 'second');
+    await rig.client.sendMessage(channelId, MessageBody(text: 'second'));
     await deposited(rig, 1);
     await rig.client.sendPairing(channelId, nonce: number);
     await deposited(rig, 2);
@@ -119,7 +120,7 @@ void main() {
     final rig = await Rig.create();
     await answer(rig);
 
-    await rig.client.sendMessage(channelId, 'unnamed');
+    await rig.client.sendMessage(channelId, MessageBody(text: 'unnamed'));
     await deposited(rig, 1);
     rig.client.setOwnName(myName);
     await rig.client.sendPairing(channelId, commit: number);
@@ -144,7 +145,7 @@ void main() {
 
     for (final (index, name) in ['Mia', 'Mia', 'Mo'].indexed) {
       rig.client.setOwnName(name);
-      await rig.client.sendMessage(channelId, 'n$index');
+      await rig.client.sendMessage(channelId, MessageBody(text: 'n$index'));
       await deposited(rig, index + 1);
       final message = await rig.partner.decrypt(
         rig.depositsToPartner[index],
@@ -188,7 +189,7 @@ void main() {
     var content = 'a' * (budget - 100);
     content += 'a' * (budget - lengthOf(content));
 
-    await rig.client.sendMessage(channelId, content);
+    await rig.client.sendMessage(channelId, MessageBody(text: content));
     await deposited(rig, 1);
 
     final message = await rig.partner.decrypt(
@@ -198,7 +199,7 @@ void main() {
     expect(message.content, content);
     expect(message.senderName, isNull);
 
-    await rig.client.sendMessage(channelId, 'short');
+    await rig.client.sendMessage(channelId, MessageBody(text: 'short'));
     await deposited(rig, 2);
     expect(
       (await rig.partner.decrypt(
@@ -248,11 +249,9 @@ void main() {
   test('a name in a group message is ignored', () async {
     final f = await Fixture.start(asAdmin: false);
     final updates = <ContactNameUpdate>[];
-    final texts = <String>[];
     f.client.stateUpdates.listen((u) {
       if (u is ContactNameUpdate) updates.add(u);
     });
-    f.client.incomingMessages.listen((m) => texts.add(m.content));
     final payload = await (await f.peerSession()).encrypt(
       ChannelMessage(
         messageId: crypto.random.bytes(16),
@@ -274,7 +273,7 @@ void main() {
     final returned = await f.client.fetchMessages(into);
     await settle();
 
-    expect(returned.map((m) => m.content), ['to all']);
+    expect(returned.map((m) => m.body.text), ['to all']);
     expect(updates, isEmpty);
   });
 }

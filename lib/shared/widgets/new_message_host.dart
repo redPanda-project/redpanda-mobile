@@ -177,7 +177,7 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
               message.senderMemberId!,
             );
       detail = messageLine(
-        text: message.content,
+        text: message.body.text,
         fromGroupMember: message.senderMemberId != null,
         senderName: sender,
       );

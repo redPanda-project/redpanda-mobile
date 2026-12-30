@@ -94,7 +94,7 @@ void main() {
       return true;
     };
     final received = <String>[];
-    client.incomingMessages.listen((m) => received.add(m.content));
+    client.incomingMessages.listen((m) => received.add(m.body.text));
     final oh = await derivedRegistration(
       channelId: _groupId,
       serverEndpoint: node.endpoint,
@@ -115,7 +115,7 @@ void main() {
 
     client.registerGroup(registration);
     received.addAll([
-      for (final m in await client.fetchMessages(oh)) m.content,
+      for (final m in await client.fetchMessages(oh)) m.body.text,
     ]);
     await waitFor(() => received.isNotEmpty && node.acks > 0);
     expect(received, ['waiting']);
@@ -175,7 +175,7 @@ void main() {
                 ..items.add(item))
               .writeToBuffer();
       await socket.send(Command24.outboundFetchRes.byte, body);
-      return [for (final m in await done) m.content];
+      return [for (final m in await done) m.body.text];
     }
 
     expect(await fetch(), isEmpty);

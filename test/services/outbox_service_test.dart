@@ -19,7 +19,8 @@ import 'package:redpanda_light_client/redpanda_light_client.dart'
         RoutingAck,
         RoutingAckUpdate,
         UnknownCounterpartException,
-        GroupMemberInfo;
+        GroupMemberInfo,
+        MessageBody;
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
@@ -98,6 +99,7 @@ void main() {
 
     test('a group message that reached nobody stays pending and goes out '
         'later under the same id', () async {
+      client.groupIds.add('channel-1');
       await GroupRepository(db).insertGroup(
         groupId: 'channel-1',
         label: 'group',
@@ -386,7 +388,7 @@ void main() {
     test('inserts a pending row and sends it in the same breath', () async {
       final rowId = await outbox.enqueue(
         conversationId: 'channel-1',
-        content: 'hello',
+        body: const MessageBody(text: 'hello'),
       );
 
       // enqueue() returns as soon as the row exists; the attempt itself runs
@@ -411,7 +413,10 @@ void main() {
       await pumpEventQueue();
 
       client.beforeSend = null;
-      await outbox.enqueue(conversationId: 'channel-1', content: 'while busy');
+      await outbox.enqueue(
+        conversationId: 'channel-1',
+        body: const MessageBody(text: 'while busy'),
+      );
       gate.complete();
       await pass;
       await outbox.settled;
