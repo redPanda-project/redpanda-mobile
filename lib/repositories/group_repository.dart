@@ -660,6 +660,15 @@ class GroupRepository {
       )..where((t) => t.conversationId.equals(groupId))).go();
       await deleteInvite(groupId);
       await deleteUnsentInvites(groupId);
+      // The draft goes in any case; how far was read stays with the messages.
+      final state = _db.chatStates.conversationId.equals(groupId);
+      if (keepMessages) {
+        await (_db.update(_db.chatStates)..where((_) => state)).write(
+          const ChatStatesCompanion(draft: drift.Value(null)),
+        );
+      } else {
+        await (_db.delete(_db.chatStates)..where((_) => state)).go();
+      }
       await (_db.delete(
         _db.groupChannels,
       )..where((t) => t.groupId.equals(groupId))).go();

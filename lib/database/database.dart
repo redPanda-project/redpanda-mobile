@@ -79,6 +79,9 @@ class Channels extends Table {
   // Only the newest RGB is kept (each incoming message carries a fresh one).
   TextColumn get pendingRgb => text().nullable()();
 
+  // Made by "My code" and not yet named: reused while nobody has used it.
+  BoolColumn get openCode => boolean().withDefault(const Constant(false))();
+
   @override
   Set<Column> get primaryKey => {conversationId};
 }
@@ -252,6 +255,22 @@ class UnsentInvites extends Table {
   Set<Column> get primaryKey => {groupId, conversationId};
 }
 
+// What this device keeps per chat for itself, contact or group. No row means
+// nothing read and no draft.
+@DataClassName('ChatStateRow')
+class ChatStates extends Table {
+  TextColumn get conversationId => text()();
+
+  /// Row id of the newest message that has been read.
+  IntColumn get readUpTo => integer().withDefault(const Constant(0))();
+
+  /// Text typed but not sent.
+  TextColumn get draft => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {conversationId};
+}
+
 // MS08: per-member delivery receipts for outgoing group messages
 // (Decision 13: routed/delivered aggregate over ALL members).
 @DataClassName('MessageReceiptRow')
@@ -367,6 +386,7 @@ class OutboundHandles extends Table {
     StoredPolicies,
     KeyBundles,
     UnsentInvites,
+    ChatStates,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -378,7 +398,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 22;
+  static const int currentSchemaVersion = 23;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -664,9 +684,24 @@ class AppDatabase extends _$AppDatabase {
           // The admin flag follows the own entry from now on.
           await m.database.customStatement(adminFromOwnEntry);
         }
+        if (from < 23 && to >= 23) {
+          // Unread counts and drafts, and the mark of an unused code —
+          // non-destructive. Below v17 `channels` was just created with it.
+          await m.createTable(chatStates);
+          if (from >= 17) {
+            await m.addColumn(channels, channels.openCode);
+          }
+          // What is there at the update counts as read.
+          await m.database.customStatement(readAllStored);
+        }
       }),
     );
   }
+
+  /// One row per chat with messages, read up to the newest one.
+  static const String readAllStored =
+      'INSERT INTO chat_states (conversation_id, read_up_to) '
+      'SELECT conversation_id, MAX(id) FROM messages GROUP BY conversation_id';
 
   /// Sets `is_admin` from the own member entry, in groups with a key.
   static const String adminFromOwnEntry =

@@ -464,6 +464,21 @@ class $ChannelsTable extends Channels
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _openCodeMeta = const VerificationMeta(
+    'openCode',
+  );
+  @override
+  late final GeneratedColumn<bool> openCode = GeneratedColumn<bool>(
+    'open_code',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("open_code" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     conversationId,
@@ -479,6 +494,7 @@ class $ChannelsTable extends Channels
     lastSeen,
     ratchetState,
     pendingRgb,
+    openCode,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -608,6 +624,12 @@ class $ChannelsTable extends Channels
         pendingRgb.isAcceptableOrUnknown(data['pending_rgb']!, _pendingRgbMeta),
       );
     }
+    if (data.containsKey('open_code')) {
+      context.handle(
+        _openCodeMeta,
+        openCode.isAcceptableOrUnknown(data['open_code']!, _openCodeMeta),
+      );
+    }
     return context;
   }
 
@@ -669,6 +691,10 @@ class $ChannelsTable extends Channels
         DriftSqlType.string,
         data['${effectivePrefix}pending_rgb'],
       ),
+      openCode: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}open_code'],
+      )!,
     );
   }
 
@@ -699,6 +725,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
   final DateTime? lastSeen;
   final String? ratchetState;
   final String? pendingRgb;
+  final bool openCode;
   const ChannelRow({
     required this.conversationId,
     required this.label,
@@ -713,6 +740,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
     this.lastSeen,
     this.ratchetState,
     this.pendingRgb,
+    required this.openCode,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -748,6 +776,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
     if (!nullToAbsent || pendingRgb != null) {
       map['pending_rgb'] = Variable<String>(pendingRgb);
     }
+    map['open_code'] = Variable<bool>(openCode);
     return map;
   }
 
@@ -784,6 +813,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
       pendingRgb: pendingRgb == null && nullToAbsent
           ? const Value.absent()
           : Value(pendingRgb),
+      openCode: Value(openCode),
     );
   }
 
@@ -810,6 +840,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
       lastSeen: serializer.fromJson<DateTime?>(json['lastSeen']),
       ratchetState: serializer.fromJson<String?>(json['ratchetState']),
       pendingRgb: serializer.fromJson<String?>(json['pendingRgb']),
+      openCode: serializer.fromJson<bool>(json['openCode']),
     );
   }
   @override
@@ -833,6 +864,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
       'lastSeen': serializer.toJson<DateTime?>(lastSeen),
       'ratchetState': serializer.toJson<String?>(ratchetState),
       'pendingRgb': serializer.toJson<String?>(pendingRgb),
+      'openCode': serializer.toJson<bool>(openCode),
     };
   }
 
@@ -850,6 +882,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
     Value<DateTime?> lastSeen = const Value.absent(),
     Value<String?> ratchetState = const Value.absent(),
     Value<String?> pendingRgb = const Value.absent(),
+    bool? openCode,
   }) => ChannelRow(
     conversationId: conversationId ?? this.conversationId,
     label: label ?? this.label,
@@ -876,6 +909,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
     lastSeen: lastSeen.present ? lastSeen.value : this.lastSeen,
     ratchetState: ratchetState.present ? ratchetState.value : this.ratchetState,
     pendingRgb: pendingRgb.present ? pendingRgb.value : this.pendingRgb,
+    openCode: openCode ?? this.openCode,
   );
   ChannelRow copyWithCompanion(ChannelsCompanion data) {
     return ChannelRow(
@@ -914,6 +948,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
       pendingRgb: data.pendingRgb.present
           ? data.pendingRgb.value
           : this.pendingRgb,
+      openCode: data.openCode.present ? data.openCode.value : this.openCode,
     );
   }
 
@@ -932,7 +967,8 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
           ..write('counterpartOhSet: $counterpartOhSet, ')
           ..write('lastSeen: $lastSeen, ')
           ..write('ratchetState: $ratchetState, ')
-          ..write('pendingRgb: $pendingRgb')
+          ..write('pendingRgb: $pendingRgb, ')
+          ..write('openCode: $openCode')
           ..write(')'))
         .toString();
   }
@@ -952,6 +988,7 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
     lastSeen,
     ratchetState,
     pendingRgb,
+    openCode,
   );
   @override
   bool operator ==(Object other) =>
@@ -969,7 +1006,8 @@ class ChannelRow extends DataClass implements Insertable<ChannelRow> {
           other.counterpartOhSet == this.counterpartOhSet &&
           other.lastSeen == this.lastSeen &&
           other.ratchetState == this.ratchetState &&
-          other.pendingRgb == this.pendingRgb);
+          other.pendingRgb == this.pendingRgb &&
+          other.openCode == this.openCode);
 }
 
 class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
@@ -986,6 +1024,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
   final Value<DateTime?> lastSeen;
   final Value<String?> ratchetState;
   final Value<String?> pendingRgb;
+  final Value<bool> openCode;
   final Value<int> rowid;
   const ChannelsCompanion({
     this.conversationId = const Value.absent(),
@@ -1001,6 +1040,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     this.lastSeen = const Value.absent(),
     this.ratchetState = const Value.absent(),
     this.pendingRgb = const Value.absent(),
+    this.openCode = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ChannelsCompanion.insert({
@@ -1017,6 +1057,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     this.lastSeen = const Value.absent(),
     this.ratchetState = const Value.absent(),
     this.pendingRgb = const Value.absent(),
+    this.openCode = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : conversationId = Value(conversationId),
        label = Value(label),
@@ -1036,6 +1077,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     Expression<DateTime>? lastSeen,
     Expression<String>? ratchetState,
     Expression<String>? pendingRgb,
+    Expression<bool>? openCode,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1054,6 +1096,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
       if (lastSeen != null) 'last_seen': lastSeen,
       if (ratchetState != null) 'ratchet_state': ratchetState,
       if (pendingRgb != null) 'pending_rgb': pendingRgb,
+      if (openCode != null) 'open_code': openCode,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1072,6 +1115,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     Value<DateTime?>? lastSeen,
     Value<String?>? ratchetState,
     Value<String?>? pendingRgb,
+    Value<bool>? openCode,
     Value<int>? rowid,
   }) {
     return ChannelsCompanion(
@@ -1090,6 +1134,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
       lastSeen: lastSeen ?? this.lastSeen,
       ratchetState: ratchetState ?? this.ratchetState,
       pendingRgb: pendingRgb ?? this.pendingRgb,
+      openCode: openCode ?? this.openCode,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1138,6 +1183,9 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
     if (pendingRgb.present) {
       map['pending_rgb'] = Variable<String>(pendingRgb.value);
     }
+    if (openCode.present) {
+      map['open_code'] = Variable<bool>(openCode.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1160,6 +1208,7 @@ class ChannelsCompanion extends UpdateCompanion<ChannelRow> {
           ..write('lastSeen: $lastSeen, ')
           ..write('ratchetState: $ratchetState, ')
           ..write('pendingRgb: $pendingRgb, ')
+          ..write('openCode: $openCode, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -6862,6 +6911,281 @@ class UnsentInvitesCompanion extends UpdateCompanion<UnsentInviteRow> {
   }
 }
 
+class $ChatStatesTable extends ChatStates
+    with TableInfo<$ChatStatesTable, ChatStateRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChatStatesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _readUpToMeta = const VerificationMeta(
+    'readUpTo',
+  );
+  @override
+  late final GeneratedColumn<int> readUpTo = GeneratedColumn<int>(
+    'read_up_to',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _draftMeta = const VerificationMeta('draft');
+  @override
+  late final GeneratedColumn<String> draft = GeneratedColumn<String>(
+    'draft',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [conversationId, readUpTo, draft];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chat_states';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ChatStateRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('read_up_to')) {
+      context.handle(
+        _readUpToMeta,
+        readUpTo.isAcceptableOrUnknown(data['read_up_to']!, _readUpToMeta),
+      );
+    }
+    if (data.containsKey('draft')) {
+      context.handle(
+        _draftMeta,
+        draft.isAcceptableOrUnknown(data['draft']!, _draftMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {conversationId};
+  @override
+  ChatStateRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChatStateRow(
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      readUpTo: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}read_up_to'],
+      )!,
+      draft: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}draft'],
+      ),
+    );
+  }
+
+  @override
+  $ChatStatesTable createAlias(String alias) {
+    return $ChatStatesTable(attachedDatabase, alias);
+  }
+}
+
+class ChatStateRow extends DataClass implements Insertable<ChatStateRow> {
+  final String conversationId;
+
+  /// Row id of the newest message that has been read.
+  final int readUpTo;
+
+  /// Text typed but not sent.
+  final String? draft;
+  const ChatStateRow({
+    required this.conversationId,
+    required this.readUpTo,
+    this.draft,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['read_up_to'] = Variable<int>(readUpTo);
+    if (!nullToAbsent || draft != null) {
+      map['draft'] = Variable<String>(draft);
+    }
+    return map;
+  }
+
+  ChatStatesCompanion toCompanion(bool nullToAbsent) {
+    return ChatStatesCompanion(
+      conversationId: Value(conversationId),
+      readUpTo: Value(readUpTo),
+      draft: draft == null && nullToAbsent
+          ? const Value.absent()
+          : Value(draft),
+    );
+  }
+
+  factory ChatStateRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ChatStateRow(
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      readUpTo: serializer.fromJson<int>(json['readUpTo']),
+      draft: serializer.fromJson<String?>(json['draft']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'conversationId': serializer.toJson<String>(conversationId),
+      'readUpTo': serializer.toJson<int>(readUpTo),
+      'draft': serializer.toJson<String?>(draft),
+    };
+  }
+
+  ChatStateRow copyWith({
+    String? conversationId,
+    int? readUpTo,
+    Value<String?> draft = const Value.absent(),
+  }) => ChatStateRow(
+    conversationId: conversationId ?? this.conversationId,
+    readUpTo: readUpTo ?? this.readUpTo,
+    draft: draft.present ? draft.value : this.draft,
+  );
+  ChatStateRow copyWithCompanion(ChatStatesCompanion data) {
+    return ChatStateRow(
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      readUpTo: data.readUpTo.present ? data.readUpTo.value : this.readUpTo,
+      draft: data.draft.present ? data.draft.value : this.draft,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChatStateRow(')
+          ..write('conversationId: $conversationId, ')
+          ..write('readUpTo: $readUpTo, ')
+          ..write('draft: $draft')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(conversationId, readUpTo, draft);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ChatStateRow &&
+          other.conversationId == this.conversationId &&
+          other.readUpTo == this.readUpTo &&
+          other.draft == this.draft);
+}
+
+class ChatStatesCompanion extends UpdateCompanion<ChatStateRow> {
+  final Value<String> conversationId;
+  final Value<int> readUpTo;
+  final Value<String?> draft;
+  final Value<int> rowid;
+  const ChatStatesCompanion({
+    this.conversationId = const Value.absent(),
+    this.readUpTo = const Value.absent(),
+    this.draft = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ChatStatesCompanion.insert({
+    required String conversationId,
+    this.readUpTo = const Value.absent(),
+    this.draft = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : conversationId = Value(conversationId);
+  static Insertable<ChatStateRow> custom({
+    Expression<String>? conversationId,
+    Expression<int>? readUpTo,
+    Expression<String>? draft,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (readUpTo != null) 'read_up_to': readUpTo,
+      if (draft != null) 'draft': draft,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ChatStatesCompanion copyWith({
+    Value<String>? conversationId,
+    Value<int>? readUpTo,
+    Value<String?>? draft,
+    Value<int>? rowid,
+  }) {
+    return ChatStatesCompanion(
+      conversationId: conversationId ?? this.conversationId,
+      readUpTo: readUpTo ?? this.readUpTo,
+      draft: draft ?? this.draft,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (readUpTo.present) {
+      map['read_up_to'] = Variable<int>(readUpTo.value);
+    }
+    if (draft.present) {
+      map['draft'] = Variable<String>(draft.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChatStatesCompanion(')
+          ..write('conversationId: $conversationId, ')
+          ..write('readUpTo: $readUpTo, ')
+          ..write('draft: $draft, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -6885,6 +7209,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $StoredPoliciesTable storedPolicies = $StoredPoliciesTable(this);
   late final $KeyBundlesTable keyBundles = $KeyBundlesTable(this);
   late final $UnsentInvitesTable unsentInvites = $UnsentInvitesTable(this);
+  late final $ChatStatesTable chatStates = $ChatStatesTable(this);
   late final Index idxMessagesConvMessageId = Index(
     'idx_messages_conv_message_id',
     'CREATE UNIQUE INDEX idx_messages_conv_message_id ON messages (conversation_id, message_id)',
@@ -6909,6 +7234,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     storedPolicies,
     keyBundles,
     unsentInvites,
+    chatStates,
     idxMessagesConvMessageId,
   ];
 }
@@ -7102,6 +7428,7 @@ typedef $$ChannelsTableCreateCompanionBuilder =
       Value<DateTime?> lastSeen,
       Value<String?> ratchetState,
       Value<String?> pendingRgb,
+      Value<bool> openCode,
       Value<int> rowid,
     });
 typedef $$ChannelsTableUpdateCompanionBuilder =
@@ -7119,6 +7446,7 @@ typedef $$ChannelsTableUpdateCompanionBuilder =
       Value<DateTime?> lastSeen,
       Value<String?> ratchetState,
       Value<String?> pendingRgb,
+      Value<bool> openCode,
       Value<int> rowid,
     });
 
@@ -7247,6 +7575,11 @@ class $$ChannelsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<bool> get openCode => $composableBuilder(
+    column: $table.openCode,
+    builder: (column) => ColumnFilters(column),
+  );
+
   Expression<bool> messagesRefs(
     Expression<bool> Function($$MessagesTableFilterComposer f) f,
   ) {
@@ -7371,6 +7704,11 @@ class $$ChannelsTableOrderingComposer
     column: $table.pendingRgb,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get openCode => $composableBuilder(
+    column: $table.openCode,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ChannelsTableAnnotationComposer
@@ -7442,6 +7780,9 @@ class $$ChannelsTableAnnotationComposer
     column: $table.pendingRgb,
     builder: (column) => column,
   );
+
+  GeneratedColumn<bool> get openCode =>
+      $composableBuilder(column: $table.openCode, builder: (column) => column);
 
   Expression<T> messagesRefs<T extends Object>(
     Expression<T> Function($$MessagesTableAnnotationComposer a) f,
@@ -7535,6 +7876,7 @@ class $$ChannelsTableTableManager
                 Value<DateTime?> lastSeen = const Value.absent(),
                 Value<String?> ratchetState = const Value.absent(),
                 Value<String?> pendingRgb = const Value.absent(),
+                Value<bool> openCode = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChannelsCompanion(
                 conversationId: conversationId,
@@ -7550,6 +7892,7 @@ class $$ChannelsTableTableManager
                 lastSeen: lastSeen,
                 ratchetState: ratchetState,
                 pendingRgb: pendingRgb,
+                openCode: openCode,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -7567,6 +7910,7 @@ class $$ChannelsTableTableManager
                 Value<DateTime?> lastSeen = const Value.absent(),
                 Value<String?> ratchetState = const Value.absent(),
                 Value<String?> pendingRgb = const Value.absent(),
+                Value<bool> openCode = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ChannelsCompanion.insert(
                 conversationId: conversationId,
@@ -7582,6 +7926,7 @@ class $$ChannelsTableTableManager
                 lastSeen: lastSeen,
                 ratchetState: ratchetState,
                 pendingRgb: pendingRgb,
+                openCode: openCode,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -11346,6 +11691,170 @@ typedef $$UnsentInvitesTableProcessedTableManager =
       UnsentInviteRow,
       PrefetchHooks Function()
     >;
+typedef $$ChatStatesTableCreateCompanionBuilder =
+    ChatStatesCompanion Function({
+      required String conversationId,
+      Value<int> readUpTo,
+      Value<String?> draft,
+      Value<int> rowid,
+    });
+typedef $$ChatStatesTableUpdateCompanionBuilder =
+    ChatStatesCompanion Function({
+      Value<String> conversationId,
+      Value<int> readUpTo,
+      Value<String?> draft,
+      Value<int> rowid,
+    });
+
+class $$ChatStatesTableFilterComposer
+    extends Composer<_$AppDatabase, $ChatStatesTable> {
+  $$ChatStatesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get readUpTo => $composableBuilder(
+    column: $table.readUpTo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get draft => $composableBuilder(
+    column: $table.draft,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ChatStatesTableOrderingComposer
+    extends Composer<_$AppDatabase, $ChatStatesTable> {
+  $$ChatStatesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get readUpTo => $composableBuilder(
+    column: $table.readUpTo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get draft => $composableBuilder(
+    column: $table.draft,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ChatStatesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ChatStatesTable> {
+  $$ChatStatesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get readUpTo =>
+      $composableBuilder(column: $table.readUpTo, builder: (column) => column);
+
+  GeneratedColumn<String> get draft =>
+      $composableBuilder(column: $table.draft, builder: (column) => column);
+}
+
+class $$ChatStatesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ChatStatesTable,
+          ChatStateRow,
+          $$ChatStatesTableFilterComposer,
+          $$ChatStatesTableOrderingComposer,
+          $$ChatStatesTableAnnotationComposer,
+          $$ChatStatesTableCreateCompanionBuilder,
+          $$ChatStatesTableUpdateCompanionBuilder,
+          (
+            ChatStateRow,
+            BaseReferences<_$AppDatabase, $ChatStatesTable, ChatStateRow>,
+          ),
+          ChatStateRow,
+          PrefetchHooks Function()
+        > {
+  $$ChatStatesTableTableManager(_$AppDatabase db, $ChatStatesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ChatStatesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ChatStatesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ChatStatesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> conversationId = const Value.absent(),
+                Value<int> readUpTo = const Value.absent(),
+                Value<String?> draft = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChatStatesCompanion(
+                conversationId: conversationId,
+                readUpTo: readUpTo,
+                draft: draft,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String conversationId,
+                Value<int> readUpTo = const Value.absent(),
+                Value<String?> draft = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChatStatesCompanion.insert(
+                conversationId: conversationId,
+                readUpTo: readUpTo,
+                draft: draft,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ChatStatesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ChatStatesTable,
+      ChatStateRow,
+      $$ChatStatesTableFilterComposer,
+      $$ChatStatesTableOrderingComposer,
+      $$ChatStatesTableAnnotationComposer,
+      $$ChatStatesTableCreateCompanionBuilder,
+      $$ChatStatesTableUpdateCompanionBuilder,
+      (
+        ChatStateRow,
+        BaseReferences<_$AppDatabase, $ChatStatesTable, ChatStateRow>,
+      ),
+      ChatStateRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -11380,4 +11889,6 @@ class $AppDatabaseManager {
       $$KeyBundlesTableTableManager(_db, _db.keyBundles);
   $$UnsentInvitesTableTableManager get unsentInvites =>
       $$UnsentInvitesTableTableManager(_db, _db.unsentInvites);
+  $$ChatStatesTableTableManager get chatStates =>
+      $$ChatStatesTableTableManager(_db, _db.chatStates);
 }

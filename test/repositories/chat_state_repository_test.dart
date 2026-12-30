@@ -1,0 +1,109 @@
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
+import 'package:redpanda/repositories/group_repository.dart';
+
+import '../helpers/test_database.dart';
+
+void main() {
+  late AppDatabase db;
+  late ChatStateRepository chats;
+
+  setUp(() {
+    db = createTestDatabase();
+    chats = ChatStateRepository(db);
+  });
+
+  tearDown(() => db.close());
+
+  Future<int> add(
+    String chat, {
+    int direction = MessageDirection.incoming,
+    int type = MessageType.text,
+    DateTime? at,
+  }) => db
+      .into(db.messages)
+      .insert(
+        MessagesCompanion.insert(
+          conversationId: chat,
+          content: 'hi',
+          timestamp: at ?? DateTime(2026, 5, 2),
+          status: 0,
+          type: type,
+          direction: Value(direction),
+        ),
+      );
+
+  Future<Map<String, int>> unread() => chats.watchUnreadCounts().first;
+
+  test('counts incoming messages only, per chat', () async {
+    await add('mia');
+    await add('mia');
+    await add('mia', direction: MessageDirection.outgoing);
+    await add('mia', type: MessageType.groupChange);
+    await add('hike');
+    await add('tom', direction: MessageDirection.outgoing);
+    expect(await unread(), {'mia': 2, 'hike': 1});
+  });
+
+  test('a late message with an older time is unread', () async {
+    await add('mia');
+    await chats.markRead('mia');
+    expect(await unread(), isEmpty);
+    await add('mia', at: DateTime(2020));
+    expect(await unread(), {'mia': 1});
+  });
+
+  test('reading never goes backwards', () async {
+    await add('mia');
+    final newest = await add('mia');
+    await chats.markRead('mia');
+    await (db.delete(db.messages)..where((t) => t.id.equals(newest))).go();
+    await chats.markRead('mia');
+    await chats.markRead('nobody');
+    final row = await db.select(db.chatStates).getSingle();
+    expect(row.readUpTo, newest);
+  });
+
+  test('a draft is kept and removed, what was read stays', () async {
+    await add('mia');
+    await chats.markRead('mia');
+    await chats.setDraft('mia', 'See you');
+    await chats.setDraft('ben', 'Hello');
+    expect(await chats.draftOf('mia'), 'See you');
+    expect(await chats.watchDrafts().first, {'mia': 'See you', 'ben': 'Hello'});
+    expect(await unread(), isEmpty);
+
+    await chats.setDraft('mia', '  ');
+    expect(await chats.draftOf('mia'), isNull);
+    expect(await chats.watchDrafts().first, {'ben': 'Hello'});
+    await chats.markRead('ben');
+    expect(await chats.draftOf('ben'), 'Hello');
+  });
+
+  for (final keep in [false, true]) {
+    test('deleting a group (keepMessages: $keep) drops its draft', () async {
+      await db
+          .into(db.groupChannels)
+          .insert(
+            GroupChannelsCompanion.insert(
+              groupId: 'hike',
+              label: 'Hike',
+              myMemberId: 'me',
+              mySignSeed: 's',
+              myX25519Priv: 'x',
+            ),
+          );
+      await add('hike');
+      await chats.markRead('hike');
+      await chats.setDraft('hike', 'Saturday?');
+      await GroupRepository(db).deleteGroup('hike', keepMessages: keep);
+      final rows = await db.select(db.chatStates).get();
+      expect(rows, hasLength(keep ? 1 : 0));
+      expect(await chats.draftOf('hike'), isNull);
+    });
+  }
+}

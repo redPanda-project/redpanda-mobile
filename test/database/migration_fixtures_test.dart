@@ -21,9 +21,9 @@ import '../helpers/test_database.dart';
 /// Per fixture: its schema, its tables and the ones added since.
 const _fixtures = [
   // twelve tables and sqlite_sequence
-  (19, 13, {'stored_policies', 'key_bundles', 'unsent_invites'}),
-  (20, 15, {'unsent_invites'}),
-  (21, 16, <String>{}),
+  (19, 13, {'stored_policies', 'key_bundles', 'unsent_invites', 'chat_states'}),
+  (20, 15, {'unsent_invites', 'chat_states'}),
+  (21, 16, {'chat_states'}),
 ];
 
 /// Columns of `group_channels` added by schema 22, with their value in rows
@@ -37,9 +37,10 @@ const _newGroupColumns = {
   'inviter_channel': null,
 };
 
-/// The new tables, the columns, the admin flag, the version and the commit.
+/// The new tables, the columns, the admin flag, the code mark, the rows read,
+/// the version and the commit.
 int _steps(Set<String> newTables) =>
-    newTables.length + _newGroupColumns.length + 1 + 2;
+    newTables.length + _newGroupColumns.length + 1 + 2 + 2;
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 
@@ -166,8 +167,20 @@ void _migrationTests(int schema, int tableCount, Set<String> newTables) {
   void expectMigrated(File file) {
     final (version, dump) = _read(file);
     expect(version, AppDatabase.currentSchemaVersion);
-    for (final table in newTables) {
+    for (final table in newTables.difference({'chat_states'})) {
       expect(dump.remove(table), isEmpty, reason: table);
+    }
+    // every stored message counts as read
+    final newest = <Object?, int>{};
+    for (final row in before['messages']!) {
+      newest[row['conversation_id']] = row['id']! as int;
+    }
+    expect({
+      for (final row in dump.remove('chat_states')!)
+        row['conversation_id']: row['read_up_to'],
+    }, newest);
+    for (final row in dump['channels']!) {
+      expect(row.remove('open_code'), 0);
     }
     for (final row in dump['group_channels']!) {
       for (final MapEntry(:key, :value) in _newGroupColumns.entries) {
