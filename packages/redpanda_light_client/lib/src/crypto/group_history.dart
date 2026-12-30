@@ -363,7 +363,8 @@ class GroupHistory {
     while (true) {
       // A notice has no list: the admins before it still count. A head which
       // lost says nothing about who is one now: all those on the path count.
-      final adminIds = _lostNotices(path.last).isEmpty
+      final headLost = _lostNotices(path.last).isNotEmpty;
+      final adminIds = !headLost
           ? path.lastWhere((r) => !r.isNotice, orElse: () => _base).adminIds
           : {for (final r in path) ...r.adminIds};
       List<GroupRecord>? tree, among;
@@ -395,7 +396,9 @@ class GroupHistory {
           continue;
         }
         final chain = _descend(_winner(eligible, known, children), children);
-        if (chain.last.epoch <= path.last.epoch) continue;
+        // The list which won over a lost head may be of the same epoch.
+        final over = chain.last.epoch - path.last.epoch;
+        if (over < 0 || over == 0 && !headLost) continue;
         final first = chain.first, best = tree?.first;
         if (best == null ||
             first.epoch < best.epoch ||

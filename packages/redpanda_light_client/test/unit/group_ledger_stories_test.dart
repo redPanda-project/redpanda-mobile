@@ -456,11 +456,14 @@ void main() {
       sim.flush(a);
       await sim.drain();
       wonBy.add(b.group.headId == byA ? 'A' : 'C');
-      expect(w.group.isOut, isFalse, reason: 'seed $seed');
-      final fromB = await sim.send(b), fromW = await sim.send(w);
-      await sim.drain();
-      expect(w.read, contains(fromB), reason: 'seed $seed');
-      expect(b.read, contains(fromW), reason: 'seed $seed');
+      for (final brought in [w, z]) {
+        final reason = 'seed $seed, ${brought.name}';
+        expect(brought.group.isOut, isFalse, reason: reason);
+        final fromB = await sim.send(b), back = await sim.send(brought);
+        await sim.drain();
+        expect(brought.read, contains(fromB), reason: reason);
+        expect(b.read, contains(back), reason: reason);
+      }
     }
     expect(wonBy, {'A', 'C'});
   });
