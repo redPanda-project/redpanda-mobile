@@ -552,6 +552,23 @@ class OutboxService {
         );
       }
     }
+    final chain = await _chain(conversationId, group);
+    final bound = await _messages.resendBound(conversationId, chain);
+    // Rows only members over the bound still miss.
+    final held = <int>{};
+    if (group != null && chain.any(bound.isOver)) {
+      for (final msg in rows) {
+        if (msg.status != MessageStatus.pending || resend.isNew(msg)) continue;
+        final missing = await _groups.unconfirmedMembers(
+          conversationId: conversationId,
+          messageId: await _messageId(msg),
+          ownMemberId: group.myMemberId,
+        );
+        if (missing.all.isNotEmpty && missing.all.every(bound.isOver)) {
+          held.add(msg.id);
+        }
+      }
+    }
     final plan = resend.planResend(
       rows,
       now,
@@ -559,6 +576,7 @@ class OutboxService {
       through: through != null,
       probeNow: probeNow,
       forced: forced,
+      held: held,
     );
     for (final msg in plan.expired) {
       await _messages.giveUp(msg.id);
@@ -576,10 +594,6 @@ class OutboxService {
     final done = <int>{};
     var probeSent = false;
     var failed = false;
-    final bound = await _messages.resendBound(
-      conversationId,
-      await _chain(conversationId, group),
-    );
     // Over the bound a sign of life lets one message go.
     var oneFree = heard != null;
     // What the user writes during a long run goes before the rest of it.

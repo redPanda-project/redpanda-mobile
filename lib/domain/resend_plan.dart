@@ -126,6 +126,8 @@ class ResendPlan {
 ///   its time ([probeNow], a reconnect, does not wait for that time if the
 ///   wait is under an hour or an hour has passed), none while one is on
 ///   its way (`sent`). Apart from that one `routed` message a day.
+/// * [held] rows (row ids) cannot go without a sign of life and leave the
+///   probe to the next one.
 /// * [forced] rows (row ids) are tried whatever else holds.
 ResendPlan planResend(
   Iterable<Message> rows,
@@ -134,6 +136,7 @@ ResendPlan planResend(
   bool through = false,
   bool probeNow = false,
   Set<int> forced = const {},
+  Set<int> held = const {},
 }) {
   final sorted = rows.toList()
     ..sort((a, b) {
@@ -160,7 +163,7 @@ ResendPlan planResend(
     if (!pending && !routedAgain && !revivable) continue;
     var take =
         isNew(row) || forced.contains(row.id) || heard || (through && pending);
-    if (pending && !isNew(row) && !probed) {
+    if (pending && !isNew(row) && !probed && !held.contains(row.id)) {
       probed = true;
       take =
           take ||

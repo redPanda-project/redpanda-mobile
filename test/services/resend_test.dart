@@ -628,6 +628,29 @@ void main() {
     ]);
     expect((await a.repo.resendBound('c', [_one, _two])).isOver(_two), isTrue);
 
+    // With only that member left to confirm the older ones, the next one is
+    // still tried at its time, without a sign of life.
+    for (final row in await a.rows()) {
+      if (!row.content.startsWith('w')) continue;
+      await a.outbox.onChannelAck(
+        ChannelAckUpdate(
+          channelId: 'c',
+          messageIdHex: row.messageId!,
+          memberIdHex: _one,
+        ),
+      );
+      await a.outbox.settled;
+    }
+    a.down = true;
+    await a.write('w2');
+    a.down = false;
+    a.client.groupTargets.clear();
+    _now = _now.add(const Duration(hours: 1));
+    await a.outbox.runPass();
+    expect(a.client.groupTargets, [
+      {_one},
+    ]);
+
     await groups.applyStateUpdate(
       state([info(_me), info(_one), info(_two)], epoch: 2),
     );
