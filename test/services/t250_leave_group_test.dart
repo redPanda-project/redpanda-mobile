@@ -52,24 +52,27 @@ void main() {
     await db.close();
   });
 
-  Future<void> insertGroup(String id) => groups.insertGroup(
-    groupId: id,
-    label: 'Runde',
-    isAdmin: false,
-    myMemberId: 'a' * 64,
-    mySignSeed: 'b' * 64,
-    myX25519Priv: 'c' * 64,
-    keyEpoch: 1,
-    members: [
-      for (final id in ['a' * 64, 'd' * 64])
-        GroupMemberInfo(
-          memberIdHex: id,
-          displayName: id[0],
-          x25519PubHex: 'e' * 64,
-          role: GroupMemberInfo.roleMember,
-        ),
-    ],
-  );
+  Future<void> insertGroup(String id) {
+    client.groupIds.add(id);
+    return groups.insertGroup(
+      groupId: id,
+      label: 'Runde',
+      isAdmin: false,
+      myMemberId: 'a' * 64,
+      mySignSeed: 'b' * 64,
+      myX25519Priv: 'c' * 64,
+      keyEpoch: 1,
+      members: [
+        for (final id in ['a' * 64, 'd' * 64])
+          GroupMemberInfo(
+            memberIdHex: id,
+            displayName: id[0],
+            x25519PubHex: 'e' * 64,
+            role: GroupMemberInfo.roleMember,
+          ),
+      ],
+    );
+  }
 
   Future<int> outgoing(int status, {String? messageId}) async {
     final id = await messages.insertOutgoing(
@@ -96,6 +99,7 @@ void main() {
 
     expect(await db.select(db.messages).get(), isEmpty);
     expect(client.sentGroupMessages, isEmpty);
+    expect(client.sentMessages, isEmpty);
   });
 
   for (final succeeds in [true, false]) {
