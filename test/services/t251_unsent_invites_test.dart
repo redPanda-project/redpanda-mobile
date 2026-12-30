@@ -77,11 +77,24 @@ void main() {
     return service;
   }
 
-  setUp(() {
+  /// The 1:1 chat 'chan-1', over which proposals arrive.
+  Future<void> insertProposalChannel() => db
+      .into(db.channels)
+      .insert(
+        ChannelsCompanion.insert(
+          conversationId: 'chan-1',
+          label: 'Ben',
+          encryptionKey: '01' * 32,
+          authPublicKey: '02' * 32,
+        ),
+      );
+
+  setUp(() async {
     db = createTestDatabase();
     groups = GroupRepository(db);
     client = newClient();
     service = newService(client);
+    await insertProposalChannel();
   });
 
   tearDown(() async {

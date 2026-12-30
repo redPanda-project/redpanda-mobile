@@ -195,6 +195,17 @@ void main() {
 
   test('an invite naming a 1:1 channel as its group is not stored', () async {
     await insertChannel();
+    // the 1:1 chat the proposals arrive over
+    await db
+        .into(db.channels)
+        .insert(
+          ChannelsCompanion.insert(
+            conversationId: 'chan-1',
+            label: 'Ben',
+            encryptionKey: '01' * 32,
+            authPublicKey: '02' * 32,
+          ),
+        );
     service.start();
     addTearDown(service.stop);
 

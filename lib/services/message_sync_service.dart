@@ -57,6 +57,9 @@ class MessageSyncService {
   /// write to the `Channels` table (the ratchet state is written per message).
   final Set<String> _registeredChannelIds = {};
 
+  /// Contacts being removed: nothing registers them meanwhile.
+  final Set<String> _removing = {};
+
   /// The ONE persistence chain (T110): every state update is written in
   /// emission order. Replaces the four per-kind future chains (ratchet,
   /// garlic, node scores, group state) and the fire-and-forget writes for
@@ -215,6 +218,67 @@ class MessageSyncService {
     await _persistPending;
   }
 
+  /// Removes the 1:1 contact [conversationId] with everything stored for it;
+  /// groups shared with the contact stay.
+  ///
+  /// The network client forgets the channel first. The rows go in the
+  /// persistence chain, behind what it reported before, so that none of that
+  /// can reach a channel added again under the same id.
+  Future<void> removeContact(String conversationId) async {
+    _removing.add(conversationId);
+    try {
+      await _client.removeChannel(conversationId);
+      final deleted = _persistPending.then((_) => _delete(conversationId));
+      _persistPending = deleted.catchError((Object _) {});
+      await deleted;
+    } catch (_) {
+      _removing.remove(conversationId);
+      // The row is still there: the client gets the channel back.
+      _registeredChannelIds.remove(conversationId);
+      await registerChannel(conversationId);
+      rethrow;
+    }
+    _removing.remove(conversationId);
+  }
+
+  Future<void> _delete(String id) async {
+    await _outboundHandles.forgetConversation(
+      id,
+      alsoDelete: () async {
+        await (_db.delete(
+          _db.channels,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.messages,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.messageReceipts,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.sessionTags,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.chatStates,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.groupInvites,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.unsentInvites,
+        )..where((t) => t.conversationId.equals(id))).go();
+        return true;
+      },
+    );
+    _outbox.forgetConversation(id);
+    _registeredChannelIds.remove(id);
+  }
+
+  Future<bool> _hasChannel(String id) async =>
+      await (_db.select(
+        _db.channels,
+      )..where((c) => c.conversationId.equals(id))).getSingleOrNull() !=
+      null;
+
   /// Persists a fetched message unless it was already stored (dedup via
   /// network-level message id — covers re-deliveries after failed AckFetch).
   Future<void> handleIncomingMessage(DecryptedMessage msg) async {
@@ -226,8 +290,10 @@ class MessageSyncService {
     var stored = false;
     await _db.transaction(() async {
       // T251: a group message can still be on its way when the group is left.
-      if (msg.senderMemberIdHex != null &&
-          !await _groups.isGroup(conversationId)) {
+      if (msg.senderMemberIdHex != null
+          ? !await _groups.isGroup(conversationId)
+          // nor is anything of a removed contact
+          : !await _hasChannel(conversationId)) {
         return;
       }
       stored = await _messages.insertIncomingIfNew(
@@ -283,10 +349,16 @@ class MessageSyncService {
     if (update.handles.isEmpty) return;
     final conversationId = update.channelId;
     if (conversationId == null) return;
-    await _outboundHandles.replaceAllForConversation(
-      conversationId,
-      update.handles,
-    );
+    await _db.transaction(() async {
+      if (!await _hasChannel(conversationId) &&
+          !await _groups.isGroup(conversationId)) {
+        return;
+      }
+      await _outboundHandles.replaceAllForConversation(
+        conversationId,
+        update.handles,
+      );
+    });
   }
 
   /// Persists the partner's full mailbox set announced in-band via `oh_update`
@@ -313,6 +385,7 @@ class MessageSyncService {
   /// like the ratchet state, this never leaves the device.
   Future<void> handleGarlicSessionUpdate(GarlicSessionUpdate update) async {
     await _db.transaction(() async {
+      if (!await _hasChannel(update.channelId)) return;
       await (_db.delete(
         _db.sessionTags,
       )..where((t) => t.conversationId.equals(update.channelId))).go();
@@ -449,6 +522,7 @@ class MessageSyncService {
   /// worker's restore call — with the COMPLETE argument set. Anything that
   /// registers a channel with fewer arguments is a bug, not an optimization.
   void _registerChannel(ChannelRow channel, Map<String, int> sessionTags) {
+    if (_removing.contains(channel.conversationId)) return;
     _registeredChannelIds.add(channel.conversationId);
     // T234: with the auth key also for rows that only have the single-target
     // columns; it tells the client which form the mailbox has.

@@ -91,6 +91,7 @@ void main() {
     }
 
     final old = await mailbox(const Duration(days: -1));
+    await insertChannel('channel-1');
     await ohRepo.save(old);
     service.start();
     await service.restorePersistedState();

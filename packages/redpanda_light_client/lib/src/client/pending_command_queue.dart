@@ -54,6 +54,10 @@ class PendingCommandQueue {
   /// message the retry cannot deduplicate.
   bool remove(IsolateCommand cmd) => _commands.remove(cmd);
 
+  /// [remove] for every command [test] matches.
+  void removeWhere(bool Function(IsolateCommand) test) =>
+      _commands.removeWhere(test);
+
   /// Applies the worker-death policy and returns the commands it discarded:
   /// every request-bound command goes (its caller was just failed by
   /// `_failPendingRequests`, so executing it after the respawn would run a

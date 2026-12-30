@@ -20,7 +20,19 @@ void main() {
   late GroupRepository groups;
   late GroupService service;
 
-  setUp(() {
+  /// The 1:1 chat 'chan-1', over which proposals arrive.
+  Future<void> insertProposalChannel() => db
+      .into(db.channels)
+      .insert(
+        ChannelsCompanion.insert(
+          conversationId: 'chan-1',
+          label: 'Ben',
+          encryptionKey: '01' * 32,
+          authPublicKey: '02' * 32,
+        ),
+      );
+
+  setUp(() async {
     db = createTestDatabase();
     client = FakeRedPandaClient();
     client.ohRegistrationFactory = (channelId) async => OHRegistration(
@@ -35,6 +47,7 @@ void main() {
     groups = GroupRepository(db);
     service = GroupService(client, groups, OutboundHandleRepository(db));
     service.start();
+    await insertProposalChannel();
   });
 
   tearDown(() async {

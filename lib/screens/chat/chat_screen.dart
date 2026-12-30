@@ -236,6 +236,43 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  Future<void> _removeContact(String name) async {
+    final remove = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text('Remove $name?'),
+        content: const Text(
+          'All messages with this contact are deleted from this phone. To '
+          'chat again, one of you has to scan a new code.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (remove != true || !mounted) return;
+    // This page is left while the removal ends.
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref
+          .read(messageSyncServiceProvider)
+          .removeContact(widget.conversationId);
+    } catch (e) {
+      debugPrint('Removing the contact failed (${e.runtimeType})');
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not remove the contact.')),
+      );
+    }
+  }
+
   Future<void> _retryNow(int messageRowId) async {
     // The details sheet decides whether to offer "send again" from a
     // SNAPSHOT of the row; an ACK can land between rendering that button and
@@ -317,6 +354,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       );
     });
 
+    // The contact was removed: nothing of this page is kept.
+    ref.listen(channelRowProvider(id), (previous, next) {
+      if (previous?.value == null || !next.hasValue || next.value != null) {
+        return;
+      }
+      _draftTimer?.cancel();
+      _draftDirty = false;
+      _router.go('/');
+    });
+
     // T111: no network orchestration here. Channel state has one restore entry
     // point (`MessageSyncService.registerChannel`), and the worker owns its own
     // mailbox redundancy in its poll cycle.
@@ -395,6 +442,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
             'Status': () => context.push('/channels/$id/status'),
             'Connection doctor': () => context.push('/channels/$id/doctor'),
+            'Remove contact': () => _removeContact(channel.label),
           },
         },
       ),

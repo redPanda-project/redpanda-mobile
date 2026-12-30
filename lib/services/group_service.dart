@@ -811,12 +811,16 @@ class GroupService {
       }
       // A group id is never the id of a 1:1 channel.
       if (await _channelLabel(event.groupIdHex) != null) return;
-      await _groups.insertInvite(
-        groupId: event.groupIdHex,
-        groupName: event.groupName ?? 'Group',
-        adminMemberId: event.adminMemberIdHex ?? '',
-        conversationId: event.channelId,
-      );
+      await _groups.database.transaction(() async {
+        // The contact may have been removed meanwhile.
+        if (await _channelLabel(event.channelId) == null) return;
+        await _groups.insertInvite(
+          groupId: event.groupIdHex,
+          groupName: event.groupName ?? 'Group',
+          adminMemberId: event.adminMemberIdHex ?? '',
+          conversationId: event.channelId,
+        );
+      });
       return;
     }
 
