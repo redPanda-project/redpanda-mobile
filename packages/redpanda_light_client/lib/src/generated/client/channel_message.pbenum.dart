@@ -39,5 +39,27 @@ class PictureState_State extends $pb.ProtobufEnum {
   const PictureState_State._(super.value, super.name);
 }
 
+class Sign_Presence extends $pb.ProtobufEnum {
+  static const Sign_Presence UNSPECIFIED =
+      Sign_Presence._(0, _omitEnumNames ? '' : 'UNSPECIFIED');
+  static const Sign_Presence HERE =
+      Sign_Presence._(1, _omitEnumNames ? '' : 'HERE');
+  static const Sign_Presence GONE =
+      Sign_Presence._(2, _omitEnumNames ? '' : 'GONE');
+
+  static const $core.List<Sign_Presence> values = <Sign_Presence>[
+    UNSPECIFIED,
+    HERE,
+    GONE,
+  ];
+
+  static final $core.List<Sign_Presence?> _byValue =
+      $pb.ProtobufEnum.$_initByValueList(values, 2);
+  static Sign_Presence? valueOf($core.int value) =>
+      value < 0 || value >= _byValue.length ? null : _byValue[value];
+
+  const Sign_Presence._(super.value, super.name);
+}
+
 const $core.bool _omitEnumNames =
     $core.bool.fromEnvironment('protobuf.omit_enum_names');

@@ -5,9 +5,9 @@
 # generated code fails CI, which is how the pre-T107 drift stayed invisible.
 # protoc: libprotoc 25.1
 # protoc_plugin: 25.1.0
-55b3da0ca84958b6a6d88d16acd31b71f7b4f19f4efbed42b3701553ae4d0183  client/channel_message.pb.dart
-0012831d6a787aa7ac656819486592c93f6a92aa0fecfe9927dcad6e599d6f41  client/channel_message.pbenum.dart
-ebc510f1625e2ad76b5a32c20af37de654635848d60c0c2044299c5960b2f80b  client/channel_message.pbjson.dart
+366814c00decbccf73c141b1d29d628bcfc8790d90bf10f3543d33da2bf615cf  client/channel_message.pb.dart
+86f5e391b0534a866d99f74f5de3e0065098bc81359706f0bfe020afea8cf4f5  client/channel_message.pbenum.dart
+e7999247c48c8cccf2330cebc80076ee3001b2d5d54e017d8f587c8d23513b83  client/channel_message.pbjson.dart
 e64597ff01727b4e2d9417f1674243f5c33a1f3a3a779f685aacf154a17d0abb  client/group_control.pb.dart
 750edf1aa244d61e3b4880562bab250cb81a12dca02cfacbed86cbef86155b61  client/group_control.pbenum.dart
 0c70e55406bb4a0a42836750e329cbe6643e0ce34823fa981f68b7723ded0fb7  client/group_control.pbjson.dart

@@ -48,6 +48,12 @@ message ChannelMessage {
   bytes pairing_nonce = 11;  // the number itself, 32 random bytes
   Picture picture = 12;              // content is its caption (1:1 only)
   PictureReport picture_report = 13; // never a chat message (1:1 only)
+  // The name the sender goes by (1:1 only). Never under the keys of the code
+  // itself: whoever has seen the code could read it.
+  string sender_name = 14;
+  // Never a chat message, never acknowledged (1:1 only). ack_message_id is
+  // then the own message_id, so that an app without this field shows nothing.
+  Sign sign = 15;
 }
 
 // What a picture is, apart from where its bytes lie.
@@ -85,4 +91,18 @@ message PictureState {
   bytes id = 1;
   State state = 2;
   bytes missing = 3; // MISSING: one bit per piece, lowest bit first
+}
+
+// A sign between two contacts: whether the app is on screen, what was read.
+message Sign {
+  enum Presence {
+    UNSPECIFIED = 0; // not told
+    HERE = 1;
+    GONE = 2;
+  }
+  Presence presence = 1;
+  bool ask = 2;            // an answer is wanted; an answer never asks
+  bytes last_seen = 3;     // message_id of the newest sign received, 16 bytes
+  repeated bytes read = 4; // message ids that were on screen, 16 bytes each
+  bytes pad = 5;           // makes all signs equally long
 }

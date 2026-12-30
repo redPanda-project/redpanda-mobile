@@ -45,6 +45,15 @@ const ChannelMessage$json = {
       '6': '.im.redpanda.client.v1.PictureReport',
       '10': 'pictureReport'
     },
+    {'1': 'sender_name', '3': 14, '4': 1, '5': 9, '10': 'senderName'},
+    {
+      '1': 'sign',
+      '3': 15,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.client.v1.Sign',
+      '10': 'sign'
+    },
   ],
 };
 
@@ -58,7 +67,9 @@ final $typed_data.Uint8List channelMessageDescriptor = $convert.base64Decode(
     'hVcGRhdGUSJQoOcGFpcmluZ19jb21taXQYCiABKAxSDXBhaXJpbmdDb21taXQSIwoNcGFpcmlu'
     'Z19ub25jZRgLIAEoDFIMcGFpcmluZ05vbmNlEjgKB3BpY3R1cmUYDCABKAsyHi5pbS5yZWRwYW'
     '5kYS5jbGllbnQudjEuUGljdHVyZVIHcGljdHVyZRJLCg5waWN0dXJlX3JlcG9ydBgNIAEoCzIk'
-    'LmltLnJlZHBhbmRhLmNsaWVudC52MS5QaWN0dXJlUmVwb3J0Ug1waWN0dXJlUmVwb3J0');
+    'LmltLnJlZHBhbmRhLmNsaWVudC52MS5QaWN0dXJlUmVwb3J0Ug1waWN0dXJlUmVwb3J0Eh8KC3'
+    'NlbmRlcl9uYW1lGA4gASgJUgpzZW5kZXJOYW1lEi8KBHNpZ24YDyABKAsyGy5pbS5yZWRwYW5k'
+    'YS5jbGllbnQudjEuU2lnblIEc2lnbg==');
 
 @$core.Deprecated('Use pictureDescriptor instead')
 const Picture$json = {
@@ -161,3 +172,40 @@ final $typed_data.Uint8List pictureStateDescriptor = $convert.base64Decode(
     'FuZGEuY2xpZW50LnYxLlBpY3R1cmVTdGF0ZS5TdGF0ZVIFc3RhdGUSGAoHbWlzc2luZxgDIAEo'
     'DFIHbWlzc2luZyJACgVTdGF0ZRIPCgtVTlNQRUNJRklFRBAAEgsKB01JU1NJTkcQARIMCghDT0'
     '1QTEVURRACEgsKB1JFRlVTRUQQAw==');
+
+@$core.Deprecated('Use signDescriptor instead')
+const Sign$json = {
+  '1': 'Sign',
+  '2': [
+    {
+      '1': 'presence',
+      '3': 1,
+      '4': 1,
+      '5': 14,
+      '6': '.im.redpanda.client.v1.Sign.Presence',
+      '10': 'presence'
+    },
+    {'1': 'ask', '3': 2, '4': 1, '5': 8, '10': 'ask'},
+    {'1': 'last_seen', '3': 3, '4': 1, '5': 12, '10': 'lastSeen'},
+    {'1': 'read', '3': 4, '4': 3, '5': 12, '10': 'read'},
+    {'1': 'pad', '3': 5, '4': 1, '5': 12, '10': 'pad'},
+  ],
+  '4': [Sign_Presence$json],
+};
+
+@$core.Deprecated('Use signDescriptor instead')
+const Sign_Presence$json = {
+  '1': 'Presence',
+  '2': [
+    {'1': 'UNSPECIFIED', '2': 0},
+    {'1': 'HERE', '2': 1},
+    {'1': 'GONE', '2': 2},
+  ],
+};
+
+/// Descriptor for `Sign`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List signDescriptor = $convert.base64Decode(
+    'CgRTaWduEkAKCHByZXNlbmNlGAEgASgOMiQuaW0ucmVkcGFuZGEuY2xpZW50LnYxLlNpZ24uUH'
+    'Jlc2VuY2VSCHByZXNlbmNlEhAKA2FzaxgCIAEoCFIDYXNrEhsKCWxhc3Rfc2VlbhgDIAEoDFII'
+    'bGFzdFNlZW4SEgoEcmVhZBgEIAMoDFIEcmVhZBIQCgNwYWQYBSABKAxSA3BhZCIvCghQcmVzZW'
+    '5jZRIPCgtVTlNQRUNJRklFRBAAEggKBEhFUkUQARIICgRHT05FEAI=');
