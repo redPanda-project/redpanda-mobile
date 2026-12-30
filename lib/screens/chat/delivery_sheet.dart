@@ -6,6 +6,7 @@ import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/screens/chat/message_bubble.dart';
 import 'package:redpanda/screens/home/chat_time.dart';
 import 'package:redpanda/services/outbox_service.dart';
+import 'package:redpanda/shared/app_theme.dart';
 
 /// Human-readable delivery state; [waiting] is what the chat says under a
 /// waiting message.
@@ -40,9 +41,11 @@ void showDeliveryDetails(
   required bool isOut,
   required String? waiting,
   required VoidCallback onRetry,
+  bool read = false,
 }) {
   final incoming = msg.direction == MessageDirection.incoming;
   final canRetry =
+      !read &&
       !isOut &&
       (msg.status == MessageStatus.pending ||
           msg.status == MessageStatus.failed);
@@ -60,7 +63,11 @@ void showDeliveryDetails(
     return '$day, ${clockTime(context, time)}';
   }
 
-  final mark = waiting == null ? statusMark(msg.status) : null;
+  final mark = waiting != null
+      ? null
+      : read
+      ? readMark
+      : statusMark(msg.status);
 
   showModalBottomSheet<void>(
     context: context,
@@ -76,12 +83,20 @@ void showDeliveryDetails(
               Row(
                 children: [
                   if (mark != null) ...[
-                    ExcludeSemantics(child: Icon(mark.icon, size: 18)),
+                    ExcludeSemantics(
+                      child: Icon(
+                        mark.icon,
+                        size: 18,
+                        color: read ? AppColors.of(sheetContext).read : null,
+                      ),
+                    ),
                     const SizedBox(width: 8),
                   ],
                   Expanded(
                     child: Text(
-                      _statusLabel(msg, isOut: isOut, waiting: waiting),
+                      read
+                          ? 'Read'
+                          : _statusLabel(msg, isOut: isOut, waiting: waiting),
                       style: Theme.of(sheetContext).textTheme.titleSmall,
                     ),
                   ),

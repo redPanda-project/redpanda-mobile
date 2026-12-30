@@ -27,7 +27,7 @@ network of nodes that anyone can run, even on a Raspberry Pi.
   compare a few words to make sure nobody is in between. No address book, no sign-up.
 - **Chat privately.** End-to-end encrypted, with fresh keys as the conversation goes on (Double Ratchet).
 - **Chat in groups** of up to 20 people. When members change, the group gets new keys.
-- **See what happened to a message.** One tick: it is in your friend's mailbox. Two ticks: it is on their phone.
+- **See what happened to a message.** One tick: it is in your friend's mailbox. Two ticks: it is on their phone. Blue ticks: they read it.
   The list of chats tells you when a message is still waiting or was not sent.
 - **Write to someone who is offline.** Encrypted messages wait in a mailbox in the network.
 - **Remove a contact**, together with your messages with them on your phone.

@@ -17,6 +17,34 @@ String chatTimeLabel(
   return time.year == now.year ? monthDay(time) : date(time);
 }
 
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/// The line in the header of a chat about when the contact was last there.
+String lastOnlineLabel(
+  DateTime time,
+  DateTime now, {
+  required String Function(DateTime) clock,
+}) {
+  final days = _daysAgo(time, now);
+  if (days <= 0) return 'Last online ${clock(time)}';
+  if (days == 1) return 'Last online yesterday, ${clock(time)}';
+  final year = time.year == now.year ? '' : ' ${time.year}';
+  return 'Last online ${time.day} ${_months[time.month - 1]}$year';
+}
+
 int _daysAgo(DateTime time, DateTime now) =>
     // Counted between calendar days in UTC, which all have 24 hours.
     DateTime.utc(

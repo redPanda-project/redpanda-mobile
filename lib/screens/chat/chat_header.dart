@@ -31,8 +31,12 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
     required TextScaler textScaler,
   }) : height = heightFor(textScaler);
 
+  /// With a large system font the line under the name takes up to three lines.
+  static int _statusLines(TextScaler textScaler) =>
+      textScaler.scale(10) > 13 ? 3 : 1;
+
   static double heightFor(TextScaler textScaler) =>
-      max(64, textScaler.scale(42) + 16);
+      max(64, textScaler.scale(26 + 16.0 * _statusLines(textScaler)) + 16);
 
   @override
   Size get preferredSize => Size.fromHeight(height);
@@ -80,7 +84,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                   if (status != null)
                     Text(
                       status!,
-                      maxLines: 1,
+                      maxLines: _statusLines(MediaQuery.textScalerOf(context)),
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,

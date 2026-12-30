@@ -8,6 +8,9 @@
   hält Entwurf und Gelesen-Merker, setzt die Teile darunter zusammen.
 
 * 📄 **chat_header.dart** — Kopf mit Bild, Name, Zustand und Menü.
+  Darunter im Einzelchat „Online" bzw. „Last online …", wenn kein Hinweis vorgeht.
+  `chat_screen.dart` meldet `SignService`, ob der Chat oben liegt und was zu sehen ist
+  (`MessageListState.seenIds`), und zeigt gelesene Nachrichten mit blauen Haken.
 
 * 📄 **message_list.dart** — Nachrichtenliste; hält die Leseposition, wenn Neues
   eintrifft, und zeigt den Knopf „nach unten" mit der Zahl der neuen Nachrichten.
