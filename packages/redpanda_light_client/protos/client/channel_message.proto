@@ -44,4 +44,43 @@ message ChannelMessage {
   // Comparing words after pairing; at most one of the two is set, 32 bytes.
   bytes pairing_commit = 10; // scanner: digest of its number, sent first
   bytes pairing_nonce = 11;  // the number itself, 32 random bytes
+  Picture picture = 12;              // content is its caption (1:1 only)
+  PictureReport picture_report = 13; // never a chat message (1:1 only)
+}
+
+// What a picture is, apart from where its bytes lie.
+message Picture {
+  uint32 version = 1; // 1; of another version nothing else is read
+  bytes key = 2;      // 32 random bytes, for this picture only
+  uint32 size = 3;    // bytes of the whole picture
+  bytes sha256 = 4;   // of the whole picture
+  oneof place {
+    MailboxPieces mailbox = 5;
+  }
+}
+
+// The picture lies in the mailboxes of the receiver, in pieces of its own:
+//   [0x07][id 16][nonce 12][AES-GCM(index 2 BE + bytes) + tag 16]
+message MailboxPieces {
+  bytes id = 1;         // 16 random bytes
+  uint32 count = 2;
+  uint32 piece_size = 3; // picture bytes per piece, fewer in the last
+}
+
+// From the receiver: how its open pictures of this chat stand.
+message PictureReport {
+  uint32 version = 1; // 1
+  repeated PictureState pictures = 2;
+}
+
+message PictureState {
+  enum State {
+    UNSPECIFIED = 0;
+    MISSING = 1;
+    COMPLETE = 2;
+    REFUSED = 3; // it will never be complete
+  }
+  bytes id = 1;
+  State state = 2;
+  bytes missing = 3; // MISSING: one bit per piece, lowest bit first
 }
