@@ -87,7 +87,7 @@ void main() {
     );
     rig.batches.add([rig.item(next)]);
     final second = await fetch(rig);
-    expect(second.map((m) => m.content), ['after the undecodable item']);
+    expect(second.map((m) => m.body.text), ['after the undecodable item']);
   });
 
   test('an authenticated v4 item that fails to decode publishes the removal '
@@ -99,7 +99,7 @@ void main() {
     // The later message first: the key of counter 0 is stored as skipped.
     rig.batches.add([rig.item(later)]);
     final first = await fetch(rig);
-    expect(first.map((m) => m.content), ['later']);
+    expect(first.map((m) => m.body.text), ['later']);
     // The fetch and the channel-ACK sent for 'later' each publish a state;
     // wait for both, so a late one cannot count as published below.
     await waitFor(

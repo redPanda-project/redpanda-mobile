@@ -1,3 +1,4 @@
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 
 /// A message that has been fetched from an OH mailbox and decrypted.
@@ -6,7 +7,7 @@ class DecryptedMessage extends StateUpdate {
   /// Stable across the sender's retries, so it is the deduplication key.
   final String id;
 
-  final String content;
+  final MessageBody body;
 
   /// When the Full Node received this item (server clock), in ms since epoch.
   final int receivedAtMs;
@@ -29,7 +30,7 @@ class DecryptedMessage extends StateUpdate {
 
   const DecryptedMessage({
     required this.id,
-    required this.content,
+    required this.body,
     required this.receivedAtMs,
     this.sentAtMs,
     this.channelId,

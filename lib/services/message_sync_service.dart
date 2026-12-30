@@ -497,7 +497,7 @@ class MessageSyncService {
       stored = await _messages.insertIncomingIfNew(
         messageId: msg.id,
         conversationId: conversationId,
-        content: msg.content,
+        body: msg.body,
         timestamp: dateFromMs(
           placedAtMs(sentAtMs: msg.sentAtMs, receivedAtMs: msg.receivedAtMs),
         ),
@@ -513,7 +513,7 @@ class MessageSyncService {
         _newMessageController.add(
           NewMessage(
             conversationId: conversationId,
-            content: msg.content,
+            body: msg.body,
             senderMemberId: msg.senderMemberIdHex,
           ),
         );
@@ -805,14 +805,14 @@ class MessageSyncService {
 /// A message that was just stored for the first time.
 class NewMessage {
   final String conversationId;
-  final String content;
+  final MessageBody body;
 
   /// Hex member id for a group message, null in 1:1 chats.
   final String? senderMemberId;
 
   const NewMessage({
     required this.conversationId,
-    required this.content,
+    required this.body,
     this.senderMemberId,
   });
 }

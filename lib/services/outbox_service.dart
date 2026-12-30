@@ -341,14 +341,14 @@ class OutboxService {
   /// status.
   Future<int> enqueue({
     required String conversationId,
-    required String content,
+    required MessageBody body,
   }) async {
     // Stored before the first try: a try that times out here may still have
     // sent, and the next one has to use the same id.
     final messageId = _newMessageId();
     final rowId = await _messages.insertOutgoing(
       conversationId: conversationId,
-      content: content,
+      body: body,
       messageId: messageId,
     );
     final group = await _groups.getGroup(conversationId);
@@ -960,24 +960,14 @@ class OutboxService {
 
     try {
       // The stable network message id of the row makes re-sends deduplicate
-      // at the receiver. MS08: rows whose conversation is a group fan out via
-      // sendGroupMessage instead.
-      if (await _groups.isGroup(msg.conversationId)) {
-        await _client.sendGroupMessage(
-          msg.conversationId,
-          msg.content,
-          messageId: msg.messageId,
-          sentAtMs: msg.timestamp.millisecondsSinceEpoch,
-          onlyMemberIds: members,
-        );
-      } else {
-        await _client.sendMessage(
-          msg.conversationId,
-          msg.content,
-          messageId: msg.messageId,
-          sentAtMs: msg.timestamp.millisecondsSinceEpoch,
-        );
-      }
+      // at the receiver.
+      await _client.sendMessage(
+        msg.conversationId,
+        messageBodyOf(msg),
+        messageId: msg.messageId,
+        sentAtMs: msg.timestamp.millisecondsSinceEpoch,
+        onlyMemberIds: members,
+      );
       if (msg.status != MessageStatus.routed) {
         // Without all who miss it the message stays, its turn used.
         completes
@@ -994,8 +984,9 @@ class OutboxService {
       // Thrown before the chain moves.
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.transport;
-      // Thrown before the chain moves.
-      await takeBack();
+      // The client says this of any id it holds nothing of; only a group's
+      // try is taken back.
+      if (await _groups.isGroup(msg.conversationId)) await takeBack();
       sentTo.clear();
     } on UnknownCounterpartException catch (e) {
       // The counterpart's OH is still unknown — normal backoff; the message

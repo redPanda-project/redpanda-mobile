@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:isolate';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
@@ -112,7 +113,10 @@ void main() {
 
       // A send that the fake worker never answers: it must fail fast when the
       // worker dies instead of hanging into its 15s timeout.
-      final pendingSend = client.sendMessage('chan1', 'hello');
+      final pendingSend = client.sendMessage(
+        'chan1',
+        const MessageBody(text: 'hello'),
+      );
       final pendingSendFails = expectLater(
         pendingSend,
         throwsA(

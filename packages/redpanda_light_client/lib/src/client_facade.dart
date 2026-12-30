@@ -1,4 +1,5 @@
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
 
@@ -42,8 +43,8 @@ abstract class RedPandaClient {
   /// the next 5–30 s tick. Target: messages visible ≤10 s after opening.
   void onResume();
 
-  /// Sends a message to a channel identified by [channelId].
-  /// The content is encrypted with the channel's encryption key.
+  /// Sends [body] to the 1:1 channel or the registered group
+  /// [conversationId], encrypted with its keys.
   ///
   /// [messageId] is the stable 16-byte network message id as a hex string. It
   /// is carried inside the encrypted payload (ChannelMessage.message_id) and is
@@ -54,12 +55,24 @@ abstract class RedPandaClient {
   /// [sentAtMs] is the time the message names; pass the same one on every
   /// try. Defaults to now.
   ///
+  /// A group message is encrypted once with the own sender chain (envelope v5)
+  /// and fanned out to every other member's group OH (master spec MS08,
+  /// Decisions 1/5/7), with [onlyMemberIds] only to those of them; a 1:1
+  /// channel ignores it. Throws [GroupSendException] when one or more members
+  /// could not be reached. A retry re-encrypts with the next chain key;
+  /// members that already received the message drop the duplicate by message
+  /// id.
+  ///
+  /// Throws [GroupNotRegisteredException] when neither a group nor channel
+  /// keys are registered for [conversationId].
+  ///
   /// Returns the message id (hex) that was actually used.
   Future<String> sendMessage(
-    String channelId,
-    String content, {
+    String conversationId,
+    MessageBody body, {
     String? messageId,
     int? sentAtMs,
+    Set<String>? onlyMemberIds,
   });
 
   /// Adds a peer address (host:port) to the connection pool.
@@ -195,7 +208,7 @@ abstract class RedPandaClient {
   // -----------------------------------------------------------------------
 
   /// Registers a group (the group counterpart of [addChannelKeys]) so
-  /// [sendGroupMessage] can encrypt for it and fetched items from the group
+  /// [sendMessage] can encrypt for it and fetched items from the group
   /// OH (registered under `channelId = groupId`) can be decrypted.
   /// Persisted state travels in [GroupRegistration.cryptoStateJson],
   /// `pendingItems` and `pendingRotations`; like the channel state it is
@@ -215,25 +228,6 @@ abstract class RedPandaClient {
   /// [stateUpdates] of it follow. A later [addChannelKeys] of the same id
   /// starts afresh. The mailboxes of a group with the same id are kept.
   Future<void> removeChannel(String channelId);
-
-  /// Encrypts [content] once with the own sender chain (envelope v5) and
-  /// fans it out to every other member's group OH (master spec MS08,
-  /// Decisions 1/5/7). Pass the same [messageId] on retries — members that
-  /// were already reached deduplicate on it.
-  ///
-  /// Throws [GroupSendException] when one or more members could not be
-  /// reached. A retry re-encrypts with the next chain key; members that
-  /// already received the message drop the duplicate by message id.
-  ///
-  /// [sentAtMs] as for [sendMessage]. With [onlyMemberIds] only those of the
-  /// members get it.
-  Future<String> sendGroupMessage(
-    String groupId,
-    String content, {
-    String? messageId,
-    int? sentAtMs,
-    Set<String>? onlyMemberIds,
-  });
 
   /// Admin only (Decision 9): installs a new key epoch for [members] (the
   /// full replacement list), seals one rotation box per other member and

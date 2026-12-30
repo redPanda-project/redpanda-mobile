@@ -553,7 +553,7 @@ void main() {
       expect(node.failure, isNull);
       expectOneFetch(node);
       expect(
-        [for (final m in delivered) m.content],
+        [for (final m in delivered) m.body.text],
         [first.content, second.content],
       );
       expect(
@@ -620,7 +620,10 @@ void main() {
       final delivered = await client.fetchMessages(mailbox);
       expect(node.failure, isNull);
       expectOneFetch(node);
-      expect([for (final m in delivered) m.content], [a0.content, a1.content]);
+      expect(
+        [for (final m in delivered) m.body.text],
+        [a0.content, a1.content],
+      );
       expect(
         [for (final m in delivered) m.id],
         [hex(a0.messageId), hex(a1.messageId)],
@@ -719,7 +722,7 @@ void main() {
       expect(node.failure, isNull);
       expectOneFetch(node);
       expect(
-        [for (final m in delivered) m.content],
+        [for (final m in delivered) m.body.text],
         [first.content, second.content],
       );
       await Future<void>.delayed(Duration.zero);
@@ -804,7 +807,7 @@ void main() {
         expect(node.failure, isNull);
         expectOneFetch(node);
         expect(
-          [for (final m in delivered) m.content],
+          [for (final m in delivered) m.body.text],
           [first.content, second.content],
         );
         await Future<void>.delayed(Duration.zero);

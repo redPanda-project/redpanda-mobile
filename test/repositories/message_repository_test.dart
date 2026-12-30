@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart' as drift;
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/message_repository.dart';
@@ -41,7 +42,7 @@ void main() {
     test('insertOutgoing stores a pending message', () async {
       final id = await repo.insertOutgoing(
         conversationId: 'channel-1',
-        content: 'Hello',
+        body: const MessageBody(text: 'Hello'),
       );
 
       final pending = await repo.getPendingMessages();
@@ -57,7 +58,7 @@ void main() {
       () async {
         final id = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: 'Hello',
+          body: const MessageBody(text: 'Hello'),
         );
 
         await repo.updateMessageStatus(id, MessageStatus.sent);
@@ -71,7 +72,7 @@ void main() {
       () async {
         final id = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: 'Hello',
+          body: const MessageBody(text: 'Hello'),
         );
 
         await repo.markRetryAttempt(id);
@@ -86,10 +87,13 @@ void main() {
     test('watchPendingCount tracks the live pending count', () async {
       expect(await repo.watchPendingCount().first, equals(0));
 
-      await repo.insertOutgoing(conversationId: 'channel-1', content: 'one');
+      await repo.insertOutgoing(
+        conversationId: 'channel-1',
+        body: const MessageBody(text: 'one'),
+      );
       final id2 = await repo.insertOutgoing(
         conversationId: 'channel-1',
-        content: 'two',
+        body: const MessageBody(text: 'two'),
       );
       expect(await repo.watchPendingCount().first, equals(2));
 
@@ -102,7 +106,7 @@ void main() {
       () async {
         final id = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: 'Hello',
+          body: const MessageBody(text: 'Hello'),
         );
         await repo.markRetryAttempt(id);
         await repo.updateMessageStatus(id, MessageStatus.failed);
@@ -120,7 +124,7 @@ void main() {
       Future<int> insertWithStatus(String content, int status) async {
         final id = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: content,
+          body: MessageBody(text: content),
         );
         await repo.updateMessageStatus(id, status);
         return id;
@@ -128,7 +132,7 @@ void main() {
 
       final sentId = await repo.insertOutgoing(
         conversationId: 'channel-1',
-        content: 'stuck',
+        body: const MessageBody(text: 'stuck'),
       );
       await repo.markSent(sentId);
       final handedOver = (await repo.getMessage(sentId))!.lastRetryAt;
@@ -139,12 +143,12 @@ void main() {
       await insertWithStatus('failed', MessageStatus.failed);
       final pendingId = await repo.insertOutgoing(
         conversationId: 'channel-1',
-        content: 'already pending',
+        body: const MessageBody(text: 'already pending'),
       );
       await repo.insertIncomingIfNew(
         messageId: 'in-1',
         conversationId: 'channel-1',
-        content: 'incoming',
+        body: const MessageBody(text: 'incoming'),
         timestamp: DateTime.now(),
       );
 
@@ -164,7 +168,7 @@ void main() {
         'candidate later', () async {
       final id = await repo.insertOutgoing(
         conversationId: 'channel-1',
-        content: 'Hello',
+        body: const MessageBody(text: 'Hello'),
       );
 
       await repo.markSent(id);
@@ -184,7 +188,7 @@ void main() {
       test('re-queues a sent message stuck past the threshold', () async {
         final id = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: 'stuck without an ack tag',
+          body: const MessageBody(text: 'stuck without an ack tag'),
         );
         await repo.markSent(id);
         // Backdate lastRetryAt as if the send happened 5 minutes ago — well
@@ -206,7 +210,7 @@ void main() {
           'backoff tail instead of resending every 3 min forever', () async {
         final id = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: 'stuck without an ack tag',
+          body: const MessageBody(text: 'stuck without an ack tag'),
         );
         await repo.markSent(id);
         // Drift persists DateTime as a whole-second unix timestamp for
@@ -243,7 +247,7 @@ void main() {
           'window)', () async {
         final id = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: 'freshly sent',
+          body: const MessageBody(text: 'freshly sent'),
         );
         await repo.markSent(id);
 
@@ -257,7 +261,7 @@ void main() {
         Future<int> insertWithStatus(String content, int status) async {
           final id = await repo.insertOutgoing(
             conversationId: 'channel-1',
-            content: content,
+            body: MessageBody(text: content),
           );
           await (db.update(db.messages)..where((t) => t.id.equals(id))).write(
             MessagesCompanion(
@@ -275,7 +279,7 @@ void main() {
         await insertWithStatus('failed', MessageStatus.failed);
         final pendingId = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: 'already pending',
+          body: const MessageBody(text: 'already pending'),
         );
 
         final count = await repo.requeueStaleSent();
@@ -289,7 +293,7 @@ void main() {
           '(pre-fix rows / defensive)', () async {
         final id = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: 'sent without a stamp',
+          body: const MessageBody(text: 'sent without a stamp'),
         );
         // Simulates a row written before this fix via the generic
         // updateMessageStatus (no lastRetryAt stamp).
@@ -304,7 +308,7 @@ void main() {
       test('respects a custom olderThan threshold', () async {
         final id = await repo.insertOutgoing(
           conversationId: 'channel-1',
-          content: 'sent 2 minutes ago',
+          body: const MessageBody(text: 'sent 2 minutes ago'),
         );
         await repo.markSent(id);
         await (db.update(db.messages)..where((t) => t.id.equals(id))).write(
@@ -331,7 +335,7 @@ void main() {
       final inserted = await repo.insertIncomingIfNew(
         messageId: 'abc123',
         conversationId: 'channel-1',
-        content: 'Hi there',
+        body: const MessageBody(text: 'Hi there'),
         timestamp: DateTime(2026, 6, 11),
       );
 
@@ -343,14 +347,14 @@ void main() {
       await repo.insertIncomingIfNew(
         messageId: 'abc123',
         conversationId: 'channel-1',
-        content: 'Hi there',
+        body: const MessageBody(text: 'Hi there'),
         timestamp: DateTime(2026, 6, 11),
       );
 
       final insertedAgain = await repo.insertIncomingIfNew(
         messageId: 'abc123',
         conversationId: 'channel-1',
-        content: 'Hi there (duplicate)',
+        body: const MessageBody(text: 'Hi there (duplicate)'),
         timestamp: DateTime(2026, 6, 11),
       );
 
@@ -366,7 +370,7 @@ void main() {
         await repo.insertIncomingIfNew(
           messageId: 'dup',
           conversationId: 'channel-1',
-          content: 'first',
+          body: const MessageBody(text: 'first'),
           timestamp: DateTime(2026, 6, 11),
         );
 
@@ -375,7 +379,7 @@ void main() {
         await repo.insertIncomingIfNew(
           messageId: 'dup',
           conversationId: 'channel-1',
-          content: 'second',
+          body: const MessageBody(text: 'second'),
           timestamp: DateTime(2026, 6, 11),
         );
 
@@ -387,11 +391,11 @@ void main() {
     test('messages without a network id are not affected by dedup', () async {
       await repo.insertOutgoing(
         conversationId: 'channel-1',
-        content: 'local one',
+        body: const MessageBody(text: 'local one'),
       );
       await repo.insertOutgoing(
         conversationId: 'channel-1',
-        content: 'local two',
+        body: const MessageBody(text: 'local two'),
       );
 
       final all = await db.select(db.messages).get();
@@ -404,13 +408,13 @@ void main() {
       final a = await repo.insertIncomingIfNew(
         messageId: 'id-aaa',
         conversationId: 'channel-1',
-        content: 'first message',
+        body: const MessageBody(text: 'first message'),
         timestamp: DateTime(2026, 6, 11, 10),
       );
       final b = await repo.insertIncomingIfNew(
         messageId: 'id-bbb',
         conversationId: 'channel-1',
-        content: 'second message',
+        body: const MessageBody(text: 'second message'),
         timestamp: DateTime(2026, 6, 11, 11),
       );
 
@@ -428,13 +432,13 @@ void main() {
       final first = await repo.insertIncomingIfNew(
         messageId: 'same-id',
         conversationId: 'channel-1',
-        content: 'hello',
+        body: const MessageBody(text: 'hello'),
         timestamp: DateTime(2026, 6, 11),
       );
       final again = await repo.insertIncomingIfNew(
         messageId: 'same-id',
         conversationId: 'channel-1',
-        content: 'hello',
+        body: const MessageBody(text: 'hello'),
         timestamp: DateTime(2026, 6, 11),
       );
 
@@ -449,13 +453,13 @@ void main() {
         final a = await repo.insertIncomingIfNew(
           messageId: 'shared-id',
           conversationId: 'channel-1',
-          content: 'in c1',
+          body: const MessageBody(text: 'in c1'),
           timestamp: DateTime(2026, 6, 11),
         );
         final b = await repo.insertIncomingIfNew(
           messageId: 'shared-id',
           conversationId: 'channel-2',
-          content: 'in c2',
+          body: const MessageBody(text: 'in c2'),
           timestamp: DateTime(2026, 6, 11),
         );
 
@@ -471,13 +475,13 @@ void main() {
       final a = await repo.insertIncomingIfNew(
         messageId: '',
         conversationId: 'channel-1',
-        content: 'first malformed',
+        body: const MessageBody(text: 'first malformed'),
         timestamp: DateTime(2026, 6, 11, 10),
       );
       final b = await repo.insertIncomingIfNew(
         messageId: '',
         conversationId: 'channel-1',
-        content: 'second malformed',
+        body: const MessageBody(text: 'second malformed'),
         timestamp: DateTime(2026, 6, 11, 11),
       );
 
@@ -494,7 +498,10 @@ void main() {
   // Nothing downstream may re-derive it from the sender or status.
   group('MessageRepository: direction', () {
     test('insertOutgoing stamps outgoing', () async {
-      await repo.insertOutgoing(conversationId: 'channel-1', content: 'Hello');
+      await repo.insertOutgoing(
+        conversationId: 'channel-1',
+        body: const MessageBody(text: 'Hello'),
+      );
 
       final row = await db.select(db.messages).getSingle();
       expect(row.direction, equals(MessageDirection.outgoing));
@@ -504,7 +511,7 @@ void main() {
       await repo.insertIncomingIfNew(
         messageId: 'aa' * 8,
         conversationId: 'channel-1',
-        content: 'Hi',
+        body: const MessageBody(text: 'Hi'),
         timestamp: DateTime.now(),
       );
 
@@ -518,7 +525,7 @@ void main() {
         await repo.insertIncomingIfNew(
           messageId: 'bb' * 8,
           conversationId: 'group-1',
-          content: 'from a member',
+          body: const MessageBody(text: 'from a member'),
           timestamp: DateTime.now(),
           senderMemberId: 'ee' * 32,
         );

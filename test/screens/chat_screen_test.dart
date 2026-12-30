@@ -26,14 +26,14 @@ import '../helpers/test_database.dart';
 class _RecordingOutbox extends OutboxService {
   _RecordingOutbox(super.messages, super.client, super.groups);
 
-  final List<({String conversationId, String content})> enqueued = [];
+  final List<({String conversationId, MessageBody body})> enqueued = [];
 
   @override
   Future<int> enqueue({
     required String conversationId,
-    required String content,
+    required MessageBody body,
   }) async {
-    enqueued.add((conversationId: conversationId, content: content));
+    enqueued.add((conversationId: conversationId, body: body));
     return enqueued.length;
   }
 }
@@ -285,7 +285,7 @@ void main() {
       await MessageRepository(db).insertIncomingIfNew(
         messageId: 'bb' * 8,
         conversationId: conversationUuid,
-        content: 'hello',
+        body: const MessageBody(text: 'hello'),
         timestamp: DateTime.now().subtract(const Duration(hours: 1)),
       );
       for (final status in [MessageStatus.sent, MessageStatus.pending]) {
@@ -324,7 +324,7 @@ void main() {
       await MessageRepository(db).insertIncomingIfNew(
         messageId: 'aa' * 8,
         conversationId: conversationUuid,
-        content: 'their msg',
+        body: const MessageBody(text: 'their msg'),
         timestamp: DateTime.now(),
       );
 
@@ -1047,7 +1047,10 @@ void main() {
       container.read(messageSyncServiceProvider).start();
       await container
           .read(outboxServiceProvider)
-          .enqueue(conversationId: 'other-channel', content: 'not mine');
+          .enqueue(
+            conversationId: 'other-channel',
+            body: const MessageBody(text: 'not mine'),
+          );
       await container.read(outboxServiceProvider).settled;
 
       await receiveMailboxFull(tester, channelId: 'other-channel');
@@ -1113,7 +1116,7 @@ void main() {
 
       expect(outbox.enqueued, hasLength(1));
       expect(outbox.enqueued.single.conversationId, equals(conversationUuid));
-      expect(outbox.enqueued.single.content, equals('enqueue me'));
+      expect(outbox.enqueued.single.body.text, equals('enqueue me'));
       expect(
         client.sentMessages,
         isEmpty,
@@ -1150,7 +1153,10 @@ void main() {
       );
       await container
           .read(outboxServiceProvider)
-          .enqueue(conversationId: 'other-channel', content: 'not mine');
+          .enqueue(
+            conversationId: 'other-channel',
+            body: const MessageBody(text: 'not mine'),
+          );
       await container.read(outboxServiceProvider).settled;
       await tester.pump();
       await tester.pump();

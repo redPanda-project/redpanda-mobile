@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -152,7 +153,10 @@ void main() {
       socket.onCommandFrame = (cmd, payload) => frames.add((cmd, payload));
 
       final channel = await channelWithKeys(client);
-      final messageId = await client.sendMessage(channel.id, 'Garlic hello!');
+      final messageId = await client.sendMessage(
+        channel.id,
+        const MessageBody(text: 'Garlic hello!'),
+      );
       expect(messageId, hasLength(32));
 
       // Outbound frames travel an async tx chain, so poll rather than assert
@@ -205,7 +209,7 @@ void main() {
       // sends, peeling with the regular relays ALONE must always reach
       // CMD_DELIVER — i.e. the OH host never appears on any layer.
       for (var i = 0; i < 5; i++) {
-        await client.sendMessage(channel.id, 'try $i');
+        await client.sendMessage(channel.id, MessageBody(text: 'try $i'));
         await waitFor(
           () => frames.length == i + 1,
           description: 'frame ${i + 1} written to the socket',
@@ -230,7 +234,7 @@ void main() {
       socket.onCommandFrame = (cmd, payload) => frames.add((cmd, payload));
 
       final channel = await channelWithKeys(client);
-      await client.sendMessage(channel.id, 'Two hops');
+      await client.sendMessage(channel.id, const MessageBody(text: 'Two hops'));
 
       await waitFor(
         () => frames.isNotEmpty,
@@ -260,7 +264,7 @@ void main() {
 
       final channel = await channelWithKeys(client);
       await expectLater(
-        client.sendMessage(channel.id, 'no direct'),
+        client.sendMessage(channel.id, const MessageBody(text: 'no direct')),
         throwsA(isA<DepositException>()),
       );
       expect(
@@ -282,7 +286,7 @@ void main() {
       final oversize = 'x' * (GarlicBuilder.maxPayloadLength(3) + 1);
 
       await expectLater(
-        client.sendMessage(channel.id, oversize),
+        client.sendMessage(channel.id, MessageBody(text: oversize)),
         throwsA(
           isA<DepositException>().having(
             (e) => e.isBadRequest,
@@ -311,7 +315,10 @@ void main() {
       );
 
       await expectLater(
-        client.sendMessage(channel.id, 'Hello into the void'),
+        client.sendMessage(
+          channel.id,
+          const MessageBody(text: 'Hello into the void'),
+        ),
         throwsA(isA<UnknownCounterpartException>()),
       );
       expect(
@@ -345,7 +352,7 @@ void main() {
         );
 
         await expectLater(
-          client.sendMessage(channel.id, 'Hello'),
+          client.sendMessage(channel.id, const MessageBody(text: 'Hello')),
           throwsA(isA<UnknownCounterpartException>()),
         );
         expect(frames, isEmpty);

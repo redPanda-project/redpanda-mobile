@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -1285,7 +1286,7 @@ void main() {
       );
       // A send before anyone joined fails and stamps the recovery throttle.
       await expectLater(
-        client.sendMessage(chan, 'too early'),
+        client.sendMessage(chan, const MessageBody(text: 'too early')),
         throwsA(anything),
       );
       // Recovery asks today's key and, on its own route a moment later,

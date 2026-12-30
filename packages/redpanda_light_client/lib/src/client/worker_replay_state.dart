@@ -136,6 +136,8 @@ class WorkerReplayState {
     );
   }
 
+  bool hasGroup(String groupId) => _groups.containsKey(groupId);
+
   /// Whether [forgetGroup] or [forgetChannel] was called and the id not
   /// recorded again.
   bool isForgotten(String? channelId) => _forgotten.contains(channelId);

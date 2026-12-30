@@ -21,6 +21,8 @@
 
 * 📄 **loopback_result.dart** — `LoopbackResult`: Ergebnis des Loopback-Selbsttests (T20).
 
+* 📄 **message_body.dart** — `MessageBody`: was eine Chat-Nachricht sagt (heute nur Text).
+
 * 📄 **oh_descriptor.dart** — `OHDescriptor`: Endpoint + oh_id + Public Key eines Outbound Handles.
 
 * 📄 **oh_fetch_status.dart** — `OhFetchStatus`: Ergebnis eines Mailbox-Fetch-Versuchs.

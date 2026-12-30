@@ -31,7 +31,7 @@ import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/page_on_top.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart'
-    show ConnectionStatus;
+    show ConnectionStatus, MessageBody;
 
 class ChatScreen extends ConsumerStatefulWidget {
   final String conversationId;
@@ -182,7 +182,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // definition (Messages.direction), so the user row is not looked up.
     await ref
         .read(outboxServiceProvider)
-        .enqueue(conversationId: widget.conversationId, content: content);
+        .enqueue(
+          conversationId: widget.conversationId,
+          body: MessageBody(text: content),
+        );
   }
 
   /// T112: the outbox reports what became of the message the user just sent.

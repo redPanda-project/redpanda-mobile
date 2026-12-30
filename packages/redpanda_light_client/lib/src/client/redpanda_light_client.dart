@@ -22,6 +22,7 @@ import 'package:redpanda_light_client/src/client/received_batches.dart';
 import 'package:redpanda_light_client/src/crypto/identity/bundle_verifier.dart';
 import 'package:redpanda_light_client/src/crypto/identity/fingerprint.dart';
 import 'package:redpanda_light_client/src/crypto/policy/policy.dart';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
@@ -3575,8 +3576,33 @@ class RedPandaLightClient implements RedPandaClient {
 
   @override
   Future<String> sendMessage(
+    String conversationId,
+    MessageBody body, {
+    String? messageId,
+    int? sentAtMs,
+    Set<String>? onlyMemberIds,
+  }) async {
+    final group = _groups[conversationId];
+    if (group != null) {
+      return _sendToGroup(
+        group,
+        body,
+        messageId: messageId,
+        sentAtMs: sentAtMs,
+        onlyMemberIds: onlyMemberIds,
+      );
+    }
+    return _sendToChannel(
+      conversationId,
+      body,
+      messageId: messageId,
+      sentAtMs: sentAtMs,
+    );
+  }
+
+  Future<String> _sendToChannel(
     String channelId,
-    String content, {
+    MessageBody body, {
     String? messageId,
     int? sentAtMs,
   }) async {
@@ -3603,7 +3629,8 @@ class RedPandaLightClient implements RedPandaClient {
       // Channel keys not yet registered in the network layer. The message
       // stays pending in the app database; the retry queue re-sends it once
       // the keys have been registered.
-      throw StateError(
+      throw GroupNotRegisteredException(
+        channelId,
         'sendMessage: channel $channelId has no encryption keys registered',
       );
     }
@@ -3648,7 +3675,7 @@ class RedPandaLightClient implements RedPandaClient {
     ChannelMessage messageWith(ReverseGarlicBlock? reply) => ChannelMessage(
       messageId: messageIdBytes,
       timestampMs: timestampMs,
-      content: content,
+      content: body.text,
       replyPath: reply?.serialize(),
     );
     final rgb = _fitOwnRgb(channelId, _buildOwnRgb(channelId), messageWith);
@@ -8176,12 +8203,10 @@ class RedPandaLightClient implements RedPandaClient {
           run.garlicStateChanged = true;
         }
         messages.add(
-          DecryptedMessage(
-            id: _hexEncode(channelMessage.messageId),
-            content: channelMessage.content,
-            receivedAtMs: item.receivedAtMs.toInt(),
-            sentAtMs: channelMessage.timestampMs,
+          _incoming(
+            channelMessage,
             channelId: oh.channelId,
+            receivedAtMs: item.receivedAtMs.toInt(),
             viaSessionTag: viaSessionTag,
           ),
         );
@@ -8197,6 +8222,23 @@ class RedPandaLightClient implements RedPandaClient {
       _diagFetchItem(oh, item, diag);
     }
   }
+
+  /// The app's event for a chat message, however it came in.
+  DecryptedMessage _incoming(
+    ChannelMessage message, {
+    required String? channelId,
+    required int receivedAtMs,
+    String? senderMemberIdHex,
+    bool viaSessionTag = false,
+  }) => DecryptedMessage(
+    id: _hexEncode(message.messageId),
+    body: MessageBody(text: message.content),
+    receivedAtMs: receivedAtMs,
+    sentAtMs: message.timestampMs,
+    channelId: channelId,
+    senderMemberIdHex: senderMemberIdHex,
+    viaSessionTag: viaSessionTag,
+  );
 
   /// Reports what a fetch changed, and confirms its items once they are
   /// stored: to the partner, to the group, then to the node.
@@ -8679,30 +8721,23 @@ class RedPandaLightClient implements RedPandaClient {
     );
   }
 
-  @override
-  Future<String> sendGroupMessage(
-    String groupId,
-    String content, {
+  Future<String> _sendToGroup(
+    _GroupState group,
+    MessageBody body, {
     String? messageId,
     int? sentAtMs,
     Set<String>? onlyMemberIds,
   }) async {
-    final group = _groups[groupId];
-    if (group == null) {
-      throw GroupNotRegisteredException(
-        groupId,
-        'sendGroupMessage: group $groupId is not registered',
-      );
-    }
+    final groupId = group.groupId;
     if (!group.session.hasEpoch) {
       throw StateError(
-        'sendGroupMessage: group $groupId has no key epoch yet '
+        'sendMessage: group $groupId has no key epoch yet '
         '(waiting for the first rotation)',
       );
     }
 
     if (group.ledger.isOut) {
-      throw StateError('sendGroupMessage: not a member of group $groupId');
+      throw StateError('sendMessage: not a member of group $groupId');
     }
 
     final Uint8List messageIdBytes;
@@ -8720,10 +8755,10 @@ class RedPandaLightClient implements RedPandaClient {
     final channelMessage = ChannelMessage(
       messageId: messageIdBytes,
       timestampMs: sentAtMs ?? DateTime.now().millisecondsSinceEpoch,
-      content: content,
+      content: body.text,
     );
     if (_sendablePeers.isEmpty) {
-      throw StateError('sendGroupMessage: no active peer available');
+      throw StateError('sendMessage: no active peer available');
     }
     final payload = await _batches.whenStored(
       group.groupId,
@@ -9370,12 +9405,10 @@ class RedPandaLightClient implements RedPandaClient {
       }
 
       messages.add(
-        DecryptedMessage(
-          id: _hexEncode(channelMessage.messageId),
-          content: channelMessage.content,
-          receivedAtMs: item.receivedAtMs.toInt(),
-          sentAtMs: channelMessage.timestampMs,
+        _incoming(
+          channelMessage,
           channelId: group.groupId,
+          receivedAtMs: item.receivedAtMs.toInt(),
           senderMemberIdHex: result.senderMemberIdHex,
         ),
       );
@@ -9569,12 +9602,10 @@ class RedPandaLightClient implements RedPandaClient {
           // The original server receive time was not buffered; the drain
           // time stands in, the message keeps the time its sender names.
           _emitState(
-            DecryptedMessage(
-              id: _hexEncode(channelMessage.messageId),
-              content: channelMessage.content,
-              receivedAtMs: DateTime.now().millisecondsSinceEpoch,
-              sentAtMs: channelMessage.timestampMs,
+            _incoming(
+              channelMessage,
               channelId: group.groupId,
+              receivedAtMs: DateTime.now().millisecondsSinceEpoch,
               senderMemberIdHex: result.senderMemberIdHex,
             ),
           );

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
@@ -133,19 +134,21 @@ class CmdSendMessage extends IsolateCommand {
 
   @override
   final int requestId;
-  final String channelId;
-  final String content;
+  final String conversationId;
+  final MessageBody body;
 
   /// Stable hex message id reused across retries; null to let the network
   /// layer generate a fresh one.
   final String? messageId;
   final int? sentAtMs;
+  final Set<String>? onlyMemberIds;
   CmdSendMessage(
     this.requestId,
-    this.channelId,
-    this.content, {
+    this.conversationId,
+    this.body, {
     this.messageId,
     this.sentAtMs,
+    this.onlyMemberIds,
   });
 }
 
@@ -399,29 +402,6 @@ class CmdRemoveChannel extends IsolateCommand {
   final int removalId;
   final String channelId;
   CmdRemoveChannel(this.removalId, this.channelId);
-}
-
-/// Sends a group message (MS08); answered with [EventMessageSent] /
-/// [EventMessageSendFailed] like a 1:1 send.
-class CmdSendGroupMessage extends IsolateCommand {
-  @override
-  CommandRecovery get recovery => CommandRecovery.queuedUntilWorkerReady;
-
-  @override
-  final int requestId;
-  final String groupId;
-  final String content;
-  final String? messageId;
-  final int? sentAtMs;
-  final Set<String>? onlyMemberIds;
-  CmdSendGroupMessage(
-    this.requestId,
-    this.groupId,
-    this.content, {
-    this.messageId,
-    this.sentAtMs,
-    this.onlyMemberIds,
-  });
 }
 
 /// Rotates the group key (MS08, admin only); answered with

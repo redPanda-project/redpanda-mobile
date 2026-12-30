@@ -3,6 +3,7 @@
 @Timeout(Duration(minutes: 10))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -253,7 +254,7 @@ void main() async {
       );
 
       bool hasContent(List<DecryptedMessage> m, String c) =>
-          m.any((x) => x.content == c);
+          m.any((x) => x.body.text == c);
 
       // Deliveries are observed on the production path (each client's poll
       // loop decrypts group items and publishes them on incomingMessages).
@@ -273,9 +274,9 @@ void main() async {
         attempt++
       ) {
         try {
-          helloId = await bob.sendGroupMessage(
+          helloId = await bob.sendMessage(
             groupId,
-            hello,
+            MessageBody(text: hello),
             messageId: helloId,
           );
         } on GroupSendException catch (e) {
@@ -294,8 +295,8 @@ void main() async {
         ]);
       }
 
-      expect(aliceInbox.messages.map((m) => m.content), contains(hello));
-      expect(carolInbox.messages.map((m) => m.content), contains(hello));
+      expect(aliceInbox.messages.map((m) => m.body.text), contains(hello));
+      expect(carolInbox.messages.map((m) => m.body.text), contains(hello));
       // Sender authenticity: both receivers attribute the message to Bob.
       expect(
         aliceInbox.messages.map((m) => m.senderMemberIdHex),
@@ -358,9 +359,9 @@ void main() async {
         attempt++
       ) {
         try {
-          secretId = await alice.sendGroupMessage(
+          secretId = await alice.sendMessage(
             groupId,
-            secret,
+            MessageBody(text: secret),
             messageId: secretId,
           );
         } on GroupSendException catch (e) {
@@ -371,7 +372,7 @@ void main() async {
           timeout: const Duration(seconds: 12),
         );
       }
-      expect(bobInbox.messages.map((m) => m.content), contains(secret));
+      expect(bobInbox.messages.map((m) => m.body.text), contains(secret));
 
       // Carol was removed and still holds only epoch 1 — the secret is never
       // deposited to her and anything she polls stays undecryptable, so her
@@ -380,7 +381,7 @@ void main() async {
       // so there is no event to wait for.
       await Future.delayed(const Duration(seconds: 3));
       expect(
-        carolInbox.messages.map((m) => m.content),
+        carolInbox.messages.map((m) => m.body.text),
         isNot(contains(secret)),
       );
       expect(epochs['Carol'], 1);

@@ -77,7 +77,7 @@ void main() {
     // The outgoing group message under test (status sent).
     final rowId = await messages.insertOutgoing(
       conversationId: groupId,
-      content: 'hallo gruppe',
+      body: const MessageBody(text: 'hallo gruppe'),
       messageId: messageIdHex,
     );
     await messages.updateMessageStatus(rowId, MessageStatus.sent);
@@ -157,7 +157,7 @@ void main() {
     await service.handleIncomingMessage(
       DecryptedMessage(
         id: 'ffee' * 8,
-        content: 'hi von bob',
+        body: const MessageBody(text: 'hi von bob'),
         receivedAtMs: DateTime.now().millisecondsSinceEpoch,
         channelId: groupId,
         senderMemberIdHex: bob,

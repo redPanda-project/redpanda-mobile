@@ -214,8 +214,8 @@ void main() {
       client.fetchMessages(b.oh),
     ]);
 
-    expect(results[0].map((m) => m.content), ['A message']);
-    expect(results[1].map((m) => m.content), ['B message']);
+    expect(results[0].map((m) => m.body.text), ['A message']);
+    expect(results[1].map((m) => m.body.text), ['B message']);
     expect(failures, isEmpty);
     expect(a.oh.lastCursor, 1);
     expect(b.oh.lastCursor, 1);
@@ -233,7 +233,7 @@ void main() {
       client.fetchMessages(a.oh),
     ]);
 
-    expect(results.expand((r) => r).map((m) => m.content), ['A message']);
+    expect(results.expand((r) => r).map((m) => m.body.text), ['A message']);
     expect(failures, isEmpty);
     // The second request starts from the cursor the first one advanced.
     expect(node.fetchedCursors, [0, 1]);
@@ -256,7 +256,7 @@ void main() {
       client.fetchMessages(b.oh),
     ]);
 
-    expect(results.expand((r) => r).map((m) => m.content), [
+    expect(results.expand((r) => r).map((m) => m.body.text), [
       'A message',
       'B message',
     ]);
@@ -297,7 +297,7 @@ void main() {
     final second = client.fetchMessages(b.oh);
 
     await expectLater(first, throwsA(isA<Exception>()));
-    expect((await second).map((m) => m.content), ['B message']);
+    expect((await second).map((m) => m.body.text), ['B message']);
     expect(failures, isEmpty);
   });
 

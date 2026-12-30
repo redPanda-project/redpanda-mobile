@@ -1,4 +1,5 @@
 import 'package:hex/hex.dart';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/rendezvous_timing.dart';
@@ -120,7 +121,7 @@ void main() {
       counterpartOhEndpoint: host == null ? null : net.nodes[host].endpoint,
       isChannelCreator: true,
     );
-    await net.client.sendMessage('chan', 'hello');
+    await net.client.sendMessage('chan', const MessageBody(text: 'hello'));
     PeeledPacket? deliver;
     await until(() async {
       deliver = (await net.peeled())
@@ -163,7 +164,7 @@ void main() {
       counterpartOhEndpoint: '10.7.0.1:5000', // the second relay
       isChannelCreator: true,
     );
-    await net.client.sendMessage('chan', 'hello');
+    await net.client.sendMessage('chan', const MessageBody(text: 'hello'));
     PeeledPacket? sent;
     await until(() async {
       sent = (await net.peeled())

@@ -124,7 +124,7 @@ void main() {
       await service.handleIncomingMessage(
         const DecryptedMessage(
           id: 'msg-1',
-          content: 'Hello',
+          body: MessageBody(text: 'Hello'),
           receivedAtMs: 1700000000000,
           channelId: 'channel-1',
         ),
@@ -141,7 +141,7 @@ void main() {
       await insertChannel('channel-1');
       const msg = DecryptedMessage(
         id: 'msg-1',
-        content: 'Hello',
+        body: MessageBody(text: 'Hello'),
         receivedAtMs: 1700000000000,
         channelId: 'channel-1',
       );
@@ -159,7 +159,7 @@ void main() {
       addTearDown(sub.cancel);
       const msg = DecryptedMessage(
         id: 'msg-1',
-        content: 'Hello',
+        body: MessageBody(text: 'Hello'),
         receivedAtMs: 1700000000000,
         channelId: 'channel-1',
       );
@@ -170,7 +170,7 @@ void main() {
 
       expect(seen, hasLength(1));
       expect(seen.single.conversationId, 'channel-1');
-      expect(seen.single.content, 'Hello');
+      expect(seen.single.body.text, 'Hello');
       expect(seen.single.senderMemberId, isNull);
     });
 
@@ -184,7 +184,7 @@ void main() {
         await service.handleIncomingMessage(
           const DecryptedMessage(
             id: 'msg-1',
-            content: 'Hello',
+            body: MessageBody(text: 'Hello'),
             receivedAtMs: 1700000000000,
             channelId: 'group-1',
             senderMemberIdHex: 'aa',
@@ -249,7 +249,7 @@ void main() {
       await service.handleIncomingMessage(
         const DecryptedMessage(
           id: 'msg-1',
-          content: 'Hello',
+          body: MessageBody(text: 'Hello'),
           receivedAtMs: 1700000000000,
         ),
       );
@@ -630,7 +630,7 @@ void main() {
       client.incomingController.add(
         const DecryptedMessage(
           id: 'live-1',
-          content: 'streamed',
+          body: MessageBody(text: 'streamed'),
           receivedAtMs: 1700000000000,
           channelId: 'channel-1',
         ),

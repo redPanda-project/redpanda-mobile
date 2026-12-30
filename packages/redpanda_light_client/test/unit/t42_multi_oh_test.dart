@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -125,7 +126,10 @@ void main() {
           isChannelCreator: true,
         );
 
-        final id = await client.sendMessage('chan', 'hello redundancy');
+        final id = await client.sendMessage(
+          'chan',
+          const MessageBody(text: 'hello redundancy'),
+        );
         expect(id, isNotEmpty);
 
         await pumpUntil(
@@ -185,7 +189,10 @@ void main() {
 
       final started = DateTime.now();
       final id = await client
-          .sendMessage('chan', 'reach me via any live OH')
+          .sendMessage(
+            'chan',
+            const MessageBody(text: 'reach me via any live OH'),
+          )
           .timeout(const Duration(seconds: 3));
       final elapsed = DateTime.now().difference(started);
       expect(id, isNotEmpty);
@@ -218,7 +225,10 @@ void main() {
         );
 
         await expectLater(
-          client.sendMessage('chan', 'nobody to route through'),
+          client.sendMessage(
+            'chan',
+            const MessageBody(text: 'nobody to route through'),
+          ),
           throwsA(isA<DepositException>()),
         );
         expect(frames, equals(0), reason: 'no deposit of any kind may be sent');
@@ -319,7 +329,10 @@ void main() {
 
         // A follow-up send now fans out to BOTH announced mailboxes, each over
         // its own garlic route.
-        await client.sendMessage('chan', 'after the array announce');
+        await client.sendMessage(
+          'chan',
+          const MessageBody(text: 'after the array announce'),
+        );
         await pumpUntil(
           () => garlicFrames.length >= 2,
           reason: 'the send after the announce did not fan out over garlic',

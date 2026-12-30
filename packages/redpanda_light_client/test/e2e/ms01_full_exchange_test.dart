@@ -2,6 +2,7 @@
 @Retry(2)
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
@@ -127,14 +128,14 @@ void main() async {
         // 8. Alice sends message
         final messageId = await alice.sendMessage(
           channelWithOH.id,
-          'Hello Bob!',
+          const MessageBody(text: 'Hello Bob!'),
         );
         expect(messageId, isNotEmpty);
 
         // 9. Verify Bob received and decrypted the message
         final messages = await delivery.waitForCount(1);
         expect(messages, hasLength(1));
-        expect(messages.first.content, equals('Hello Bob!'));
+        expect(messages.first.body.text, equals('Hello Bob!'));
       },
       skip: jarAvailable ? null : 'RedPanda JAR not found',
     );

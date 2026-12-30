@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/client/isolate_client.dart';
@@ -42,7 +43,7 @@ void main() {
     'CmdLifecyclePause': CmdLifecyclePause(),
     'CmdLifecycleResume': CmdLifecycleResume(),
     'CmdSetDiagnostics': CmdSetDiagnostics(true),
-    'CmdSendMessage': CmdSendMessage(1, 'chan', 'hi'),
+    'CmdSendMessage': CmdSendMessage(1, 'chan', const MessageBody(text: 'hi')),
     'CmdRunLoopbackTest': CmdRunLoopbackTest(2, 'chan'),
     'CmdRunChannelDoctor': CmdRunChannelDoctor(3, 'chan'),
     'CmdRegisterOutboundHandle': CmdRegisterOutboundHandle(4),
@@ -84,7 +85,6 @@ void main() {
     'CmdReleaseOutboundHandle': CmdReleaseOutboundHandle(const [1]),
     'CmdSendPairing': CmdSendPairing(9, 'chan', nonce: const [1]),
     'CmdRemoveChannel': CmdRemoveChannel(9, 'c1'),
-    'CmdSendGroupMessage': CmdSendGroupMessage(5, 'g1', 'hi'),
     'CmdRotateGroupKey': CmdRotateGroupKey(6, 'g1', const []),
     'CmdRetryPendingRotations': CmdRetryPendingRotations(7, 'g1'),
     'CmdChangeGroup': CmdChangeGroup(10, 'g1', const GroupIntent.leave()),
@@ -258,8 +258,16 @@ void main() {
       // flush (a first send attempt has no stable message id yet, so a late
       // execution would deliver a second, undedupable message).
       final queue = PendingCommandQueue();
-      final abandoned = CmdSendMessage(1, 'chan', 'first attempt');
-      final alive = CmdSendMessage(2, 'chan', 'still waiting');
+      final abandoned = CmdSendMessage(
+        1,
+        'chan',
+        const MessageBody(text: 'first attempt'),
+      );
+      final alive = CmdSendMessage(
+        2,
+        'chan',
+        const MessageBody(text: 'still waiting'),
+      );
       queue
         ..add(abandoned)
         ..add(alive);
@@ -267,13 +275,18 @@ void main() {
       expect(queue.remove(abandoned), isTrue);
       // Only the abandoned one goes; an identical-looking command that was
       // never queued is not mistaken for it.
-      expect(queue.remove(CmdSendMessage(1, 'chan', 'first attempt')), isFalse);
+      expect(
+        queue.remove(
+          CmdSendMessage(1, 'chan', const MessageBody(text: 'first attempt')),
+        ),
+        isFalse,
+      );
       expect(queue.drain(), [alive]);
     });
 
     test('a worker death discards requests but keeps fire-and-forget', () {
       final queue = PendingCommandQueue();
-      final request = CmdSendMessage(1, 'chan', 'hi');
+      final request = CmdSendMessage(1, 'chan', const MessageBody(text: 'hi'));
       final fireAndForget = CmdEnsureOhRedundancy('chan');
       queue
         ..add(request)

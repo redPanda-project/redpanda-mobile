@@ -2,6 +2,7 @@
 /// used, and how the own one is built, against the node of `helpers/node24.dart`.
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -219,7 +220,7 @@ class _World {
     );
     final messages = await done;
     await pumpEventQueue(times: 50);
-    return [for (final message in messages) message.content];
+    return [for (final message in messages) message.body.text];
   }
 
   /// The pending block as last published for persistence.
@@ -228,7 +229,7 @@ class _World {
   /// Sends a message; the forward path of this small network may fail.
   Future<void> send() async {
     try {
-      await client.sendMessage(_channel, 'answer');
+      await client.sendMessage(_channel, const MessageBody(text: 'answer'));
     } catch (_) {}
     await pumpEventQueue(times: 50);
   }
@@ -591,7 +592,10 @@ Future<void> main() async {
       await sends(world.send);
       expect(world.client.lastSendViaRgb, isTrue);
       final group = await _group(world);
-      await sends(() => world.client.sendGroupMessage(group, 'to all'));
+      await sends(
+        () =>
+            world.client.sendMessage(group, const MessageBody(text: 'to all')),
+      );
       for (final packet in world.packets) {
         expect(packet.first, OnionPacketV24.version);
       }
@@ -610,7 +614,7 @@ Future<void> main() async {
         final tags = world.client.outstandingAcksForTesting;
         world.client.beforeSubmitForTesting = () => peer.retiring = true;
         await expectLater(
-          world.client.sendMessage(_channel, 'lost'),
+          world.client.sendMessage(_channel, const MessageBody(text: 'lost')),
           throwsA(anything),
         );
         expect(world.client.outstandingAcksForTesting, tags);
@@ -628,7 +632,7 @@ Future<void> main() async {
         if (++copies == 2) throw StateError('lost');
       };
       await expectLater(
-        world.client.sendGroupMessage(group, 'to all'),
+        world.client.sendMessage(group, const MessageBody(text: 'to all')),
         throwsA(isA<GroupSendException>()),
       );
       expect(world.client.outstandingAcksForTesting, 1);
@@ -658,14 +662,14 @@ Future<void> main() async {
       final first = world.socket;
       world.client.beforeSubmitForTesting = () => fill(world);
       await expectLater(
-        world.client.sendMessage(_channel, 'late'),
+        world.client.sendMessage(_channel, const MessageBody(text: 'late')),
         throwsA(isA<DepositException>()),
       );
       expect(world.client.outstandingAcksForTesting, tags);
       world.client.beforeSubmitForTesting = null;
       await reconnected(world, first);
       final before = world.packets.length;
-      await world.client.sendMessage(_channel, 'late');
+      await world.client.sendMessage(_channel, const MessageBody(text: 'late'));
       await waitFor(() => world.packets.length > before);
       await pumpEventQueue(times: 50);
       expect(world.packets.length, before + 1);
@@ -678,7 +682,7 @@ Future<void> main() async {
       final group = await _group(world);
       world.client.beforeSubmitForTesting = () => fill(world);
       await expectLater(
-        world.client.sendGroupMessage(group, 'to all'),
+        world.client.sendMessage(group, const MessageBody(text: 'to all')),
         throwsA(isA<GroupSendException>()),
       );
       expect(world.client.outstandingAcksForTesting, 0);

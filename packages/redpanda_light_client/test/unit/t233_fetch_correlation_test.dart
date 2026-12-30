@@ -3,6 +3,7 @@
 // is dropped before anything is asked again. A node that stays silent is
 // asked less often; the redial stays immediate.
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -156,7 +157,7 @@ void main() {
       _answer(cursor: 3, items: [await _item(partner, 'for B')]),
     );
 
-    expect((await second).map((m) => m.content), ['for B']);
+    expect((await second).map((m) => m.body.text), ['for B']);
     expect(a.lastCursor, 0);
     expect(b.lastCursor, 3);
     await waitFor(
@@ -251,7 +252,7 @@ void main() {
       ...await net.client.fetchMessages(a),
       ...await net.client.fetchMessages(a),
     ];
-    expect(received.map((m) => m.content), ['hello']);
+    expect(received.map((m) => m.body.text), ['hello']);
   });
 
   group('a silent node', () {
@@ -320,7 +321,10 @@ void main() {
         }
 
         expect(node.connections - before, inInclusiveRange(5, 13));
-        await net.client.sendMessage(_channel, 'still sending');
+        await net.client.sendMessage(
+          _channel,
+          const MessageBody(text: 'still sending'),
+        );
       }, timeout: _longTimeout);
 
       test('with $mailboxes mailbox(es): the failover is reached', () async {

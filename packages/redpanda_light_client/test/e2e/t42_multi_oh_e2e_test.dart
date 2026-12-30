@@ -3,6 +3,7 @@
 @Timeout(Duration(minutes: 10))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'dart:async';
 
 import 'package:test/test.dart';
@@ -214,16 +215,16 @@ void main() async {
       for (var attempt = 0; attempt < 6; attempt++) {
         beforeId = await alice.sendMessage(
           channel.id,
-          before,
+          MessageBody(text: before),
           messageId: beforeId,
         );
         await bobInbox.waitUntil(
-          (m) => m.any((x) => x.content == before),
+          (m) => m.any((x) => x.body.text == before),
           timeout: const Duration(seconds: 12),
         );
-        if (bobInbox.messages.any((x) => x.content == before)) break;
+        if (bobInbox.messages.any((x) => x.body.text == before)) break;
       }
-      expect(bobInbox.messages.map((m) => m.content), contains(before));
+      expect(bobInbox.messages.map((m) => m.body.text), contains(before));
 
       // ── Node A dies (Bob's FIRST mailbox host). ──────────────────────
       // Killed, so that its sockets close at once: an orderly stop leaves
@@ -266,7 +267,10 @@ void main() async {
       // Measured from before the send: a send that stalls on the dead host
       // before it reaches node B must fail too.
       final sinceSend = Stopwatch()..start();
-      final afterId = await alice.sendMessage(channel.id, after);
+      final afterId = await alice.sendMessage(
+        channel.id,
+        MessageBody(text: after),
+      );
       expect(
         sinceSend.elapsed,
         lessThan(const Duration(seconds: 5)),
@@ -304,11 +308,11 @@ void main() async {
       );
       // The fetch item is recorded before the message is handed over.
       await bobInbox.waitUntil(
-        (m) => m.any((x) => x.content == after),
+        (m) => m.any((x) => x.body.text == after),
         timeout: const Duration(seconds: 10),
       );
       expect(
-        bobInbox.messages.map((m) => m.content),
+        bobInbox.messages.map((m) => m.body.text),
         contains(after),
         reason: 'the message must be delivered to Bob',
       );

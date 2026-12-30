@@ -104,6 +104,9 @@ class GroupTooLargeException implements Exception {
 
 /// The client holds no group of this id, so nothing was done. A [StateError],
 /// as it was before it had a type of its own.
+///
+/// From `sendMessage` it also stands for a chat whose keys are not registered:
+/// the client cannot tell the two apart for an id it holds nothing of.
 class GroupNotRegisteredException extends StateError {
   final String groupId;
 

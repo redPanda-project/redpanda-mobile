@@ -3,6 +3,7 @@
 @Timeout(Duration(minutes: 5))
 library;
 
+import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
@@ -98,7 +99,7 @@ void main() {
       for (var copy = 1; copy <= 2; copy++) {
         id = await alice.sendMessage(
           channel.id,
-          'from last week',
+          const MessageBody(text: 'from last week'),
           messageId: id,
           sentAtMs: sentAtMs,
         );
