@@ -245,11 +245,12 @@ void main() {
 
   testWidgets('the connection line and the rows are buttons to a screen '
       'reader', (tester) async {
+    client.connectionStatusOverride = Stream.value(ConnectionStatus.offline);
     await channel(tester, 'Mia', 1);
     await pump(tester);
 
     expect(
-      tester.getSemantics(find.bySemanticsLabel('Connection: Online')),
+      tester.getSemantics(find.bySemanticsLabel('Connection: Offline')),
       isSemantics(isButton: true, hasTapAction: true),
     );
     expect(
@@ -259,20 +260,106 @@ void main() {
     await unmount(tester);
   });
 
-  testWidgets('the settings symbol and the connection line lead on', (
+  testWidgets('the settings symbol leads on, and nothing says "Online"', (
     tester,
   ) async {
     await channel(tester, 'Mia', 1);
     await pump(tester);
-    for (final (finder, page) in [
-      (find.byTooltip('Settings'), 'page /settings'),
-      (find.text('Online'), 'page /network'),
-    ]) {
-      await tester.tap(finder);
+    expect(find.text('Online'), findsNothing);
+    expect(find.bySemanticsLabel(RegExp('Connection')), findsNothing);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('page /settings'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  for (final (status, words) in [
+    (ConnectionStatus.connecting, 'Connecting…'),
+    (ConnectionStatus.offline, 'Offline'),
+  ]) {
+    testWidgets('"$words" stands below the title and leads to the network', (
+      tester,
+    ) async {
+      client.connectionStatusOverride = Stream.value(status);
+      await channel(tester, 'Mia', 1);
+      await pump(tester);
+      expect(
+        tester.getTopLeft(find.text(words)).dy,
+        greaterThan(tester.getBottomLeft(find.text('Chats')).dy - 1),
+      );
+      await tester.tap(find.text(words));
       await tester.pumpAndSettle();
-      expect(find.text(page), findsOneWidget);
-      router.pop();
-      await tester.pumpAndSettle();
+      expect(find.text('page /network'), findsOneWidget);
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('"Update required" stands below the title', (tester) async {
+    await channel(tester, 'Mia', 1);
+    await pump(tester);
+    expect(find.text('Update required'), findsNothing);
+    client.stateController.add(
+      const CryptoPolicyStatus(epoch: 2, updateRequired: true),
+    );
+    await settle(tester);
+    expect(find.text('Update required'), findsOneWidget);
+    await tester.tap(find.text('Update required'));
+    await tester.pumpAndSettle();
+    expect(find.text('page /network'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('the large title gives way to one in the bar and comes back', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(390, 500)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (var i = 0; i < 12; i++) {
+      await channel(tester, 'Chat $i', i + 1);
+    }
+    await pump(tester);
+    final inBar = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.text('Chats'),
+    );
+    expect(find.text('Chats'), findsOneWidget);
+    expect(inBar, findsNothing);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+    await settle(tester);
+    expect(inBar, findsOneWidget);
+    // The bar stays, with what it offers.
+    expect(find.byTooltip('New chat or group'), findsOneWidget);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 900));
+    await settle(tester);
+    expect(inBar, findsNothing);
+    expect(find.text('Chats'), findsOneWidget);
+    await unmount(tester);
+  });
+
+  testWidgets('the plus stands at the top right and offers all three', (
+    tester,
+  ) async {
+    await channel(tester, 'Mia', 1);
+    await pump(tester);
+    final plus = find.byTooltip('New chat or group');
+    final size = tester.getSize(plus);
+    expect(size.width, greaterThanOrEqualTo(48));
+    expect(size.height, greaterThanOrEqualTo(48));
+    expect(tester.getCenter(plus).dy, lessThan(100));
+    expect(
+      tester.getCenter(plus).dx,
+      greaterThan(tester.getCenter(find.byTooltip('Settings')).dx),
+    );
+    expect(find.byType(FloatingActionButton), findsNothing);
+
+    await tester.tap(plus);
+    await tester.pumpAndSettle();
+    for (final entry in ['Scan a code', 'Show my code', 'New group']) {
+      expect(find.text(entry), findsOneWidget);
     }
     await unmount(tester);
   });
@@ -406,7 +493,7 @@ void main() {
     await pump(tester);
     states.add(ConnectionStatus.connected);
     await settle(tester);
-    expect(find.text('Online'), findsOneWidget);
+    expect(find.text('Offline'), findsNothing);
     expect(hint, findsNothing);
 
     states.add(ConnectionStatus.disconnected);
@@ -471,6 +558,13 @@ void main() {
       await pump(tester, textScale: scale);
       expect(find.text('Waiting to be sent'), findsOneWidget);
       expect(find.text('Not sent'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      // The oldest chat may be below the fold.
+      await tester.scrollUntilVisible(
+        find.text('Jan 1, 2025'),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(tester.takeException(), isNull);
       for (final time in tester.renderObjectList<RenderParagraph>(
         find.text('Jan 1, 2025'),

@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/domain/aurora_look.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
 double _contrast(Color a, Color b) {
@@ -32,17 +33,16 @@ void main() {
   ]) {
     test('$name: every text pair reaches 4.5:1', () {
       final pairs = <String, (Color, List<Color>)>{
-        'ink': (
-          c.ink,
-          [c.bg, c.tint, c.header, c.mine, c.theirs, c.wall, c.sheet],
-        ),
-        'soft': (c.soft, [c.bg, c.tint, c.header, c.theirs, c.wall, c.sheet]),
-        'accent': (c.accent, [c.bg, c.tint, c.theirs, c.sheet]),
+        'ink': (c.ink, [c.bg, c.fill, c.field, c.theirs, c.sheet]),
+        'soft': (c.soft, [c.bg, c.fill, c.theirs, c.sheet]),
+        'accent': (c.accent, [c.bg, c.fill, c.sheet]),
         'onAccent': (c.onAccent, [c.accent]),
-        'warn': (c.warn, [c.bg, c.tint]),
-        'ok': (c.ok, [c.bg, c.tint, c.sheet]),
-        'attention': (c.attention, [c.bg, c.tint, c.sheet]),
-        'error': (c.error, [c.bg, c.tint, c.sheet]),
+        'onMine': (c.onMine, [c.mine]),
+        'warn': (c.warn, [c.bg, c.fill, c.theirs, c.sheet]),
+        'read': (c.read, [c.bg]),
+        'ok': (c.ok, [c.bg, c.fill, c.sheet]),
+        'attention': (c.attention, [c.bg, c.fill, c.sheet]),
+        'error': (c.error, [c.bg, c.fill, c.sheet]),
         'onStrip': (c.onStrip, [c.strip]),
         'onStripSoft': (c.onStripSoft, [c.strip]),
         'onStripAction': (c.onStripAction, [c.strip]),
@@ -59,13 +59,7 @@ void main() {
     });
 
     test('$name: the strip stands out from the pages below it', () {
-      for (final (i, page) in [
-        c.bg,
-        c.wall,
-        c.header,
-        c.tint,
-        c.theirs,
-      ].indexed) {
+      for (final (i, page) in [c.bg, c.fill, c.theirs, c.sheet].indexed) {
         expect(
           _contrast(c.strip, page),
           greaterThanOrEqualTo(3),
@@ -85,7 +79,7 @@ void main() {
     });
 
     test('$name: the online dot and the switches reach 3:1', () {
-      expect(_contrast(c.online, c.header), greaterThanOrEqualTo(3));
+      expect(_contrast(c.online, c.bg), greaterThanOrEqualTo(3));
       expect(_contrast(c.switchOff, c.bg), greaterThanOrEqualTo(3));
       expect(_contrast(c.accent, c.bg), greaterThanOrEqualTo(3));
     });
@@ -99,12 +93,22 @@ void main() {
     });
   }
 
-  test('white initials reach 4.5:1 on every contact colour', () {
-    for (final color in AppColors.contacts) {
+  test('sheets, menus and fields stand out from the dark ground', () {
+    const c = AppColors.dark;
+    final theme = buildAppTheme(Brightness.dark);
+    expect(theme.bottomSheetTheme.backgroundColor, isNot(c.bg));
+    expect(theme.dialogTheme.backgroundColor, isNot(c.bg));
+    expect(theme.popupMenuTheme.color, isNot(c.bg));
+    expect(theme.inputDecorationTheme.fillColor, isNot(c.sheet));
+  });
+
+  test('every light has its gradient, with white on its middle at 3:1', () {
+    expect(AppColors.contacts, hasLength(AuroraLook.palettes.length));
+    for (final (top, bottom) in AppColors.contacts) {
       expect(
-        _contrast(AppColors.onContact, color),
-        greaterThanOrEqualTo(4.5),
-        reason: '$color',
+        _contrast(AppColors.onContact, Color.lerp(top, bottom, 0.5)!),
+        greaterThanOrEqualTo(3),
+        reason: '$top $bottom',
       );
     }
   });

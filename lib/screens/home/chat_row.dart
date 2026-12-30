@@ -43,27 +43,30 @@ class ChatRow extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.only(left: 20),
+              padding: const EdgeInsets.only(left: 16),
               child: Row(
                 children: [
                   ChatAvatar(
                     conversationId: conversationId,
                     label: label,
                     isGroup: isGroup,
+                    size: 50,
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Container(
-                      padding: const EdgeInsets.fromLTRB(0, 13, 20, 13),
+                      constraints: const BoxConstraints(minHeight: 72),
+                      padding: const EdgeInsets.fromLTRB(0, 11, 16, 11),
                       decoration: BoxDecoration(
-                        border: Border(bottom: BorderSide(color: colors.line)),
+                        border: Border(
+                          bottom: BorderSide(color: colors.line, width: 0.5),
+                        ),
                       ),
                       child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Row(
-                            crossAxisAlignment: CrossAxisAlignment.baseline,
-                            textBaseline: TextBaseline.alphabetic,
                             children: [
                               Expanded(
                                 child: Text(
@@ -72,7 +75,7 @@ class ChatRow extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 17,
-                                    fontWeight: FontWeight.w700,
+                                    fontWeight: FontWeight.w600,
                                     color: colors.ink,
                                   ),
                                 ),
@@ -82,7 +85,7 @@ class ChatRow extends StatelessWidget {
                                 // A date in a very large font would leave the
                                 // name no room.
                                 MediaQuery.withClampedTextScaling(
-                                  maxScaleFactor: 1.3,
+                                  maxScaleFactor: 1.15,
                                   child: Text(
                                     chatTimeLabel(
                                       time,
@@ -100,17 +103,19 @@ class ChatRow extends StatelessWidget {
                                     ),
                                     maxLines: 1,
                                     style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: isUnread
-                                          ? FontWeight.w700
-                                          : FontWeight.w400,
-                                      color: isUnread
-                                          ? colors.accent
-                                          : colors.soft,
+                                      fontSize: 15,
+                                      color: colors.soft,
                                     ),
                                   ),
                                 ),
                               ],
+                              const SizedBox(width: 6),
+                              // Says only that the row opens: not read aloud.
+                              Icon(
+                                Icons.arrow_forward_ios,
+                                size: 12,
+                                color: colors.soft,
+                              ),
                             ],
                           ),
                           Row(
@@ -119,9 +124,6 @@ class ChatRow extends StatelessWidget {
                                 child: DefaultTextStyle.merge(
                                   style: TextStyle(
                                     fontSize: 15,
-                                    fontWeight: isUnread
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
                                     color: isUnread ? colors.ink : colors.soft,
                                   ),
                                   child: preview,
@@ -137,8 +139,7 @@ class ChatRow extends StatelessWidget {
                             Text(
                               'Waiting to be sent',
                               style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
                                 color: colors.warn,
                               ),
                             ),
@@ -168,7 +169,7 @@ class _UnreadBadge extends StatelessWidget {
       label: count == 1 ? '1 new message' : '$count new messages',
       excludeSemantics: true,
       child: Container(
-        constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+        constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
         padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
           color: colors.accent,
@@ -181,7 +182,8 @@ class _UnreadBadge extends StatelessWidget {
             count > 99 ? '99+' : '$count',
             style: TextStyle(
               fontSize: 13,
-              fontWeight: FontWeight.w700,
+              height: 1.2,
+              fontWeight: FontWeight.w600,
               color: colors.onAccent,
             ),
           ),

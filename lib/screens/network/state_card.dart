@@ -111,8 +111,10 @@ class StateCard extends ConsumerWidget {
       );
     }
 
-    return Card(
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: colors.line, width: 0.5)),
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
         child: Column(

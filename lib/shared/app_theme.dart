@@ -7,10 +7,16 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color ink;
   final Color soft;
   final Color line;
-  final Color tint;
+
+  /// Fields and the little that is set apart from the ground.
+  final Color fill;
+
+  /// Text fields, which also stand in sheets and dialogs.
+  final Color field;
   final Color accent;
   final Color onAccent;
   final Color mine;
+  final Color onMine;
   final Color theirs;
   final Color warn;
 
@@ -18,12 +24,12 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color ok;
   final Color attention;
   final Color error;
-  final Color header;
-  final Color wall;
+
+  /// Sheets, dialogs: lighter than a black ground.
   final Color sheet;
   final Color online;
 
-  /// The ticks of a read message, on the own bubble.
+  /// The ticks of a read message.
   final Color read;
   final Color brand;
   final Color strip;
@@ -40,93 +46,155 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.ink,
     required this.soft,
     required this.line,
-    required this.tint,
+    required this.fill,
+    required this.field,
     required this.accent,
     required this.onAccent,
     required this.mine,
+    required this.onMine,
     required this.theirs,
     required this.warn,
     required this.ok,
     required this.attention,
     required this.error,
-    required this.header,
-    required this.wall,
     required this.sheet,
     required this.online,
     required this.read,
     required this.strip,
+    required this.onStrip,
+    required this.onStripSoft,
+    required this.onStripAction,
+    required this.handle,
+    required this.switchOff,
     this.brand = const Color(0xFFFF9150),
-    this.onStrip = const Color(0xFFFFFFFF),
-    this.onStripSoft = const Color(0xFFEBDDD4),
-    this.onStripAction = const Color(0xFFFF9150),
-    this.handle = const Color(0xFFD9CBC2),
-    this.switchOff = const Color(0xFF8F7F75),
   });
 
   static const light = AppColors(
     bg: Color(0xFFFFFFFF),
+    ink: Color(0xFF000000),
+    soft: Color(0xFF66666B),
+    line: Color(0xFFE2E2E7),
+    fill: Color(0xFFF0F0F4),
+    field: Color(0xFFF0F0F4),
+    accent: Color(0xFFC2410C),
+    onAccent: Color(0xFFFFFFFF),
+    mine: Color(0xFFC2410C),
+    onMine: Color(0xFFFFFFFF),
+    theirs: Color(0xFFEBEBEF),
+    warn: Color(0xFFA33A00),
+    ok: Color(0xFF1E6B45),
+    attention: Color(0xFF7A5900),
+    error: Color(0xFFB3261E),
+    sheet: Color(0xFFFFFFFF),
+    online: Color(0xFF23794F),
+    read: Color(0xFF0A5FD0),
+    strip: Color(0xFF1C1C1F),
+    onStrip: Color(0xFFFFFFFF),
+    onStripSoft: Color(0xFFD1D1D6),
+    onStripAction: Color(0xFFFF9559),
+    handle: Color(0xFFC7C7CC),
+    switchOff: Color(0xFF8E8E93),
+  );
+
+  static const dark = AppColors(
+    bg: Color(0xFF000000),
+    ink: Color(0xFFFFFFFF),
+    soft: Color(0xFFA0A0A8),
+    line: Color(0xFF2A2A2D),
+    fill: Color(0xFF1C1C1F),
+    field: Color(0xFF262629),
+    accent: Color(0xFFFF9559),
+    onAccent: Color(0xFF000000),
+    mine: Color(0xFFB23E0E),
+    onMine: Color(0xFFFFFFFF),
+    theirs: Color(0xFF262629),
+    warn: Color(0xFFFFB48A),
+    ok: Color(0xFF6FD3A0),
+    attention: Color(0xFFF5C451),
+    error: Color(0xFFFF8A80),
+    sheet: Color(0xFF1C1C1F),
+    online: Color(0xFF2E9E6B),
+    read: Color(0xFF6FB2FF),
+    // Pale: a dark strip would hardly show on the dark pages.
+    strip: Color(0xFFF0F0F4),
+    onStrip: Color(0xFF000000),
+    onStripSoft: Color(0xFF55555A),
+    onStripAction: Color(0xFFC2410C),
+    handle: Color(0xFF55555A),
+    switchOff: Color(0xFF8E8E93),
+  );
+
+  /// The first start and the comparison of words keep the warm colours.
+  static const welcomeLight = AppColors(
+    bg: Color(0xFFFFFFFF),
     ink: Color(0xFF1B120E),
     soft: Color(0xFF6E5C53),
     line: Color(0xFFF0E5DE),
-    tint: Color(0xFFFFEFE4),
+    fill: Color(0xFFFFEFE4),
+    field: Color(0xFFFFEFE4),
     accent: Color(0xFFC2410C),
     onAccent: Color(0xFFFFFFFF),
     mine: Color(0xFFFFD9C2),
+    onMine: Color(0xFF1B120E),
     theirs: Color(0xFFFFFFFF),
     warn: Color(0xFF9A3B00),
     ok: Color(0xFF1E6B45),
     attention: Color(0xFF7A5900),
     error: Color(0xFFB3261E),
-    header: Color(0xFFFFEFE4),
-    wall: Color(0xFFFAF5F1),
     sheet: Color(0xFFFFFFFF),
     online: Color(0xFF23794F),
     read: Color(0xFF1565C0),
     strip: Color(0xFF1B120E),
+    onStrip: Color(0xFFFFFFFF),
+    onStripSoft: Color(0xFFEBDDD4),
+    onStripAction: Color(0xFFFF9150),
+    handle: Color(0xFFD9CBC2),
+    switchOff: Color(0xFF8F7F75),
   );
 
-  static const dark = AppColors(
+  static const welcomeDark = AppColors(
     bg: Color(0xFF17110E),
     ink: Color(0xFFF8EFE9),
     soft: Color(0xFFBDABA0),
     line: Color(0xFF2E241F),
-    tint: Color(0xFF2B1F18),
+    fill: Color(0xFF2B1F18),
+    field: Color(0xFF2B1F18),
     accent: Color(0xFFFF8A4C),
     onAccent: Color(0xFF1B120E),
     mine: Color(0xFF7A3413),
+    onMine: Color(0xFFF8EFE9),
     theirs: Color(0xFF2A211C),
     warn: Color(0xFFFFB48A),
     ok: Color(0xFF6FD3A0),
     attention: Color(0xFFF5C451),
     error: Color(0xFFFF8A80),
-    header: Color(0xFF271B15),
-    wall: Color(0xFF17110E),
     sheet: Color(0xFF17110E),
     online: Color(0xFF2E9E6B),
     read: Color(0xFF8AC4FF),
-    // Pale: a dark strip would hardly show on the dark pages.
     strip: Color(0xFFFFEFE4),
     onStrip: Color(0xFF1B120E),
     onStripSoft: Color(0xFF6E5C53),
     onStripAction: Color(0xFFC2410C),
+    handle: Color(0xFFD9CBC2),
+    switchOff: Color(0xFF8F7F75),
   );
 
-  /// Backgrounds of the initial of a chat, with white on them.
-  static const contacts = [
-    Color(0xFFB5451B),
-    Color(0xFF8A6410),
-    Color(0xFF2F6F6A),
-    Color(0xFF7A4B73),
-    Color(0xFF4F6B32),
-    Color(0xFF3F5F86),
-    Color(0xFF6B5A50),
+  /// The gradients of the chat pictures, top and bottom, with white on them:
+  /// one per light, in the order of `AuroraLook.palettes`.
+  static const contacts = <(Color, Color)>[
+    (Color(0xFF4DB383), Color(0xFF1F7A50)), // green
+    (Color(0xFFC97BC0), Color(0xFF8E3F86)), // magenta
+    (Color(0xFF8AA3B5), Color(0xFF506B80)), // ice
+    (Color(0xFFD9A441), Color(0xFF9A6A0E)), // gold
+    (Color(0xFFDB7A7A), Color(0xFFA83A42)), // dark red
+    (Color(0xFF7C95E6), Color(0xFF3F59B8)), // blue
   ];
   static const onContact = Color(0xFFFFFFFF);
 
   /// The scan page, dark in both modes.
-  static const scanBackground = Color(0xFF241A15);
-  static const scanBox = Color(0xFF3A2C25);
-  static const onScanSoft = Color(0xFFD9C6BA);
+  static const scanBackground = Color(0xFF000000);
+  static const scanBox = Color(0xFF1C1C1F);
+  static const onScanSoft = Color(0xFFA0A0A8);
 
   /// The colours of the theme in effect; by brightness where a page is shown
   /// without [buildAppTheme].
@@ -136,7 +204,13 @@ class AppColors extends ThemeExtension<AppColors> {
         (theme.brightness == Brightness.dark ? dark : light);
   }
 
-  /// The app has these two sets only, so nothing is changed field by field.
+  /// The warm set of the pages on orange.
+  static AppColors welcomeOf(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? welcomeDark
+      : welcomeLight;
+
+  /// The app has these sets only, so nothing is changed field by field.
   @override
   AppColors copyWith() => this;
 
@@ -145,9 +219,12 @@ class AppColors extends ThemeExtension<AppColors> {
       other == null || t < 0.5 ? this : other;
 }
 
-/// The theme of the app. It names no font: the phone's own one is used.
-ThemeData buildAppTheme(Brightness brightness) {
-  final c = brightness == Brightness.dark ? AppColors.dark : AppColors.light;
+/// The theme of the app, in [colors] where it is not the set of [brightness].
+/// It names no font: the phone's own one is used.
+ThemeData buildAppTheme(Brightness brightness, {AppColors? colors}) {
+  final c =
+      colors ??
+      (brightness == Brightness.dark ? AppColors.dark : AppColors.light);
   final scheme =
       ColorScheme.fromSeed(
         seedColor: AppColors.light.accent,
@@ -155,11 +232,11 @@ ThemeData buildAppTheme(Brightness brightness) {
       ).copyWith(
         primary: c.accent,
         onPrimary: c.onAccent,
-        primaryContainer: c.tint,
+        primaryContainer: c.fill,
         onPrimaryContainer: c.ink,
         secondary: c.accent,
         onSecondary: c.onAccent,
-        secondaryContainer: c.tint,
+        secondaryContainer: c.fill,
         onSecondaryContainer: c.ink,
         surface: c.bg,
         onSurface: c.ink,
@@ -167,8 +244,9 @@ ThemeData buildAppTheme(Brightness brightness) {
         surfaceContainerLowest: c.bg,
         surfaceContainerLow: c.sheet,
         surfaceContainer: c.sheet,
-        surfaceContainerHigh: c.tint,
-        surfaceContainerHighest: c.tint,
+        surfaceContainerHigh: c.fill,
+        surfaceContainerHighest: c.fill,
+        outline: c.soft,
         outlineVariant: c.line,
         error: c.error,
         onError: c.bg,
@@ -198,23 +276,28 @@ ThemeData buildAppTheme(Brightness brightness) {
     scaffoldBackgroundColor: c.bg,
     materialTapTargetSize: MaterialTapTargetSize.padded,
     appBarTheme: AppBarTheme(
-      backgroundColor: c.header,
+      backgroundColor: c.bg,
       foregroundColor: c.ink,
-      titleTextStyle: titleStyle,
+      titleTextStyle: titleStyle.copyWith(
+        fontSize: 17,
+        fontWeight: FontWeight.w600,
+      ),
+      shape: Border(bottom: BorderSide(color: c.line, width: 0.5)),
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,
     ),
+    dividerTheme: DividerThemeData(color: c.line, thickness: 0.5),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: c.tint,
+      fillColor: c.field,
       contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(999),
         borderSide: BorderSide.none,
       ),
     ),
-    cardTheme: CardThemeData(elevation: 0, color: c.tint, shape: rounded(22)),
+    cardTheme: CardThemeData(elevation: 0, color: c.fill, shape: rounded(22)),
     listTileTheme: ListTileThemeData(shape: rounded(18)),
     // FilledButton.tonal takes the secondary container, the tint.
     filledButtonTheme: FilledButtonThemeData(
@@ -234,7 +317,7 @@ ThemeData buildAppTheme(Brightness brightness) {
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(minimumSize: minTarget),
     ),
-    // The dark page and sheet colour are the same: menus take the lighter one.
+    // Lighter than the dark ground, so that menus stand out.
     popupMenuTheme: PopupMenuThemeData(
       color: c.theirs,
       surfaceTintColor: Colors.transparent,

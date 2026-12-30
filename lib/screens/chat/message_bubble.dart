@@ -59,9 +59,10 @@ class MessageBubble extends StatelessWidget {
     final colors = AppColors.of(context);
     final width = MediaQuery.sizeOf(context).width;
     // `soft` and `accent` are too faint on the own bubble.
+    final ink = isMine ? colors.onMine : colors.ink;
     final meta = TextStyle(
       fontSize: 13,
-      color: isMine ? colors.ink : colors.soft,
+      color: isMine ? colors.onMine : colors.soft,
     );
     final mark = !isMine || waiting != null
         ? null
@@ -101,12 +102,12 @@ class MessageBubble extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
-                      color: colors.accent,
+                      color: colors.warn,
                     ),
                   ),
                 Text(
                   message.content,
-                  style: TextStyle(fontSize: 16, color: colors.ink),
+                  style: TextStyle(fontSize: 16, color: ink),
                 ),
                 if (waiting != null && showWaiting)
                   Text(
@@ -132,12 +133,19 @@ class MessageBubble extends StatelessWidget {
                     if (mark != null)
                       Padding(
                         padding: const EdgeInsets.only(left: 4),
-                        child: Icon(
-                          mark.icon,
-                          size: 16,
-                          color: read ? colors.read : colors.ink,
-                          // "Not sent" already stands beside it.
-                          semanticLabel: failed ? null : mark.label,
+                        // The blue of "Read" needs the ground under it.
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: read ? colors.bg : null,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Icon(
+                            mark.icon,
+                            size: 16,
+                            color: read ? colors.read : colors.onMine,
+                            // "Not sent" already stands beside it.
+                            semanticLabel: failed ? null : mark.label,
+                          ),
                         ),
                       ),
                     // Read aloud for those of a run which show no text.

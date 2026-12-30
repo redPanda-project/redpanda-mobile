@@ -8,8 +8,9 @@ import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 
-/// Said while the crypto policy in effect leaves this release without a
-/// usable suite.
+/// Said on the page of the first contact while the crypto policy in effect
+/// leaves this release without a usable suite; the overview says it below its
+/// title.
 class UpdateNotice extends ConsumerWidget {
   const UpdateNotice({super.key});
 
@@ -29,14 +30,18 @@ class UpdateNotice extends ConsumerWidget {
 /// The resume catch-up (client.onResume) makes reopening pull mail within
 /// seconds.
 class PlatformNotice extends StatelessWidget {
-  const PlatformNotice({super.key});
+  /// A line on the ground in place of the card on orange.
+  final bool plain;
+
+  const PlatformNotice({super.key, this.plain = false});
 
   @override
   Widget build(BuildContext context) {
     if (kIsWeb || !Platform.isIOS) return const SizedBox.shrink();
-    return const _Notice(
+    return _Notice(
       Icons.info_outline,
       'Messages are received only while the app is open.',
+      plain: plain,
     );
   }
 }
@@ -44,31 +49,51 @@ class PlatformNotice extends StatelessWidget {
 class _Notice extends StatelessWidget {
   final IconData icon;
   final String text;
+  final bool plain;
 
-  const _Notice(this.icon, this.text);
+  const _Notice(this.icon, this.text, {this.plain = false});
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    return Card(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: colors.accent),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                text,
-                style: TextStyle(fontSize: 14, color: colors.ink),
-              ),
+    final content = Padding(
+      padding: EdgeInsets.symmetric(horizontal: plain ? 16 : 14, vertical: 12),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: colors.accent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 14, color: colors.ink),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
+    if (plain) return _Lined(content);
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      child: content,
+    );
   }
+}
+
+/// [child] with a line below it.
+class _Lined extends StatelessWidget {
+  final Widget child;
+
+  const _Lined(this.child);
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      border: Border(
+        bottom: BorderSide(color: AppColors.of(context).line, width: 0.5),
+      ),
+    ),
+    child: child,
+  );
 }
 
 /// A pending group invite with its two answers.
@@ -80,10 +105,9 @@ class InviteCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = AppColors.of(context);
-    return Card(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+    return _Lined(
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
         child: Row(
           children: [
             Icon(Icons.group_add_outlined, color: colors.accent),

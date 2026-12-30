@@ -194,12 +194,13 @@ class _NameCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = AppColors.of(context);
     final name = ref.watch(ownNameProvider).value ?? '';
-    return Card(
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      clipBehavior: Clip.antiAlias,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: colors.line, width: 0.5)),
+      ),
       child: ListTile(
         key: const Key('own-name'),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         leading: ChatAvatar(conversationId: '', label: name, size: 56),
         title: Text(
           name,
