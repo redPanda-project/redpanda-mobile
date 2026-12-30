@@ -1,9 +1,11 @@
 import 'dart:async';
-import 'dart:math';
 
+import 'package:drift/drift.dart' as drift;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/resend_plan.dart' as resend;
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -88,19 +90,19 @@ class DeliveryAttempt {
 /// Now the UI only [enqueue]s and this class owns send, retry, backoff,
 /// every failure policy and every ACK transition.
 ///
-/// Retry schedule (unchanged from `SendRetryQueue`): a message stays
-/// `pending` until an attempt succeeds (then `sent`) or [maxRetries]
-/// attempts failed (then `failed`); the wait between attempts follows
-/// [backoffFor] — the first retries fire within seconds (a first-attempt
-/// drop from the DHT announce race re-sends quickly), then the tail doubles,
-/// capped at [maxBackoff].
+/// When a message is tried again is decided by [resend.planResend]: a new one
+/// at once; while nothing gets through only the oldest waiting one of a chat,
+/// at its back-off times, up to [resend.resendPeriod] after its own time; on
+/// a sign of life of the partner ([onSignOfLife]) everything waiting, oldest
+/// first. A message which reached a mailbox (R-ACK `stored`) takes the other
+/// waiting ones with it. After [resend.maxUnconfirmedResends] encryptions for
+/// waiting messages without a confirmation of the partner, a sign of life lets
+/// one message go; from [resend.resendHardStop] on only a sign of life of that
+/// very member does, and at [resend.resendEnd] nothing old is sent. Nothing
+/// is tried while not connected.
 ///
-/// T164: two signals from the network client cut a backoff window short —
-/// [onCounterpartOhUpdate] (the partner's mailbox became known: the
-/// channel's pending messages go out at once) and a negative R-ACK or R-ACK
-/// timeout in [onRoutingAck] (a 1:1 message is re-sent at once, at most
-/// [maxImmediateAckRetries] times). Both still count every attempt against
-/// [maxRetries].
+/// T164: a negative R-ACK or R-ACK timeout ([onRoutingAck]) re-sends a 1:1
+/// message at once, at most [maxImmediateAckRetries] times.
 ///
 /// This is deliberately NOT part of `MessageSyncService`'s persistence chain
 /// (T110): that chain serializes every state write, and a send attempt can
@@ -112,14 +114,6 @@ class OutboxService {
   final RedPandaClient _client;
   final GroupRepository _groups;
 
-  /// Worst-case total retry timespan is the sum of the backoff windows a
-  /// message can incur, i.e. sum(backoffFor(0..maxRetries-1)):
-  ///   10s+30s+1m+2m+4m+8m+16m + 5x30m = ~182 min (~3.0 h).
-  /// The old 60s/2^n schedule with maxRetries=10 summed to ~181 min, so
-  /// bumping maxRetries from 10 to 12 keeps the total window in the same
-  /// (~3 h) ballpark despite the much faster early retries.
-  static const int maxRetries = 12;
-
   /// How long a change of a group can still lose.
   static const Duration removalCanLose = Duration(days: 7);
 
@@ -129,7 +123,6 @@ class OutboxService {
   /// status=pending) and overlapping passes are skipped (see [runPass]),
   /// so ticking every 10s is safe.
   static const Duration checkInterval = Duration(seconds: 10);
-  static const Duration maxBackoff = Duration(minutes: 30);
 
   /// Safety-net threshold for [MessageRepository.requeueStaleSent] (TD002/
   /// T51): well above the R-ACK timeout (90s, RedPandaLightClient.ackTimeout)
@@ -144,8 +137,8 @@ class OutboxService {
   /// timeout, per process. Beyond that the re-queue falls back to the normal
   /// [backoffFor] window — this is what keeps "send, negative R-ACK, send
   /// again at once" from becoming a send loop: a node that rejects in
-  /// milliseconds would otherwise burn all [maxRetries] attempts within
-  /// seconds and fail a message that the old schedule kept trying for ~3 h.
+  /// milliseconds would otherwise burn counters of the chat's ratchet
+  /// within seconds.
   /// Two is a judgement call, not a measurement: the testnet losses (lab
   /// 2026-11-22) were single sends whose re-send takes a different route
   /// (the reply block is single-use), so one or two fresh routes should
@@ -160,11 +153,27 @@ class OutboxService {
   bool _rerunIgnoresBackoff = false;
   StreamSubscription<ConnectionStatus>? _connectionSub;
 
-  /// T164: conversations whose pending messages the next pass attempts
-  /// regardless of their backoff window (the counterpart's mailbox became
-  /// known). Drained by [_pass]; a request made while a pass runs stays here
-  /// for the rerun.
-  final Set<String> _flushConversations = {};
+  /// Conversations whose partner was heard since the last pass, with the
+  /// group members concerned (null: the 1:1 partner, or all members).
+  final Map<String, Set<String?>> _heard = {};
+
+  /// Conversations in which a message reached a mailbox since the last pass,
+  /// as [_heard].
+  final Map<String, Set<String?>> _through = {};
+
+  /// Per (conversation id, network message id) of a group message: when which
+  /// member was last sent a copy the network took, and how often.
+  final Map<(String, String), Map<String, (DateTime, int)>> _sentTo = {};
+
+  /// Row ids the user asked to send again: not new messages.
+  final Set<int> _asked = {};
+
+  /// Per (conversation id, network message id) of a 1:1 message: first sent as
+  /// a new one by this process, so its immediate re-sends pass the bound.
+  final Set<(String, String)> _fresh = {};
+
+  /// How often the connection was lost.
+  int _cuts = 0;
 
   /// T164: (conversation id, network message id) of messages the next pass
   /// attempts regardless of their backoff window (negative R-ACK / timeout).
@@ -234,6 +243,7 @@ class OutboxService {
     _connectionSub ??= _client.connectionStatus.listen((status) {
       final wasConnected = _lastSeenStatus == ConnectionStatus.connected;
       _lastSeenStatus = status;
+      if (wasConnected && status != ConnectionStatus.connected) _cuts++;
       if (status == ConnectionStatus.connected && !wasConnected) {
         unawaited(
           runPass(ignoreBackoff: true).catchError(
@@ -253,6 +263,12 @@ class OutboxService {
     _lastSeenStatus = null;
   }
 
+  /// Without a schedule ([start]) nothing is known, and sends are tried.
+  bool get _connected =>
+      !_started || _lastSeenStatus == ConnectionStatus.connected;
+
+  static String _newMessageId() => HEX.encode(crypto.random.bytes(16));
+
   /// Stops the schedule and releases the attempt stream. A pass still in
   /// flight ends after its current attempt and runs no rerun; the returned
   /// future waits for that, so a caller that awaits it can close the message
@@ -262,7 +278,8 @@ class OutboxService {
   Future<void> dispose() async {
     _disposed = true;
     stop();
-    _flushConversations.clear();
+    _heard.clear();
+    _through.clear();
     _flushMessages.clear();
     try {
       await settled;
@@ -289,32 +306,13 @@ class OutboxService {
     return count;
   }
 
-  /// Backoff window after [retryCount] failed attempts.
-  ///
-  /// Fast early retries, exponential tail (static and pure):
-  ///   retryCount 0 -> 10s
-  ///   retryCount 1 -> 30s
-  ///   retryCount 2 -> 1m
-  ///   retryCount 3 -> 2m
-  ///   retryCount 4 -> 4m
-  ///   retryCount 5 -> 8m
-  ///   retryCount 6 -> 16m
-  ///   retryCount >= 7 -> 30m (doubling from retryCount 2 on, i.e.
-  ///                           2^(retryCount-2) min, capped at [maxBackoff]).
-  static Duration backoffFor(int retryCount) {
-    const earlySeconds = <int>[10, 30];
-    if (retryCount < earlySeconds.length) {
-      return Duration(seconds: earlySeconds[retryCount]);
-    }
-    // From retryCount 2 onward: 1, 2, 4, ... minutes = 2^(retryCount-2) min.
-    final minutes = min(1 << (retryCount - 2), maxBackoff.inMinutes);
-    return Duration(minutes: minutes);
-  }
+  /// See [resend.backoffFor].
+  static Duration backoffFor(int retryCount) => resend.backoffFor(retryCount);
 
-  /// When the backoff window for [msg] ends, i.e. the earliest time the
-  /// outbox attempts it again. Null when it has no previous attempt — it is
-  /// due immediately. The one place that turns a row's backoff bookkeeping
-  /// into a time (TD136): the UI reads this instead of re-deriving it.
+  /// When the backoff window for [msg] ends. Null when it has no previous
+  /// attempt — it is due immediately. The one place that turns a row's
+  /// backoff bookkeeping into a time (TD136): the UI reads this instead of
+  /// re-deriving it. Only the oldest waiting message of a chat is tried then.
   static DateTime? nextAttemptAt(Message msg) =>
       msg.lastRetryAt?.add(backoffFor(msg.retryCount));
 
@@ -335,10 +333,24 @@ class OutboxService {
     required String conversationId,
     required String content,
   }) async {
+    // Stored before the first try: a try that times out here may still have
+    // sent, and the next one has to use the same id.
+    final messageId = _newMessageId();
     final rowId = await _messages.insertOutgoing(
       conversationId: conversationId,
       content: content,
+      messageId: messageId,
     );
+    final group = await _groups.getGroup(conversationId);
+    if (group != null &&
+        await _groups.noteRecipients(
+          conversationId: conversationId,
+          messageId: messageId,
+          ownMemberId: group.myMemberId,
+          writtenAt: _messages.now(),
+        )) {
+      await _messages.markSentToNobody(rowId);
+    }
     unawaited(
       runPass().catchError(
         (Object e) => debugPrint('OutboxService: send pass failed: $e'),
@@ -351,11 +363,13 @@ class OutboxService {
   /// pending/failed message and attempts it immediately.
   ///
   /// Returns false when the message was NOT re-queued because it moved on
-  /// while the user was looking at it (an ACK confirmed it) — the caller
-  /// must not claim it is sending again.
+  /// while the user was looking at it (an ACK confirmed it) or because it
+  /// [isHeldBack] — the caller must not claim it is sending again.
   Future<bool> retryNow(int messageRowId) async {
+    if (await isHeldBack(messageRowId)) return false;
     final requeued = await _messages.resetForImmediateRetry(messageRowId);
     if (!requeued) return false;
+    _asked.add(messageRowId);
     // T164 review R8: the user starts the message over — including its
     // immediate re-send budget, like its backoff. The row is already reset
     // at this point, so a failing read here must not keep the pass from
@@ -375,6 +389,59 @@ class OutboxService {
     return true;
   }
 
+  /// Whether this old message is not sent now because of the bound: the chat
+  /// is at [resend.resendEnd], or all who miss it are at
+  /// [resend.resendHardStop].
+  Future<bool> isHeldBack(int messageRowId) async {
+    final row = await _messages.getMessage(messageRowId);
+    if (row == null || resend.isNew(row)) return false;
+    if (row.status != MessageStatus.pending &&
+        row.status != MessageStatus.failed) {
+      return false;
+    }
+    final group = await _groups.getGroup(row.conversationId);
+    final chain = await _chain(row.conversationId, group);
+    final bound = await _messages.resendBound(row.conversationId, chain);
+    if (bound.ended) return true;
+    final missing = await _missing(row, group);
+    return missing.isNotEmpty && missing.every(bound.isStopped);
+  }
+
+  /// Whether one who misses the message was heard from since its last try.
+  Future<bool> heardSinceLastTry(int messageRowId) async {
+    final row = await _messages.getMessage(messageRowId);
+    if (row == null) return false;
+    final group = await _groups.getGroup(row.conversationId);
+    return _messages.heardSince(
+      row.conversationId,
+      await _missing(row, group),
+      row.lastRetryAt ?? row.timestamp,
+    );
+  }
+
+  /// Who has not confirmed [row] (1:1: '').
+  Future<Iterable<String>> _missing(
+    Message row,
+    GroupChannelRow? group,
+  ) async => group == null
+      ? const ['']
+      : (await _groups.unconfirmedMembers(
+          conversationId: row.conversationId,
+          messageId: row.messageId ?? '',
+          ownMemberId: group.myMemberId,
+        )).all;
+
+  /// Whom an encryption of the chat moves the chain for.
+  Future<List<String>> _chain(
+    String conversationId,
+    GroupChannelRow? group,
+  ) async => group == null
+      ? const ['']
+      : [
+          for (final m in await _groups.getMembers(conversationId))
+            if (m.memberId != group.myMemberId) m.memberId,
+        ];
+
   /// One pass over all pending messages: sweeps stale `sent` rows back into
   /// the queue, then attempts every message whose backoff window elapsed.
   ///
@@ -384,8 +451,8 @@ class OutboxService {
   /// queue for exactly that reason) without two passes racing over the same
   /// row.
   ///
-  /// [ignoreBackoff] re-sends every pending message regardless of its
-  /// backoff window (used on reconnect); the [maxRetries] cap still holds.
+  /// [ignoreBackoff] tries the oldest waiting message of every chat without
+  /// waiting for its time (used on reconnect).
   Future<void> runPass({bool ignoreBackoff = false}) {
     if (_passInProgress) {
       _rerunRequested = true;
@@ -427,70 +494,372 @@ class OutboxService {
       _recoveryDue = false;
     }
     // TD002/T51: pull back anything stuck `sent` without an ack tag before
-    // looking at the pending set, so a message this sweep just requeued is
+    // looking at the waiting rows, so a message this sweep just requeued is
     // picked up by the very same pass instead of waiting another tick.
-    // T164: take the targeted requests BEFORE reading the pending set — the
+    // T164: take the targeted requests BEFORE reading the rows — the
     // re-queue that asked for them has already been written, so this pass
     // sees the row. Requests that arrive later stay for the rerun.
-    // Removed from the queue only once the pending set was read: a failing
-    // read must not swallow a request whose budget is already spent (T164
-    // review L1).
-    final flushConversations = Set.of(_flushConversations);
+    // Removed from the queue only once the rows were read: a failing read
+    // must not swallow a request whose budget is already spent (T164 review
+    // L1).
+    final heard = {for (final e in _heard.entries) e.key: Set.of(e.value)};
+    final through = {for (final e in _through.entries) e.key: Set.of(e.value)};
     final flushMessages = Set.of(_flushMessages);
+    final cuts = _cuts;
     await _messages.requeueStaleSent(olderThan: staleSentThreshold);
-    final pending = await _messages.getPendingMessages();
-    _flushConversations.removeAll(flushConversations);
-    _flushMessages.removeAll(flushMessages);
-    final now = DateTime.now();
-
-    for (final msg in pending) {
-      if (_disposed) return;
-      // The cap holds for every trigger, targeted or not.
-      if (msg.retryCount >= maxRetries) {
-        await _messages.markFailed(msg.id);
-        _forget(msg.conversationId, msg.messageId);
-        continue;
-      }
-      final forced =
-          ignoreBackoff ||
-          flushConversations.contains(msg.conversationId) ||
-          (msg.messageId != null &&
-              flushMessages.contains((msg.conversationId, msg.messageId!)));
-      // Removed from the group or left: nothing is sent there. The removal
-      // may still lose, so the message waits as long as that can happen.
-      if ((await _groups.getGroup(msg.conversationId))?.isOut ?? false) {
-        if (now.difference(msg.timestamp) > removalCanLose) {
-          await _messages.markFailed(msg.id);
-          _forget(msg.conversationId, msg.messageId);
-        }
-        continue;
-      }
-      if (!forced && !isDue(msg, now)) continue;
-      // T164 review L3: the snapshot above may be seconds old by now (an
-      // earlier attempt of this pass blocked on the network) — an ACK that
-      // confirmed the row meanwhile means there is nothing left to send.
-      final current = await _messages.getMessage(msg.id);
-      if (current == null || current.status != MessageStatus.pending) {
-        continue;
-      }
-      await _attempt(current);
+    final rows = await _messages.getUnsettledMessages();
+    // Without a connection all of this stays for the pass which has one.
+    if (_connected) {
+      _taken(_heard, heard);
+      _taken(_through, through);
+      _flushMessages.removeAll(flushMessages);
     }
+
+    final conversations = <String, List<Message>>{};
+    for (final row in rows) {
+      (conversations[row.conversationId] ??= []).add(row);
+    }
+    // Per conversation: the members over the bound who got their free message.
+    final spent = <String, Set<String>>{};
+    for (final entry in conversations.entries) {
+      if (_disposed) return;
+      await _passConversation(
+        entry.key,
+        entry.value,
+        heard: heard[entry.key],
+        through: through[entry.key],
+        probeNow: ignoreBackoff,
+        spent: spent[entry.key] = {},
+        forced: {
+          for (final row in entry.value)
+            if (flushMessages.contains((entry.key, row.messageId))) row.id,
+        },
+      );
+    }
+    // A pass the connection was lost in keeps what set it off, except a sign
+    // whose free message is used.
+    if (!_connected || cuts != _cuts) {
+      for (final e in heard.entries) {
+        final used = spent[e.key] ?? const {};
+        final left = used.isEmpty
+            ? e.value
+            : e.value.where((m) => m != null && !used.contains(m)).toSet();
+        if (left.isNotEmpty) (_heard[e.key] ??= {}).addAll(left);
+      }
+      for (final e in through.entries) {
+        (_through[e.key] ??= {}).addAll(e.value);
+      }
+    }
+  }
+
+  static void _taken(
+    Map<String, Set<String?>> queue,
+    Map<String, Set<String?>> taken,
+  ) {
+    for (final e in taken.entries) {
+      queue[e.key]?.removeAll(e.value);
+      if (queue[e.key]?.isEmpty ?? false) queue.remove(e.key);
+    }
+  }
+
+  Future<void> _passConversation(
+    String conversationId,
+    List<Message> rows, {
+    required Set<String?>? heard,
+    required Set<String?>? through,
+    required bool probeNow,
+    required Set<int> forced,
+    required Set<String> spent,
+  }) async {
+    final now = _messages.now();
+    // Removed from the group or left: nothing is sent there. The removal
+    // may still lose, so the message waits as long as that can happen.
+    final group = await _groups.getGroup(conversationId);
+    if (group?.isOut ?? false) {
+      for (final msg in rows) {
+        if (msg.status == MessageStatus.pending &&
+            now.difference(msg.timestamp) > removalCanLose) {
+          await _messages.markFinal(msg.id, 0);
+          _forget(conversationId, msg.messageId);
+        }
+      }
+      return;
+    }
+    // Messages written before recipients were noted get them now, so that
+    // whoever joins from here on is not among them.
+    if (group != null) {
+      final noted = await _groups.notedMessages(
+        conversationId: conversationId,
+        ownMemberId: group.myMemberId,
+      );
+      for (final msg in rows) {
+        final id = await _messageId(msg);
+        if (noted.contains(id)) continue;
+        if (await _groups.noteRecipients(
+              conversationId: conversationId,
+              messageId: id,
+              ownMemberId: group.myMemberId,
+              writtenAt: msg.timestamp,
+            ) &&
+            msg.status == MessageStatus.pending) {
+          await _messages.markSentToNobody(msg.id);
+        }
+      }
+    }
+    final chain = await _chain(conversationId, group);
+    final bound = await _messages.resendBound(conversationId, chain);
+    // Rows only members over the bound still miss, up to the first other one:
+    // that one is the probe.
+    final held = <int>{};
+    if (_connected && group != null && chain.any(bound.isOver)) {
+      final waiting =
+          [
+            for (final m in rows)
+              if (m.status == MessageStatus.pending &&
+                  !resend.isNew(m) &&
+                  now.difference(m.timestamp) <= resend.resendPeriod)
+                m,
+          ]..sort((a, b) {
+            final byTime = a.timestamp.compareTo(b.timestamp);
+            return byTime != 0 ? byTime : a.id.compareTo(b.id);
+          });
+      for (final msg in waiting) {
+        final missing = await _groups.unconfirmedMembers(
+          conversationId: conversationId,
+          messageId: await _messageId(msg),
+          ownMemberId: group.myMemberId,
+        );
+        if (missing.all.isEmpty || !missing.all.every(bound.isOver)) break;
+        held.add(msg.id);
+      }
+    }
+    final plan = resend.planResend(
+      rows,
+      now,
+      heard: heard != null,
+      through: through != null,
+      probeNow: probeNow,
+      forced: forced,
+      held: held,
+    );
+    for (final msg in plan.expired) {
+      await _messages.giveUp(msg.id);
+      _forget(conversationId, msg.messageId);
+    }
+    if (!_connected) return;
+    // The members a sign came from; null stands for all.
+    final only = {...?heard, ...?through};
+    final onlyMembers = only.isEmpty || only.contains(null)
+        ? null
+        : only.nonNulls.toSet();
+
+    final queue = [...plan.send, ...plan.routedProbes];
+    final probes = {for (final m in plan.routedProbes) m.id};
+    final done = <int>{};
+    var probeSent = false;
+    var failed = false;
+    // Over the bound a sign of life lets one message go.
+    var oneFree = heard != null;
+    final released = heard == null
+        ? const <String>{}
+        : group == null
+        ? const {''}
+        : heard.nonNulls.toSet();
+    // What the user writes during a long run goes before the rest of it.
+    Future<void> sendNew() async {
+      for (final msg in await _messages.getNewMessages(conversationId)) {
+        if (_disposed || !_connected || _asked.contains(msg.id)) continue;
+        if (!done.add(msg.id)) continue;
+        final result = await _send(
+          msg,
+          group,
+          bound: bound,
+          oneFree: false,
+          released: const {},
+          onlyMembers: null,
+          forced: true,
+        );
+        if (result == _Outcome.failed) failed = true;
+      }
+    }
+
+    for (final msg in queue) {
+      if (_disposed || !_connected) break;
+      final isNew = resend.isNew(msg) && !_asked.contains(msg.id);
+      // At the bound without a sign: nothing to read for a whole backlog.
+      if (!isNew &&
+          group == null &&
+          !oneFree &&
+          !_asked.contains(msg.id) &&
+          !forced.contains(msg.id) &&
+          bound.isOver('')) {
+        continue;
+      }
+      if (!isNew) await sendNew();
+      if (done.contains(msg.id)) continue;
+      if (failed && !isNew) continue;
+      if (probes.contains(msg.id) && probeSent) continue;
+      final result = await _send(
+        msg,
+        group,
+        bound: bound,
+        oneFree: oneFree,
+        released: released,
+        onlyMembers: onlyMembers,
+        forced: forced.contains(msg.id),
+        onLimited: (over) {
+          oneFree = false;
+          spent.addAll(over);
+        },
+      );
+      if (result == null) continue;
+      done.add(msg.id);
+      if (probes.contains(msg.id)) probeSent = true;
+      // A message too large says nothing about the others.
+      if (result == _Outcome.failed) failed = true;
+    }
+  }
+
+  /// The id of [msg], given to it now if an earlier version has not.
+  Future<String> _messageId(Message msg) async {
+    final known = msg.messageId;
+    if (known != null && known.isNotEmpty) return known;
+    final id = _newMessageId();
+    await _messages.setNetworkMessageId(msg.id, id);
+    return (await _messages.getMessage(msg.id))?.messageId ?? id;
+  }
+
+  /// Sends [planned] if there is something to do and the bound allows it;
+  /// null if nothing was tried.
+  Future<_Outcome?> _send(
+    Message planned,
+    GroupChannelRow? group, {
+    required resend.ResendBound bound,
+    required bool oneFree,
+    required Set<String> released,
+    required Set<String>? onlyMembers,
+    required bool forced,
+    void Function(Iterable<String> over)? onLimited,
+  }) async {
+    // Without a key nothing can be encrypted.
+    if (group != null && group.keyEpoch == 0) return null;
+    // T164 review L3: the snapshot may be seconds old by now (an earlier
+    // attempt of this pass blocked on the network) — an ACK that confirmed
+    // the row meanwhile means there is nothing left to send.
+    var current = await _messages.getMessage(planned.id);
+    if (current == null || current.status != planned.status) return null;
+    final conversationId = current.conversationId;
+    final asked = _asked.contains(current.id);
+    final isNew = resend.isNew(current) && !asked;
+    if (!isNew && bound.ended) return null;
+    final messageId = await _messageId(current);
+    final fresh = forced && _fresh.contains((conversationId, messageId));
+    // "Send again" goes past the bound, up to the hard stop.
+    final limited = !isNew && !asked && !fresh;
+    bool stopped(String member) =>
+        !isNew &&
+        !fresh &&
+        bound.isStopped(member) &&
+        !(oneFree && released.contains(member));
+    if (group == null && stopped('')) return null;
+    current = current.copyWith(messageId: drift.Value(messageId));
+
+    final chain = await _chain(conversationId, group);
+    Set<String>? members;
+    var completes = true;
+    if (group != null) {
+      final unconfirmed = await _groups.unconfirmedMembers(
+        conversationId: conversationId,
+        messageId: messageId,
+        ownMemberId: group.myMemberId,
+      );
+      // Those with a copy in their mailbox are asked again only about a
+      // `routed` message, after the mailbox period.
+      var targets = current.status == MessageStatus.routed
+          ? unconfirmed.all.difference(unconfirmed.notDeposited)
+          : unconfirmed.all;
+      if (targets.isEmpty) {
+        // Confirmed by all who are to get it, or none of them is there any
+        // more. A group no member of which is known yet waits.
+        if (current.status == MessageStatus.pending &&
+            unconfirmed.all.isEmpty &&
+            chain.isNotEmpty) {
+          final recipients = await _groups.recipients(
+            conversationId: conversationId,
+            messageId: messageId,
+            ownMemberId: group.myMemberId,
+          );
+          if (recipients.isEmpty) {
+            await _messages.markFinal(current.id, 0);
+          } else {
+            await _messages.markRoutedByNetworkId(conversationId, messageId);
+          }
+        }
+        return null;
+      }
+      if (!isNew && !forced && onlyMembers != null) {
+        targets = targets.intersection(onlyMembers);
+      }
+      // Whom the network took a copy for is left out for a while.
+      final sentTo = _sentTo[(conversationId, messageId)] ?? const {};
+      final now = _messages.now();
+      final recent = {
+        for (final e in sentTo.entries)
+          if (!forced &&
+              !e.value.$1.isAfter(now) &&
+              now.difference(e.value.$1) <
+                  resend.backoffFor(resend.longBackoffFrom - 1 + e.value.$2))
+            e.key,
+      };
+      targets = targets.difference(recent);
+      targets = targets.where((m) => !stopped(m)).toSet();
+      // A member over the bound does not hold back the others.
+      final over = limited && !oneFree
+          ? targets.where(bound.isOver).toSet()
+          : const <String>{};
+      targets = targets.difference(over);
+      if (targets.isEmpty) return null;
+      members = targets;
+      completes = unconfirmed.notDeposited.every(
+        (m) => targets.contains(m) || recent.contains(m),
+      );
+    }
+    if (limited) {
+      if (!oneFree && (members ?? chain).any(bound.isOver)) return null;
+      // A run under the bound has used its sign of life as well.
+      onLimited?.call((members ?? chain).where(bound.isOver));
+    }
+    // A routed message keeps its status; one given up earlier waits again.
+    if (current.status == MessageStatus.routed) {
+      await _messages.markRoutedRetry(current.id);
+    } else if (current.status == MessageStatus.failed) {
+      await _messages.updateMessageStatus(current.id, MessageStatus.pending);
+    }
+    if (isNew && group == null) _fresh.add((conversationId, messageId));
+    final result = await _attempt(
+      current,
+      chain: chain,
+      counts: !isNew,
+      members: members,
+      completes: completes,
+    );
+    if (!isNew) bound.count();
+    _asked.remove(current.id);
+    return result;
   }
 
   /// Drops the T164 bookkeeping of a message that is done.
   void _forget(String conversationId, String? messageIdHex) {
     if (messageIdHex == null || messageIdHex.isEmpty) return;
     _immediateAckRetries.remove((conversationId, messageIdHex));
+    _fresh.remove((conversationId, messageIdHex));
+    _sentTo.remove((conversationId, messageIdHex));
   }
 
-  /// Kicks a pass that attempts the targeted rows regardless of their
-  /// backoff (T164). Never awaited by the caller: the callers sit in
+  /// Kicks a pass without waiting for it: the callers sit in
   /// `MessageSyncService`'s persistence chain, which must not block on a
   /// network send. [settled] is how a test waits for it.
-  void _kickTargetedPass({String? conversationId, (String, String)? message}) {
-    if (_disposed) return;
-    if (conversationId != null) _flushConversations.add(conversationId);
-    if (message != null) _flushMessages.add(message);
+  void _kick() {
     unawaited(
       runPass().catchError(
         (Object e) => debugPrint('OutboxService: targeted pass failed: $e'),
@@ -498,20 +867,36 @@ class OutboxService {
     );
   }
 
-  /// T164: the counterpart's mailbox set for [CounterpartOhUpdate.channelId]
-  /// changed (first learned via rendezvous, or moved via in-band
-  /// `oh_update`). Every pending message of that channel is attempted now
-  /// instead of at the end of its backoff window — a message that failed
-  /// with [UnknownCounterpartException] is deliverable the moment the
-  /// network client knows where to deposit it (testnet lab run 1: mailbox
-  /// known at 102 s, first send at 220 s).
+  /// The partner of [conversationId] is there — in a group the member
+  /// [memberId]: everything waiting for them goes out now, oldest first.
   ///
-  /// [maxRetries] still applies, and every failed attempt books a retry as
-  /// usual. The client emits this only when the set actually changes, so it
-  /// cannot drive a loop by itself.
-  void onCounterpartOhUpdate(CounterpartOhUpdate update) {
+  /// Only what is new may count (a message not yet stored, a first
+  /// confirmation, a changed mailbox): a re-sent copy of something known
+  /// would let two apps wake each other for ever.
+  void onSignOfLife(String conversationId, {String? memberId}) {
+    if (_disposed) return;
+    (_heard[conversationId] ??= {}).add(memberId);
+    _kick();
+  }
+
+  /// A new message of the partner, in a group of [memberId].
+  Future<void> onMessageFrom(String conversationId, {String? memberId}) async {
+    final group = await _groups.getGroup(conversationId);
+    if (group == null) {
+      await _messages.noteHeard(conversationId, '');
+    } else if (memberId != null) {
+      await _messages.noteHeard(conversationId, memberId);
+    }
+    onSignOfLife(conversationId, memberId: memberId);
+  }
+
+  /// The counterpart's mailbox set changed (first learned via rendezvous, or
+  /// moved via in-band `oh_update`). The client emits this only when the set
+  /// actually changes, so it cannot drive a loop by itself.
+  Future<void> onCounterpartOhUpdate(CounterpartOhUpdate update) async {
     if (update.descriptors.isEmpty) return;
-    _kickTargetedPass(conversationId: update.channelId);
+    onSignOfLife(update.channelId);
+    await _messages.noteHeard(update.channelId, '');
   }
 
   /// Re-queues a sent message after negative routing feedback and — while
@@ -534,48 +919,74 @@ class OutboxService {
       return;
     }
     _immediateAckRetries[key] = granted + 1;
-    _kickTargetedPass(message: key);
+    if (_disposed) return;
+    _flushMessages.add(key);
+    _kick();
   }
 
   /// ONE delivery attempt for [msg], plus the ONE policy for what each
   /// failure means. Every branch either moves the message on in the
   /// lifecycle or records a retry attempt — nothing is left in limbo.
-  Future<void> _attempt(Message msg) async {
+  ///
+  /// [members] limits a group send. [completes] is false when members that
+  /// have no copy yet are left out, so the row stays as it is. With [counts]
+  /// the try counts towards the bound of the chat, whose members are [chain].
+  Future<_Outcome> _attempt(
+    Message msg, {
+    required List<String> chain,
+    required bool counts,
+    Set<String>? members,
+    bool completes = true,
+  }) async {
     final attemptNo = msg.retryCount + 1;
     DeliveryFailure? failure;
     var unreached = 0;
+    final sentTo = <String>{...?members};
+    // Counted before the try: it may encrypt and never return.
+    if (counts) await _messages.noteResend(msg.conversationId, chain);
+    Future<void> takeBack() async {
+      if (counts) await _messages.takeBackResend(msg.conversationId, chain);
+    }
+
     try {
-      // Reuse the stable network message id across attempts so re-sends
-      // deduplicate at the receiver. On the very first attempt the row has
-      // no id yet; sendMessage generates one which we then persist.
-      // MS08: rows whose conversation is a group fan out via
+      // The stable network message id of the row makes re-sends deduplicate
+      // at the receiver. MS08: rows whose conversation is a group fan out via
       // sendGroupMessage instead.
-      final usedId = await _groups.isGroup(msg.conversationId)
-          ? await _client.sendGroupMessage(
-              msg.conversationId,
-              msg.content,
-              messageId: msg.messageId,
-            )
-          : await _client.sendMessage(
-              msg.conversationId,
-              msg.content,
-              messageId: msg.messageId,
-            );
-      if (msg.messageId == null || msg.messageId!.isEmpty) {
-        await _messages.setNetworkMessageId(msg.id, usedId);
+      if (await _groups.isGroup(msg.conversationId)) {
+        await _client.sendGroupMessage(
+          msg.conversationId,
+          msg.content,
+          messageId: msg.messageId,
+          sentAtMs: msg.timestamp.millisecondsSinceEpoch,
+          onlyMemberIds: members,
+        );
+      } else {
+        await _client.sendMessage(
+          msg.conversationId,
+          msg.content,
+          messageId: msg.messageId,
+          sentAtMs: msg.timestamp.millisecondsSinceEpoch,
+        );
       }
-      await _messages.markSent(msg.id);
+      if (msg.status != MessageStatus.routed) {
+        // Without all who miss it the message stays, its turn used.
+        completes
+            ? await _messages.markSent(msg.id)
+            : await _messages.markRetryAttempt(msg.id);
+      }
     } on GroupSendException catch (e) {
-      // MS08: some members were not reached — normal backoff. Persist the
-      // id the partial fan-out used so the re-send deduplicates at the
-      // members that already got it.
-      if ((msg.messageId == null || msg.messageId!.isEmpty) &&
-          e.messageIdHex != null) {
-        await _messages.setNetworkMessageId(msg.id, e.messageIdHex!);
-      }
+      // MS08: some members were not reached — normal backoff.
+      sentTo.removeAll(e.failedMemberIds);
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.groupPartial;
       unreached = e.failedMemberIds.length;
+    } on GroupNotRegisteredException {
+      // Thrown before the chain moves.
+      await _messages.markRetryAttempt(msg.id);
+      failure = DeliveryFailure.transport;
+      // Thrown before the chain moves.
+      await takeBack();
+      sentTo.clear();
     } on UnknownCounterpartException catch (e) {
       // The counterpart's OH is still unknown — normal backoff; the message
       // becomes sendable once it is (see redpanda_light_client.dart sendMessage /
@@ -586,12 +997,16 @@ class OutboxService {
       );
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.unknownCounterpart;
+      // Thrown before the chain moves.
+      await takeBack();
+      sentTo.clear();
     } on DepositException catch (e) {
+      sentTo.clear();
       // MS02b: why the deposit was not made.
       if (e.isBadRequest) {
         // Item exceeds the per-item size limit (64 KiB) — re-sending the
         // same payload can never succeed.
-        await _messages.markFailed(msg.id);
+        await _messages.markFinal(msg.id, resend.tooLargeCount);
         _forget(msg.conversationId, msg.messageId);
         failure = DeliveryFailure.tooLarge;
       } else {
@@ -600,10 +1015,23 @@ class OutboxService {
         failure = DeliveryFailure.depositRejected;
       }
     } catch (_) {
+      sentTo.clear();
+      // It may have been encrypted, also when the connection went meanwhile.
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.transport;
     }
+    if (sentTo.isNotEmpty && failure != DeliveryFailure.tooLarge) {
+      final record = _sentTo[(msg.conversationId, msg.messageId!)] ??= {};
+      for (final member in sentTo) {
+        record[member] = (_messages.now(), (record[member]?.$2 ?? 0) + 1);
+      }
+    }
     _report(msg, attemptNo, failure, unreachedMembers: unreached);
+    return switch (failure) {
+      null => _Outcome.sent,
+      DeliveryFailure.tooLarge => _Outcome.tooLarge,
+      _ => _Outcome.failed,
+    };
   }
 
   void _report(
@@ -645,6 +1073,7 @@ class OutboxService {
       final group = await _groups.getGroup(update.channelId);
       if (group == null) return;
       if (update.timedOut || update.status != RoutingAck.statusStored) {
+        _sentTo[(update.channelId, update.messageIdHex)]?.remove(memberIdHex);
         // T164 deliberately stops at 1:1: a group fan-out gets one R-ACK per
         // member, so feedback for an earlier attempt can meet a later one,
         // and the R-ACK does not say which attempt it describes. Telling
@@ -657,12 +1086,23 @@ class OutboxService {
         );
         return;
       }
+      final first =
+          await _messages.isUnconfirmed(
+            update.channelId,
+            update.messageIdHex,
+          ) &&
+          (await _groups.unconfirmedMembers(
+            conversationId: update.channelId,
+            messageId: update.messageIdHex,
+            ownMemberId: group.myMemberId,
+          )).notDeposited.contains(memberIdHex);
       await _groups.markReceipt(
         conversationId: update.channelId,
         messageId: update.messageIdHex,
         memberId: memberIdHex,
         routed: true,
       );
+      if (first) _onStored(update.channelId, memberIdHex);
       final complete = await _groups.allMembersConfirmed(
         conversationId: update.channelId,
         messageId: update.messageIdHex,
@@ -694,10 +1134,12 @@ class OutboxService {
     switch (update.status) {
       case RoutingAck.statusStored:
         _forget(update.channelId, update.messageIdHex);
-        await _messages.markRoutedByNetworkId(
+        if (await _messages.markRoutedByNetworkId(
           update.channelId,
           update.messageIdHex,
-        );
+        )) {
+          _onStored(update.channelId, null);
+        }
         break;
       case RoutingAck.statusMailboxFull:
         // Reject-new (MS02b): retrying immediately cannot succeed; the
@@ -730,8 +1172,17 @@ class OutboxService {
     }
   }
 
+  /// A message reached a mailbox: what else waits for it follows.
+  void _onStored(String conversationId, String? memberId) {
+    if (_disposed) return;
+    (_through[conversationId] ??= {}).add(memberId);
+    _kick();
+  }
+
   /// Applies an application-layer delivery confirmation (Channel-ACK, MS06).
   Future<void> onChannelAck(ChannelAckUpdate update) async {
+    // Only a first confirmation is a sign of life: a second copy of a
+    // message is confirmed again.
     // MS08 (Decision 13): group acks aggregate per member — `delivered`
     // only once ALL other members confirmed. Acks are broadcast, so this
     // also fires for messages we merely received; those rows are excluded
@@ -740,6 +1191,20 @@ class OutboxService {
     if (memberIdHex != null) {
       final group = await _groups.getGroup(update.channelId);
       if (group == null) return;
+      await _messages.noteHeard(update.channelId, memberIdHex);
+      if (await _messages.isOwnMessage(update.channelId, update.messageIdHex)) {
+        await _messages.noteConfirmed(update.channelId, memberIdHex);
+      }
+      final first =
+          await _messages.isUnconfirmed(
+            update.channelId,
+            update.messageIdHex,
+          ) &&
+          (await _groups.unconfirmedMembers(
+            conversationId: update.channelId,
+            messageId: update.messageIdHex,
+            ownMemberId: group.myMemberId,
+          )).all.contains(memberIdHex);
       await _groups.markReceipt(
         conversationId: update.channelId,
         messageId: update.messageIdHex,
@@ -747,6 +1212,7 @@ class OutboxService {
         routed: true,
         delivered: true,
       );
+      if (first) onSignOfLife(update.channelId, memberId: memberIdHex);
       final complete = await _groups.allMembersConfirmed(
         conversationId: update.channelId,
         messageId: update.messageIdHex,
@@ -758,12 +1224,24 @@ class OutboxService {
     // T164: a delivered 1:1 message is done. (Group messages carry no
     // budget; review round 1 H1 was about resetting it on ONE member's ack.)
     _forget(update.channelId, update.messageIdHex);
+    if (memberIdHex == null) {
+      await _messages.noteConfirmed(update.channelId, '');
+    }
+    final first =
+        memberIdHex == null &&
+        await _messages.isUnconfirmed(update.channelId, update.messageIdHex);
     await _messages.markDeliveredByNetworkId(
       update.channelId,
       update.messageIdHex,
     );
+    if (first) {
+      await _messages.noteHeard(update.channelId, '');
+      onSignOfLife(update.channelId);
+    }
   }
 }
+
+enum _Outcome { sent, failed, tooLarge }
 
 final outboxServiceProvider = Provider<OutboxService>((ref) {
   final outbox = OutboxService(

@@ -478,8 +478,10 @@ void main() {
   Future<void> receiveMailboxFull(
     WidgetTester tester, {
     String channelId = conversationUuid,
-    String messageIdHex = 'fake-1',
+    String? messageIdHex,
   }) async {
+    // The id of the only message there is, stored with it.
+    messageIdHex ??= (await db.select(db.messages).getSingle()).messageId!;
     client.stateController.add(
       RoutingAckUpdate.ack(
         channelId: channelId,

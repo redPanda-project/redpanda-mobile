@@ -389,7 +389,12 @@ void main() {
       // first request id is 0, the second one tells a fixed id apart.
       for (final messageId in ['id-send', null]) {
         await answers<CmdSendMessage>(
-          client.sendMessage('chan-send', 'text-send', messageId: messageId),
+          client.sendMessage(
+            'chan-send',
+            'text-send',
+            messageId: messageId,
+            sentAtMs: messageId == null ? null : 7,
+          ),
           'sent-direct',
         );
         await reaches<CmdSendMessage>(
@@ -398,6 +403,7 @@ void main() {
             'channelId': 'chan-send',
             'content': 'text-send',
             'messageId': messageId,
+            'sentAtMs': messageId == null ? null : 7,
           },
           ['channelId', 'content'],
         );
@@ -677,6 +683,8 @@ void main() {
             'group-send',
             'text-group',
             messageId: messageId,
+            sentAtMs: messageId == null ? null : 8,
+            onlyMemberIds: messageId == null ? null : {'member'},
           ),
           'sent-group',
         );
@@ -686,6 +694,8 @@ void main() {
             'groupId': 'group-send',
             'content': 'text-group',
             'messageId': messageId,
+            'sentAtMs': messageId == null ? null : 8,
+            'onlyMemberIds': messageId == null ? null : {'member'},
           },
           ['groupId', 'content'],
         );

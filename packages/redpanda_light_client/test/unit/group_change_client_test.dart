@@ -454,9 +454,15 @@ void main() {
     // Past the first pass, which tries what was restored.
     await f.sweep();
     final got = <String>[];
-    f.client.incomingMessages.listen((m) => got.add(m.content));
+    final times = <int?>[];
+    f.client.incomingMessages.listen((m) {
+      got.add(m.content);
+      times.add(m.sentAtMs);
+    });
     await f.client.changeGroup(groupId, GroupIntent.add(f.carol.info(1)));
     await waitFor(() => got.contains('held'));
+    // It keeps the time its sender names.
+    expect(times, [1]);
     expect(f.states.last.pendingItems, isEmpty);
   });
 

@@ -1,6 +1,7 @@
 import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
 import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
+
 import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
@@ -50,11 +51,15 @@ abstract class RedPandaClient {
   /// on every retry of the same logical message so re-sends are deduplicated.
   /// If omitted, a fresh random id is generated.
   ///
+  /// [sentAtMs] is the time the message names; pass the same one on every
+  /// try. Defaults to now.
+  ///
   /// Returns the message id (hex) that was actually used.
   Future<String> sendMessage(
     String channelId,
     String content, {
     String? messageId,
+    int? sentAtMs,
   });
 
   /// Adds a peer address (host:port) to the connection pool.
@@ -206,10 +211,15 @@ abstract class RedPandaClient {
   /// Throws [GroupSendException] when one or more members could not be
   /// reached. A retry re-encrypts with the next chain key; members that
   /// already received the message drop the duplicate by message id.
+  ///
+  /// [sentAtMs] as for [sendMessage]. With [onlyMemberIds] only those of the
+  /// members get it.
   Future<String> sendGroupMessage(
     String groupId,
     String content, {
     String? messageId,
+    int? sentAtMs,
+    Set<String>? onlyMemberIds,
   });
 
   /// Admin only (Decision 9): installs a new key epoch for [members] (the

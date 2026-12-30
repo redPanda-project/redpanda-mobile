@@ -6,10 +6,10 @@ import 'package:drift/drift.dart' as drift;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/domain/resend_plan.dart' show longBackoffFrom;
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
-import 'package:redpanda/domain/message_direction.dart';
-import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -177,6 +177,25 @@ class GroupRepository {
           ),
         ),
       );
+      // A new key epoch starts a new chain.
+      if (update.keyEpoch > before.keyEpoch) {
+        await MessageRepository(_db).clearResends(update.groupId);
+      }
+      // Whoever is removed gets nothing old, also not when added again.
+      final present = {for (final m in update.members) m.memberIdHex};
+      if (!update.isOut && present.contains(before.myMemberId)) {
+        final gone = [
+          for (final m in await getMembers(update.groupId))
+            if (!present.contains(m.memberId)) m.memberId,
+        ];
+        await (_db.delete(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(update.groupId) &
+                  t.memberId.isIn(gone) &
+                  t.delivered.equals(false),
+            ))
+            .go();
+      }
       await _replaceMembers(update.groupId, update.members);
       await (_db.delete(
         _db.groupPendingItems,
@@ -253,15 +272,177 @@ class GroupRepository {
         );
   }
 
-  /// Gives up what waits to be sent in [groupId].
+  /// Fixes who gets the own message: the members of now, without those added
+  /// after [writtenAt]. Kept as receipt rows; the own one says that it is
+  /// done. Does nothing a second time. True if there is no other member: the
+  /// message is for nobody.
+  Future<bool> noteRecipients({
+    required String conversationId,
+    required String messageId,
+    required String ownMemberId,
+    required DateTime writtenAt,
+  }) {
+    return _db.transaction(() async {
+      // Before the first key the member list is not the group's yet.
+      if (((await getGroup(conversationId))?.keyEpoch ?? 0) == 0) return false;
+      final noted =
+          await (_db.select(_db.messageReceipts)..where(
+                (t) =>
+                    t.conversationId.equals(conversationId) &
+                    t.messageId.equals(messageId) &
+                    t.memberId.equals(ownMemberId),
+              ))
+              .get();
+      if (noted.isNotEmpty) return false;
+      final members = await getMembers(conversationId);
+      // No member list yet: it is noted once there is one.
+      if (members.isEmpty) return false;
+      final late = await _addedAfter(conversationId, writtenAt);
+      for (final member in members) {
+        if (late.contains(member.memberId)) continue;
+        if (member.memberId == ownMemberId) continue;
+        await _db
+            .into(_db.messageReceipts)
+            .insert(
+              MessageReceiptsCompanion.insert(
+                conversationId: conversationId,
+                messageId: messageId,
+                memberId: member.memberId,
+              ),
+              mode: drift.InsertMode.insertOrIgnore,
+            );
+      }
+      await _db
+          .into(_db.messageReceipts)
+          .insert(
+            MessageReceiptsCompanion.insert(
+              conversationId: conversationId,
+              messageId: messageId,
+              memberId: ownMemberId,
+            ),
+          );
+      return members.every((m) => m.memberId == ownMemberId);
+    });
+  }
+
+  /// The messages whose recipients are noted, see [noteRecipients].
+  Future<Set<String>> notedMessages({
+    required String conversationId,
+    required String ownMemberId,
+  }) async {
+    final rows =
+        await (_db.select(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.memberId.equals(ownMemberId),
+            ))
+            .get();
+    return {for (final r in rows) r.messageId};
+  }
+
+  /// The members whom a change line newer than [time] names as added.
+  Future<Set<String>> _addedAfter(String groupId, DateTime time) async {
+    final lines =
+        await (_db.select(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(groupId) &
+                  t.type.equals(MessageType.groupChange) &
+                  t.timestamp.isBiggerThanValue(time),
+            ))
+            .get();
+    return {
+      for (final line in lines)
+        for (final entry
+            in (jsonDecode(line.content) as Map<String, dynamic>)['added']
+                    as List? ??
+                const [])
+          (entry as List).first as String,
+    };
+  }
+
+  /// The present members who are to get the message: those noted for it.
+  /// Where that was not done: all but those added after it was written.
+  Future<Set<String>> recipients({
+    required String conversationId,
+    required String messageId,
+    required String ownMemberId,
+  }) async {
+    final members = {
+      for (final m in await getMembers(conversationId))
+        if (m.memberId != ownMemberId) m.memberId,
+    };
+    final message =
+        await (_db.select(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageId),
+            ))
+            .getSingleOrNull();
+    if (message == null) return members;
+    final receipts =
+        await (_db.select(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageId),
+            ))
+            .get();
+    final noted = {for (final r in receipts) r.memberId};
+    if (noted.contains(ownMemberId)) return members.intersection(noted);
+    return members.difference(
+      await _addedAfter(conversationId, message.timestamp),
+    );
+  }
+
+  /// Who of the [recipients] has not confirmed the message, and who of those
+  /// has no copy in their mailbox either.
+  Future<({Set<String> all, Set<String> notDeposited})> unconfirmedMembers({
+    required String conversationId,
+    required String messageId,
+    required String ownMemberId,
+  }) async {
+    final members = await recipients(
+      conversationId: conversationId,
+      messageId: messageId,
+      ownMemberId: ownMemberId,
+    );
+    final receipts =
+        await (_db.select(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageId),
+            ))
+            .get();
+    final byMember = {for (final r in receipts) r.memberId: r};
+    final all = {
+      for (final id in members)
+        if (!(byMember[id]?.delivered ?? false)) id,
+    };
+    return (
+      all: all,
+      notDeposited: {
+        for (final id in all)
+          if (!(byMember[id]?.routed ?? false)) id,
+      },
+    );
+  }
+
+  /// Gives up what still could be sent in [groupId].
   Future<void> failWaitingMessages(String groupId) async {
     await (_db.update(_db.messages)..where(
           (t) =>
               t.conversationId.equals(groupId) &
-              t.status.equals(MessageStatus.pending),
+              (t.status.equals(MessageStatus.pending) |
+                  (t.status.equals(MessageStatus.sent) &
+                      t.lastRetryAt.isNotNull()) |
+                  (t.status.equals(MessageStatus.failed) &
+                      t.retryCount.isBiggerOrEqualValue(longBackoffFrom))),
         ))
         .write(
-          const MessagesCompanion(status: drift.Value(MessageStatus.failed)),
+          const MessagesCompanion(
+            status: drift.Value(MessageStatus.failed),
+            // final: not taken up again (see resend_plan.dart)
+            retryCount: drift.Value(0),
+          ),
         );
   }
 
@@ -602,16 +783,19 @@ class GroupRepository {
     });
   }
 
-  /// True when every current member except [ownMemberId] has the given
-  /// receipt flag for the message (Decision 13: routed/delivered only when
-  /// ALL members confirmed).
+  /// True when every one of the [recipients] has the given receipt flag for
+  /// the message (Decision 13: routed/delivered only when ALL confirmed).
   Future<bool> allMembersConfirmed({
     required String conversationId,
     required String messageId,
     required String ownMemberId,
     required bool delivered,
   }) async {
-    final members = await getMembers(conversationId);
+    final members = await recipients(
+      conversationId: conversationId,
+      messageId: messageId,
+      ownMemberId: ownMemberId,
+    );
     final receipts =
         await (_db.select(_db.messageReceipts)..where(
               (t) =>
@@ -623,11 +807,7 @@ class GroupRepository {
       for (final receipt in receipts)
         if (delivered ? receipt.delivered : receipt.routed) receipt.memberId,
     };
-    for (final member in members) {
-      if (member.memberId == ownMemberId) continue;
-      if (!confirmed.contains(member.memberId)) return false;
-    }
-    return members.length > 1;
+    return members.isNotEmpty && confirmed.containsAll(members);
   }
 }
 

@@ -140,11 +140,13 @@ class CmdSendMessage extends IsolateCommand {
   /// Stable hex message id reused across retries; null to let the network
   /// layer generate a fresh one.
   final String? messageId;
+  final int? sentAtMs;
   CmdSendMessage(
     this.requestId,
     this.channelId,
     this.content, {
     this.messageId,
+    this.sentAtMs,
   });
 }
 
@@ -383,11 +385,15 @@ class CmdSendGroupMessage extends IsolateCommand {
   final String groupId;
   final String content;
   final String? messageId;
+  final int? sentAtMs;
+  final Set<String>? onlyMemberIds;
   CmdSendGroupMessage(
     this.requestId,
     this.groupId,
     this.content, {
     this.messageId,
+    this.sentAtMs,
+    this.onlyMemberIds,
   });
 }
 

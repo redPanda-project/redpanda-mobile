@@ -74,6 +74,12 @@ void main() {
         x25519PubHex: '',
         role: GroupMemberInfo.roleMember,
       ),
+      GroupMemberInfo(
+        memberIdHex: 'd' * 64,
+        displayName: 'Other',
+        x25519PubHex: '',
+        role: GroupMemberInfo.roleMember,
+      ),
     ],
   );
 

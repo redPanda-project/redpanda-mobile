@@ -3540,6 +3540,7 @@ class RedPandaLightClient implements RedPandaClient {
     String channelId,
     String content, {
     String? messageId,
+    int? sentAtMs,
   }) async {
     // Review G4: a send that stops early must not report the previous one.
     lastOwnRgbShape = OwnReplyPathShape.none;
@@ -3599,8 +3600,12 @@ class RedPandaLightClient implements RedPandaClient {
     // optional reply path) and encrypt it into a v4 payload with the channel
     // ratchet (MS03b): the AES-GCM key is the per-message key MK_n, not the
     // static K_enc.
+    // Nothing is encrypted for a send which cannot leave.
+    if (_sendablePeers.isEmpty) {
+      throw StateError('sendMessage: no active peer available');
+    }
     _dropSunsetReplyBlock(channelId);
-    final timestampMs = DateTime.now().millisecondsSinceEpoch;
+    final timestampMs = sentAtMs ?? DateTime.now().millisecondsSinceEpoch;
     ChannelMessage messageWith(ReverseGarlicBlock? reply) => ChannelMessage(
       messageId: messageIdBytes,
       timestampMs: timestampMs,
@@ -7970,6 +7975,7 @@ class RedPandaLightClient implements RedPandaClient {
               id: _hexEncode(channelMessage.messageId),
               content: channelMessage.content,
               receivedAtMs: item.receivedAtMs.toInt(),
+              sentAtMs: channelMessage.timestampMs,
               channelId: oh.channelId,
               viaSessionTag: viaSessionTag,
             ),
@@ -8406,6 +8412,8 @@ class RedPandaLightClient implements RedPandaClient {
     String groupId,
     String content, {
     String? messageId,
+    int? sentAtMs,
+    Set<String>? onlyMemberIds,
   }) async {
     final group = _groups[groupId];
     if (group == null) {
@@ -8439,16 +8447,24 @@ class RedPandaLightClient implements RedPandaClient {
     // skipped-key store.
     final channelMessage = ChannelMessage(
       messageId: messageIdBytes,
-      timestampMs: DateTime.now().millisecondsSinceEpoch,
+      timestampMs: sentAtMs ?? DateTime.now().millisecondsSinceEpoch,
       content: content,
     );
+    if (_sendablePeers.isEmpty) {
+      throw StateError('sendGroupMessage: no active peer available');
+    }
     final payload = await group.ledger.encrypt(channelMessage.encode());
     // Persist immediately: the sending chain has advanced even if the
     // fan-out below fails partially or completely.
     _emitGroupState(group);
 
     try {
-      await _fanOutToGroup(group, payload, messageIdHex: messageIdHex);
+      await _fanOutToGroup(
+        group,
+        payload,
+        messageIdHex: messageIdHex,
+        onlyMemberIds: onlyMemberIds,
+      );
     } on GroupSendException catch (e) {
       // Attach the used message id: the retry MUST reuse it, otherwise the
       // members already reached would see the re-send as a new message.
@@ -8466,6 +8482,7 @@ class RedPandaLightClient implements RedPandaClient {
     _GroupState group,
     Uint8List payload, {
     String? messageIdHex,
+    Set<String>? onlyMemberIds,
   }) async {
     final activePeer = _sendablePeers.firstOrNull;
     if (activePeer == null) {
@@ -8478,6 +8495,7 @@ class RedPandaLightClient implements RedPandaClient {
     DepositException? tooLarge;
     for (final member in group.members) {
       if (member.memberIdHex == group.myMemberIdHex) continue;
+      if (onlyMemberIds?.contains(member.memberIdHex) == false) continue;
       try {
         await _sendToGroupMember(
           group,
@@ -9006,6 +9024,7 @@ class RedPandaLightClient implements RedPandaClient {
           id: _hexEncode(channelMessage.messageId),
           content: channelMessage.content,
           receivedAtMs: item.receivedAtMs.toInt(),
+          sentAtMs: channelMessage.timestampMs,
           channelId: group.groupId,
           senderMemberIdHex: result.senderMemberIdHex,
         ),
@@ -9194,12 +9213,13 @@ class RedPandaLightClient implements RedPandaClient {
         }
         if (!_incomingMessageController.isClosed && !_isGone(group)) {
           // The original server receive time was not buffered; the drain
-          // time is close enough (ordering uses the sender timestamp).
+          // time stands in, the message keeps the time its sender names.
           _incomingMessageController.add(
             DecryptedMessage(
               id: _hexEncode(channelMessage.messageId),
               content: channelMessage.content,
               receivedAtMs: DateTime.now().millisecondsSinceEpoch,
+              sentAtMs: channelMessage.timestampMs,
               channelId: group.groupId,
               senderMemberIdHex: result.senderMemberIdHex,
             ),

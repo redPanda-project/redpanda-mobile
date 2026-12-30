@@ -185,7 +185,7 @@ void main() {
     });
 
     test(
-      'maxRetries still holds: an exhausted message is failed, not sent',
+      'the resend period holds: an expired message is failed, not sent',
       () async {
         await insertChannel(channelId);
         final id = await db
@@ -194,10 +194,10 @@ void main() {
               MessagesCompanion.insert(
                 conversationId: channelId,
                 content: 'too late',
-                timestamp: DateTime.now(),
+                timestamp: DateTime.now().subtract(const Duration(days: 31)),
                 status: MessageStatus.pending,
                 type: 0,
-                retryCount: const drift.Value(OutboxService.maxRetries),
+                retryCount: const drift.Value(12),
                 lastRetryAt: drift.Value(DateTime.now()),
               ),
             );
@@ -262,7 +262,7 @@ void main() {
         await settle();
 
         final msg = await messageById(id);
-        expect(client.sentMessages.map((m) => m.messageId), [null, netId]);
+        expect(client.sentMessages.map((m) => m.messageId), [netId, netId]);
         expect(msg.status, MessageStatus.sent);
         expect(msg.retryCount, 1);
       });
@@ -340,28 +340,6 @@ void main() {
         hasLength(1 + OutboxService.maxImmediateAckRetries),
       );
     });
-
-    test(
-      'loop bound: the immediate re-send never exceeds maxRetries',
-      () async {
-        final (id, netId) = await sentMessage();
-        await (db.update(db.messages)..where((t) => t.id.equals(id))).write(
-          const MessagesCompanion(
-            retryCount: drift.Value(OutboxService.maxRetries - 1),
-          ),
-        );
-
-        client.stateController.add(
-          negativeAck(netId, status: RoutingAck.statusHandleExpired),
-        );
-        await settle();
-
-        expect(client.sentMessages, hasLength(1));
-        expect((await messageById(id)).status, MessageStatus.failed);
-        // L2: the bookkeeping of a failed message is dropped.
-        expect(outbox.trackedAckStates, 0);
-      },
-    );
   });
 
   group('T164 review rounds 1 and 2', () {
@@ -662,11 +640,11 @@ class _FlakyMessageRepository extends MessageRepository {
   bool failNextPendingRead = false;
 
   @override
-  Future<List<Message>> getPendingMessages() {
+  Future<List<Message>> getUnsettledMessages() {
     if (failNextPendingRead) {
       failNextPendingRead = false;
       return Future.error(StateError('disk I/O error'));
     }
-    return super.getPendingMessages();
+    return super.getUnsettledMessages();
   }
 }

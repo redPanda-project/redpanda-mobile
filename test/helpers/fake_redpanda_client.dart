@@ -95,11 +95,19 @@ class FakeRedPandaClient implements RedPandaClient {
     return doctorReport;
   }
 
+  /// The time each send named, and whom each group send was limited to.
+  final List<int?> sentTimes = [];
+  final List<Set<String>?> groupTargets = [];
+
+  /// Members no group send reaches.
+  final Set<String> unreachable = {};
+
   @override
   Future<String> sendMessage(
     String channelId,
     String content, {
     String? messageId,
+    int? sentAtMs,
   }) async {
     await beforeSend?.call();
     final error = sendError;
@@ -109,6 +117,7 @@ class FakeRedPandaClient implements RedPandaClient {
       content: content,
       messageId: messageId,
     ));
+    sentTimes.add(sentAtMs);
     // Echo a caller-supplied id (retry path); otherwise mint a fresh one.
     return messageId ?? 'fake-${sentMessages.length}';
   }
@@ -290,6 +299,8 @@ class FakeRedPandaClient implements RedPandaClient {
     String groupId,
     String content, {
     String? messageId,
+    int? sentAtMs,
+    Set<String>? onlyMemberIds,
   }) async {
     await beforeSend?.call();
     final error = groupSendError;
@@ -299,6 +310,12 @@ class FakeRedPandaClient implements RedPandaClient {
       content: content,
       messageId: messageId,
     ));
+    sentTimes.add(sentAtMs);
+    groupTargets.add(onlyMemberIds);
+    final failed = unreachable.where((m) => onlyMemberIds?.contains(m) ?? true);
+    if (failed.isNotEmpty) {
+      throw GroupSendException([...failed], null, messageId);
+    }
     return messageId ?? 'fake-group-${sentGroupMessages.length}';
   }
 

@@ -1,8 +1,11 @@
+import 'dart:math';
+
 import 'package:drift/drift.dart' as drift;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/shared/providers.dart';
 
 // T112: the status constants and the lifecycle rule live in the domain file
@@ -20,7 +23,11 @@ export 'package:redpanda/domain/message_direction.dart' show MessageDirection;
 class MessageRepository {
   final AppDatabase _db;
 
-  MessageRepository(this._db);
+  /// The clock of every time this repository stamps; tests set it.
+  final DateTime Function() now;
+
+  MessageRepository(this._db, {DateTime Function()? now})
+    : now = now ?? DateTime.now;
 
   /// Inserts a locally composed outgoing message with status pending.
   /// Returns the database row id.
@@ -35,7 +42,7 @@ class MessageRepository {
           MessagesCompanion.insert(
             conversationId: conversationId,
             content: content,
-            timestamp: DateTime.now(),
+            timestamp: now(),
             status: MessageStatus.pending,
             type: 0,
             direction: const drift.Value(MessageDirection.outgoing),
@@ -177,11 +184,240 @@ class MessageRepository {
     return written > 0;
   }
 
-  /// Gives up on a message after [OutboxService.maxRetries] attempts (or on
-  /// a permanent rejection such as BAD_REQUEST).
-  Future<void> markFailed(int id) async {
-    await updateMessageStatus(id, MessageStatus.failed);
+  /// Fails a message for good; [retryCount] says why (see [tooLargeCount]).
+  Future<void> markFinal(int id, int retryCount) async {
+    await updateMessageStatus(
+      id,
+      MessageStatus.failed,
+      retryCount: drift.Value(retryCount),
+    );
   }
+
+  /// Gives up a message that waited too long. Its count stays at least
+  /// [longBackoffFrom], so it is taken up again should the clock have been
+  /// wrong.
+  Future<void> giveUp(int id) async {
+    final msg = await getMessage(id);
+    if (msg == null || msg.status != MessageStatus.pending) return;
+    await markFinal(id, max(msg.retryCount, longBackoffFrom));
+  }
+
+  /// Notes a new try of a `routed` message; the status stays.
+  Future<void> markRoutedRetry(int id) async {
+    await _db.customUpdate(
+      'UPDATE messages SET retry_count = retry_count + 1 WHERE id = ? '
+      'AND status = ?',
+      variables: [
+        drift.Variable<int>(id),
+        const drift.Variable<int>(MessageStatus.routed),
+      ],
+      updates: {_db.messages},
+    );
+    await (_db.update(_db.messages)..where(
+          (t) => t.id.equals(id) & t.status.equals(MessageStatus.routed),
+        ))
+        .write(MessagesCompanion(lastRetryAt: drift.Value(now())));
+  }
+
+  /// Whether the outgoing message with [messageIdHex] still waits for the
+  /// partner's confirmation.
+  Future<bool> isUnconfirmed(String conversationId, String messageIdHex) async {
+    final rows =
+        await (_db.select(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageIdHex) &
+                  t.status.isIn([
+                    MessageStatus.pending,
+                    MessageStatus.sent,
+                    MessageStatus.routed,
+                    MessageStatus.failed,
+                  ]),
+            ))
+            .get();
+    return rows.isNotEmpty;
+  }
+
+  /// Marks a message written while there was nobody to send it to: `sent`
+  /// without a time, which is never re-queued.
+  Future<void> markSentToNobody(int id) async {
+    await updateMessageStatus(
+      id,
+      MessageStatus.sent,
+      lastRetryAt: const drift.Value(null),
+    );
+  }
+
+  /// Every own message the outbox may still have to do something with:
+  /// what waits or is on its way, and what may be sent again by its age.
+  Future<List<Message>> getUnsettledMessages() {
+    final cutoff = now().subtract(resendPeriod + const Duration(days: 1));
+    return (_db.select(_db.messages)..where(
+          (t) =>
+              t.direction.equals(MessageDirection.outgoing) &
+              (t.status.equals(MessageStatus.pending) |
+                  (t.status.equals(MessageStatus.sent) &
+                      t.lastRetryAt.isNotNull()) |
+                  (t.status.isIn([MessageStatus.routed, MessageStatus.failed]) &
+                      t.timestamp.isBiggerThanValue(cutoff))),
+        ))
+        .get();
+  }
+
+  /// Messages of [conversationId] never tried, oldest first.
+  Future<List<Message>> getNewMessages(String conversationId) {
+    return (_db.select(_db.messages)
+          ..where(
+            (t) =>
+                t.conversationId.equals(conversationId) &
+                t.direction.equals(MessageDirection.outgoing) &
+                t.status.equals(MessageStatus.pending) &
+                t.retryCount.equals(0) &
+                t.lastRetryAt.isNull(),
+          )
+          ..orderBy([(t) => drift.OrderingTerm.asc(t.id)]))
+        .get();
+  }
+
+  /// Whether [messageIdHex] is an own message of [conversationId].
+  Future<bool> isOwnMessage(String conversationId, String messageIdHex) async {
+    final rows =
+        await (_db.select(_db.messages)
+              ..where(
+                (t) =>
+                    t.conversationId.equals(conversationId) &
+                    t.messageId.equals(messageIdHex) &
+                    t.direction.equals(MessageDirection.outgoing),
+              )
+              ..limit(1))
+            .get();
+    return rows.isNotEmpty;
+  }
+
+  // What bounds the resends of a chat is kept in the receipts table, in rows
+  // whose message id no message can have: `#resends:<n>`, the encryptions for
+  // waiting messages since that member last confirmed one, and `#heard:<ms>`.
+  // The member of a 1:1 chat is ''.
+
+  static const String _resends = '#resends:';
+  static const String _heard = '#heard:';
+
+  /// The rows of [t] whose message id starts with [prefix] (ends in ':'). A
+  /// range, so the primary key serves it.
+  static drift.Expression<bool> _isMark(
+    $MessageReceiptsTable t,
+    String prefix,
+  ) {
+    final end = '${prefix.substring(0, prefix.length - 1)};';
+    return t.messageId.isBiggerOrEqualValue(prefix) &
+        t.messageId.isSmallerThanValue(end);
+  }
+
+  /// The number stored under [prefix], per member.
+  Future<Map<String, int>> _marks(String conversationId, String prefix) async {
+    final rows =
+        await (_db.select(_db.messageReceipts)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) & _isMark(t, prefix),
+            ))
+            .get();
+    return {
+      for (final r in rows)
+        r.memberId: int.parse(r.messageId.substring(prefix.length)),
+    };
+  }
+
+  /// Replaces what is stored under [prefix] for the members of [values].
+  Future<void> _setMarks(
+    String conversationId,
+    String prefix,
+    Map<String, int?> values,
+  ) {
+    return _db.batch((b) {
+      b.deleteWhere(
+        _db.messageReceipts,
+        (t) =>
+            t.conversationId.equals(conversationId) &
+            t.memberId.isIn(values.keys) &
+            _isMark(t, prefix),
+      );
+      b.insertAll(_db.messageReceipts, [
+        for (final e in values.entries)
+          if (e.value != null)
+            MessageReceiptsCompanion.insert(
+              conversationId: conversationId,
+              messageId: '$prefix${e.value}',
+              memberId: e.key,
+            ),
+      ]);
+    });
+  }
+
+  /// How far the resends of a chat with [members] have gone. Members not
+  /// heard from in the last [resendPeriod] do not limit the chain, unless
+  /// none was.
+  Future<ResendBound> resendBound(
+    String conversationId,
+    Iterable<String> members,
+  ) async {
+    final heard = await _marks(conversationId, _heard);
+    final since = now().subtract(resendPeriod).millisecondsSinceEpoch;
+    return ResendBound(
+      members,
+      members.where((m) => (heard[m] ?? 0) > since),
+      await _marks(conversationId, _resends),
+    );
+  }
+
+  /// One more such encryption; it moves the chain for all of [members].
+  Future<void> noteResend(String conversationId, Iterable<String> members) {
+    return _db.transaction(() async {
+      final sent = await _marks(conversationId, _resends);
+      await _setMarks(conversationId, _resends, {
+        for (final m in members) m: (sent[m] ?? 0) + 1,
+      });
+    });
+  }
+
+  /// Takes back a [noteResend] for a try which encrypted nothing.
+  Future<void> takeBackResend(String conversationId, Iterable<String> members) {
+    return _db.transaction(() async {
+      final sent = await _marks(conversationId, _resends);
+      await _setMarks(conversationId, _resends, {
+        for (final m in members)
+          if ((sent[m] ?? 0) > 0) m: sent[m]! - 1,
+      });
+    });
+  }
+
+  /// Whether one of [members] was heard from after [time].
+  Future<bool> heardSince(
+    String conversationId,
+    Iterable<String> members,
+    DateTime time,
+  ) async {
+    final heard = await _marks(conversationId, _heard);
+    return members.any((m) => (heard[m] ?? 0) > time.millisecondsSinceEpoch);
+  }
+
+  /// [memberId] confirmed an own message: what they miss starts anew.
+  Future<void> noteConfirmed(String conversationId, String memberId) =>
+      _setMarks(conversationId, _resends, {memberId: null});
+
+  /// The own chain of the group starts anew: nothing is missed on it.
+  Future<void> clearResends(String conversationId) =>
+      (_db.delete(_db.messageReceipts)..where(
+            (t) =>
+                t.conversationId.equals(conversationId) & _isMark(t, _resends),
+          ))
+          .go();
+
+  /// [memberId] is alive.
+  Future<void> noteHeard(String conversationId, String memberId) => _setMarks(
+    conversationId,
+    _heard,
+    {memberId: now().millisecondsSinceEpoch},
+  );
 
   /// Marks a message `sent` and stamps [Messages.lastRetryAt] with the
   /// current time (TD002/T51): [requeueStaleSent] uses that stamp as "since
@@ -193,7 +429,7 @@ class MessageRepository {
     await updateMessageStatus(
       id,
       MessageStatus.sent,
-      lastRetryAt: drift.Value(DateTime.now()),
+      lastRetryAt: drift.Value(now()),
     );
   }
 
@@ -230,7 +466,7 @@ class MessageRepository {
   Future<int> requeueStaleSent({
     Duration olderThan = const Duration(minutes: 3),
   }) async {
-    final cutoff = DateTime.now().subtract(olderThan);
+    final cutoff = now().subtract(olderThan);
     final stale =
         await (_db.select(_db.messages)..where(
               (t) =>
@@ -269,19 +505,28 @@ class MessageRepository {
   ///
   /// T112: the `where` list is [MessageLifecycle.sourcesOf], not a
   /// hand-written set — the "only upgrades" rule is stated once.
-  Future<void> markRoutedByNetworkId(
+  ///
+  /// Returns true if the message was not `routed` before and is now.
+  Future<bool> markRoutedByNetworkId(
     String conversationId,
     String messageIdHex,
   ) async {
-    await (_db.update(_db.messages)..where(
-          (t) =>
-              t.conversationId.equals(conversationId) &
-              t.messageId.equals(messageIdHex) &
-              t.status.isIn(MessageLifecycle.sourcesOf(MessageStatus.routed)),
-        ))
-        .write(
-          const MessagesCompanion(status: drift.Value(MessageStatus.routed)),
-        );
+    final written =
+        await (_db.update(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageIdHex) &
+                  t.status.equals(MessageStatus.routed).not() &
+                  t.status.isIn(
+                    MessageLifecycle.sourcesOf(MessageStatus.routed),
+                  ),
+            ))
+            .write(
+              const MessagesCompanion(
+                status: drift.Value(MessageStatus.routed),
+              ),
+            );
+    return written > 0;
   }
 
   /// MS06: marks the outgoing message as delivered (Channel-ACK received).
@@ -346,7 +591,7 @@ class MessageRepository {
               MessagesCompanion(
                 status: const drift.Value(MessageStatus.pending),
                 retryCount: drift.Value(msg.retryCount + 1),
-                lastRetryAt: drift.Value(DateTime.now()),
+                lastRetryAt: drift.Value(now()),
               ),
             );
     return written > 0 ? msg : null;
@@ -379,14 +624,17 @@ class MessageRepository {
   /// process by [OutboxService.recoverAfterRestart]; the re-send reuses the
   /// stable network message id, so receivers that already got the message
   /// deduplicate it. retryCount and lastRetryAt are kept so the normal
-  /// backoff continues instead of restarting.
+  /// backoff continues instead of restarting. A row without `lastRetryAt` was
+  /// never handed over (a group message with no other member) and stays.
   /// Returns the number of re-queued messages.
   Future<int> requeueStuckSent() {
-    return (_db.update(
-      _db.messages,
-    )..where((t) => t.status.equals(MessageStatus.sent))).write(
-      const MessagesCompanion(status: drift.Value(MessageStatus.pending)),
-    );
+    return (_db.update(_db.messages)..where(
+          (t) =>
+              t.status.equals(MessageStatus.sent) & t.lastRetryAt.isNotNull(),
+        ))
+        .write(
+          const MessagesCompanion(status: drift.Value(MessageStatus.pending)),
+        );
   }
 
   /// Number of messages still waiting to be sent, as a live stream.
@@ -418,7 +666,7 @@ class MessageRepository {
         .write(
           MessagesCompanion(
             retryCount: drift.Value(msg.retryCount + 1),
-            lastRetryAt: drift.Value(DateTime.now()),
+            lastRetryAt: drift.Value(now()),
           ),
         );
   }

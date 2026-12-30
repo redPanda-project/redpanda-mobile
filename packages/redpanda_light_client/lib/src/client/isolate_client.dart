@@ -613,6 +613,7 @@ class RedPandaIsolateClient implements RedPandaClient {
     String channelId,
     String content, {
     String? messageId,
+    int? sentAtMs,
   }) async {
     await _isolateReady.future;
     final requestId = _nextRequestId++;
@@ -623,6 +624,7 @@ class RedPandaIsolateClient implements RedPandaClient {
       channelId,
       content,
       messageId: messageId,
+      sentAtMs: sentAtMs,
     );
     _send(cmd);
     return completer.future.timeout(
@@ -868,6 +870,8 @@ class RedPandaIsolateClient implements RedPandaClient {
     String groupId,
     String content, {
     String? messageId,
+    int? sentAtMs,
+    Set<String>? onlyMemberIds,
   }) async {
     await _isolateReady.future;
     final requestId = _nextRequestId++;
@@ -878,6 +882,8 @@ class RedPandaIsolateClient implements RedPandaClient {
       groupId,
       content,
       messageId: messageId,
+      sentAtMs: sentAtMs,
+      onlyMemberIds: onlyMemberIds,
     );
     _send(cmd);
     return completer.future.timeout(
@@ -1125,6 +1131,7 @@ void runWorker(
             message.channelId,
             message.content,
             messageId: message.messageId,
+            sentAtMs: message.sentAtMs,
           );
           mainSendPort.send(EventMessageSent(message.requestId, messageId));
         } on DepositException catch (e) {
@@ -1251,6 +1258,8 @@ void runWorker(
             message.groupId,
             message.content,
             messageId: message.messageId,
+            sentAtMs: message.sentAtMs,
+            onlyMemberIds: message.onlyMemberIds,
           );
           mainSendPort.send(EventMessageSent(message.requestId, messageId));
         } on GroupNotRegisteredException catch (e) {

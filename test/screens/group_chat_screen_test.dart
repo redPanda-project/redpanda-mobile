@@ -1,8 +1,10 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/services/group_service.dart';
@@ -259,6 +261,28 @@ void main() {
     expect(find.text('You were removed from this group'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     expect(find.text('3 members'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('out of the group: a message given up earlier does not look '
+      'waiting', (tester) async {
+    await seedGroup(db, isOut: true);
+    await db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: 'g',
+            content: 'given up',
+            timestamp: DateTime.now(),
+            status: MessageStatus.failed,
+            type: 0,
+            direction: const Value(MessageDirection.outgoing),
+            retryCount: const Value(12),
+          ),
+        );
+    await pump(tester, chat);
+    expect(find.byIcon(Icons.access_time), findsNothing);
+    expect(find.byIcon(Icons.close), findsOneWidget);
     await unmount(tester);
   });
 

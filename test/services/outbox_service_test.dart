@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' as drift;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/services/outbox_service.dart';
@@ -17,7 +18,8 @@ import 'package:redpanda_light_client/redpanda_light_client.dart'
         GroupSendException,
         RoutingAck,
         RoutingAckUpdate,
-        UnknownCounterpartException;
+        UnknownCounterpartException,
+        GroupMemberInfo;
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
@@ -104,7 +106,15 @@ void main() {
         mySignSeed: '00' * 32,
         myX25519Priv: '00' * 32,
         keyEpoch: 1,
-        members: [],
+        members: [
+          for (final id in ['a' * 64, 'b' * 64])
+            GroupMemberInfo(
+              memberIdHex: id,
+              displayName: id[0],
+              x25519PubHex: '00' * 32,
+              role: GroupMemberInfo.roleMember,
+            ),
+        ],
       );
       client.groupSendError = GroupSendException(['b' * 64], null, 'ab' * 16);
       final id = await insertPending();
@@ -115,16 +125,32 @@ void main() {
       client.groupSendError = null;
       await outbox.runPass(ignoreBackoff: true);
 
-      expect(client.sentGroupMessages.single.messageId, 'ab' * 16);
+      expect(
+        client.sentGroupMessages.single.messageId,
+        (await messageById(id)).messageId,
+      );
       expect((await messageById(id)).status, MessageStatus.sent);
     });
 
-    test('message is marked failed after maxRetries attempts', () async {
-      final id = await insertPending(retryCount: OutboxService.maxRetries);
+    test('message is marked failed after the resend period', () async {
+      final id = await insertPending(
+        retryCount: 3,
+        lastRetryAt: DateTime.now(),
+      );
+      await (db.update(db.messages)..where((t) => t.id.equals(id))).write(
+        MessagesCompanion(
+          timestamp: drift.Value(
+            DateTime.now().subtract(const Duration(days: 31)),
+          ),
+        ),
+      );
 
       await outbox.runPass();
 
-      expect((await messageById(id)).status, equals(MessageStatus.failed));
+      final msg = await messageById(id);
+      expect(msg.status, equals(MessageStatus.failed));
+      // Stays one the app may take up again (the clock may have been wrong).
+      expect(msg.retryCount, greaterThanOrEqualTo(longBackoffFrom));
       expect(client.sentMessages, isEmpty);
     });
 
@@ -154,9 +180,10 @@ void main() {
 
       await outbox.runPass();
 
-      // The fake mints "fake-1" when no id is supplied; it must be stored.
-      expect(client.sentMessages.single.messageId, isNull);
-      expect((await messageById(id)).messageId, equals('fake-1'));
+      // Stored before the try and handed to it.
+      final stored = (await messageById(id)).messageId;
+      expect(stored, hasLength(32));
+      expect(client.sentMessages.single.messageId, stored);
     });
 
     test('retry reuses the same network message id across attempts', () async {
@@ -369,7 +396,8 @@ void main() {
       expect(client.sentMessages.single.content, equals('hello'));
       final msg = await messageById(rowId);
       expect(msg.status, equals(MessageStatus.sent));
-      expect(msg.messageId, equals('fake-1'));
+      expect(msg.messageId, client.sentMessages.single.messageId);
+      expect(msg.messageId, hasLength(32));
     });
 
     test('a message enqueued while a pass is running still goes out '
@@ -647,7 +675,8 @@ void main() {
 
     test('is capped at 30 minutes', () {
       expect(OutboxService.backoffFor(7), const Duration(minutes: 30));
-      expect(OutboxService.backoffFor(12), const Duration(minutes: 30));
+      expect(OutboxService.backoffFor(12), const Duration(hours: 1));
+      expect(OutboxService.backoffFor(40), const Duration(days: 1));
     });
 
     test('a message with no previous attempt is immediately due', () async {

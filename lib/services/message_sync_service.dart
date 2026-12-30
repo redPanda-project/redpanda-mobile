@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
@@ -180,7 +181,7 @@ class MessageSyncService {
           // T164: the client already holds the new set in memory, so the
           // channel's waiting messages are sendable now — even if this
           // write failed. Kicks a pass; does not wait for it.
-          _outbox.onCounterpartOhUpdate(update);
+          await _outbox.onCounterpartOhUpdate(update);
         }
       case GroupStateUpdate():
         await _groups.applyStateUpdate(update);
@@ -233,7 +234,9 @@ class MessageSyncService {
         messageId: msg.id,
         conversationId: conversationId,
         content: msg.content,
-        timestamp: DateTime.fromMillisecondsSinceEpoch(msg.receivedAtMs),
+        timestamp: DateTime.fromMillisecondsSinceEpoch(
+          placedAtMs(sentAtMs: msg.sentAtMs, receivedAtMs: msg.receivedAtMs),
+        ),
         // MS08: group messages carry their authenticated sender; null for 1:1
         // messages, whose author is the counterpart (T143).
         senderMemberId: msg.senderMemberIdHex,
@@ -247,6 +250,12 @@ class MessageSyncService {
           content: msg.content,
           senderMemberId: msg.senderMemberIdHex,
         ),
+      );
+    }
+    if (stored) {
+      await _outbox.onMessageFrom(
+        conversationId,
+        memberId: msg.senderMemberIdHex,
       );
     }
   }
