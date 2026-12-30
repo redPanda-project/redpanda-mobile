@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
+import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda/shared/widgets/section_title.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// Verbindungs-Doctor (T25): runs the per-channel diagnostic stages
@@ -53,14 +55,21 @@ class _ConnectionDoctorScreenState
         ?.label;
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: twoLineToolbarHeight(context),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Connection doctor'),
+            const Text(
+              'Connection doctor',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             Text(
               name == null
-                  ? 'Step-by-step channel checks'
+                  ? 'Step-by-step checks of the chat'
                   : 'Testing the chat with $name',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.normal,
@@ -74,8 +83,9 @@ class _ConnectionDoctorScreenState
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(
-              'Each stage runs one after another. Green means healthy, amber '
-              'means limited, red means it needs attention.',
+              'Each stage runs one after another. A tick means healthy, a '
+              'triangle means limited, an exclamation mark in a circle means '
+              'it needs attention.',
             ),
           ),
           if (report != null)
@@ -92,10 +102,15 @@ class _ConnectionDoctorScreenState
             ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _running ? null : _run,
-        icon: const Icon(Icons.refresh),
-        label: Text(report == null ? 'Run' : 'Run again'),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: FilledButton.icon(
+            onPressed: _running ? null : _run,
+            icon: const Icon(Icons.refresh),
+            label: Text(report == null ? 'Run' : 'Run again'),
+          ),
+        ),
       ),
     );
   }
@@ -109,21 +124,30 @@ class _StageTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (color, icon) = switch (stage.status) {
-      DoctorStatus.ok => (Colors.green, Icons.check_circle),
-      DoctorStatus.warn => (Colors.amber, Icons.warning),
-      DoctorStatus.fail => (Colors.red, Icons.error),
+    final colors = AppColors.of(context);
+    final (color, icon, state) = switch (stage.status) {
+      DoctorStatus.ok => (colors.ok, Icons.check_circle_outline, 'OK'),
+      DoctorStatus.warn => (
+        colors.attention,
+        Icons.warning_amber_outlined,
+        'Limited',
+      ),
+      DoctorStatus.fail => (
+        colors.error,
+        Icons.error_outline,
+        'Needs attention',
+      ),
     };
     return ListTile(
-      leading: Icon(icon, color: color),
+      leading: Icon(icon, color: color, semanticLabel: state),
       title: Row(
         children: [
           Expanded(child: Text(stage.name)),
           Text(
             _fmtRuntime(stage.durationMs),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.outline,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: colors.soft),
           ),
         ],
       ),

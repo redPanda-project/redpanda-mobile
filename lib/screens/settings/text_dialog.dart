@@ -50,7 +50,13 @@ class _TextDialogState extends State<_TextDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final error = widget.error(_text.text.trim());
+    return ValueListenableBuilder(
+      valueListenable: _text,
+      builder: (context, value, _) => _dialog(widget.error(value.text.trim())),
+    );
+  }
+
+  Widget _dialog(String? error) {
     return AlertDialog(
       scrollable: true,
       title: Text(widget.title),
@@ -64,7 +70,6 @@ class _TextDialogState extends State<_TextDialog> {
           errorText: error,
           errorMaxLines: 3,
         ),
-        onChanged: (_) => setState(() {}),
         onSubmitted: (_) => _save(),
       ),
       actions: [

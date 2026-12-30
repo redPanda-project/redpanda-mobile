@@ -5,7 +5,9 @@ import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/channel_health.dart';
+import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda/shared/widgets/section_title.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// Per-channel transparency page: shows when the important background jobs
@@ -38,12 +40,19 @@ class ChannelStatusScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: twoLineToolbarHeight(context),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(channel?.label ?? 'Channel'),
+            Text(
+              channel?.label ?? 'Chat',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             const Text(
-              'Channel status',
+              'Chat status',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.normal),
             ),
           ],
@@ -52,7 +61,7 @@ class ChannelStatusScreen extends ConsumerWidget {
       body: ListView(
         children: [
           _HealthBanner(health: health),
-          const _SectionHeader('Network'),
+          const SectionTitle('Network'),
           ListTile(
             leading: Icon(
               connection == ConnectionStatus.connected
@@ -60,15 +69,15 @@ class ChannelStatusScreen extends ConsumerWidget {
                   : Icons.cloud_off,
             ),
             title: Text(_connectionLabel(connection)),
-            subtitle: Text('$peerCount peer(s) connected'),
+            subtitle: Text('$peerCount node(s) connected'),
           ),
-          const _SectionHeader('Receiving (own mailbox)'),
+          const SectionTitle('Receiving (own mailbox)'),
           if (ownHandle == null)
             const ListTile(
               leading: Icon(Icons.markunread_mailbox_outlined),
               title: Text('No own mailbox yet'),
               subtitle: Text(
-                'It is registered when you share this channel as a QR code.',
+                'It is registered when you share this chat as a QR code.',
               ),
             )
           else ...[
@@ -102,12 +111,13 @@ class ChannelStatusScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 fetchInfo?.lastError != null
-                    ? 'Last attempt failed: ${fetchInfo!.lastError}'
+                    ? 'Last attempt failed: '
+                          '${fetchReason(fetchInfo!.lastError!)}'
                     : 'Checked automatically every 30 seconds',
               ),
             ),
           ],
-          const _SectionHeader('Sending (to the recipient)'),
+          const SectionTitle('Sending (to the recipient)'),
           ListTile(
             leading: Icon(contactKnown ? Icons.send : Icons.help_outline),
             title: Text(
@@ -139,7 +149,7 @@ class ChannelStatusScreen extends ConsumerWidget {
                     : 'No confirmed delivery yet',
               ),
             ),
-            const _SectionHeader('Receiving (messages)'),
+            const SectionTitle('Receiving (messages)'),
             ListTile(
               leading: const Icon(Icons.move_to_inbox),
               title: Text(
@@ -150,7 +160,7 @@ class ChannelStatusScreen extends ConsumerWidget {
               ),
             ),
           ],
-          const _SectionHeader('Self-test'),
+          const SectionTitle('Self-test'),
           _LoopbackTile(
             conversationId: conversationId,
             hasOwnMailbox: ownHandle != null,
@@ -269,29 +279,30 @@ class _LoopbackTileState extends ConsumerState<_LoopbackTile> {
       );
     }
     final result = _result;
+    final colors = AppColors.of(context);
     final (icon, title, subtitle) = _running
         ? (
             const Icon(Icons.network_ping),
             'Loopback test running…',
-            'Sending a test message to this channel\'s own mailbox '
+            'Sending a test message to this chat\'s own mailbox '
                 '(up to 60 s).',
           )
         : result == null
         ? (
             const Icon(Icons.network_ping),
             'Loopback test',
-            'Sends a test message to this channel\'s own mailbox over the '
+            'Sends a test message to this chat\'s own mailbox over the '
                 'network and waits for it to come back.',
           )
         : result.success
         ? (
-            const Icon(Icons.check_circle, color: Colors.green),
+            Icon(Icons.check_circle_outline, color: colors.ok),
             'Loopback OK in ${_seconds(result.roundtripMs!)} s',
             'Deposited via ${result.hopCount} relay hop(s), received back '
                 'through the regular mailbox check.',
           )
         : (
-            const Icon(Icons.error, color: Colors.red),
+            Icon(Icons.error_outline, color: colors.error),
             'Loopback test failed',
             result.error ?? 'unknown error',
           );
@@ -304,10 +315,17 @@ class _LoopbackTileState extends ConsumerState<_LoopbackTile> {
             )
           : icon,
       title: Text(title),
-      subtitle: Text(subtitle),
-      trailing: FilledButton.tonal(
-        onPressed: _running ? null : _run,
-        child: Text(result == null && !_running ? 'Run' : 'Run again'),
+      // Below the text: beside it there is no room with large text.
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(subtitle),
+          const SizedBox(height: 8),
+          FilledButton.tonal(
+            onPressed: _running ? null : _run,
+            child: Text(result == null && !_running ? 'Run' : 'Run again'),
+          ),
+        ],
       ),
     );
   }
@@ -322,26 +340,35 @@ class _HealthBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final (color, icon, label) = switch (health.level) {
       ChannelHealthLevel.healthy => (
-        Colors.green,
-        Icons.check_circle,
+        colors.ok,
+        Icons.check_circle_outline,
         'Everything is working',
       ),
       ChannelHealthLevel.degraded => (
-        Colors.amber,
-        Icons.info,
+        colors.attention,
+        Icons.info_outline,
         'Working with limitations',
       ),
       ChannelHealthLevel.problem => (
-        Colors.red,
-        Icons.error,
+        colors.error,
+        Icons.error_outline,
         'Attention needed',
       ),
-      ChannelHealthLevel.unknown => (Colors.grey, Icons.help, 'Status unknown'),
+      ChannelHealthLevel.unknown => (
+        colors.soft,
+        Icons.help_outline,
+        'Status unknown',
+      ),
     };
     return Container(
-      color: color.withValues(alpha: 0.15),
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      decoration: BoxDecoration(
+        color: colors.tint,
+        borderRadius: BorderRadius.circular(22),
+      ),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -350,7 +377,12 @@ class _HealthBanner extends StatelessWidget {
             children: [
               Icon(icon, color: color),
               const SizedBox(width: 8),
-              Text(label, style: Theme.of(context).textTheme.titleMedium),
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
             ],
           ),
           for (final reason in health.reasons)
@@ -359,25 +391,6 @@ class _HealthBanner extends StatelessWidget {
               child: Text('• $reason'),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _SectionHeader extends StatelessWidget {
-  final String title;
-
-  const _SectionHeader(this.title);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-          color: Theme.of(context).colorScheme.primary,
-        ),
       ),
     );
   }

@@ -11,6 +11,7 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/screens/contact/change_name_dialog.dart';
 import 'package:redpanda/screens/contact/new_contact_screen.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/screens/onboarding/onboarding_screen.dart';
@@ -21,6 +22,14 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
+
+class _UnsavableNames extends DriftChannelRepository {
+  _UnsavableNames(super.db);
+
+  @override
+  Future<void> setName(String conversationId, String name) async =>
+      throw StateError('disk full');
+}
 
 void main() {
   late AppDatabase db;
@@ -62,25 +71,30 @@ void main() {
     await db.close();
   });
 
-  Future<void> pumpApp(WidgetTester tester, {double textScale = 1}) =>
-      tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            dbProvider.overrideWithValue(db),
-            redPandaClientProvider.overrideWithValue(client),
-          ],
-          child: MaterialApp.router(
-            theme: buildAppTheme(Brightness.light),
-            routerConfig: router,
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: TextScaler.linear(textScale)),
-              child: child!,
-            ),
-          ),
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    double textScale = 1,
+    ChannelRepository? channels,
+  }) => tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        dbProvider.overrideWithValue(db),
+        redPandaClientProvider.overrideWithValue(client),
+        if (channels != null)
+          channelRepositoryProvider.overrideWithValue(channels),
+      ],
+      child: MaterialApp.router(
+        theme: buildAppTheme(Brightness.light),
+        routerConfig: router,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
         ),
-      );
+      ),
+    ),
+  );
 
   /// Real crypto and database work needs real time between the frames.
   Future<void> pumpUntil(WidgetTester tester, Finder finder) async {
@@ -232,6 +246,53 @@ void main() {
     expect(find.text('Who scanned your code?'), findsNothing);
     expect(find.text('New code'), findsOneWidget);
     await unmount(tester);
+  });
+
+  testWidgets('a name of a scanned code that cannot be saved is said so', (
+    tester,
+  ) async {
+    router.go('/code');
+    await pumpApp(tester, channels: _UnsavableNames(db));
+    await pumpUntil(tester, find.text('New code'));
+    await tester.runAsync(
+      () => db
+          .update(db.channels)
+          .write(const ChannelsCompanion(counterpartOhId: Value('00'))),
+    );
+    await pumpUntil(tester, find.text('Who scanned your code?'));
+    await tester.enterText(find.byType(TextField), 'Ben');
+    await tester.pump();
+    await tester.ensureVisible(find.text('Save'));
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await pumpUntil(tester, find.text('Could not save the name.'));
+    expect(find.text('chat'), findsNothing);
+    await unmount(tester);
+  });
+
+  testWidgets('a changed name that cannot be saved is said so', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showChangeNameDialog(
+                context,
+                _UnsavableNames(db),
+                'chan',
+                'Mia',
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not save the name.'), findsOneWidget);
   });
 
   Future<OHRegistration> registration(String? channelId) async {

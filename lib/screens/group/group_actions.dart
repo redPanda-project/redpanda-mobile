@@ -35,7 +35,8 @@ Future<bool> runGroupChange(
       GroupChangeResult.nothingToDo => null,
     };
   } catch (e) {
-    debugPrint('Group change failed: $e');
+    // The text of a database error carries the names.
+    debugPrint('Group change failed: ${e.runtimeType}');
     problem = failed;
   }
   if (problem != null && messenger.mounted) {
@@ -102,7 +103,6 @@ class SecondAdminCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final screen = Navigator.of(context).context;
     return Card(
-      elevation: 0,
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 8, 4),
@@ -116,8 +116,9 @@ class SecondAdminCard extends ConsumerWidget {
                 'manage the group.',
               ),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              overflowAlignment: OverflowBarAlignment.end,
               children: [
                 TextButton(
                   onPressed: () => ref

@@ -55,19 +55,21 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         children: [
           const SheetTitle('What is your name?'),
           const SizedBox(height: 16),
-          TextField(
-            controller: _nameController,
-            textCapitalization: TextCapitalization.words,
-            decoration: InputDecoration(
-              labelText: 'Your name',
-              errorText: _tooLong
-                  ? 'Too long: at most $maxOwnNameCharacters characters, '
-                        'fewer with emoji.'
-                  : null,
-              errorMaxLines: 3,
+          ValueListenableBuilder(
+            valueListenable: _nameController,
+            builder: (context, _, _) => TextField(
+              controller: _nameController,
+              textCapitalization: TextCapitalization.words,
+              decoration: InputDecoration(
+                labelText: 'Your name',
+                errorText: _tooLong
+                    ? 'Too long: at most $maxOwnNameCharacters characters, '
+                          'fewer with emoji.'
+                    : null,
+                errorMaxLines: 3,
+              ),
+              onSubmitted: (_) => _completeOnboarding(),
             ),
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (_) => _completeOnboarding(),
           ),
           const SizedBox(height: 8),
           Text(
@@ -75,9 +77,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             style: TextStyle(fontSize: 14, color: AppColors.of(context).soft),
           ),
           const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _isLoading || _tooLong ? null : _completeOnboarding,
-            child: const Text('Get Started'),
+          ValueListenableBuilder(
+            valueListenable: _nameController,
+            builder: (context, _, _) => FilledButton(
+              onPressed: _isLoading || _tooLong ? null : _completeOnboarding,
+              child: const Text('Get Started'),
+            ),
           ),
         ],
       ),

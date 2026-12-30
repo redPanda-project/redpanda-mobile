@@ -23,3 +23,8 @@ class SectionTitle extends StatelessWidget {
     ),
   );
 }
+
+/// The height of a toolbar with a title of two lines. The app bar scales its
+/// title up to 1.34 only.
+double twoLineToolbarHeight(BuildContext context) =>
+    MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.34).scale(56);
