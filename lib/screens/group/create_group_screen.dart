@@ -61,7 +61,8 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
       }
       _openGroup(groupId);
     } catch (e) {
-      debugPrint('Creating the group failed: $e');
+      // The text of a database error carries the names.
+      debugPrint('Creating the group failed: ${e.runtimeType}');
       if (!mounted) return;
       setState(() => _creating = false);
       ScaffoldMessenger.of(context).showSnackBar(

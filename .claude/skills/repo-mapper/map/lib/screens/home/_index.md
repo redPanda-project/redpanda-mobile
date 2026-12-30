@@ -5,7 +5,6 @@
 ## Dateien
 
 * 📄 **home_screen.dart** — Haupt-Hub (`HomeScreen`, ConsumerWidget).
-  Zeigt Channel-Liste via `channelsProvider` als ListView mit Avataren.
-  AppBar mit `ConnectionStatusBadge` und Settings-Icon.
-  Zwei FABs: QR-Scanner (Channel beitreten) und Plus (Channel erstellen).
+  Zeigt Channel-Liste via `contactsProvider` als ListView mit Avataren.
+  Kopf `HomeHeader`, Plus-Knopf `NewChatButton`; ohne Chats `FirstContact`.
   Navigiert zu `/chat/:uuid`, `/channels/join`, `/channels/create`.
