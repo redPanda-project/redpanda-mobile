@@ -8161,6 +8161,14 @@ class RedPandaLightClient implements RedPandaClient {
           diag.accept();
           return;
         }
+        // A picture report is nothing to show and is not acknowledged.
+        if (channelMessage.isPictureReport) {
+          diag
+            ..kind = 'picture-report'
+            ..msg = _hexEncode(channelMessage.messageId);
+          diag.accept();
+          return;
+        }
         diag
           ..kind = 'message'
           ..msg = _hexEncode(channelMessage.messageId);

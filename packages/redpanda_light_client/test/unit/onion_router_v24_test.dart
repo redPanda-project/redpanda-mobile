@@ -8,6 +8,7 @@ import 'package:hex/hex.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/crypto/identity/identity.dart';
+import 'package:redpanda_light_client/src/crypto/picture_pieces.dart';
 import 'package:redpanda_light_client/src/crypto/policy/policy_view.dart';
 import 'package:redpanda_light_client/src/crypto/proto/proto.dart';
 import 'package:redpanda_light_client/src/crypto/provider/standard_crypto_provider.dart';
@@ -21,6 +22,7 @@ import 'package:redpanda_light_client/src/garlic/onion_packet_v24.dart';
 import 'package:redpanda_light_client/src/garlic/onion_router.dart';
 import 'package:redpanda_light_client/src/garlic/onion_router_v23.dart';
 import 'package:redpanda_light_client/src/garlic/onion_router_v24.dart';
+import 'package:redpanda_light_client/src/garlic/picture_piece_size.dart';
 import 'package:redpanda_light_client/src/garlic/return_path24.dart';
 import 'package:redpanda_light_client/src/peer_repository.dart';
 import 'package:test/test.dart';
@@ -194,6 +196,25 @@ void main() {
       await world.add(i);
     }
     return world.router.selectPath(count: 3);
+  }
+
+  for (final id in [_c1, _c2]) {
+    test('a full picture piece fits 3 and 4 hops of suite $id', () async {
+      world.policy.order = [suiteId(id)];
+      for (var i = 1; i <= 4; i++) {
+        await world.add(i);
+      }
+      // sealed, see PicturePieces
+      final item = Uint8List(picturePieceSize() + PicturePieces.overhead);
+      for (final count in [3, 4]) {
+        final path = world.router.selectPath(count: count);
+        expect(path.length, count);
+        await world.open(
+          await world.router.deliver(path: path, ohId: _ohId, payload: item),
+          path,
+        );
+      }
+    });
   }
 
   test('a path keeps its suite and takes the earliest end', () {

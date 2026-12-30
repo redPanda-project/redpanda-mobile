@@ -15,7 +15,11 @@ import 'dart:core' as $core;
 import 'package:fixnum/fixnum.dart' as $fixnum;
 import 'package:protobuf/protobuf.dart' as $pb;
 
+import 'channel_message.pbenum.dart';
+
 export 'package:protobuf/protobuf.dart' show GeneratedMessageGenericExtensions;
+
+export 'channel_message.pbenum.dart';
 
 /// The inner plaintext of a channel message (MS03 message-format-v2).
 /// Field 4 has never been used.
@@ -31,6 +35,8 @@ class ChannelMessage extends $pb.GeneratedMessage {
     $core.List<$core.int>? ohUpdate,
     $core.List<$core.int>? pairingCommit,
     $core.List<$core.int>? pairingNonce,
+    Picture? picture,
+    PictureReport? pictureReport,
   }) {
     final result = ChannelMessage._();
     if (messageId != null) result.messageId = messageId;
@@ -43,6 +49,8 @@ class ChannelMessage extends $pb.GeneratedMessage {
     if (ohUpdate != null) result.ohUpdate = ohUpdate;
     if (pairingCommit != null) result.pairingCommit = pairingCommit;
     if (pairingNonce != null) result.pairingNonce = pairingNonce;
+    if (picture != null) result.picture = picture;
+    if (pictureReport != null) result.pictureReport = pictureReport;
     return result;
   }
 
@@ -78,6 +86,10 @@ class ChannelMessage extends $pb.GeneratedMessage {
         10, _omitFieldNames ? '' : 'pairingCommit', $pb.PbFieldType.OY)
     ..a<$core.List<$core.int>>(
         11, _omitFieldNames ? '' : 'pairingNonce', $pb.PbFieldType.OY)
+    ..aOM<Picture>(12, _omitFieldNames ? '' : 'picture',
+        subBuilder: Picture.$_createMessage)
+    ..aOM<PictureReport>(13, _omitFieldNames ? '' : 'pictureReport',
+        subBuilder: PictureReport.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -192,6 +204,386 @@ class ChannelMessage extends $pb.GeneratedMessage {
   $core.bool hasPairingNonce() => $_has(9);
   @$pb.TagNumber(11)
   void clearPairingNonce() => $_clearField(11);
+
+  @$pb.TagNumber(12)
+  Picture get picture => $_getN(10);
+  @$pb.TagNumber(12)
+  set picture(Picture value) => $_setField(12, value);
+  @$pb.TagNumber(12)
+  $core.bool hasPicture() => $_has(10);
+  @$pb.TagNumber(12)
+  void clearPicture() => $_clearField(12);
+  @$pb.TagNumber(12)
+  Picture ensurePicture() => $_ensure(10);
+
+  @$pb.TagNumber(13)
+  PictureReport get pictureReport => $_getN(11);
+  @$pb.TagNumber(13)
+  set pictureReport(PictureReport value) => $_setField(13, value);
+  @$pb.TagNumber(13)
+  $core.bool hasPictureReport() => $_has(11);
+  @$pb.TagNumber(13)
+  void clearPictureReport() => $_clearField(13);
+  @$pb.TagNumber(13)
+  PictureReport ensurePictureReport() => $_ensure(11);
+}
+
+enum Picture_Place { mailbox, notSet }
+
+/// What a picture is, apart from where its bytes lie.
+class Picture extends $pb.GeneratedMessage {
+  factory Picture({
+    $core.int? version,
+    $core.List<$core.int>? key,
+    $core.int? size,
+    $core.List<$core.int>? sha256,
+    MailboxPieces? mailbox,
+  }) {
+    final result = Picture._();
+    if (version != null) result.version = version;
+    if (key != null) result.key = key;
+    if (size != null) result.size = size;
+    if (sha256 != null) result.sha256 = sha256;
+    if (mailbox != null) result.mailbox = mailbox;
+    return result;
+  }
+
+  Picture._();
+
+  factory Picture.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Picture()..mergeFromBuffer(data, registry);
+  factory Picture.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Picture()..mergeFromJson(json, registry);
+
+  static const $core.Map<$core.int, Picture_Place> _Picture_PlaceByTag = {
+    5: Picture_Place.mailbox,
+    0: Picture_Place.notSet
+  };
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'Picture',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.client.v1'),
+      createEmptyInstance: Picture.$_createMessage)
+    ..oo(0, [5])
+    ..aI(1, _omitFieldNames ? '' : 'version', fieldType: $pb.PbFieldType.OU3)
+    ..a<$core.List<$core.int>>(
+        2, _omitFieldNames ? '' : 'key', $pb.PbFieldType.OY)
+    ..aI(3, _omitFieldNames ? '' : 'size', fieldType: $pb.PbFieldType.OU3)
+    ..a<$core.List<$core.int>>(
+        4, _omitFieldNames ? '' : 'sha256', $pb.PbFieldType.OY)
+    ..aOM<MailboxPieces>(5, _omitFieldNames ? '' : 'mailbox',
+        subBuilder: MailboxPieces.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Picture clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Picture copyWith(void Function(Picture) updates) =>
+      super.copyWith((message) => updates(message as Picture)) as Picture;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use Picture() / Picture.new instead')
+  static Picture create() => Picture._();
+  static $pb.GeneratedMessage $_createMessage() => Picture._();
+  @$core.override
+  Picture createEmptyInstance() => Picture._();
+  @$core.pragma('dart2js:noInline')
+  static Picture getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<Picture>(Picture.$_createMessage);
+  static Picture? _defaultInstance;
+
+  @$pb.TagNumber(5)
+  Picture_Place whichPlace() => _Picture_PlaceByTag[$_whichOneof(0)]!;
+  @$pb.TagNumber(5)
+  void clearPlace() => $_clearField($_whichOneof(0));
+
+  @$pb.TagNumber(1)
+  $core.int get version => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set version($core.int value) => $_setUnsignedInt32(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasVersion() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearVersion() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.List<$core.int> get key => $_getN(1);
+  @$pb.TagNumber(2)
+  set key($core.List<$core.int> value) => $_setBytes(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasKey() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearKey() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.int get size => $_getIZ(2);
+  @$pb.TagNumber(3)
+  set size($core.int value) => $_setUnsignedInt32(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasSize() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearSize() => $_clearField(3);
+
+  @$pb.TagNumber(4)
+  $core.List<$core.int> get sha256 => $_getN(3);
+  @$pb.TagNumber(4)
+  set sha256($core.List<$core.int> value) => $_setBytes(3, value);
+  @$pb.TagNumber(4)
+  $core.bool hasSha256() => $_has(3);
+  @$pb.TagNumber(4)
+  void clearSha256() => $_clearField(4);
+
+  @$pb.TagNumber(5)
+  MailboxPieces get mailbox => $_getN(4);
+  @$pb.TagNumber(5)
+  set mailbox(MailboxPieces value) => $_setField(5, value);
+  @$pb.TagNumber(5)
+  $core.bool hasMailbox() => $_has(4);
+  @$pb.TagNumber(5)
+  void clearMailbox() => $_clearField(5);
+  @$pb.TagNumber(5)
+  MailboxPieces ensureMailbox() => $_ensure(4);
+}
+
+/// The picture lies in the mailboxes of the receiver, in pieces of its own:
+///   [0x07][id 16][nonce 12][AES-GCM(index 2 BE + bytes) + tag 16]
+class MailboxPieces extends $pb.GeneratedMessage {
+  factory MailboxPieces({
+    $core.List<$core.int>? id,
+    $core.int? count,
+    $core.int? pieceSize,
+  }) {
+    final result = MailboxPieces._();
+    if (id != null) result.id = id;
+    if (count != null) result.count = count;
+    if (pieceSize != null) result.pieceSize = pieceSize;
+    return result;
+  }
+
+  MailboxPieces._();
+
+  factory MailboxPieces.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      MailboxPieces()..mergeFromBuffer(data, registry);
+  factory MailboxPieces.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      MailboxPieces()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'MailboxPieces',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.client.v1'),
+      createEmptyInstance: MailboxPieces.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'id', $pb.PbFieldType.OY)
+    ..aI(2, _omitFieldNames ? '' : 'count', fieldType: $pb.PbFieldType.OU3)
+    ..aI(3, _omitFieldNames ? '' : 'pieceSize', fieldType: $pb.PbFieldType.OU3)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  MailboxPieces clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  MailboxPieces copyWith(void Function(MailboxPieces) updates) =>
+      super.copyWith((message) => updates(message as MailboxPieces))
+          as MailboxPieces;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use MailboxPieces() / MailboxPieces.new instead')
+  static MailboxPieces create() => MailboxPieces._();
+  static $pb.GeneratedMessage $_createMessage() => MailboxPieces._();
+  @$core.override
+  MailboxPieces createEmptyInstance() => MailboxPieces._();
+  @$core.pragma('dart2js:noInline')
+  static MailboxPieces getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<MailboxPieces>(
+          MailboxPieces.$_createMessage);
+  static MailboxPieces? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get id => $_getN(0);
+  @$pb.TagNumber(1)
+  set id($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $core.int get count => $_getIZ(1);
+  @$pb.TagNumber(2)
+  set count($core.int value) => $_setUnsignedInt32(1, value);
+  @$pb.TagNumber(2)
+  $core.bool hasCount() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearCount() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.int get pieceSize => $_getIZ(2);
+  @$pb.TagNumber(3)
+  set pieceSize($core.int value) => $_setUnsignedInt32(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasPieceSize() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearPieceSize() => $_clearField(3);
+}
+
+/// From the receiver: how its open pictures of this chat stand.
+class PictureReport extends $pb.GeneratedMessage {
+  factory PictureReport({
+    $core.int? version,
+    $core.Iterable<PictureState>? pictures,
+  }) {
+    final result = PictureReport._();
+    if (version != null) result.version = version;
+    if (pictures != null) result.pictures.addAll(pictures);
+    return result;
+  }
+
+  PictureReport._();
+
+  factory PictureReport.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PictureReport()..mergeFromBuffer(data, registry);
+  factory PictureReport.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PictureReport()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'PictureReport',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.client.v1'),
+      createEmptyInstance: PictureReport.$_createMessage)
+    ..aI(1, _omitFieldNames ? '' : 'version', fieldType: $pb.PbFieldType.OU3)
+    ..pPM<PictureState>(2, _omitFieldNames ? '' : 'pictures',
+        subBuilder: PictureState.$_createMessage)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PictureReport clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PictureReport copyWith(void Function(PictureReport) updates) =>
+      super.copyWith((message) => updates(message as PictureReport))
+          as PictureReport;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use PictureReport() / PictureReport.new instead')
+  static PictureReport create() => PictureReport._();
+  static $pb.GeneratedMessage $_createMessage() => PictureReport._();
+  @$core.override
+  PictureReport createEmptyInstance() => PictureReport._();
+  @$core.pragma('dart2js:noInline')
+  static PictureReport getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<PictureReport>(
+          PictureReport.$_createMessage);
+  static PictureReport? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.int get version => $_getIZ(0);
+  @$pb.TagNumber(1)
+  set version($core.int value) => $_setUnsignedInt32(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasVersion() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearVersion() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  $pb.PbList<PictureState> get pictures => $_getList(1);
+}
+
+class PictureState extends $pb.GeneratedMessage {
+  factory PictureState({
+    $core.List<$core.int>? id,
+    PictureState_State? state,
+    $core.List<$core.int>? missing,
+  }) {
+    final result = PictureState._();
+    if (id != null) result.id = id;
+    if (state != null) result.state = state;
+    if (missing != null) result.missing = missing;
+    return result;
+  }
+
+  PictureState._();
+
+  factory PictureState.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PictureState()..mergeFromBuffer(data, registry);
+  factory PictureState.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      PictureState()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'PictureState',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.client.v1'),
+      createEmptyInstance: PictureState.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'id', $pb.PbFieldType.OY)
+    ..aE<PictureState_State>(2, _omitFieldNames ? '' : 'state',
+        enumValues: PictureState_State.values)
+    ..a<$core.List<$core.int>>(
+        3, _omitFieldNames ? '' : 'missing', $pb.PbFieldType.OY)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PictureState clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  PictureState copyWith(void Function(PictureState) updates) =>
+      super.copyWith((message) => updates(message as PictureState))
+          as PictureState;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use PictureState() / PictureState.new instead')
+  static PictureState create() => PictureState._();
+  static $pb.GeneratedMessage $_createMessage() => PictureState._();
+  @$core.override
+  PictureState createEmptyInstance() => PictureState._();
+  @$core.pragma('dart2js:noInline')
+  static PictureState getDefault() =>
+      _defaultInstance ??= $pb.GeneratedMessage.$_defaultFor<PictureState>(
+          PictureState.$_createMessage);
+  static PictureState? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get id => $_getN(0);
+  @$pb.TagNumber(1)
+  set id($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasId() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearId() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  PictureState_State get state => $_getN(1);
+  @$pb.TagNumber(2)
+  set state(PictureState_State value) => $_setField(2, value);
+  @$pb.TagNumber(2)
+  $core.bool hasState() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearState() => $_clearField(2);
+
+  @$pb.TagNumber(3)
+  $core.List<$core.int> get missing => $_getN(2);
+  @$pb.TagNumber(3)
+  set missing($core.List<$core.int> value) => $_setBytes(2, value);
+  @$pb.TagNumber(3)
+  $core.bool hasMissing() => $_has(2);
+  @$pb.TagNumber(3)
+  void clearMissing() => $_clearField(3);
 }
 
 const $core.bool _omitFieldNames =
