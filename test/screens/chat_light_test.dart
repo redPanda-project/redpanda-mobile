@@ -299,6 +299,57 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('behind the name the light has its full strength', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(390, 210)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // The light over the bar down to where it starts to get thinner.
+    Future<int> light(double under) async {
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: AuroraSky.breath(
+            key: ValueKey(under),
+            look: AuroraLook.waiting,
+            strength: chatLightLight,
+            under: under,
+            edge: 100,
+            moving: false,
+          ),
+        ),
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      var sum = 0;
+      await tester.runAsync(() async {
+        final boundary =
+            key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+        final image = await boundary.toImage();
+        final bytes = (await image.toByteData(
+          format: ui.ImageByteFormat.rawStraightRgba,
+        ))!.buffer.asUint8List();
+        for (var i = 3; i < 390 * 48 * 4; i += 4) {
+          sum += bytes[i];
+        }
+        image.dispose();
+      });
+      return sum;
+    }
+
+    final whole = await light(chatLightLight);
+    expect(whole, greaterThan(0));
+    expect(await light(chatLightUnderLight), greaterThan(whole * 0.98));
+    await unmount(tester);
+  });
+
   testWidgets('the small texts of the list keep 4.5:1 over the light from the '
       'lower edge of the bar on', (tester) async {
     AuroraSky.clock = () => 7;

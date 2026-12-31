@@ -269,12 +269,13 @@ void _setUniforms(
 
 /// Thins what was drawn before, down to [share] at the bar's lower [edge] and
 /// below. It is there already a little above, so that nothing denser is
-/// smeared over the edge when the small picture is scaled up.
-Paint _thinning(double edge, double share) => Paint()
+/// smeared over the edge when the small picture is scaled up. [edge] is on the
+/// screen, [scale] the size of the picture against it.
+Paint _thinning(double edge, double share, [double scale = 1]) => Paint()
   ..blendMode = BlendMode.dstIn
   ..shader = ui.Gradient.linear(
-    Offset(0, max(0, edge - 48)),
-    Offset(0, max(1, edge - 8)),
+    Offset(0, max(0, edge - 48) * scale),
+    Offset(0, max(1, edge - 8) * scale),
     [
       const Color(0xFF000000),
       Color.from(alpha: share, red: 0, green: 0, blue: 0),
@@ -335,7 +336,7 @@ class _ShaderBreath extends CustomPainter {
         )
         ..drawRect(
           small,
-          _thinning(edge * height / size.height, under / strength),
+          _thinning(edge, under / strength, height / size.height),
         );
     });
     canvas.drawImageRect(
