@@ -84,6 +84,9 @@ class PictureService {
     Duration(days: 1),
   ];
 
+  /// After this long without a repeated answer the pauses start anew.
+  static const Duration answersForgotten = Duration(days: 7);
+
   /// How long a question waits for the mailboxes to be read empty.
   static const Duration drainedWait = Duration(minutes: 10);
 
@@ -652,14 +655,22 @@ class PictureService {
       if (repeated.isNotEmpty) {
         var last = 0;
         for (final row in all) {
-          if (row.state == PictureState.open) continue;
-          level = max(level, row.step);
-          last = max(last, row.lastAt);
+          // Rows dated ahead do not count.
+          if (row.state == PictureState.open || row.lastAt > now) continue;
+          // Only a repeated answer gives a finished row a step.
+          final answered =
+              row.step > 0 &&
+              now - row.lastAt < answersForgotten.inMilliseconds;
+          if (answered) level = max(level, row.step);
+          // What is to be answered now has just finished, perhaps.
+          if (answered || row.tell == PictureTell.again) {
+            last = max(last, row.lastAt);
+          }
         }
         final gap = answerGaps[min(level, answerGaps.length - 1)];
         final since = now - last;
         // Over the bound only first reports go.
-        if (bound.isOver('') || since >= 0 && since < gap.inMilliseconds) {
+        if (bound.isOver('') || since < gap.inMilliseconds) {
           await _dropAnswers(repeated);
           repeated = const [];
         }
@@ -691,6 +702,8 @@ class PictureService {
           tell: Value(row.tell),
           lastAt: Value(row.lastAt),
           step: Value(row.step),
+          // As stored now: the waiting may have grown since [rows] was read.
+          waited: Value(all.firstWhere((r) => r.id == row.id).waited),
         );
         await _store.update(row, after);
         written.add((row, before, after));

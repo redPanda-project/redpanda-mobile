@@ -648,4 +648,83 @@ void main() {
     expect((await w.row(Sent(1)))!.state, PictureState.open);
     expect((await w.row(Sent(2)))!.state, PictureState.refused);
   });
+
+  /// A chat whose first picture was answered again four times: the next
+  /// repeated answer is a day away.
+  Future<(World, Sent)> worn() async {
+    final w = await World.create();
+    final a = Sent(1);
+    await w.reference(a);
+    await w.pieces(a, [0, 1, 2, 3]);
+    for (final gap in PictureService.answerGaps) {
+      await w.advance(gap);
+      await w.pieces(a, [0]);
+    }
+    expect(w.client.reports, hasLength(5));
+    return (w, a);
+  }
+
+  test(
+    'a picture which finishes does not push a repeated answer back',
+    () async {
+      final (w, a) = await worn();
+      await w.advance(const Duration(hours: 23));
+      final b = Sent(2);
+      await w.reference(b);
+      await w.pieces(b, [0, 1, 2, 3]);
+      await w.advance(const Duration(hours: 1));
+
+      await w.pieces(a, [0]);
+
+      expect(w.client.reports, hasLength(7));
+      expect(w.report.single.id, a.reference.place.id);
+    },
+  );
+
+  test(
+    'after a week without a repeated answer the pauses start anew',
+    () async {
+      final (w, a) = await worn();
+      await w.advance(PictureService.answersForgotten);
+      await w.pieces(a, [0]);
+      expect(w.client.reports, hasLength(6));
+
+      await w.advance(const Duration(hours: 1));
+      await w.pieces(a, [0]);
+
+      expect(w.client.reports, hasLength(7));
+    },
+  );
+
+  test('a finished row dated ahead does not count for the pauses', () async {
+    final w = await World.create();
+    w.skew = const Duration(days: 20);
+    await w.reference(Sent(1));
+    await w.pieces(Sent(1), [0, 1, 2, 3]);
+    w.skew = Duration.zero;
+    final b = Sent(2);
+    await w.reference(b);
+    await w.pieces(b, [0, 1, 2, 3]);
+    await w.advance(const Duration(minutes: 5));
+    await w.pieces(b, [0]);
+    expect(w.client.reports, hasLength(3));
+
+    await w.advance(const Duration(seconds: 1));
+    await w.pieces(b, [0]);
+
+    expect(w.client.reports, hasLength(3));
+  });
+
+  test('a question which did not leave keeps its waiting', () async {
+    final w = await World.create();
+    await w.reference(Sent(1));
+    w.client.failure = PictureReportSendException(chat, 'no route');
+    await w.advance(const Duration(minutes: 10, seconds: 45));
+    expect(await w.resends, 0);
+
+    w.client.failure = null;
+    await w.advance(minute);
+
+    expect(w.client.reports, hasLength(1));
+  });
 }
