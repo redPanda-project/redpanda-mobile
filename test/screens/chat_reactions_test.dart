@@ -11,14 +11,21 @@ import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/domain/reaction_choices.dart';
 import 'package:redpanda/repositories/reaction_repository.dart';
+import 'package:redpanda/repositories/sign_repository.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/screens/chat/reaction_pill.dart';
+import 'package:redpanda/services/sign_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/group_seed.dart';
 import '../helpers/test_database.dart';
+
+class _ReadShown extends SignSwitchesNotifier {
+  @override
+  SignSwitches? build() => (readReceipts: true, showOnline: false);
+}
 
 void main() {
   late AppDatabase db;
@@ -92,6 +99,7 @@ void main() {
     double scale = 1,
     bool still = false,
     Stream<Map<String, MessageReactions>>? reactions,
+    bool signs = false,
   }) async {
     final router = GoRouter(
       initialLocation: '/chat/$chat',
@@ -110,6 +118,7 @@ void main() {
           redPandaClientProvider.overrideWithValue(client),
           if (reactions != null)
             reactionsProvider.overrideWith((ref, id) => reactions),
+          if (signs) signSwitchesProvider.overrideWith(_ReadShown.new),
         ],
         child: MaterialApp.router(
           routerConfig: router,
@@ -229,7 +238,7 @@ void main() {
     // It does what the bubble does.
     await tester.tap(inPill('👍 2'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Sent: '), findsOneWidget);
+    expect(find.text('Sent'), findsOneWidget);
     await unmount(tester);
     semantics.dispose();
   });
@@ -346,5 +355,111 @@ void main() {
     expect(inPill('😢'), findsOneWidget);
     expect(top(lowest - 1), low);
     await unmount(tester);
+  });
+
+  // What is cut off at the lower edge grows out of sight.
+  for (final (name, lines) in [('cut off', 3), ('higher than the view', 80)]) {
+    testWidgets('the reading place stands still: a bubble $name', (
+      tester,
+    ) async {
+      for (var i = 1; i <= 20; i++) {
+        await add('message $i');
+      }
+      final long = List.filled(lines, 'line').join('\n');
+      await add(long);
+      for (var i = 22; i <= 30; i++) {
+        await add('message $i');
+      }
+      await show(tester);
+      final view = tester.getRect(find.byType(CustomScrollView));
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      // Older ones come into view until the long one is cut by the lower
+      // edge, a high one by about its half.
+      for (var i = 0; i < 200; i++) {
+        if (find.text(long).evaluate().isNotEmpty) {
+          final rect = tester.getRect(find.text(long));
+          final cut = rect.bottom - view.bottom;
+          if (cut > (lines > 3 ? rect.height / 3 : 15)) break;
+        }
+        position.jumpTo(position.pixels + 20);
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text(long)).bottom, greaterThan(view.bottom));
+      expect(tester.getRect(find.text(long)).top, lessThan(view.bottom));
+      double top() => tester.getTopLeft(find.text(long)).dy;
+      final before = top();
+
+      await react(21, ReactionKind.heart);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(ReactionPill, skipOffstage: false),
+          matching: find.text('❤️', skipOffstage: false),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+      );
+      expect(top(), before);
+
+      await react(21, ReactionKind.none);
+      await tester.pumpAndSettle();
+      expect(top(), before);
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('little above a cut bubble: the oldest stays at the top', (
+    tester,
+  ) async {
+    await add('oldest');
+    await add(List.filled(80, 'line').join('\n'));
+    for (var i = 3; i <= 11; i++) {
+      await add('message $i');
+    }
+    await show(tester);
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    for (var i = 0; i < 30; i++) {
+      position.jumpTo(position.pixels + 20);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+
+    await react(2, ReactionKind.heart);
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 8; i++) {
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 600));
+      await tester.pumpAndSettle();
+    }
+
+    // Under the bar, with its day above it.
+    expect(tester.getTopLeft(find.text('oldest')).dy, lessThan(150));
+    await unmount(tester);
+  });
+
+  testWidgets('a read own message is read aloud with its time and reaction', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await add('seen', mine: true);
+    await (db.update(db.messages)).write(
+      MessagesCompanion(
+        readState: const Value(ReadState.readByContact),
+        readAt: Value(DateTime(2026, 6, 1, 8, 30)),
+      ),
+    );
+    await react(1, ReactionKind.heart);
+    await show(tester, signs: true);
+
+    expect(
+      find.bySemanticsLabel(RegExp(r'Read .*8:30.*, Reactions: heart$')),
+      findsOneWidget,
+    );
+    await unmount(tester);
+    semantics.dispose();
   });
 }
