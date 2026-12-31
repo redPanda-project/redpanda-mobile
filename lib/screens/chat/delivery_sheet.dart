@@ -14,10 +14,6 @@ String _statusLabel(Message msg, {required bool isOut, String? waiting}) {
   switch (msg.status) {
     case MessageStatus.sent:
       return 'Handed to the network, waiting for routing confirmation';
-    case MessageStatus.routed:
-      return "Stored in the recipient's mailbox";
-    case MessageStatus.delivered:
-      return "Delivered to the recipient's device";
     case MessageStatus.pending:
     case MessageStatus.failed:
       if (isOut) return 'Not sent: you are no longer in this group';

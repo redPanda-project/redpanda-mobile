@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/repositories/sign_repository.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -111,6 +112,20 @@ void main() {
     expect(await times(), (null, null));
   });
 
+  test('read before the confirmations: delivered when it was read, and no '
+      'time for the mailbox', () async {
+    await write(chat);
+    later();
+    // The read sign alone; the app stopped before what follows it.
+    await SignRepository(db).markReadByContact(chat, [id], at: now);
+    now = now.add(const Duration(hours: 1));
+    await routed(chat);
+    await confirmed(chat);
+    expect((await row()).status, MessageStatus.delivered);
+    expect((await row()).readAt, minute(1));
+    expect(await times(), (null, minute(1)));
+  });
+
   test('a message queued again loses the mailbox time', () async {
     await write(chat);
     await routed(chat);
@@ -166,6 +181,37 @@ void main() {
       expect(await times(), (minute(2), minute(4)));
     });
 
+    Future<void> carolLeaves() => (db.delete(
+      db.groupMembers,
+    )..where((m) => m.memberId.equals(carol))).go();
+
+    test('a repeated delivery after a member left gives no time', () async {
+      await write(groupId);
+      await routed(groupId, bob);
+      await routed(groupId, carol);
+      await confirmed(groupId, bob);
+      await carolLeaves();
+      now = now.add(const Duration(days: 2));
+
+      await confirmed(groupId, bob);
+
+      expect((await row()).status, MessageStatus.delivered);
+      expect(await times(), (minute(0), null));
+    });
+
+    test('a repeated mailbox confirmation after a member left gives no '
+        'time', () async {
+      await write(groupId);
+      await routed(groupId, bob);
+      await carolLeaves();
+      later();
+
+      await routed(groupId, bob);
+
+      expect((await row()).status, MessageStatus.routed);
+      expect(await times(), (null, null));
+    });
+
     test('in the mailbox only because the last one missing left: no '
         'time', () async {
       await write(groupId, sent: false);
@@ -176,9 +222,7 @@ void main() {
         writtenAt: now,
       );
       await confirmed(groupId, bob);
-      await (db.delete(
-        db.groupMembers,
-      )..where((m) => m.memberId.equals(carol))).go();
+      await carolLeaves();
 
       await outbox.runPass();
 

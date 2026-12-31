@@ -533,18 +533,16 @@ final readTicks = find.byWidgetPredicate(
   (w) => w is Text && (w.data?.startsWith('Read ') ?? false),
 );
 
-/// The Info sheet of the own read message [text]: a line for each state.
+/// The Info sheet of the own read message [text]. The mailbox line is not
+/// asked for: it is left out where that confirmation came late or never.
 Future<void> expectInfoOfRead(WidgetTester tester, String text) async {
-  // The quote of the answer says the same.
-  await tester.longPress(
-    find
-        .ancestor(of: find.text(text), matching: find.byType(MessageBubble))
-        .first,
-  );
+  // The quote of the answer says the same and comes first in the list, which
+  // runs from the newest.
+  await tester.longPress(find.text(text).last);
   await expectSign(tester, find.text('Info'));
   await pumpFor(tester, const Duration(seconds: 1));
   await tester.tap(find.text('Info'));
-  for (final label in ['Written', 'In the mailbox', 'Delivered', 'Read']) {
+  for (final label in ['Written', 'Delivered', 'Read']) {
     await expectSign(tester, find.text(label));
   }
   Navigator.of(tester.element(find.text('Written'))).pop();

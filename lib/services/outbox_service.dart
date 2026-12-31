@@ -1152,10 +1152,12 @@ class OutboxService {
         ownMemberId: group.myMemberId,
         delivered: false,
       );
+      // A repeated confirmation tells nothing new, so it gives no time.
       if (complete) {
         await _messages.markRoutedByNetworkId(
           update.channelId,
           update.messageIdHex,
+          timed: first,
         );
       }
       return;
@@ -1233,6 +1235,8 @@ class OutboxService {
     // also fires for messages we merely received; those rows are excluded
     // by markDeliveredByNetworkId (status `received`).
     final memberIdHex = update.memberIdHex;
+    // A repeated confirmation of a member gives no time.
+    var timed = true;
     if (memberIdHex != null) {
       final group = await _groups.getGroup(update.channelId);
       if (group == null) return false;
@@ -1258,6 +1262,7 @@ class OutboxService {
         delivered: true,
       );
       if (first) onSignOfLife(update.channelId, memberId: memberIdHex);
+      timed = first;
       final complete = await _groups.allMembersConfirmed(
         conversationId: update.channelId,
         messageId: update.messageIdHex,
@@ -1278,6 +1283,7 @@ class OutboxService {
     await _messages.markDeliveredByNetworkId(
       update.channelId,
       update.messageIdHex,
+      timed: timed,
     );
     if (first) {
       await _messages.noteHeard(update.channelId, '');
