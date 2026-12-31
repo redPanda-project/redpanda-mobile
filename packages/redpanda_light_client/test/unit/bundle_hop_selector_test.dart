@@ -175,6 +175,27 @@ void main() {
     expect(world.hops.hopFor('02' * 20), isNull);
   });
 
+  test(
+    'a node known from its bundle alone is one choice among others',
+    () async {
+      for (var i = 1; i <= 4; i++) {
+        await world.add(i);
+      }
+      // the fourth has no address and no row in the peer table
+      for (var i = 1; i <= 3; i++) {
+        world.repo.updatePeer('10.0.0.$i:1', nodeId: world.id(i));
+      }
+
+      var taken = 0;
+      for (var i = 0; i < 200; i++) {
+        if (world.idsOf(world.hops.selectPath()).contains(world.id(4))) taken++;
+      }
+
+      expect(taken, greaterThan(0));
+      expect(taken, lessThan(200));
+    },
+  );
+
   test('expired and policy-refused bundles give no hop', () async {
     await world.add(1, notAfter: _now + _day);
     await world.add(2);
