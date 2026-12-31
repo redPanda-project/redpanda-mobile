@@ -188,12 +188,13 @@ class SignRepository {
     return {for (final r in rows) r.conversationId};
   }
 
-  /// The contact read the own messages [messageIds]. Returns those which are
+  /// The contact read the own messages [messageIds], learnt [at]. Returns those which are
   /// not confirmed yet; ids of anything else do nothing.
   Future<List<String>> markReadByContact(
     String id,
-    Iterable<String> messageIds,
-  ) async {
+    Iterable<String> messageIds, {
+    required DateTime at,
+  }) async {
     Expression<bool> own($MessagesTable t) =>
         t.conversationId.equals(id) &
         t.messageId.isIn(messageIds) &
@@ -201,7 +202,10 @@ class SignRepository {
     await (_db.update(
       _db.messages,
     )..where((t) => own(t) & t.readState.equals(0))).write(
-      const MessagesCompanion(readState: Value(ReadState.readByContact)),
+      MessagesCompanion(
+        readState: const Value(ReadState.readByContact),
+        readAt: Value(at),
+      ),
     );
     final open =
         await (_db.select(_db.messages)..where(

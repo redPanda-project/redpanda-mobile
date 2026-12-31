@@ -74,6 +74,36 @@ void main() {
     expect(p.ben.service.hasTimer, isFalse);
   });
 
+  test('delivered and read count from the end of the transfer', () async {
+    final p = await silentPair();
+    await p.mia.sendPicture(small, '');
+    await route(p);
+    final id = (await only(p.mia)).messageId!;
+    await p.mia.outbox.onChannelAck(
+      ChannelAckUpdate(channelId: chat, messageIdHex: id),
+    );
+    await p.mia.db
+        .update(p.mia.db.messages)
+        .write(
+          MessagesCompanion(
+            readState: const Value(1),
+            readAt: Value(DateTime(2020)),
+            deliveredAt: Value(DateTime(2020)),
+          ),
+        );
+    await p.advance(minute);
+
+    final row = (await p.mia.sent).single;
+    await p.mia.report(report(row, PictureStanding.complete));
+    final done = await only(p.mia);
+    expect(done.deliveredAt!.isAfter(DateTime(2020)), isTrue);
+    expect(done.readAt, done.deliveredAt);
+
+    await p.advance(minute);
+    await p.mia.report(report(row, PictureStanding.complete));
+    expect((await only(p.mia)).deliveredAt, done.deliveredAt);
+  });
+
   test('a picture which answers a message says so to both sides', () async {
     final p = await Pair.create();
     await p.mia.service.send(chat, Uint8List(100), '', replyTo: 'ab' * 16);

@@ -243,7 +243,7 @@ void main() {
     await menu(tester, 'take me');
     await choose(tester, 'Info');
 
-    expect(find.textContaining('Sent: '), findsOneWidget);
+    expect(find.text('Sent'), findsOneWidget);
     await unmount(tester);
   });
 
