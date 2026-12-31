@@ -247,6 +247,34 @@ void main() {
       await unmount(tester);
     });
 
+    for (final fails in [false, true]) {
+      testWidgets('what is answered goes with the picture'
+          '${fails ? ' and comes back with it' : ''}', (tester) async {
+        if (fails) chat.sender.failure = StateError('full');
+        await chat.text('question', messageId: 'a' * 32);
+        await show(tester);
+        chat.picker.picked = jpeg;
+        await tester.longPress(find.text('question'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Reply'));
+        await tester.pumpAndSettle();
+        await choose(tester);
+        // Both are there.
+        expect(find.text('Reply to Mia'), findsOneWidget);
+        expect(find.bySemanticsLabel('Photo to send'), findsOneWidget);
+
+        await tester.tap(send);
+        await tester.pumpAndSettle();
+
+        expect(chat.sender.replies, fails ? isEmpty : ['a' * 32]);
+        expect(
+          find.text('Reply to Mia'),
+          fails ? findsOneWidget : findsNothing,
+        );
+        await unmount(tester);
+      });
+    }
+
     testWidgets('a cancelled second pick leaves the first one to be prepared', (
       tester,
     ) async {
@@ -533,6 +561,8 @@ void main() {
 
       await tester.longPress(find.text('Meet at 3?'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Info'));
+      await tester.pumpAndSettle();
 
       // Under the bubble and in the sheet.
       expect(find.text('Photo not delivered'), findsNWidgets(2));
@@ -561,6 +591,8 @@ void main() {
       await show(tester);
 
       await tester.longPress(find.text('newer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Info'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Send again now'));
       await tester.pumpAndSettle();
@@ -628,6 +660,8 @@ void main() {
       expect(find.text('Delivered'), findsOneWidget);
 
       await tester.longPress(find.text(waits));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Info'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Send again now'));
       await tester.pumpAndSettle();

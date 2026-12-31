@@ -74,6 +74,15 @@ void main() {
     expect(p.ben.service.hasTimer, isFalse);
   });
 
+  test('a picture which answers a message says so to both sides', () async {
+    final p = await Pair.create();
+    await p.mia.service.send(chat, Uint8List(100), '', replyTo: 'ab' * 16);
+    await p.advance(const Duration(seconds: 10));
+
+    expect((await only(p.mia)).replyTo, 'ab' * 16);
+    expect((await p.ben.rows()).single.replyTo, 'ab' * 16);
+  });
+
   test('typed errors: caption, size, no group, and nothing is left', () async {
     final p = await Pair.create();
     Future<void> rejects(
