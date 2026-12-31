@@ -12,10 +12,10 @@ class FirstContact extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
+    final colors = AppColors.welcomeOf(context);
     return PandaPage(
       notices: const [
-        HomeHeader(onBrand: true),
+        FirstContactHeader(),
         SafeArea(
           top: false,
           bottom: false,

@@ -74,7 +74,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           const SizedBox(height: 8),
           Text(
             'Your contacts see this name.',
-            style: TextStyle(fontSize: 14, color: AppColors.of(context).soft),
+            style: TextStyle(
+              fontSize: 14,
+              color: AppColors.welcomeOf(context).soft,
+            ),
           ),
           const SizedBox(height: 16),
           ValueListenableBuilder(

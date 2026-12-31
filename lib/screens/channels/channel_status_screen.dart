@@ -42,7 +42,7 @@ class ChannelStatusScreen extends ConsumerWidget {
       appBar: AppBar(
         toolbarHeight: twoLineToolbarHeight(context),
         title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Text(
               channel?.label ?? 'Chat',
@@ -364,10 +364,8 @@ class _HealthBanner extends StatelessWidget {
       ),
     };
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       decoration: BoxDecoration(
-        color: colors.tint,
-        borderRadius: BorderRadius.circular(22),
+        border: Border(bottom: BorderSide(color: colors.line, width: 0.5)),
       ),
       padding: const EdgeInsets.all(16),
       child: Column(

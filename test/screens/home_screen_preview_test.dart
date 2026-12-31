@@ -219,8 +219,9 @@ void main() {
   });
 
   for (final inset in [0.0, 34.0]) {
-    testWidgets('the last row keeps clear of the plus with a bottom '
-        'inset of $inset', (tester) async {
+    testWidgets('the last row ends above a bottom inset of $inset', (
+      tester,
+    ) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(400, 800);
       tester.view.padding = FakeViewPadding(bottom: inset);
@@ -231,16 +232,11 @@ void main() {
       }
 
       await pumpHome(tester);
-      await tester.drag(find.byType(ListView), const Offset(0, -3000));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -3000));
       await tester.pump();
 
-      final plus = find.byType(FloatingActionButton);
       final lastRow = find.byType(ChatRow).last;
-      expect(
-        tester.getTopLeft(plus).dy - tester.getBottomLeft(lastRow).dy,
-        inInclusiveRange(8, 60),
-      );
-      expect(tester.getBottomLeft(plus).dy, lessThanOrEqualTo(800 - inset));
+      expect(tester.getBottomLeft(lastRow).dy, closeTo(800 - inset, 2));
       await unmount(tester);
     });
   }

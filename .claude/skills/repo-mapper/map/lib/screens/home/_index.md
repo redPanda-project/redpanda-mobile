@@ -5,6 +5,6 @@
 ## Dateien
 
 * 📄 **home_screen.dart** — Haupt-Hub (`HomeScreen`, ConsumerWidget).
-  Zeigt Channel-Liste via `contactsProvider` als ListView mit Avataren.
-  Kopf `HomeHeader`, Plus-Knopf `NewChatButton`; ohne Chats `FirstContact`.
+  Zeigt Channel-Liste via `contactsProvider` als Slivers mit Avataren.
+  Leiste `HomeBar` mit Plus `NewChatButton`, großer Titel `HomeTitle` mit Verbindungszustand; ohne Chats `FirstContact`.
   Navigiert zu `/chat/:uuid`, `/channels/join`, `/channels/create`.

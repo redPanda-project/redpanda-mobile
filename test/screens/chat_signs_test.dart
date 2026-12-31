@@ -535,7 +535,17 @@ void main() {
       expect(icon.semanticLabel, 'Read');
       expect(icon.color, colors.read);
       final a = colors.read.computeLuminance() + 0.05;
-      final b = colors.mine.computeLuminance() + 0.05;
+      // The tick stands on a patch of the ground, not on the bubble itself.
+      final patch = tester.widget<DecoratedBox>(
+        find
+            .ancestor(
+              of: find.byIcon(Icons.done_all),
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
+      );
+      expect((patch.decoration as BoxDecoration).color, colors.bg);
+      final b = colors.bg.computeLuminance() + 0.05;
       expect(max(a, b) / min(a, b), greaterThanOrEqualTo(3));
       expect(find.bySemanticsLabel(RegExp('Read')), findsOneWidget);
 
@@ -565,7 +575,7 @@ void main() {
 
     final icon = tester.widget<Icon>(find.byIcon(Icons.done_all));
     expect(icon.semanticLabel, 'Delivered');
-    expect(icon.color, AppColors.light.ink);
+    expect(icon.color, AppColors.light.onMine);
     await unmount(tester);
   });
 

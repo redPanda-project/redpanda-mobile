@@ -525,7 +525,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         MediaQuery.paddingOf(context).top + ChatHeader.heightFor(textScaler);
 
     return Scaffold(
-      backgroundColor: AppColors.of(context).wall,
+      backgroundColor: AppColors.of(context).bg,
       appBar: ChatHeader(
         conversationId: id,
         name: group?.label ?? channel?.label ?? '',

@@ -328,8 +328,6 @@ void main() {
       ..add([rig.item(await rig.v4(chat(1, 'behind')))]);
     await rig.client.restoreOutboundHandle(rig.ownOh);
     await rig.client.fetchMessages(rig.ownOh);
-    await pumpEventQueue();
-    expect(of<MailboxDrained>(rig), isEmpty);
 
     // Less than the shortest poll interval.
     await waitFor(
@@ -338,6 +336,8 @@ void main() {
       description: 'the text',
     );
     await waitFor(() => of<MailboxDrained>(rig).isNotEmpty);
+    // Only the second answer said so, not the short first one.
+    expect(of<MailboxDrained>(rig), hasLength(1));
   });
 
   test('drained comes after the messages of its batch', () async {

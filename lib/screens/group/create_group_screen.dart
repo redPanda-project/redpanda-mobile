@@ -171,7 +171,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                     ),
                     if (invitable.isEmpty)
                       const Padding(
-                        padding: EdgeInsets.all(24),
+                        padding: EdgeInsets.all(16),
                         child: Text(
                           'No chats with a known mailbox yet — group '
                           'invites travel over existing 1:1 chats.',
@@ -181,7 +181,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
                     for (final channel in invitable)
                       CheckboxListTile(
                         contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 24,
+                          horizontal: 16,
                         ),
                         value: _selectedChannelIds.contains(channel.id),
                         secondary: ChatAvatar(
