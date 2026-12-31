@@ -43,16 +43,6 @@ class ReactionRepository {
           ))
           .getSingleOrNull();
 
-  /// The own reaction with the id [reactionId], null once it was replaced.
-  Future<ReactionRow?> own(String conversationId, String reactionId) =>
-      (_db.select(_db.reactions)..where(
-            (t) =>
-                t.conversationId.equals(conversationId) &
-                t.memberId.equals(ownReactor) &
-                t.reactionId.equals(reactionId),
-          ))
-          .getSingleOrNull();
-
   Future<void> write(ReactionRow row) =>
       _db.into(_db.reactions).insertOnConflictUpdate(row);
 

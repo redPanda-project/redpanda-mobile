@@ -4,6 +4,7 @@ import 'package:redpanda_light_client/src/generated/client/channel_message.pb.da
     as client_pb;
 
 /// What somebody says to a message; [none] takes it back.
+/// The app stores the index: only append.
 enum ReactionKind { none, thumbsUp, heart, laugh, surprised, sad, thanks }
 
 /// A reaction to one message. Never a chat message.

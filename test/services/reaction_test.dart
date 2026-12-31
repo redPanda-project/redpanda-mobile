@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value, driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
@@ -127,6 +129,74 @@ void main() {
     final third = (await _carriers(mia)).single;
     expect(third.retryCount, 0);
   });
+
+  test('replaced while being sent, it counts as tried', () async {
+    final sending = Completer<void>();
+    final release = Completer<void>();
+    w.duringSend = (_) {
+      w.duringSend = null;
+      sending.complete();
+      return release.future;
+    };
+    await mia.outbox.react(w.chat, _message, ReactionKind.heart);
+    await sending.future;
+
+    await mia.outbox.react(w.chat, _message, ReactionKind.sad);
+    expect((await _carriers(mia)).single.retryCount, 1);
+    release.complete();
+    await mia.outbox.settled;
+  });
+
+  test('a change does not wait behind a text for one who is gone', () async {
+    final g = await World.create(group: true);
+    final [me, present, gone] = g.sides;
+    await _have(me);
+    await _have(present);
+    gone.full = true;
+    await me.write('waiting');
+    await g.advance(const Duration(minutes: 5));
+    await _react(me, ReactionKind.heart);
+    await g.advance(const Duration(minutes: 5));
+
+    await _react(me, ReactionKind.sad);
+    await g.advance(const Duration(minutes: 5));
+
+    expect((await present.shown()).values, [ReactionKind.sad.index]);
+  });
+
+  for (final group in [false, true]) {
+    test('tapping on with nobody there ends at the bound, '
+        '${group ? 'group' : '1:1'}', () async {
+      final b = await World.create(group: group);
+      final me = b.sides.first;
+      await _have(me);
+      for (final other in b.sides.skip(1)) {
+        other.connected = false;
+      }
+      var taps = 0;
+      Future<void> tap() => me.outbox.react(
+        b.chat,
+        _message,
+        ReactionKind.values[1 + taps++ % 2],
+      );
+      // Each tap falls into the send of the one before.
+      b.duringSend = (_) async {
+        if (taps < 150) await tap();
+      };
+      while (taps < 150) {
+        await tap();
+        await me.outbox.settled;
+      }
+
+      // The first one was new.
+      expect(me.sends, maxUnconfirmedResends + 1);
+      final member = group ? b.sides.last.id : '';
+      expect(
+        await me.messages.resendCount(b.chat, member),
+        maxUnconfirmedResends,
+      );
+    });
+  }
 
   test('at the bound a replacement waits', () async {
     await _react(mia, ReactionKind.heart);

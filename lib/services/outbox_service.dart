@@ -173,6 +173,9 @@ class OutboxService {
   /// running pass.
   final Map<String, int> _noPlace = {};
 
+  /// The row being sent: its try is not noted in it yet.
+  int? _sending;
+
   /// Row ids the user asked to send again: not new messages.
   final Set<int> _asked = {};
 
@@ -406,7 +409,9 @@ class OutboxService {
       for (final old in await _messages.carriers(conversationId, targetId)) {
         tried |=
             old.status != MessageStatus.delivered &&
-            (old.retryCount != 0 || old.lastRetryAt != null);
+            (old.retryCount != 0 ||
+                old.lastRetryAt != null ||
+                old.id == _sending);
         await _discard(old);
       }
       // Newer than the last one, also with the clock set back.
@@ -474,10 +479,12 @@ class OutboxService {
 
   /// What the carrier [row] says. Without that it is removed.
   Future<ReactionRow?> _carried(Message row) => _messages.transaction(() async {
-    final reaction = await _reactions.own(
+    final own = await _reactions.find(
       row.conversationId,
-      row.messageId ?? '',
+      row.replyTo ?? '',
+      ownReactor,
     );
+    final reaction = own?.reactionId == row.messageId ? own : null;
     if (reaction == null) await _discard(row);
     return reaction;
   });
@@ -892,6 +899,34 @@ class OutboxService {
   /// Sends [planned] if there is something to do and the bound allows it;
   /// null if nothing was tried.
   Future<_Outcome?> _send(
+    Message planned,
+    GroupChannelRow? group, {
+    required resend.ResendBound bound,
+    required bool oneFree,
+    required Set<String> released,
+    required Set<String>? onlyMembers,
+    required bool forced,
+    void Function(Iterable<String> over)? onLimited,
+  }) async {
+    // Set before the row is read; passes never overlap.
+    _sending = planned.id;
+    try {
+      return await _sendRow(
+        planned,
+        group,
+        bound: bound,
+        oneFree: oneFree,
+        released: released,
+        onlyMembers: onlyMembers,
+        forced: forced,
+        onLimited: onLimited,
+      );
+    } finally {
+      _sending = null;
+    }
+  }
+
+  Future<_Outcome?> _sendRow(
     Message planned,
     GroupChannelRow? group, {
     required resend.ResendBound bound,

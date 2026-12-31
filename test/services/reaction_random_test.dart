@@ -24,6 +24,31 @@ void main() {
   }
 }
 
+/// With nothing arriving any more, every encryption is counted but the first
+/// one of a text or of a replaced confirmed reaction.
+Future<void> confirmationsStop(
+  World w,
+  Future<void> Function(Side) react,
+) async {
+  w
+    ..loss = 1
+    ..mail.clear();
+  for (final side in w.sides) {
+    side.connected = true;
+  }
+  final side = w.sides[w.random.nextInt(w.sides.length)];
+  final member = w.group ? w.sides.firstWhere((s) => s != side).id : '';
+  final counted = await side.messages.resendCount(w.chat, member);
+  final sends = side.sends;
+  for (var i = 0; i < 20; i++) {
+    await react(side);
+    await w.advance(const Duration(seconds: 5));
+  }
+  final after = await side.messages.resendCount(w.chat, member);
+  // Six texts and three messages said to.
+  expect(after - counted, greaterThanOrEqualTo(side.sends - sends - 9));
+}
+
 Future<void> run(int seed, {required bool group}) async {
   final w = await World.create(seed: seed, group: group);
   final r = w.random;
@@ -45,6 +70,10 @@ Future<void> run(int seed, {required bool group}) async {
       ReactionKind.values[1 + r.nextInt(3)],
     );
   }
+
+  w.duringSend = (side) async {
+    if (r.nextInt(4) == 0) await react(side);
+  };
 
   var written = 1;
   for (var step = 0; step < 40; step++) {
@@ -72,7 +101,10 @@ Future<void> run(int seed, {required bool group}) async {
     await w.advance(Duration(seconds: r.nextInt(r.nextInt(8) == 0 ? 900 : 60)));
   }
 
+  await confirmationsStop(w, react);
+
   // Everything works again.
+  w.duringSend = null;
   w
     ..loss = 0
     ..twice = 0

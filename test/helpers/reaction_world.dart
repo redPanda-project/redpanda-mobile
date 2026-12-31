@@ -30,18 +30,25 @@ class WorldClient extends FakeRedPandaClient {
     Set<String>? onlyMemberIds,
   }) async {
     if (!side.connected) throw StateError('offline');
+    side.sends++;
+    // Sending takes a while; taps go on meanwhile.
+    await side.world.duringSend?.call(side);
     final world = side.world;
     final id = messageId!;
     for (final to in world.sides) {
       if (to == side || !(onlyMemberIds?.contains(to.id) ?? true)) continue;
-      world.post(to, () => to.receive(side, id, body, sentAtMs));
+      if (!to.full) {
+        world.post(to, () => to.receive(side, id, body, sentAtMs));
+      }
       world.post(
         side,
         () => side.outbox.onRoutingAck(
           RoutingAckUpdate.ack(
             channelId: world.chat,
             messageIdHex: id,
-            status: RoutingAck.statusStored,
+            status: to.full
+                ? RoutingAck.statusMailboxFull
+                : RoutingAck.statusStored,
             latencyMs: 0,
             memberIdHex: world.group ? to.id : null,
           ),
@@ -67,6 +74,10 @@ class Side {
   late MessageSyncService sync;
   Duration skew = Duration.zero;
   bool connected = true;
+
+  /// Its mailbox takes nothing.
+  bool full = false;
+  int sends = 0;
 
   DateTime get wall => world.base.add(world.time + skew);
 
@@ -148,6 +159,7 @@ class World {
   final base = DateTime(2030);
   Duration time = Duration.zero;
   final sides = <Side>[];
+  Future<void> Function(Side)? duringSend;
   final mail = <(Duration, Side, Future<void> Function())>[];
   double loss = 0;
   double twice = 0;
