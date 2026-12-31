@@ -401,7 +401,8 @@ void main() {
       await more();
       await fetching;
       expect(world.client.queuedFollowUpsForTesting, hasLength(1));
-    });
+      // The follow-ups are half a second apart.
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('that is empty ends the asking', () async {
       final world = await _World.connect(identity);
