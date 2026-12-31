@@ -533,6 +533,24 @@ final readTicks = find.byWidgetPredicate(
   (w) => w is Text && (w.data?.startsWith('Read ') ?? false),
 );
 
+/// The Info sheet of the own read message [text]: a line for each state.
+Future<void> expectInfoOfRead(WidgetTester tester, String text) async {
+  // The quote of the answer says the same.
+  await tester.longPress(
+    find
+        .ancestor(of: find.text(text), matching: find.byType(MessageBubble))
+        .first,
+  );
+  await expectSign(tester, find.text('Info'));
+  await pumpFor(tester, const Duration(seconds: 1));
+  await tester.tap(find.text('Info'));
+  for (final label in ['Written', 'In the mailbox', 'Delivered', 'Read']) {
+    await expectSign(tester, find.text(label));
+  }
+  Navigator.of(tester.element(find.text('Written'))).pop();
+  await pumpFor(tester, const Duration(seconds: 1));
+}
+
 /// Leaves the app, or comes back to it, as far as the app can tell.
 Future<void> setAppVisible(WidgetTester tester, bool visible) async {
   for (final state in [
@@ -744,6 +762,7 @@ Future<void> runAlice(WidgetTester tester) async {
   // Both have the chat open; then Bob leaves the app for a moment.
   await expectSign(tester, find.text('Online'));
   await expectSign(tester, readTicks);
+  await expectInfoOfRead(tester, s1Message);
   await expectKv(tester, 'bob_online');
   await kvPut('alice_signs', '1');
   await expectSign(tester, find.textContaining('Last online'));

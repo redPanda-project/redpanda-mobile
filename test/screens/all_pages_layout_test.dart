@@ -84,6 +84,7 @@ Future<void> _seed(AppDatabase db) async {
           status: MessageStatus.routed,
           type: 0,
           direction: const Value(MessageDirection.outgoing),
+          routedAt: Value(DateTime(2026, 6, 1, 18, 1)),
           messageId: Value('ab' * 16),
         ),
       );
@@ -139,8 +140,8 @@ final _pages = <_Page>[
     'message details',
     '/chat/mia',
     [find.text('see you')],
-    find.textContaining('Sent: '),
-    find.textContaining('Sent: '),
+    find.text('Written'),
+    find.text('Written'),
   ),
   (
     // Opened with a long press.

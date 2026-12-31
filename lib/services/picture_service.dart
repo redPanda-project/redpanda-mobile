@@ -388,6 +388,7 @@ class PictureService {
           case PictureStanding.complete:
             if (row.state != SendState.complete) {
               await _end(row, SendState.complete);
+              await _messages.restampPicture(chat, row.messageId);
               await _store.progress(chat);
             }
           case PictureStanding.refused:

@@ -729,7 +729,7 @@ void main() {
       await tester.tap(find.byType(PictureBox));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Sent: '), findsOneWidget);
+      expect(find.text('Sent'), findsOneWidget);
       expect(find.byType(InteractiveViewer), findsNothing);
       await unmount(tester);
     });
@@ -799,7 +799,7 @@ void main() {
 
       await tester.tap(find.text('Info'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Sent: '), findsOneWidget);
+      expect(find.text('Sent'), findsOneWidget);
       await unmount(tester);
     });
   });

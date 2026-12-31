@@ -405,7 +405,7 @@ class SignService {
         unconfirmed = [
           for (final messageId in await _store.markReadByContact(id, [
             for (final read in sign.read) HEX.encode(read),
-          ]))
+          ], at: _now()))
             if (await _messages.isUnconfirmed(id, messageId)) messageId,
         ];
         proof = proof || unconfirmed.isNotEmpty;

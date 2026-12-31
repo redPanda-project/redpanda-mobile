@@ -6,7 +6,6 @@ import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/screens/chat/message_bubble.dart';
 import 'package:redpanda/screens/home/chat_time.dart';
 import 'package:redpanda/services/outbox_service.dart';
-import 'package:redpanda/shared/app_theme.dart';
 
 /// Human-readable delivery state; [waiting] is what the chat says under a
 /// waiting message.
@@ -32,9 +31,11 @@ String _statusLabel(Message msg, {required bool isOut, String? waiting}) {
   }
 }
 
-/// Bottom sheet of a message. An own one: delivery state, attempts, next
-/// automatic retry, and "send again" for messages the queue has not confirmed
-/// yet. An incoming one: when it was sent and when it arrived.
+/// Bottom sheet of a message. An own one: when it was written and when it
+/// reached each state it shows; while it is on its way also the state in
+/// words, attempts, next automatic retry and "send again". An incoming one:
+/// when it was sent and when it arrived. [msg] is the message as the bubble
+/// shows it; [now] says which day is today.
 void showDeliveryDetails(
   BuildContext context,
   Message msg, {
@@ -44,6 +45,7 @@ void showDeliveryDetails(
   bool read = false,
   bool retry = true,
   bool photoLost = false,
+  DateTime? now,
 }) {
   final incoming = msg.direction == MessageDirection.incoming;
   final canRetry =
@@ -59,19 +61,35 @@ void showDeliveryDetails(
   String when(DateTime time) {
     final day = chatDayLabel(
       time,
-      DateTime.now(),
+      now ?? DateTime.now(),
       monthDay: localizations.formatShortMonthDay,
       date: localizations.formatShortDate,
     );
     return '$day, ${clockTime(context, time)}';
   }
 
+  final routed = msg.status == MessageStatus.routed;
+  final delivered = msg.status == MessageStatus.delivered;
+  // Read includes delivered, also before the confirmation is here.
+  final arrived = read || delivered;
+  // A time or nothing: none is guessed for a state.
+  Widget pair(String label, DateTime? time) => MergeSemantics(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      // The time goes to a line of its own where both do not fit.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        spacing: 16,
+        children: [Text(label), if (time != null) Text(when(time))],
+      ),
+    ),
+  );
+  // The lines below say it for a message which got somewhere.
+  final headline = !incoming && (waiting != null || !(routed || arrived));
   final mark = waiting != null
       ? null
       : photoLost
       ? photoLostMark
-      : read
-      ? readMark
       : statusMark(msg.status);
 
   showModalBottomSheet<void>(
@@ -84,25 +102,17 @@ void showDeliveryDetails(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!incoming) ...[
+            if (headline) ...[
               Row(
                 children: [
                   if (mark != null) ...[
-                    ExcludeSemantics(
-                      child: Icon(
-                        mark.icon,
-                        size: 18,
-                        color: read ? AppColors.of(sheetContext).read : null,
-                      ),
-                    ),
+                    ExcludeSemantics(child: Icon(mark.icon, size: 18)),
                     const SizedBox(width: 8),
                   ],
                   Expanded(
                     child: Text(
                       photoLost
                           ? photoLostMark.label
-                          : read
-                          ? 'Read'
                           : _statusLabel(msg, isOut: isOut, waiting: waiting),
                       style: Theme.of(sheetContext).textTheme.titleSmall,
                     ),
@@ -111,17 +121,29 @@ void showDeliveryDetails(
               ),
               const SizedBox(height: 12),
             ],
-            Text('Sent: ${when(msg.timestamp)}'),
-            if (incoming && msg.arrivedAt != null)
-              Text('Arrived: ${when(msg.arrivedAt!)}'),
-            if (msg.retryCount > 0) Text('Attempts: ${msg.retryCount + 1}'),
-            if (msg.lastRetryAt != null)
-              Text('Last attempt: ${when(msg.lastRetryAt!)}'),
-            if (nextAttempt != null)
-              Text(
-                'Next automatic attempt: '
-                '${nextAttempt.isBefore(DateTime.now()) ? 'due now' : when(nextAttempt)}',
-              ),
+            if (incoming) ...[
+              pair('Sent', msg.timestamp),
+              if (msg.arrivedAt != null) pair('Arrived', msg.arrivedAt),
+            ] else ...[
+              pair('Written', msg.timestamp),
+              // Left out where the message was delivered without word from
+              // the mailbox.
+              if (routed && !read ||
+                  msg.routedAt != null && (routed || arrived))
+                pair('In the mailbox', msg.routedAt),
+              if (delivered) pair('Delivered', msg.deliveredAt),
+              if (read) pair('Read', msg.readAt),
+            ],
+            if (!arrived) ...[
+              if (msg.retryCount > 0) Text('Attempts: ${msg.retryCount + 1}'),
+              if (msg.lastRetryAt != null)
+                Text('Last attempt: ${when(msg.lastRetryAt!)}'),
+              if (nextAttempt != null)
+                Text(
+                  'Next automatic attempt: '
+                  '${nextAttempt.isBefore(DateTime.now()) ? 'due now' : when(nextAttempt)}',
+                ),
+            ],
             if (canRetry) ...[
               const SizedBox(height: 12),
               FilledButton.icon(

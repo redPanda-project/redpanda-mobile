@@ -826,7 +826,12 @@ class OutboxService {
           if (recipients.isEmpty) {
             await _messages.markFinal(current.id, 0);
           } else {
-            await _messages.markRoutedByNetworkId(conversationId, messageId);
+            // The last one missing is gone: no mailbox took anything now.
+            await _messages.markRoutedByNetworkId(
+              conversationId,
+              messageId,
+              timed: false,
+            );
           }
         }
         return null;

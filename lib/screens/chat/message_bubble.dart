@@ -120,7 +120,17 @@ class MessageBubble extends StatelessWidget {
         : statusMark(message.status);
     final failed = mark?.icon == Icons.error_outline;
     final time = clockTime(context, message.timestamp);
+    // When the contact read it, with the date if that was another day. Where
+    // that is not known, the time of the message stands there.
+    final readAt = read ? message.readAt : null;
+    final readTime = readAt == null
+        ? time
+        : DateUtils.isSameDay(readAt, message.timestamp)
+        ? clockTime(context, readAt)
+        : '${MaterialLocalizations.of(context).formatShortMonthDay(readAt)}, '
+              '${clockTime(context, readAt)}';
     final state = !isMine ? null : waiting ?? mark?.label;
+    final spoken = readAt == null || mark == null ? state : '$state $readTime';
     final meta = TextStyle(
       fontSize: 13,
       color: failed ? colors.warn : colors.soft,
@@ -249,7 +259,7 @@ class MessageBubble extends StatelessWidget {
                               ],
                               Flexible(
                                 child: Text(
-                                  read ? '${mark!.label} $time' : state,
+                                  read ? '${mark!.label} $readTime' : state,
                                   textAlign: TextAlign.end,
                                   style: meta,
                                 ),
@@ -266,7 +276,7 @@ class MessageBubble extends StatelessWidget {
                 right: 0,
                 bottom: 0,
                 child: Semantics(
-                  label: state == null ? time : '$time, $state',
+                  label: spoken == null ? time : '$time, $spoken',
                   child: const SizedBox.square(dimension: 1),
                 ),
               ),

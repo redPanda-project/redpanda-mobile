@@ -843,6 +843,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     read: read,
                     retry: retry,
                     photoLost: photoLost,
+                    now: ref.read(chatClockProvider)(),
                   );
                   final picture = msg.type == MessageType.picture && oneToOne
                       ? PictureShown.of(
