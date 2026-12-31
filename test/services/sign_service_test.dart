@@ -275,6 +275,44 @@ void main() {
     expect((await w.mia.presence).online, isFalse);
   });
 
+  /// Mia asks and Ben answers; the answer is held back on its way, Ben leaves
+  /// and Mia learns of that first.
+  Future<(World, SignMail)> lateAnswer() async {
+    final w = await World.create();
+    await w.ben.service.appVisible(true);
+    await w.mia.show();
+    await w.advance(const Duration(milliseconds: 1500));
+    final answer = w.mail.whereType<SignMail>().single;
+    w.mail.remove(answer);
+    await w.ben.service.appVisible(false);
+    await w.advance(s(3));
+    expect(w.ben.sent.last.presence, SignPresence.gone);
+    return (w, answer);
+  }
+
+  test('a "here" which arrives after the "gone" sent later does not show '
+      'online', () async {
+    final (w, answer) = await lateAnswer();
+
+    await w.mia.receive(answer);
+    await w.settle();
+
+    expect((await w.mia.presence).online, isFalse);
+  });
+
+  test('a contact whose clock was set back after leaving shows online '
+      'again', () async {
+    final (w, _) = await lateAnswer();
+    w.ben.skew = const Duration(minutes: -10);
+    await w.ben.service.appVisible(true);
+    await w.mia.service.chatHidden(chat);
+    await w.advance(s(30));
+    await w.mia.service.chatShown(chat);
+    await w.advance(s(5));
+
+    expect((await w.mia.presence).online, isTrue);
+  });
+
   test('an answer from before a restart does not show online', () async {
     final w = await World.create();
     await w.ben.service.appVisible(true);

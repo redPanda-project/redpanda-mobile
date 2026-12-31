@@ -45,6 +45,9 @@ class _Contact {
   final Map<String, Duration> recent = {};
 
   Duration? onlineUntil;
+
+  /// The sender's time of their newest "gone".
+  int? goneAt;
   Duration? answerAt;
   Duration? answeredAt;
   Duration? announceAt;
@@ -463,22 +466,36 @@ class SignService {
         await _messages.noteHeard(id, '');
         _outbox.onSignOfLife(id);
       }
-      unawaited(_run(() => _received(id, sign, presence)));
+      unawaited(_run(() => _received(id, sign, presence, update.sentAtMs)));
     };
   }
 
-  Future<void> _received(String id, Sign sign, SignPresence presence) async {
+  Future<void> _received(
+    String id,
+    Sign sign,
+    SignPresence presence,
+    int sentAtMs,
+  ) async {
     final c = _contact(id);
     final now = _elapsed();
     if (presence == SignPresence.gone) {
-      c.onlineUntil = null;
+      c
+        ..onlineUntil = null
+        ..goneAt = max(c.goneAt ?? sentAtMs, sentAtMs);
     } else if (presence == SignPresence.here) {
       c.hereAt = now;
       c.recent.removeWhere((_, at) => now - at > onlineFor);
       final named = sign.lastSeen;
       if (named != null && c.recent.containsKey(HEX.encode(named))) {
+        // Sent before the newest "gone" and arrived after it. One older by
+        // more than [onlineFor] comes from a clock which was set back.
+        final gone = c.goneAt;
+        if (gone == null ||
+            sentAtMs > gone ||
+            gone - sentAtMs > onlineFor.inMilliseconds) {
+          c.onlineUntil = now + onlineFor;
+        }
         c
-          ..onlineUntil = now + onlineFor
           ..open = false
           ..missed = 0
           ..quiet = false
