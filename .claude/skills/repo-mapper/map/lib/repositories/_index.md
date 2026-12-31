@@ -17,3 +17,4 @@
 * 📄 **outbound_handle_repository.dart** — `OutboundHandleRepository`: eigene OH-Registrierungen je Kanal.
 * 📄 **sign_repository.dart** — `SignRepository`, `SignMemory`, `ReadState`: `contact_signs` und `messages.read_state`.
 * 📄 **chat_light_repository.dart** — `chatLightsProvider`: Palette des Lichts je Chat, eine Abfrage für alle.
+* 📄 **reaction_repository.dart** — `ReactionRepository`: `reactions`, die neueste Reaktion je Person und Nachricht.
