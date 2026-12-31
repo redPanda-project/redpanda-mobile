@@ -55,6 +55,9 @@ import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'package:redpanda_light_client/src/domain/sign_received.dart';
+import 'package:redpanda_light_client/src/domain/picture_reference.dart';
+import 'package:redpanda_light_client/src/domain/picture_updates.dart';
+import 'package:redpanda_light_client/src/crypto/picture_pieces.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/garlic/ack_tag_store.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
@@ -260,9 +263,14 @@ class RedPandaLightClient implements RedPandaClient {
   static const int fetchBatchLimit = 50;
   static const int reducedFetchBatchLimit = 5;
 
-  /// Follow-up fetches of one mailbox in a row (protocol 24); after that the
-  /// regular poll asks on.
-  static const int maxFetchFollowUps = 32;
+  /// A protocol-23 answer above this may have been cut: the node fills one up
+  /// to 128 KiB with items of up to 64 KiB each. Below the half by the room
+  /// for the fields of an item.
+  static const int cutFetchAnswerBytes = 63 * 1024;
+
+  /// Follow-up fetches of one mailbox in a row, enough for a full one; after
+  /// that the regular poll asks on.
+  static const int maxFetchFollowUps = 64;
 
   /// What the fetches so far tell about each own mailbox; goes with it.
   final Expando<_MailboxFetches> _mailboxFetches = Expando();
@@ -3613,6 +3621,11 @@ class RedPandaLightClient implements RedPandaClient {
     Set<String>? onlyMemberIds,
   }) async {
     final group = _groups[conversationId];
+    // Pictures are for 1:1 chats, and only a readable one is sent on.
+    if (body.picture != null &&
+        (group != null || body.picture is! ShownPicture)) {
+      throw DepositException(DepositStatus.badRequest);
+    }
     if (group != null) {
       return _sendToGroup(
         group,
@@ -3707,6 +3720,7 @@ class RedPandaLightClient implements RedPandaClient {
           messageId: messageIdBytes,
           timestampMs: timestampMs,
           content: body.text,
+          picture: body.picture,
           replyPath: reply?.serialize(),
           senderName: name,
         );
@@ -7870,13 +7884,22 @@ class RedPandaLightClient implements RedPandaClient {
       return [];
     }
 
-    // Whether more is likely waiting. A protocol-24 node also cuts an answer
-    // by length, so it is asked until one is empty; the cursor has to rise,
-    // or the same items would be asked for again and again. Else: a full
-    // reduced batch.
+    // Whether more is likely waiting. A node also cuts an answer by length. A
+    // protocol-24 node is asked until an answer is empty. Else: a full batch,
+    // or an answer of large items, which may have been cut. Except for a full
+    // reduced batch the cursor has to rise, or the same items would be asked
+    // for again and again.
+    final cut = responseBytes.length > cutFetchAnswerBytes;
+    final rises = response.nextCursor > request.cursor;
     final more = activePeer.protocol24
-        ? response.items.isNotEmpty && response.nextCursor > request.cursor
-        : limit < fetchBatchLimit && response.items.length >= limit;
+        ? response.items.isNotEmpty && rises
+        : response.items.length >= limit &&
+                  (limit < fetchBatchLimit || rises) ||
+              cut && rises;
+    // The answer itself says that nothing more waits.
+    final drained = activePeer.protocol24
+        ? response.items.isEmpty
+        : response.items.length < limit && !cut;
     // The node answered OK — the mailbox was checked, regardless of whether
     // the items can be decrypted below.
     _emitFetchStatus(oh, true);
@@ -7947,9 +7970,7 @@ class RedPandaLightClient implements RedPandaClient {
     oh.lastCursor = fetchedTo;
 
     // Only here: without a key nothing would be read.
-    if (!activePeer.protocol24) {
-      if (more) _fetchSoon(oh);
-    } else if (!more) {
+    if (!more) {
       state.followUps = 0;
     } else if (state.followUps < maxFetchFollowUps) {
       state.followUps++;
@@ -7980,6 +8001,7 @@ class RedPandaLightClient implements RedPandaClient {
         itemCount: response.items.length,
         overflow: response.mailboxOverflow,
         previousCursor: previousCursor,
+        drainedAtMs: drained ? fetchStarted.millisecondsSinceEpoch : null,
       );
       final total = sinceStart();
       if (response.items.isNotEmpty || total > const Duration(seconds: 3)) {
@@ -8001,6 +8023,9 @@ class RedPandaLightClient implements RedPandaClient {
     // Nothing of a batch which was not stored counts as received.
     return gone() || _batches.isBlocked(oh.channelId) ? [] : run.messages;
   }
+
+  /// A larger item with the version byte of a picture piece is dropped.
+  static const int maxPictureItemBytes = 2048;
 
   /// Applies one mail item of a fetch.
   Future<void> _processItem(
@@ -8024,6 +8049,27 @@ class RedPandaLightClient implements RedPandaClient {
       // spec MS05, Decision 5 — the server-side dedup only covers 5-minute
       // replays).
       final viaSessionTag = item.sessionTag.isNotEmpty;
+      // A picture piece stays sealed: the app holds the key of the picture.
+      // Pieces go forward only, so a tagged item is none.
+      if (!viaSessionTag &&
+          item.payload.isNotEmpty &&
+          item.payload[0] == PicturePieces.version) {
+        diag.kind = 'picture-piece';
+        if (group != null || item.payload.length > maxPictureItemBytes) {
+          run.piecesDropped++;
+          diag.drop(group != null ? 'picture_in_group' : 'picture_oversize');
+          return;
+        }
+        run.pieces++;
+        _emitState(
+          PicturePieceReceived(
+            conversationId: oh.channelId!,
+            bytes: Uint8List.fromList(item.payload),
+          ),
+        );
+        diag.accept();
+        return;
+      }
       final String? tagHex;
       if (viaSessionTag) {
         tagHex = _hexEncode(item.sessionTag);
@@ -8221,6 +8267,21 @@ class RedPandaLightClient implements RedPandaClient {
           diag.accept();
           return;
         }
+        // A picture report: never a chat message, never channel-ACKed, and
+        // to be asked before the Channel-ACK it looks like.
+        if (channelMessage.isPictureReport) {
+          diag
+            ..kind = 'picture-report'
+            ..msg = _hexEncode(channelMessage.messageId);
+          _emitState(
+            PictureReportReceived(
+              conversationId: oh.channelId!,
+              report: channelMessage.pictureReport!,
+            ),
+          );
+          diag.accept();
+          return;
+        }
         // MS06: a Channel-ACK confirms the partner received our message —
         // surface it as a status update, never as a chat message.
         if (channelMessage.isChannelAck) {
@@ -8245,14 +8306,6 @@ class RedPandaLightClient implements RedPandaClient {
               messageIdHex: _hexEncode(channelMessage.ackMessageId!),
             ),
           );
-          diag.accept();
-          return;
-        }
-        // A picture report is nothing to show and is not acknowledged.
-        if (channelMessage.isPictureReport) {
-          diag
-            ..kind = 'picture-report'
-            ..msg = _hexEncode(channelMessage.messageId);
           diag.accept();
           return;
         }
@@ -8294,7 +8347,11 @@ class RedPandaLightClient implements RedPandaClient {
     bool viaSessionTag = false,
   }) => DecryptedMessage(
     id: _hexEncode(message.messageId),
-    body: MessageBody(text: message.content),
+    body: MessageBody(
+      text: message.content,
+      // 1:1 only: a member of a group has no say about pictures.
+      picture: senderMemberIdHex == null ? message.picture : null,
+    ),
     sentAtMs: message.timestampMs,
     channelId: channelId,
     senderMemberIdHex: senderMemberIdHex,
@@ -8311,6 +8368,7 @@ class RedPandaLightClient implements RedPandaClient {
     required int itemCount,
     required bool overflow,
     required int previousCursor,
+    required int? drainedAtMs,
   }) {
     final group = run.group;
     // The group or channel may have been removed while its items were
@@ -8324,7 +8382,13 @@ class RedPandaLightClient implements RedPandaClient {
       _emitState(ContactNameUpdate(channelId: oh.channelId!, name: name));
     }
     // After the ratchet state: the receiver reads the binding from it.
-    if (run.pairings.isNotEmpty) _notePollActivity();
+    if (run.pairings.isNotEmpty || run.pieces > 0) _notePollActivity();
+    if (run.pieces > 0 || run.piecesDropped > 0) {
+      RpLog.info(
+        'RedPandaLightClient: ${run.pieces} picture piece(s) fetched, '
+        '${run.piecesDropped} dropped',
+      );
+    }
     run.pairings.forEach(_emitState);
     if (run.garlicStateChanged) {
       _emitGarlicSession(oh.channelId!);
@@ -8403,6 +8467,21 @@ class RedPandaLightClient implements RedPandaClient {
     // With an app they are part of the batch; else who asked for the fetch
     // hands them on.
     if (_batches.enabled) run.messages.forEach(_emitState);
+
+    if (drainedAtMs != null && group == null) {
+      final drained = MailboxDrained(
+        conversationId: oh.channelId!,
+        ohId: oh.ohId,
+        askedAtMs: drainedAtMs,
+      );
+      // After the items in their batch. An empty answer has nothing to be
+      // stored first: it opens no batch and waits for none.
+      if (itemCount > 0) {
+        _emitState(drained);
+      } else if (!_stateController.isClosed) {
+        _stateController.add(drained);
+      }
+    }
     batch == null ? confirm(const {}) : batch.onStored(confirm);
   }
 
@@ -8638,15 +8717,112 @@ class RedPandaLightClient implements RedPandaClient {
     Sign sign, {
     required bool otherMailbox,
     DateTime? deadline,
-  }) async {
-    final latest = deadline ?? _now().add(signDeadline);
-    var encrypted = false;
-    SignSendException failed(String why) => SignSendException(
+  }) => _sendQuiet(
+    conversationId,
+    deadline: deadline,
+    failure: (why, encrypted) => SignSendException(
       conversationId,
       why,
       encrypted: encrypted,
       blocked: _batches.isBlocked(conversationId),
+    ),
+    // The usual mailbox, or with [otherMailbox] the next known one.
+    mailbox: () {
+      var ohId = _channelCounterpartOhIds[conversationId];
+      var endpoint = _channelCounterpartOhEndpoints[conversationId];
+      var atHost = _primaryEndsAtHost(conversationId);
+      if (otherMailbox) {
+        final usual = ohId == null ? null : _hexEncode(ohId);
+        final other = _partnerMailboxes(
+          conversationId,
+        ).where((t) => _hexEncode(t.ohId) != usual).firstOrNull;
+        if (other != null) {
+          ohId = other.ohId;
+          endpoint = other.endpoint;
+          atHost = _endsAtHost(other);
+        }
+      }
+      return (ohId: ohId, endpoint: endpoint, atHost: atHost);
+    },
+    message: (id, timestampMs) => ChannelMessage(
+      messageId: id,
+      timestampMs: timestampMs,
+      content: '',
+      ackMessageId: id,
+      sign: sign,
+    ),
+    // The other side is asked for an answer: fetch at the fast pace.
+    answerExpected: sign.ask,
+    diagKind: 'sign',
+  );
+
+  @override
+  Future<void> sendPictureReport(
+    String conversationId,
+    PictureReport report, {
+    required int turn,
+    DateTime? deadline,
+  }) async {
+    PictureReportSendException failed(String why, bool encrypted) =>
+        PictureReportSendException(
+          conversationId,
+          why,
+          encrypted: encrypted,
+          blocked: _batches.isBlocked(conversationId),
+        );
+    if (report.fault != null) throw failed('not a report to send', false);
+    await _sendQuiet(
+      conversationId,
+      deadline: deadline,
+      failure: failed,
+      // One after the other, so that a dead mailbox does not get them all.
+      mailbox: () {
+        final targets = _partnerMailboxes(conversationId);
+        if (targets.isEmpty) return (ohId: null, endpoint: null, atHost: false);
+        final target = targets[turn % targets.length];
+        return (
+          ohId: target.ohId,
+          endpoint: target.endpoint,
+          atHost: _endsAtHost(target),
+        );
+      },
+      // Its own id as the acknowledged one: an app without pictures takes it
+      // for a receipt of nothing, not for an empty message.
+      message: (id, timestampMs) => ChannelMessage(
+        messageId: id,
+        timestampMs: timestampMs,
+        content: '',
+        ackMessageId: id,
+        pictureReport: report,
+      ),
+      // Pieces may be asked for.
+      answerExpected: true,
+      diagKind: 'picture-report',
     );
+  }
+
+  List<_CounterpartOh> _partnerMailboxes(String channelId) =>
+      _channelCounterpartOhSet[channelId]
+          ?.where((t) => t.ohId.length == GarlicHop.nodeIdLength)
+          .toList(growable: false) ??
+      const [];
+
+  /// Sends what is no chat message to one mailbox of the contact: no routing
+  /// ACK, no reply path. Returns the message id (hex). Throws what [failure]
+  /// makes, which is told whether the ratchet has moved.
+  Future<String> _sendQuiet(
+    String conversationId, {
+    required DateTime? deadline,
+    required QuietSendException Function(String why, bool encrypted) failure,
+    required ({List<int>? ohId, String? endpoint, bool atHost}) Function()
+    mailbox,
+    required ChannelMessage Function(Uint8List id, int timestampMs) message,
+    required bool answerExpected,
+    required String diagKind,
+  }) async {
+    final latest = deadline ?? _now().add(signDeadline);
+    var encrypted = false;
+    QuietSendException failed(String why) => failure(why, encrypted);
     try {
       final sessionFuture = _ratchetSessions[conversationId];
       if (sessionFuture == null) throw failed('no keys');
@@ -8654,25 +8830,7 @@ class RedPandaLightClient implements RedPandaClient {
       final activePeer = _sendablePeers.firstOrNull;
       if (activePeer == null) throw failed('no active peer');
 
-      // The usual mailbox, or with [otherMailbox] the next known one.
-      var ohId = _channelCounterpartOhIds[conversationId];
-      var endpoint = _channelCounterpartOhEndpoints[conversationId];
-      var atHost = _primaryEndsAtHost(conversationId);
-      if (otherMailbox) {
-        final usual = ohId == null ? null : _hexEncode(ohId);
-        final other = _channelCounterpartOhSet[conversationId]
-            ?.where(
-              (t) =>
-                  t.ohId.length == GarlicHop.nodeIdLength &&
-                  _hexEncode(t.ohId) != usual,
-            )
-            .firstOrNull;
-        if (other != null) {
-          ohId = other.ohId;
-          endpoint = other.endpoint;
-          atHost = _endsAtHost(other);
-        }
-      }
+      final (:ohId, :endpoint, :atHost) = mailbox();
       if (ohId == null || ohId.length != GarlicHop.nodeIdLength) {
         throw failed('no mailbox');
       }
@@ -8685,13 +8843,7 @@ class RedPandaLightClient implements RedPandaClient {
       if (route == null) throw failed('no route');
 
       final id = crypto.random.bytes(Sign.idLength);
-      final message = ChannelMessage(
-        messageId: id,
-        timestampMs: _now().millisecondsSinceEpoch,
-        content: '',
-        ackMessageId: id,
-        sign: sign,
-      );
+      final outgoing = message(id, _now().millisecondsSinceEpoch);
       final session = await sessionFuture;
       final payload = await _batches.whenStored(conversationId, () {
         if (_unregistrations[conversationId] != removals) {
@@ -8701,7 +8853,7 @@ class RedPandaLightClient implements RedPandaClient {
         final left = latest.difference(_now());
         if (left.isNegative || left > signDeadline) throw failed('too late');
         encrypted = true;
-        return session.encrypt(message, conversationId);
+        return session.encrypt(outgoing, conversationId);
       });
       if (_unregistrations[conversationId] != removals) {
         throw failed('chat removed');
@@ -8717,10 +8869,9 @@ class RedPandaLightClient implements RedPandaClient {
         payload: payload,
       );
       _submit(activePeer, packet);
-      // The other side is asked for an answer: fetch at the fast pace.
-      if (sign.ask) _notePollActivity();
+      if (answerExpected) _notePollActivity();
       _diagSendAttempt(
-        kind: 'sign',
+        kind: diagKind,
         submitVia: activePeer,
         hops: route.path.hops,
         targetOhId: ohId,
@@ -8729,11 +8880,82 @@ class RedPandaLightClient implements RedPandaClient {
         targetHost: endpoint,
       );
       return _hexEncode(id);
-    } on SignSendException {
+    } on QuietSendException {
       rethrow;
     } catch (e) {
       throw failed('${e.runtimeType}');
     }
+  }
+
+  @override
+  Future<void> sendPicturePiece(
+    String conversationId,
+    Uint8List bytes, {
+    required int turn,
+  }) async {
+    if (_groups.containsKey(conversationId) ||
+        PicturePieces.idOf(bytes) == null) {
+      throw DepositException(DepositStatus.badRequest);
+    }
+    if (!_channelEncryptionKeys.containsKey(conversationId)) {
+      throw GroupNotRegisteredException(
+        conversationId,
+        'sendPicturePiece: channel $conversationId has no keys registered',
+      );
+    }
+    if (_batches.isBlocked(conversationId)) {
+      throw DepositException('received data of this chat is not stored');
+    }
+    final removals = _unregistrations[conversationId];
+    final targets = _partnerMailboxes(conversationId);
+    if (targets.isEmpty) {
+      unawaited(_recoverViaRendezvous(conversationId));
+      throw UnknownCounterpartException(conversationId);
+    }
+    final target = targets[turn % targets.length];
+    final activePeer = _sendablePeers.firstOrNull;
+    final route = activePeer == null
+        ? null
+        : _garlicRoute(
+            activePeer,
+            ohEndpoint: target.endpoint,
+            endAtHost: _endsAtHost(target),
+          );
+    if (activePeer == null || route == null) {
+      throw DepositException(DepositStatus.noRoute);
+    }
+    if (bytes.length >
+        _onion.maxPayload(route.path.length, suite: route.path.suite)) {
+      throw DepositException(DepositStatus.badRequest);
+    }
+    // A report is likely: fetch at the fast pace.
+    _notePollActivity();
+    // Nothing is encrypted with the keys of the chat, so it waits for no
+    // batch and takes no ratchet step.
+    final Uint8List packet;
+    try {
+      packet = await _onion.deliver(
+        path: route.path,
+        ohId: target.ohId,
+        payload: bytes,
+      );
+      if (_unregistrations[conversationId] != removals) {
+        throw StateError('channel removed');
+      }
+      _submit(activePeer, packet);
+    } catch (e) {
+      RpLog.debug('RedPandaLightClient: a picture piece was not sent: $e');
+      throw DepositException(DepositStatus.lost);
+    }
+    _diagSendAttempt(
+      kind: 'picture-piece',
+      submitVia: activePeer,
+      hops: route.path.hops,
+      targetOhId: target.ohId,
+      packet: packet,
+      channelId: conversationId,
+      targetHost: target.endpoint,
+    );
   }
 
   // =========================================================================
@@ -9562,8 +9784,8 @@ class RedPandaLightClient implements RedPandaClient {
       }
       _noteSender(group, result, channelMessage);
 
-      // Signs are between two contacts only.
-      if (channelMessage.isSign) {
+      // Signs and pictures are between two contacts only.
+      if (channelMessage.isSign || channelMessage.isPictureReport) {
         _emitGroupState(group);
         return;
       }
@@ -9763,7 +9985,7 @@ class RedPandaLightClient implements RedPandaClient {
         group.pendingItems.remove(payload);
         final channelMessage = ChannelMessage.decode(result.plaintext);
         _noteSender(group, result, channelMessage);
-        if (channelMessage.isSign) continue;
+        if (channelMessage.isSign || channelMessage.isPictureReport) continue;
         if (channelMessage.isChannelAck) {
           _emitState(
             ChannelAckUpdate(
@@ -10836,6 +11058,8 @@ class _FetchRun {
   final ackedGroupMessageIds = <Uint8List>[];
   RatchetSession? session;
   bool ratchetAdvanced = false;
+  int pieces = 0;
+  int piecesDropped = 0;
   bool garlicStateChanged = false;
 
   /// The name of the newest accepted message that has one.

@@ -14,6 +14,7 @@ import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/services/sign_service.dart';
 import 'package:redpanda/services/pairing_service.dart';
+import 'package:redpanda/services/picture_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda/shared/widgets/new_message_host.dart';
@@ -95,6 +96,7 @@ class _MyAppState extends ConsumerState<MyApp> {
     final syncService = ref.read(messageSyncServiceProvider);
     syncService.start();
     unawaited(ref.read(signServiceProvider).start());
+    ref.read(pictureServiceProvider).start();
     unawaited(
       syncService.restorePersistedState().catchError(
         (Object e) => debugPrint('Failed to restore persisted OH state: $e'),

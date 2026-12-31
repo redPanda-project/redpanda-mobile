@@ -482,7 +482,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final waiting = [
       for (final msg in messages)
         msg.direction == MessageDirection.outgoing &&
-                msg.type == MessageType.text &&
+                MessageType.isFromPerson(msg.type) &&
                 !readByContact(msg)
             ? waitingText(
                 msg,

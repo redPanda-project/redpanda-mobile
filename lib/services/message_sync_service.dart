@@ -17,6 +17,7 @@ import 'package:redpanda/services/crypto_state_store.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/services/pairing_service.dart';
+import 'package:redpanda/services/picture_service.dart';
 import 'package:redpanda/services/sign_service.dart';
 import 'package:redpanda/services/storage_error.dart';
 import 'package:redpanda/shared/date_from_ms.dart';
@@ -100,6 +101,7 @@ class MessageSyncService {
     this.onContactRemoved,
     this.pairing,
     this.signs,
+    this.pictures,
     this.restoreGroups,
     this.onJoinAnswer,
     this.firstRetry = const Duration(seconds: 1),
@@ -120,6 +122,9 @@ class MessageSyncService {
 
   /// The signs between contacts; it writes what a received one changes.
   final SignService? signs;
+
+  /// The pictures being received; it writes their pieces and references.
+  final PictureService? pictures;
 
   /// The comparison of words; its steps follow what is written here.
   final PairingService? pairing;
@@ -238,6 +243,10 @@ class MessageSyncService {
         ).takeContactName(update.channelId, update.name);
       case SignReceived():
         return signs?.store(update);
+      case PicturePieceReceived():
+        return pictures?.store(update);
+      case MailboxDrained():
+        return () async => pictures?.drained(update);
       case PairingReceived():
         return () async => pairing?.onReceived(update);
       case GarlicSessionUpdate():
@@ -313,12 +322,15 @@ class MessageSyncService {
               final follow = await _db.transaction(() => _store(update));
               if (follow != null) follows.add(follow);
             } catch (e) {
-              // Only a message, a handshake, a name or a sign can be left out: a
+              // Only a message, a handshake, a name, a sign, a picture piece
+              // or report can be left out: a
               // state that is missing would not fit what is stored beyond it.
               if (update is! DecryptedMessage &&
                       update is! GroupHandshakeEvent &&
                       update is! ContactNameUpdate &&
-                      update is! SignReceived ||
+                      update is! SignReceived &&
+                      update is! PicturePieceReceived &&
+                      update is! PictureReportReceived ||
                   isStorageError(e)) {
                 rethrow;
               }
@@ -452,6 +464,7 @@ class MessageSyncService {
   /// Returns the groups the contact had invited to.
   Future<List<String>> _delete(String id) async {
     var invitedTo = <String>[];
+    var files = <String>[];
     _messages.noteRemoved(id);
     await _outboundHandles.forgetConversation(
       id,
@@ -460,6 +473,7 @@ class MessageSyncService {
           _db.groupInvites,
         )..where((t) => t.conversationId.equals(id))).get();
         invitedTo = [for (final invite in invites) invite.groupId];
+        files = await pictures?.deleteChat(id) ?? const [];
         await (_db.delete(
           _db.messages,
         )..where((t) => t.conversationId.equals(id))).go();
@@ -493,6 +507,7 @@ class MessageSyncService {
     _outbox.forgetConversation(id);
     pairing?.forgetConversation(id);
     signs?.forget(id);
+    await pictures?.forget(id, files);
     _registeredChannelIds.remove(id);
     return invitedTo;
   }
@@ -539,6 +554,20 @@ class MessageSyncService {
         // messages, whose author is the counterpart (T143).
         senderMemberId: msg.senderMemberIdHex,
       );
+      final picture = msg.body.picture;
+      if (stored &&
+          msg.senderMemberIdHex == null &&
+          msg.id.isNotEmpty &&
+          picture != null) {
+        try {
+          // a savepoint of its own
+          await pictures?.addReference(conversationId, msg.id, picture);
+        } catch (e) {
+          // The message is kept, without its picture.
+          if (isStorageError(e)) rethrow;
+          debugPrint('MessageSyncService: picture left out (${e.runtimeType})');
+        }
+      }
     });
     if (!stored) return null;
     // After the commit, so the strip never announces a row that rolled back.
@@ -557,6 +586,7 @@ class MessageSyncService {
         memberId: msg.senderMemberIdHex,
       );
       await pairing?.onSignOfLife(conversationId);
+      if (msg.body.picture != null) pictures?.advance();
     };
   }
 
@@ -861,6 +891,7 @@ final messageSyncServiceProvider = Provider<MessageSyncService>((ref) {
     ref.watch(outboxServiceProvider),
     pairing: ref.watch(pairingServiceProvider),
     signs: ref.watch(signServiceProvider),
+    pictures: ref.watch(pictureServiceProvider),
     restoreGroups: () =>
         ref.read(groupServiceProvider).registerPersistedGroups(),
     onJoinAnswer: (groupId) =>

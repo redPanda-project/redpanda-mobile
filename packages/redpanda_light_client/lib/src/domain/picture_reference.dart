@@ -3,7 +3,8 @@
 ///
 /// Both come from the chat partner. Reading them never throws: what cannot be
 /// used says why in its [PictureFault]. The version is read first, and of an
-/// unknown one nothing else. The constructors are for what is sent and throw
+/// unknown one nothing is used but the id of a reference, so that its sender
+/// can be told. The constructors are for what is sent and throw
 /// [ArgumentError] on values no reader would take.
 library;
 
@@ -25,6 +26,14 @@ abstract final class PictureLimits {
 
   /// Bytes of a bitmap with one bit for each of [count] pieces.
   static int bitmapLength(int count) => (count + 7) ~/ 8;
+}
+
+bool _same(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 /// Why a reference or a report cannot be used.
@@ -66,6 +75,16 @@ final class MailboxPieces extends PicturePlace {
       pieceSize <= PictureLimits.maxPieceSize;
 
   @override
+  bool operator ==(Object other) =>
+      other is MailboxPieces &&
+      other.count == count &&
+      other.pieceSize == pieceSize &&
+      _same(other.id, id);
+
+  @override
+  int get hashCode => Object.hash(count, pieceSize, Object.hashAll(id));
+
+  @override
   String toString() => 'MailboxPieces($count of $pieceSize)';
 }
 
@@ -76,7 +95,7 @@ sealed class PictureReference {
   factory PictureReference.fromProto(client_pb.Picture pb) {
     if (pb.version != PictureLimits.version ||
         pb.whichPlace() != client_pb.Picture_Place.mailbox) {
-      return const UnshownPicture(PictureFault.needsNewerApp);
+      return UnshownPicture(PictureFault.needsNewerApp, id: _idIn(pb));
     }
     final box = pb.mailbox;
     if (!MailboxPieces._fits(box.id, box.count, box.pieceSize) ||
@@ -87,7 +106,7 @@ sealed class PictureReference {
           box.count,
           box.pieceSize,
         )) {
-      return const UnshownPicture(PictureFault.unusable);
+      return UnshownPicture(PictureFault.unusable, id: _idIn(pb));
     }
     return ShownPicture(
       key: Uint8List.fromList(pb.key),
@@ -100,6 +119,12 @@ sealed class PictureReference {
       ),
     );
   }
+
+  static Uint8List? _idIn(client_pb.Picture pb) =>
+      pb.whichPlace() == client_pb.Picture_Place.mailbox &&
+          pb.mailbox.id.length == PictureLimits.idLength
+      ? Uint8List.fromList(pb.mailbox.id)
+      : null;
 
   /// Throws [StateError] for an [UnshownPicture]: it is never sent on.
   client_pb.Picture toProto();
@@ -162,6 +187,17 @@ final class ShownPicture extends PictureReference {
   );
 
   @override
+  bool operator ==(Object other) =>
+      other is ShownPicture &&
+      other.size == size &&
+      other.place == place &&
+      _same(other.key, key) &&
+      _same(other.sha256, sha256);
+
+  @override
+  int get hashCode => Object.hash(size, place, Object.hashAll(sha256));
+
+  @override
   String toString() => 'ShownPicture($size bytes, $place)';
 }
 
@@ -169,11 +205,23 @@ final class ShownPicture extends PictureReference {
 final class UnshownPicture extends PictureReference {
   final PictureFault fault;
 
-  const UnshownPicture(this.fault);
+  /// The id of the picture, where it could be read.
+  final Uint8List? id;
+
+  const UnshownPicture(this.fault, {this.id});
 
   @override
   client_pb.Picture toProto() =>
       throw StateError('an unreadable picture reference is not sent');
+
+  @override
+  bool operator ==(Object other) =>
+      other is UnshownPicture &&
+      other.fault == fault &&
+      _same(other.id ?? const [], id ?? const []);
+
+  @override
+  int get hashCode => Object.hash(fault, Object.hashAll(id ?? const []));
 
   @override
   String toString() => 'UnshownPicture(${fault.name})';

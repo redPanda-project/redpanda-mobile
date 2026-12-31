@@ -20,7 +20,7 @@ class NetworkRepository {
   static const String lastDeliveredQuery =
       'SELECT timestamp FROM messages WHERE status = ${MessageStatus.delivered} '
       'AND direction = ${MessageDirection.outgoing} '
-      'AND type = ${MessageType.text} ORDER BY id DESC LIMIT 1';
+      'AND type ${MessageType.fromPersonSql} ORDER BY id DESC LIMIT 1';
 
   /// The time of the newest written own message the recipient has.
   Stream<DateTime?> watchLastDelivered() => _db

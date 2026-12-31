@@ -91,7 +91,9 @@ class ConversationPreviewRepository {
               row.read<String>('conversation_id'): LastMessage(
                 id: row.read<int>('id'),
                 time: row.read<DateTime>('timestamp'),
-                content: row.read<String>('content'),
+                content: row.read<int>('type') == MessageType.picture
+                    ? pictureLine(row.read<String>('content'))
+                    : row.read<String>('content'),
                 outgoing:
                     row.read<int>('direction') == MessageDirection.outgoing,
                 senderName: row.readNullable<String>('sender_name'),
@@ -127,7 +129,7 @@ class ConversationPreviewRepository {
       'AND (status != ${MessageStatus.sent} '
       'OR (retry_count > 0 AND last_retry_at IS NOT NULL)) '
       'AND direction = ${MessageDirection.outgoing} '
-      'AND type = ${MessageType.text}';
+      'AND type ${MessageType.fromPersonSql}';
 
   /// The own messages of all chats which are not handed over yet, being tried
   /// again or given up.
@@ -142,11 +144,11 @@ class ConversationPreviewRepository {
   static const String failedQuery =
       'SELECT * FROM messages f WHERE f.status = ${MessageStatus.failed} '
       'AND f.direction = ${MessageDirection.outgoing} '
-      'AND f.type = ${MessageType.text} '
+      'AND f.type ${MessageType.fromPersonSql} '
       'AND NOT EXISTS (SELECT 1 FROM messages t '
       'WHERE t.conversation_id = f.conversation_id '
       'AND t.direction = ${MessageDirection.outgoing} '
-      'AND t.type = ${MessageType.text} '
+      'AND t.type ${MessageType.fromPersonSql} '
       'AND t.status IN (${MessageStatus.sent}, ${MessageStatus.routed}, '
       '${MessageStatus.delivered}) '
       'AND (t.timestamp > f.timestamp '

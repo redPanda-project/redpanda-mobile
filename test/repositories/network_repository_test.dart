@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' hide isNull;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
@@ -42,6 +43,25 @@ void main() {
     expect(
       await repository.watchLastDelivered().first,
       DateTime(2026, 1, 1, 8, 2),
+    );
+  });
+
+  test('a delivered picture message counts as well', () async {
+    await db.customStatement('PRAGMA foreign_keys = OFF');
+    await db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: 'c',
+            content: '',
+            timestamp: DateTime(2026, 1, 1, 9),
+            status: MessageStatus.delivered,
+            type: MessageType.picture,
+          ),
+        );
+    expect(
+      await repository.watchLastDelivered().first,
+      DateTime(2026, 1, 1, 9),
     );
   });
 

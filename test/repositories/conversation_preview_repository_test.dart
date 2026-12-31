@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
@@ -73,6 +74,35 @@ void main() {
           ),
         ),
       );
+
+  test(
+    'a picture message is a message: its line, waiting and failed',
+    () async {
+      Future<int> picture(String caption, int status, int minute) => db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: 'chan-a',
+              content: caption,
+              timestamp: DateTime(2026, 1, 1, 12, minute),
+              status: status,
+              type: MessageType.picture,
+            ),
+          );
+
+      await picture('', MessageStatus.failed, 1);
+      expect(await repository.watchFailed().first, hasLength(1));
+      expect(await repository.watchWaiting().first, hasLength(1));
+      var last = await repository.watchLastMessages().first;
+      expect(last['chan-a']!.content, 'Photo');
+
+      // One which got through ends the "not sent".
+      await picture('lake', MessageStatus.delivered, 2);
+      expect(await repository.watchFailed().first, isEmpty);
+      last = await repository.watchLastMessages().first;
+      expect(last['chan-a']!.content, 'Photo: lake');
+    },
+  );
 
   test('gives the newest message of every conversation in one go', () async {
     await add('chan-a', 'old', 1);
