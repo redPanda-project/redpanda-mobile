@@ -78,7 +78,7 @@ class LightScreen extends ConsumerWidget {
                           backgroundColor: PairingColors.veil,
                           foregroundColor: PairingColors.text,
                         ),
-                        icon: const Icon(Icons.arrow_back),
+                        icon: const Icon(Icons.arrow_back_ios_new, size: 22),
                         onPressed: back,
                       ),
                     ),
@@ -177,6 +177,9 @@ class LightScreen extends ConsumerWidget {
                                           style: OutlinedButton.styleFrom(
                                             foregroundColor: PairingColors.text,
                                             minimumSize: const Size(0, 54),
+                                            side: const BorderSide(
+                                              color: Color(0xFF8E8E93),
+                                            ),
                                           ),
                                           onPressed: back,
                                           child: const Text('Back to the chat'),

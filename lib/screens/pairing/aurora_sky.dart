@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' show max;
+import 'dart:ui' as ui show Gradient, Image;
 import 'dart:ui'
     show FragmentProgram, FragmentShader, ImageFilter, PictureRecorder;
 
@@ -27,18 +29,29 @@ class AuroraSky extends StatefulWidget {
     required this.look,
     required this.power,
     this.moving = true,
-  }) : breath = null;
+  }) : breath = null,
+       under = 0,
+       edge = 0;
 
   const AuroraSky.breath({
     super.key,
     required this.look,
     required double strength,
+    required this.under,
+    required this.edge,
     this.moving = true,
   }) : breath = strength,
        power = 1;
 
   /// The densest the faint form gets; null for the whole sky.
   final double? breath;
+
+  /// From [edge] down the faint form is never denser than this: the small
+  /// texts which scroll there stay readable.
+  final double under;
+
+  /// The lower edge of the bar, from the top of the box.
+  final double edge;
 
   /// The time between two pictures of the faint form.
   static const breathStep = Duration(milliseconds: 200);
@@ -175,8 +188,15 @@ class _AuroraSkyState extends State<AuroraSky>
           child: CustomPaint(
             size: Size.infinite,
             painter: shader == null
-                ? _PlainBreath(widget.look, breath)
-                : _ShaderBreath(shader, widget.look, breath, time),
+                ? _PlainBreath(widget.look, breath, widget.under, widget.edge)
+                : _ShaderBreath(
+                    shader,
+                    widget.look,
+                    breath,
+                    widget.under,
+                    widget.edge,
+                    time,
+                  ),
           ),
         ),
       );
@@ -247,14 +267,36 @@ void _setUniforms(
   }
 }
 
+/// Thins what was drawn before, down to [share] at the bar's lower [edge] and
+/// below. It is there already a little above, so that nothing denser is
+/// smeared over the edge when the small picture is scaled up.
+Paint _thinning(double edge, double share) => Paint()
+  ..blendMode = BlendMode.dstIn
+  ..shader = ui.Gradient.linear(
+    Offset(0, max(0, edge - 48)),
+    Offset(0, max(1, edge - 8)),
+    [
+      const Color(0xFF000000),
+      Color.from(alpha: share, red: 0, green: 0, blue: 0),
+    ],
+  );
+
 class _ShaderBreath extends CustomPainter {
   final FragmentShader shader;
   final AuroraLook look;
   final double strength;
+  final double under;
+  final double edge;
   final ValueListenable<double> time;
 
-  _ShaderBreath(this.shader, this.look, this.strength, this.time)
-    : super(repaint: time);
+  _ShaderBreath(
+    this.shader,
+    this.look,
+    this.strength,
+    this.under,
+    this.edge,
+    this.time,
+  ) : super(repaint: time);
 
   /// Drawn at this part of the size.
   static const _small = 0.25;
@@ -264,30 +306,46 @@ class _ShaderBreath extends CustomPainter {
     if (size.isEmpty) return;
     final width = (size.width * _small).ceil();
     final height = (size.height * _small).ceil();
-    final small = Size(width.toDouble(), height.toDouble());
-    _setUniforms(shader, small, look, time.value, 1, strength);
-    final recorder = PictureRecorder();
-    Canvas(recorder).drawRect(Offset.zero & small, Paint()..shader = shader);
-    final picture = recorder.endRecording();
-    final image = picture.toImageSync(width, height);
-    canvas
-      ..save()
-      ..clipRect(Offset.zero & size)
-      ..drawImageRect(
-        image,
-        Offset.zero & small,
-        Offset.zero & size,
-        Paint()
-          ..filterQuality = FilterQuality.medium
-          ..imageFilter = ImageFilter.blur(
-            sigmaX: 10,
-            sigmaY: 10,
-            tileMode: TileMode.clamp,
-          ),
-      )
-      ..restore();
-    image.dispose();
-    picture.dispose();
+    final small = Offset.zero & Size(width.toDouble(), height.toDouble());
+    _setUniforms(shader, small.size, look, time.value, 1, strength);
+    ui.Image picture(void Function(Canvas) draw) {
+      final recorder = PictureRecorder();
+      draw(Canvas(recorder));
+      final drawn = recorder.endRecording();
+      final image = drawn.toImageSync(width, height);
+      drawn.dispose();
+      return image;
+    }
+
+    final sharp = picture(
+      (canvas) => canvas.drawRect(small, Paint()..shader = shader),
+    );
+    // Blurred and thinned while small: a frame only has to scale it up.
+    final soft = picture((canvas) {
+      canvas
+        ..drawImage(
+          sharp,
+          Offset.zero,
+          Paint()
+            ..imageFilter = ImageFilter.blur(
+              sigmaX: 10 * _small,
+              sigmaY: 10 * _small,
+              tileMode: TileMode.clamp,
+            ),
+        )
+        ..drawRect(
+          small,
+          _thinning(edge * height / size.height, under / strength),
+        );
+    });
+    canvas.drawImageRect(
+      soft,
+      small,
+      Offset.zero & size,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+    sharp.dispose();
+    soft.dispose();
   }
 
   @override
@@ -295,14 +353,18 @@ class _ShaderBreath extends CustomPainter {
       old.shader != shader ||
       old.look != look ||
       old.strength != strength ||
+      old.under != under ||
+      old.edge != edge ||
       old.time != time;
 }
 
 class _PlainBreath extends CustomPainter {
   final AuroraLook look;
   final double strength;
+  final double under;
+  final double edge;
 
-  _PlainBreath(this.look, this.strength);
+  _PlainBreath(this.look, this.strength, this.under, this.edge);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -310,20 +372,27 @@ class _PlainBreath extends CustomPainter {
     Color light(double alpha) =>
         Color.from(alpha: alpha, red: c[0], green: c[1], blue: c[2]);
     final box = Offset.zero & size;
-    canvas.drawRect(
-      box,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [light(strength * 0.8), light(strength * 0.5), light(0)],
-        ).createShader(box),
-    );
+    canvas
+      ..saveLayer(box, Paint())
+      ..drawRect(
+        box,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [light(strength), light(strength * 0.6), light(0)],
+          ).createShader(box),
+      )
+      ..drawRect(box, _thinning(edge, under / strength))
+      ..restore();
   }
 
   @override
   bool shouldRepaint(_PlainBreath old) =>
-      old.look != look || old.strength != strength;
+      old.look != look ||
+      old.strength != strength ||
+      old.under != under ||
+      old.edge != edge;
 }
 
 class _PlainSky extends CustomPainter {

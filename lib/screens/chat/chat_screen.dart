@@ -612,9 +612,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     message: msg,
                     isMine: isMine,
                     // MS08: authenticated sender name for group messages.
-                    senderName: first && !isMine && msg.senderMemberId != null
+                    senderName: !isMine && msg.senderMemberId != null
                         ? groupNames.of(msg.senderMemberId!)
                         : null,
+                    showName: first,
                     waiting: text,
                     read: read,
                     line: line,
@@ -646,8 +647,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   height: max(210, top + 100),
                   child: AuroraSky.breath(
                     look: look,
-                    // Faint enough for 4.5:1 under the texts of the bar.
+                    // Faint enough for 4.5:1 under the texts of the bar, and
+                    // from its lower edge on for the small ones of the list.
                     strength: dark ? chatLightDark : chatLightLight,
+                    under: dark ? chatLightUnderDark : chatLightUnderLight,
+                    edge: top,
                   ),
                 ),
               Positioned.fill(
@@ -664,6 +668,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 /// How dense the light behind the head of a chat gets at most.
 const chatLightLight = 0.30;
 const chatLightDark = 0.42;
+
+/// And from the lower edge of the bar on: grey, blue and red small text keeps
+/// 4.5:1 over it whatever its colour.
+const chatLightUnderLight = 0.10;
+const chatLightUnderDark = 0.20;
 
 /// How much of the list still shows through the texts of the bar.
 const chatFadeUnderBar = 0.1;
@@ -684,7 +693,7 @@ class _FadeUnderBar extends StatelessWidget {
       return LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        stops: [0, at(top - 8), at(top + 6)],
+        stops: [0, at(top - 6), at(top + 6)],
         colors: [
           const Color(0x00000000),
           const Color.from(alpha: chatFadeUnderBar, red: 0, green: 0, blue: 0),

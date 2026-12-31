@@ -946,6 +946,168 @@ void main() {
       handle.dispose();
     });
 
+    /// Own messages, oldest first, ten seconds apart.
+    Future<void> own(List<String> texts, int status) async {
+      for (final (i, text) in texts.indexed) {
+        await add(
+          text,
+          ago: Duration(seconds: 10 * (texts.length - i)),
+          direction: MessageDirection.outgoing,
+        );
+      }
+      await (db.update(db.messages)..where((t) => t.content.isIn(texts))).write(
+        MessagesCompanion(status: Value(status)),
+      );
+    }
+
+    Future<void> delivered(List<String> texts) =>
+        (db.update(db.messages)..where((t) => t.content.isIn(texts))).write(
+          const MessagesCompanion(status: Value(MessageStatus.delivered)),
+        );
+
+    testWidgets('a state which changes while reading up is not claimed for the '
+        'message above', (tester) async {
+      await fill();
+      await own(['first', 'second'], MessageStatus.sent);
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 60);
+      expect(jump, findsOneWidget);
+      expect(find.text('Sent'), findsOneWidget);
+      final before = tester.getTopLeft(find.text('second'));
+
+      await delivered(['second']);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delivered'), findsOneWidget);
+      // The one above has its own line now.
+      expect(find.text('Sent'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Sent')).dy,
+        lessThan(tester.getTopLeft(find.text('second')).dy),
+      );
+      expect(tester.getTopLeft(find.text('second')), before);
+      await unmount(tester);
+    });
+
+    testWidgets('a state which changed out of view is shown when scrolling up '
+        'again', (tester) async {
+      final texts = [for (var i = 0; i < 30; i++) 'own $i'];
+      await own(texts, MessageStatus.sent);
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      Future<void> toTop() async {
+        for (var i = 0; i < 6; i++) {
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, 300),
+          );
+          await tester.pumpAndSettle();
+        }
+      }
+
+      await toTop();
+      expect(find.text('own 0').hitTestable(), findsOneWidget);
+      await scrollTo(tester, 0);
+      expect(find.text('own 0'), findsNothing);
+      await delivered(texts.sublist(0, 10));
+      await tester.pumpAndSettle();
+
+      await toTop();
+      expect(find.text('own 0').hitTestable(), findsOneWidget);
+      expect(find.text('Delivered'), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('a pause of a quarter of an hour puts the time above', (
+      tester,
+    ) async {
+      await add('a', ago: const Duration(minutes: 60));
+      await add('b', ago: const Duration(minutes: 46));
+      await add('c', ago: const Duration(minutes: 31));
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('11:00 AM'), findsOneWidget);
+      // 14 minutes later, then 15.
+      expect(find.text('11:14 AM'), findsNothing);
+      expect(find.text('11:29 AM'), findsOneWidget);
+      expect(
+        tester.getCenter(find.text('11:29 AM')).dy,
+        inExclusiveRange(
+          tester.getCenter(find.text('b')).dy,
+          tester.getCenter(find.text('c')).dy,
+        ),
+      );
+      await unmount(tester);
+    });
+
+    testWidgets('a message after a pause does not move what is read', (
+      tester,
+    ) async {
+      await fill();
+      await own(['the last one'], MessageStatus.delivered);
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 42);
+      final before = tester.getTopLeft(find.text('the last one'));
+
+      await add('much later', ago: const Duration(minutes: -20));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(find.text('the last one')), before);
+      expect(find.text('12:20 PM', skipOffstage: false), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('in a group every message is read with its sender, whose name '
+        'stands above the first of a run', (tester) async {
+      final handle = tester.ensureSemantics();
+      await db
+          .into(db.groupChannels)
+          .insert(
+            GroupChannelsCompanion.insert(
+              groupId: conversationUuid,
+              label: 'Runde',
+              myMemberId: 'me',
+              mySignSeed: '',
+              myX25519Priv: '',
+              keyEpoch: const Value(1),
+            ),
+          );
+      await db
+          .into(db.groupMembers)
+          .insert(
+            GroupMembersCompanion.insert(
+              groupId: conversationUuid,
+              memberId: 'ben',
+              displayName: 'Ben',
+              x25519Pub: '00' * 32,
+              role: 1,
+            ),
+          );
+      for (final (text, ago) in [('one', 40), ('two', 39), ('three', 1)]) {
+        await add(text, ago: Duration(minutes: ago));
+      }
+      await (db.update(
+        db.messages,
+      )).write(const MessagesCompanion(senderMemberId: Value('ben')));
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+
+      // Again above the first after the pause, which has its time.
+      expect(find.text('Ben'), findsNWidgets(2));
+      expect(find.text('11:59 AM'), findsOneWidget);
+      for (final text in ['one', 'two', 'three']) {
+        expect(
+          find.bySemanticsLabel(RegExp('^Ben\\n$text\\n')),
+          findsOneWidget,
+        );
+      }
+      await unmount(tester);
+      handle.dispose();
+    });
+
     testWidgets('sending goes down', (tester) async {
       await fill();
       await tester.pumpWidget(app());

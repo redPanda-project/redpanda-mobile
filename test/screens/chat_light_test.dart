@@ -87,10 +87,13 @@ void main() {
     WidgetTester tester,
     PairingView view, {
     bool less = false,
+    Brightness brightness = Brightness.light,
+    double inset = 0,
   }) async {
     tester.view
       ..physicalSize = const Size(390, 844)
-      ..devicePixelRatio = 1;
+      ..devicePixelRatio = 1
+      ..padding = FakeViewPadding(top: inset);
     addTearDown(tester.view.reset);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpWidget(
@@ -102,7 +105,7 @@ void main() {
           pairingViewProvider.overrideWith((ref, id) => Stream.value(view)),
         ],
         child: MaterialApp.router(
-          theme: buildAppTheme(Brightness.light),
+          theme: buildAppTheme(brightness),
           routerConfig: router,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(disableAnimations: less),
@@ -239,6 +242,10 @@ void main() {
               key: ValueKey((palette, strength)),
               look: AuroraLook(palette, 2, 5),
               strength: strength,
+              under: colors == AppColors.light
+                  ? chatLightUnderLight
+                  : chatLightUnderDark,
+              edge: 100,
             ),
           ),
         );
@@ -289,6 +296,87 @@ void main() {
       'light: worst contrast ${worst.toStringAsFixed(1)}, '
       '${spent ~/ drawn} us a picture here (software, no phone)',
     );
+    await unmount(tester);
+  });
+
+  testWidgets('the small texts of the list keep 4.5:1 over the light from the '
+      'lower edge of the bar on', (tester) async {
+    AuroraSky.clock = () => 7;
+    for (final brightness in Brightness.values) {
+      final colors = brightness == Brightness.light
+          ? AppColors.light
+          : AppColors.dark;
+      for (final inset in [0.0, 24.0, 44.0]) {
+        for (var palette = 0; palette < AuroraLook.palettes.length; palette++) {
+          await pump(
+            tester,
+            PairingWords(
+              const ['a', 'b', 'c', 'd'],
+              Uint8List(16)..[0] = palette,
+              compared: true,
+            ),
+            brightness: brightness,
+            inset: inset,
+          );
+          for (var i = 0; i < 3; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump();
+          }
+          final edge = tester.getRect(find.byType(AppBar)).bottom.round();
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.descendant(
+              of: find.byType(AuroraSky),
+              matching: find.byType(RepaintBoundary),
+            ),
+          );
+          var worst = double.infinity;
+          var seen = 0;
+          await tester.runAsync(() async {
+            final image = await boundary.toImage();
+            final bytes = (await image.toByteData(
+              format: ui.ImageByteFormat.rawStraightRgba,
+            ))!.buffer.asUint8List();
+            for (var i = edge * image.width * 4; i < bytes.length; i += 4) {
+              final alpha = bytes[i + 3];
+              if (alpha > seen) seen = alpha;
+              final over = Color.alphaBlend(
+                Color.fromARGB(alpha, bytes[i], bytes[i + 1], bytes[i + 2]),
+                colors.bg,
+              );
+              final b = over.computeLuminance() + 0.05;
+              for (final text in [colors.soft, colors.read, colors.warn]) {
+                final a = text.computeLuminance() + 0.05;
+                final contrast = a > b ? a / b : b / a;
+                if (contrast < worst) worst = contrast;
+              }
+            }
+            image.dispose();
+          });
+          final where = '$brightness, inset $inset, palette $palette';
+          // The light still runs out below the bar.
+          expect(seen, greaterThan(0), reason: where);
+          expect(worst, greaterThanOrEqualTo(4.5), reason: where);
+          await unmount(tester);
+          router.go('/chat/$_chat');
+        }
+      }
+    }
+  });
+
+  testWidgets('with a large font the bar is as high as its texts are drawn', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pump(tester, _words(compared: true));
+
+    final bar = tester.getRect(find.byType(AppBar));
+    final drawn =
+        tester.getSize(find.text('Mia')).height +
+        tester.getSize(find.text('Waiting for your contact')).height;
+    expect(bar.height - drawn, lessThanOrEqualTo(16));
     await unmount(tester);
   });
 

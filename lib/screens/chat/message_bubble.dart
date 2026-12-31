@@ -37,6 +37,9 @@ class MessageBubble extends StatelessWidget {
   /// Who wrote it, in groups.
   final String? senderName;
 
+  /// Whether the name is shown. Read aloud it always is.
+  final bool showName;
+
   /// What an own waiting message says; null if it does not wait.
   final String? waiting;
 
@@ -52,6 +55,7 @@ class MessageBubble extends StatelessWidget {
     required this.message,
     required this.isMine,
     this.senderName,
+    this.showName = true,
     this.waiting,
     this.line = true,
     this.onTap,
@@ -94,6 +98,9 @@ class MessageBubble extends StatelessWidget {
       fontWeight: failed ? FontWeight.w700 : null,
     );
     final side = isMine ? Alignment.centerRight : Alignment.centerLeft;
+    final text = message.type == MessageType.picture && message.content.isEmpty
+        ? 'Photo'
+        : message.content;
     return Align(
       alignment: side,
       child: MergeSemantics(
@@ -129,7 +136,7 @@ class MessageBubble extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (senderName != null)
+                          if (senderName != null && showName)
                             Text(
                               senderName!,
                               style: TextStyle(
@@ -139,10 +146,10 @@ class MessageBubble extends StatelessWidget {
                               ),
                             ),
                           Text(
-                            message.type == MessageType.picture &&
-                                    message.content.isEmpty
-                                ? 'Photo'
-                                : message.content,
+                            text,
+                            semanticsLabel: senderName == null || showName
+                                ? null
+                                : '$senderName\n$text',
                             style: TextStyle(
                               fontSize: 17,
                               height: 1.3,

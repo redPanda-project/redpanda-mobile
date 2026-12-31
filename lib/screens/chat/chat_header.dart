@@ -33,6 +33,12 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   static const _gap = 4.0;
   static const _statusLines = 3;
 
+  /// A bar does not scale its title further than this.
+  static const _maxScale = 1.34;
+
+  static TextScaler _scaler(BuildContext context) =>
+      MediaQuery.textScalerOf(context).clamp(maxScaleFactor: _maxScale);
+
   static TextStyle _style(BuildContext context, double size, FontWeight w) =>
       Theme.of(context).textTheme.bodyMedium!.copyWith(
         fontSize: size,
@@ -55,7 +61,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
       final painter = TextPainter(
         text: TextSpan(text: text, style: style),
         textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
+        textScaler: _scaler(context),
         maxLines: lines,
       )..layout(maxWidth: max(0, width));
       final height = painter.height;
@@ -77,6 +83,8 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    // The one [heightFor] measured with.
+    final scaler = _scaler(context);
     return AppBar(
       toolbarHeight: height,
       backgroundColor: Colors.transparent,
@@ -113,6 +121,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                 name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                textScaler: scaler,
                 style: _nameStyle(context),
               ),
               if (status != null)
@@ -121,6 +130,7 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
                   textAlign: TextAlign.center,
                   maxLines: _statusLines,
                   overflow: TextOverflow.ellipsis,
+                  textScaler: scaler,
                   style: _statusStyle(context),
                 ),
             ],
