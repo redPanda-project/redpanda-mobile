@@ -14,9 +14,11 @@ import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
+import 'package:redpanda/screens/home/chat_row.dart';
 import 'package:redpanda/screens/home/chat_time.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/services/channel_health.dart';
+import 'package:redpanda/services/field_diagnostics.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
@@ -139,13 +141,29 @@ void main() {
     }
   }
 
-  Future<void> pump(WidgetTester tester, {double textScale = 1}) async {
+  Future<void> pump(
+    WidgetTester tester, {
+    double textScale = 1,
+    bool diagnostics = false,
+  }) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           dbProvider.overrideWithValue(db),
           redPandaClientProvider.overrideWithValue(client),
           routerProvider.overrideWithValue(router),
+          if (diagnostics)
+            fieldDiagnosticsProvider.overrideWithBuild(
+              (ref, self) => const FieldDiagnosticsState(
+                available: true,
+                enabled: true,
+                deviceName: '',
+                buffered: 0,
+                uploaded: 0,
+                uploadFailures: 0,
+                uploadsActive: true,
+              ),
+            ),
           channelHealthProvider.overrideWith(
             (ref, id) => const ChannelHealth(ChannelHealthLevel.healthy, []),
           ),
@@ -287,6 +305,16 @@ void main() {
         tester.getTopLeft(find.text(words)).dy,
         greaterThan(tester.getBottomLeft(find.text('Chats')).dy - 1),
       );
+      // No loose gap, and still enough to tap.
+      final button = tester.getSize(
+        find.bySemanticsLabel('Connection: $words'),
+      );
+      expect(button.height, greaterThanOrEqualTo(48));
+      expect(
+        tester.getTopLeft(find.byType(ChatRow)).dy -
+            tester.getBottomLeft(find.text(words)).dy,
+        lessThanOrEqualTo(10),
+      );
       await tester.tap(find.text(words));
       await tester.pumpAndSettle();
       expect(find.text('page /network'), findsOneWidget);
@@ -294,7 +322,9 @@ void main() {
     });
   }
 
-  testWidgets('"Update required" stands below the title', (tester) async {
+  testWidgets('"Update required" stands below the title, beside the state '
+      'of the connection, and leads nowhere', (tester) async {
+    client.connectionStatusOverride = Stream.value(ConnectionStatus.offline);
     await channel(tester, 'Mia', 1);
     await pump(tester);
     expect(find.text('Update required'), findsNothing);
@@ -302,41 +332,106 @@ void main() {
       const CryptoPolicyStatus(epoch: 2, updateRequired: true),
     );
     await settle(tester);
-    expect(find.text('Update required'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
     await tester.tap(find.text('Update required'));
+    await tester.pumpAndSettle();
+    expect(find.text('page /network'), findsNothing);
+    await tester.tap(find.text('Offline'));
     await tester.pumpAndSettle();
     expect(find.text('page /network'), findsOneWidget);
     await unmount(tester);
   });
 
-  testWidgets('the large title gives way to one in the bar and comes back', (
-    tester,
-  ) async {
+  for (final offline in [false, true]) {
+    testWidgets('the large title gives way to one in the bar and comes back'
+        '${offline ? ', with the state below it' : ''}', (tester) async {
+      tester.view
+        ..physicalSize = const Size(390, 500)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      if (offline) {
+        client.connectionStatusOverride = Stream.value(
+          ConnectionStatus.offline,
+        );
+      }
+      for (var i = 0; i < 12; i++) {
+        await channel(tester, 'Chat $i', i + 1);
+      }
+      await pump(tester);
+      Finder inBar(String text) =>
+          find.descendant(of: find.byType(AppBar), matching: find.text(text));
+      expect(find.text('Chats'), findsOneWidget);
+      expect(inBar('Chats'), findsNothing);
+      expect(inBar('Offline'), findsNothing);
+
+      final list = find.byType(CustomScrollView);
+      // Just past the large title, which the state line stands below.
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      position.jumpTo(
+        tester.getBottomLeft(find.text('Chats')).dy -
+            tester.getBottomLeft(find.byType(AppBar)).dy,
+      );
+      await settle(tester);
+      expect(inBar('Chats'), findsOneWidget);
+
+      await tester.drag(list, const Offset(0, -600));
+      await settle(tester);
+      expect(inBar('Chats'), findsOneWidget);
+      expect(inBar('Offline'), offline ? findsOneWidget : findsNothing);
+      // The bar stays, with what it offers.
+      expect(find.byTooltip('New chat or group'), findsOneWidget);
+
+      await tester.drag(list, const Offset(0, 900));
+      await settle(tester);
+      expect(inBar('Chats'), findsNothing);
+      expect(find.text('Chats'), findsOneWidget);
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('the title in the bar is not cut at 320 px, text scale 2 and '
+      'with diagnostics on', (tester) async {
     tester.view
-      ..physicalSize = const Size(390, 500)
+      ..physicalSize = const Size(320, 500)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    for (var i = 0; i < 12; i++) {
+    client.connectionStatusOverride = Stream.value(ConnectionStatus.offline);
+    for (var i = 0; i < 6; i++) {
       await channel(tester, 'Chat $i', i + 1);
     }
-    await pump(tester);
-    final inBar = find.descendant(
+    await pump(tester, textScale: 2, diagnostics: true);
+    expect(tester.takeException(), isNull);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const Key('field-diagnostics-indicator')),
+      findsOneWidget,
+    );
+    final title = find.descendant(
       of: find.byType(AppBar),
       matching: find.text('Chats'),
     );
-    expect(find.text('Chats'), findsOneWidget);
-    expect(inBar, findsNothing);
-
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
-    await settle(tester);
-    expect(inBar, findsOneWidget);
-    // The bar stays, with what it offers.
-    expect(find.byTooltip('New chat or group'), findsOneWidget);
-
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 900));
-    await settle(tester);
-    expect(inBar, findsNothing);
-    expect(find.text('Chats'), findsOneWidget);
+    expect(
+      tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+      isFalse,
+    );
+    final shown = tester.getRect(title);
+    final indicator = tester.getRect(
+      find.byKey(const Key('field-diagnostics-indicator')),
+    );
+    expect(shown.width, greaterThan(0));
+    expect(shown.right, lessThanOrEqualTo(indicator.left));
+    // All of it in the width it is given, on one line.
+    final paragraph = tester.renderObject<RenderParagraph>(title);
+    expect(
+      paragraph.size.width,
+      greaterThanOrEqualTo(
+        paragraph.getMaxIntrinsicWidth(double.infinity) - 0.5,
+      ),
+    );
     await unmount(tester);
   });
 

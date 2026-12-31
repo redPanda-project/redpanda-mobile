@@ -180,12 +180,13 @@ class AppColors extends ThemeExtension<AppColors> {
   );
 
   /// The gradients of the chat pictures, top and bottom, with white on them:
-  /// one per light, in the order of `AuroraLook.palettes`.
+  /// one per light, in the order of `AuroraLook.palettes`. White has 3:1 from a
+  /// third below the top on.
   static const contacts = <(Color, Color)>[
     (Color(0xFF4DB383), Color(0xFF1F7A50)), // green
     (Color(0xFFC97BC0), Color(0xFF8E3F86)), // magenta
     (Color(0xFF8AA3B5), Color(0xFF506B80)), // ice
-    (Color(0xFFD9A441), Color(0xFF9A6A0E)), // gold
+    (Color(0xFFD09B38), Color(0xFF9A6A0E)), // gold
     (Color(0xFFDB7A7A), Color(0xFFA83A42)), // dark red
     (Color(0xFF7C95E6), Color(0xFF3F59B8)), // blue
   ];
@@ -225,6 +226,10 @@ ThemeData buildAppTheme(Brightness brightness, {AppColors? colors}) {
   final c =
       colors ??
       (brightness == Brightness.dark ? AppColors.dark : AppColors.light);
+  // The pages on orange keep their bars and outlines.
+  final warm =
+      identical(c, AppColors.welcomeLight) ||
+      identical(c, AppColors.welcomeDark);
   final scheme =
       ColorScheme.fromSeed(
         seedColor: AppColors.light.accent,
@@ -246,7 +251,7 @@ ThemeData buildAppTheme(Brightness brightness, {AppColors? colors}) {
         surfaceContainer: c.sheet,
         surfaceContainerHigh: c.fill,
         surfaceContainerHighest: c.fill,
-        outline: c.soft,
+        outline: warm ? null : c.soft,
         outlineVariant: c.line,
         error: c.error,
         onError: c.bg,
@@ -278,11 +283,13 @@ ThemeData buildAppTheme(Brightness brightness, {AppColors? colors}) {
     appBarTheme: AppBarTheme(
       backgroundColor: c.bg,
       foregroundColor: c.ink,
-      titleTextStyle: titleStyle.copyWith(
-        fontSize: 17,
-        fontWeight: FontWeight.w600,
-      ),
-      shape: Border(bottom: BorderSide(color: c.line, width: 0.5)),
+      titleTextStyle: warm
+          ? titleStyle
+          : titleStyle.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
+      centerTitle: warm ? null : true,
+      shape: warm
+          ? null
+          : Border(bottom: BorderSide(color: c.line, width: 0.5)),
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,

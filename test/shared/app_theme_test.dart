@@ -96,20 +96,61 @@ void main() {
   test('sheets, menus and fields stand out from the dark ground', () {
     const c = AppColors.dark;
     final theme = buildAppTheme(Brightness.dark);
-    expect(theme.bottomSheetTheme.backgroundColor, isNot(c.bg));
-    expect(theme.dialogTheme.backgroundColor, isNot(c.bg));
-    expect(theme.popupMenuTheme.color, isNot(c.bg));
-    expect(theme.inputDecorationTheme.fillColor, isNot(c.sheet));
+    // Little on black, but more than nearly black.
+    expect(
+      _contrast(theme.bottomSheetTheme.backgroundColor!, c.bg),
+      greaterThanOrEqualTo(1.2),
+    );
+    expect(
+      _contrast(theme.dialogTheme.backgroundColor!, c.bg),
+      greaterThanOrEqualTo(1.2),
+    );
+    expect(
+      _contrast(theme.popupMenuTheme.color!, c.bg),
+      greaterThanOrEqualTo(1.3),
+    );
+    expect(
+      _contrast(theme.inputDecorationTheme.fillColor!, c.sheet),
+      greaterThanOrEqualTo(1.1),
+    );
   });
 
-  test('every light has its gradient, with white on its middle at 3:1', () {
-    expect(AppColors.contacts, hasLength(AuroraLook.palettes.length));
-    for (final (top, bottom) in AppColors.contacts) {
+  test('the pages on orange keep their outlines and bars', () {
+    for (final (brightness, colors) in [
+      (Brightness.light, AppColors.welcomeLight),
+      (Brightness.dark, AppColors.welcomeDark),
+    ]) {
+      final theme = buildAppTheme(brightness, colors: colors);
       expect(
-        _contrast(AppColors.onContact, Color.lerp(top, bottom, 0.5)!),
-        greaterThanOrEqualTo(3),
-        reason: '$top $bottom',
+        theme.colorScheme.outline,
+        ColorScheme.fromSeed(
+          seedColor: AppColors.light.accent,
+          brightness: brightness,
+        ).outline,
       );
+      expect(theme.appBarTheme.shape, isNull);
     }
   });
+
+  test('every bar has its title in the middle', () {
+    for (final brightness in Brightness.values) {
+      expect(buildAppTheme(brightness).appBarTheme.centerTitle, isTrue);
+    }
+  });
+
+  test(
+    'every light has its gradient, with white at 3:1 where the letter is',
+    () {
+      expect(AppColors.contacts, hasLength(AuroraLook.palettes.length));
+      for (final (top, bottom) in AppColors.contacts) {
+        for (final at in [0.33, 0.5]) {
+          expect(
+            _contrast(AppColors.onContact, Color.lerp(top, bottom, at)!),
+            greaterThanOrEqualTo(3),
+            reason: '$top $bottom at $at',
+          );
+        }
+      }
+    },
+  );
 }

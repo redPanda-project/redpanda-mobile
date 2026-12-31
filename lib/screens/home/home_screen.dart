@@ -86,7 +86,8 @@ class _Overview extends StatefulWidget {
 class _OverviewState extends State<_Overview> {
   final _title = GlobalKey();
 
-  /// Kept, as the title is not built once it is far out of view.
+  /// The height of the title without the state lines below it. Kept, as it is
+  /// not built once it is far out of view.
   double _titleHeight = 0;
   bool _collapsed = false;
 
@@ -114,7 +115,7 @@ class _OverviewState extends State<_Overview> {
               bottom: false,
               sliver: SliverMainAxisGroup(
                 slivers: [
-                  SliverToBoxAdapter(child: HomeTitle(key: _title)),
+                  SliverToBoxAdapter(child: HomeTitle(titleKey: _title)),
                   widget.content,
                 ],
               ),

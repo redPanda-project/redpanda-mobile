@@ -17,9 +17,16 @@ String? _connectionNotice(WidgetRef ref) =>
       ConnectionStatus.offline || ConnectionStatus.disconnected => 'Offline',
     };
 
+const _updateRequired = 'Update required';
+
+/// Whether the crypto policy in effect leaves this release behind.
+bool _outdated(WidgetRef ref) =>
+    ref.watch(cryptoPolicyStatusProvider).value?.updateRequired ?? false;
+
 /// The bar of the overview: the panda, the settings and the plus. It takes
-/// over the title once the large one below it has scrolled away.
-class HomeBar extends StatelessWidget {
+/// over the title, and what there is to say, once the large title has scrolled
+/// away.
+class HomeBar extends ConsumerWidget {
   final bool collapsed;
 
   /// Whether there is anything a plus could add to.
@@ -28,8 +35,12 @@ class HomeBar extends StatelessWidget {
   const HomeBar({super.key, required this.collapsed, required this.plus});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final colors = AppColors.of(context);
+    final state = [
+      ?_connectionNotice(ref),
+      if (_outdated(ref)) _updateRequired,
+    ].join(' · ');
     return SliverAppBar(
       pinned: true,
       automaticallyImplyLeading: false,
@@ -48,8 +59,27 @@ class HomeBar extends StatelessWidget {
         ),
       ),
       centerTitle: true,
+      titleSpacing: 4,
+      // Smaller rather than cut where the bar is narrow.
       title: collapsed
-          ? Semantics(header: true, child: const Text('Chats'))
+          ? FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Semantics(header: true, child: const Text('Chats')),
+                  if (state.isNotEmpty)
+                    Text(
+                      state,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w400,
+                        color: colors.soft,
+                      ),
+                    ),
+                ],
+              ),
+            )
           : null,
       actions: [
         const FieldDiagnosticsIndicator(),
@@ -65,45 +95,90 @@ class HomeBar extends StatelessWidget {
   }
 }
 
-/// The large title and, only when it matters, the state of the connection.
+/// The large title and, only when they matter, the state of the connection and
+/// that of the app.
 class HomeTitle extends ConsumerWidget {
-  const HomeTitle({super.key});
+  /// On the title alone, which the bar takes over from.
+  final Key titleKey;
+
+  const HomeTitle({super.key, required this.titleKey});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = AppColors.of(context);
-    final outdated =
-        ref.watch(cryptoPolicyStatusProvider).value?.updateRequired ?? false;
+    final outdated = _outdated(ref);
     final connection = _connectionNotice(ref);
-    final notice = outdated ? 'Update required' : connection;
+    // The room a state line takes; what can be tapped of it reaches up into
+    // the empty space beside the title.
+    final slot = MediaQuery.textScalerOf(context).scale(14) * 1.5 + 8;
+    final title = Semantics(
+      key: titleKey,
+      header: true,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          'Chats',
+          style: TextStyle(
+            fontSize: 34,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
+            color: colors.ink,
+          ),
+        ),
+      ),
+    );
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Semantics(
-            header: true,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
+          if (connection == null)
+            title
+          else
+            Stack(
+              children: [
+                // The whole width, or the line would wrap at that of the title.
+                SizedBox(
+                  width: double.infinity,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      title,
+                      SizedBox(height: slot),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  bottom: 0,
+                  right: 0,
+                  child: Align(
+                    alignment: Alignment.bottomLeft,
+                    child: _ConnectionLine(
+                      connection,
+                      label: 'Connection: $connection',
+                      color: connection == 'Offline'
+                          ? colors.soft
+                          : colors.warn,
+                      textColor: colors.soft,
+                      alignment: Alignment.bottomLeft,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          // Not a button: there is no page which says more about it.
+          if (outdated)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Text(
-                'Chats',
+                _updateRequired,
                 style: TextStyle(
-                  fontSize: 34,
-                  fontWeight: FontWeight.w700,
-                  height: 1.2,
-                  color: colors.ink,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: colors.warn,
                 ),
               ),
-            ),
-          ),
-          if (notice != null)
-            _ConnectionLine(
-              notice,
-              label: outdated ? notice : 'Connection: $notice',
-              color: outdated || notice == 'Connecting…'
-                  ? colors.warn
-                  : colors.soft,
-              textColor: colors.soft,
             ),
         ],
       ),
@@ -166,11 +241,15 @@ class _ConnectionLine extends StatelessWidget {
   final Color color;
   final Color textColor;
 
+  /// Where the words stand in the height which can be tapped.
+  final Alignment alignment;
+
   const _ConnectionLine(
     this.text, {
     required this.label,
     required this.color,
     required this.textColor,
+    this.alignment = Alignment.centerLeft,
   });
 
   @override
@@ -185,26 +264,37 @@ class _ConnectionLine extends StatelessWidget {
         onTap: open,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48, minWidth: 96),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 7),
-              Flexible(
-                child: Text(
-                  text,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: textColor,
+          child: Align(
+            alignment: alignment,
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      text,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

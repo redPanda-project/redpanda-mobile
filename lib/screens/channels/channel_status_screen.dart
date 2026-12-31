@@ -42,7 +42,7 @@ class ChannelStatusScreen extends ConsumerWidget {
       appBar: AppBar(
         toolbarHeight: twoLineToolbarHeight(context),
         title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Text(
               channel?.label ?? 'Chat',

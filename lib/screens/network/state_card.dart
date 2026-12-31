@@ -116,7 +116,7 @@ class StateCard extends ConsumerWidget {
         border: Border(bottom: BorderSide(color: colors.line, width: 0.5)),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

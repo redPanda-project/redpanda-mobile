@@ -42,7 +42,7 @@ class SettingsScreen extends ConsumerWidget {
           top: false,
           child: ListTileTheme.merge(
             // The rows start where the section titles do.
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             minVerticalPadding: 6,
             minTileHeight: 48,
             titleTextStyle: text.bodyLarge!.copyWith(

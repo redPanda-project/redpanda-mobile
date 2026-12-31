@@ -69,8 +69,12 @@ class TravelLine extends StatelessWidget {
                       color: colors.line,
                     ),
                   ),
+                // The outer two are as wide as they are, so that their circles
+                // stand at the edges of the page.
                 SizedBox(
-                  width: box.maxWidth * 0.2,
+                  width: i == 0 || i == _stops.length - 1
+                      ? null
+                      : box.maxWidth * 0.2,
                   child: Column(
                     children: [
                       circle(icon, end),
