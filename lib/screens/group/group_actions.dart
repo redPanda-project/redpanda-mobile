@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/services/group_service.dart';
+import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart'
     show GroupChangeResult, maxNewGroupMembers;
 
@@ -104,6 +105,11 @@ class SecondAdminCard extends ConsumerWidget {
     final screen = Navigator.of(context).context;
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      color: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: AppColors.of(context).line),
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 8, 4),
         child: Column(

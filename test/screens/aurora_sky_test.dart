@@ -31,12 +31,14 @@ void main() {
     }
   }
 
-  testWidgets('the program loads', (tester) async {
-    await tester.runAsync(
-      () => FragmentProgram.fromAsset('shaders/aurora.frag'),
-    );
-    expect(tester.takeException(), isNull);
-  });
+  for (final name in ['aurora', 'aurora_breath']) {
+    testWidgets('the program $name loads', (tester) async {
+      await tester.runAsync(
+        () => FragmentProgram.fromAsset('shaders/$name.frag'),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('it moves, and stops when told to and in the background', (
     tester,
@@ -68,7 +70,7 @@ void main() {
       addTearDown(AuroraSky.resetClock);
       var changes = 0;
       AuroraSky.clock = () => (changes++).toDouble();
-      AuroraSky.load = () async => throw StateError('no shader');
+      AuroraSky.load = (_) async => throw StateError('no shader');
       await tester.pumpWidget(sky());
       await tester.pump();
       changes = 0;
@@ -87,7 +89,7 @@ void main() {
   });
 
   testWidgets('without the program it is a plain gradient', (tester) async {
-    AuroraSky.load = () async => throw StateError('no shader');
+    AuroraSky.load = (_) async => throw StateError('no shader');
     await tester.pumpWidget(sky(less: true));
     await loaded(tester);
     expect(

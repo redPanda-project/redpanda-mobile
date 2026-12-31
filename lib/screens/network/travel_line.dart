@@ -57,33 +57,37 @@ class TravelLine extends StatelessWidget {
               ],
             );
           }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          // The same gap between line and circle at all four; each word is
+          // centred under its circle and may be wider than it.
+          return Column(
             children: [
-              for (final (i, (icon, text, end)) in _stops.indexed) ...[
-                if (i > 0)
-                  Expanded(
-                    child: Container(
-                      height: 2,
-                      margin: const EdgeInsets.only(top: 21),
-                      color: colors.line,
+              Row(
+                children: [
+                  for (final (i, (icon, _, end)) in _stops.indexed) ...[
+                    if (i > 0)
+                      Expanded(
+                        child: Container(
+                          height: 2,
+                          margin: const EdgeInsets.symmetric(horizontal: 12),
+                          color: colors.line,
+                        ),
+                      ),
+                    circle(icon, end),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  for (final (_, text, _) in _stops)
+                    SizedBox(
+                      width: 44,
+                      height: MediaQuery.textScalerOf(context).scale(13) * 1.5,
+                      child: OverflowBox(maxWidth: 96, child: label(text)),
                     ),
-                  ),
-                // The outer two are as wide as they are, so that their circles
-                // stand at the edges of the page.
-                SizedBox(
-                  width: i == 0 || i == _stops.length - 1
-                      ? null
-                      : box.maxWidth * 0.2,
-                  child: Column(
-                    children: [
-                      circle(icon, end),
-                      const SizedBox(height: 6),
-                      label(text),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ],
           );
         },
