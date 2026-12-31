@@ -307,8 +307,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     } catch (e) {
       debugPrint('Sending the picture failed (${e.runtimeType})');
       if (!mounted) return _storeDraft(typed);
-      if (_messageController.text.isEmpty) _messageController.text = typed;
-      _picture.putBack(jpeg, 'Could not send the photo. Try again.');
+      // Before what was typed meanwhile.
+      final since = _messageController.text;
+      _messageController.text = [
+        typed,
+        since,
+      ].where((t) => t.isNotEmpty).join(' ');
+      _picture.putBack(jpeg);
     }
   }
 
@@ -323,7 +328,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     void Function(BuildContext) onInfo,
   ) async {
     final bytes = await ref.read(pictureReaderProvider)(file);
-    if (bytes == null || !mounted || _viewing) return;
+    if (!mounted || _viewing) return;
+    // The file is gone: the box says so, the details stay reachable.
+    if (bytes == null) return onInfo(context);
     _viewing = true;
     await showDialog<void>(
       context: context,
@@ -478,7 +485,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       chatPicturesProvider(widget.conversationId).future,
     );
     return rows[(message!.messageId ?? '', true)]?.state == SendState.waiting &&
-        _placesTaken(rows.values);
+        !await PictureRepository(
+          ref.read(dbProvider),
+        ).placeFree(message, DateTime.now());
   }
 
   @override
@@ -754,6 +763,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   final isMine = msg.direction == MessageDirection.outgoing;
                   final text = waiting[index];
                   final read = wasRead(index);
+                  // The message arrived, the picture did not.
+                  final photoLost =
+                      msg.status == MessageStatus.failed &&
+                      messages[index].status == MessageStatus.delivered;
                   // Only a message the outbox still has goes again.
                   final stored = messages[index].status;
                   final retry =
@@ -767,6 +780,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     onRetry: () => _retryNow(msg.id),
                     read: read,
                     retry: retry,
+                    photoLost: photoLost,
                   );
                   final picture = msg.type == MessageType.picture && oneToOne
                       ? PictureShown.of(
@@ -790,6 +804,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     showName: first,
                     waiting: text,
                     read: read,
+                    photoLost: photoLost,
                     line: line,
                     picture: picture == null
                         ? null

@@ -102,8 +102,12 @@ class RecordingPictures extends PictureService {
   final sends = <(String, Uint8List, String)>[];
   Object? failure;
 
+  /// Holds the send back, to fail or end it later.
+  Completer<void>? gate;
+
   @override
   Future<int> send(String chat, Uint8List jpeg, String caption) async {
+    await gate?.future;
     final why = failure;
     if (why != null) throw why;
     sends.add((chat, jpeg, caption));

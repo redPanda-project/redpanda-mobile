@@ -26,6 +26,9 @@ String clockTime(BuildContext context, DateTime time) =>
   _ => null,
 };
 
+/// The mark of an own message which arrived while its picture did not.
+const photoLostMark = (icon: Icons.error_outline, label: 'Photo not delivered');
+
 /// The mark of an own message the contact read.
 const readMark = (icon: Icons.done_all, label: 'Read');
 
@@ -51,6 +54,9 @@ class MessageBubble extends StatelessWidget {
   /// An own message the contact read.
   final bool read;
 
+  /// An own message which arrived without its picture.
+  final bool photoLost;
+
   /// The picture of a picture message, above its caption. [spoken] names it.
   final Widget? picture;
   final VoidCallback? onLongPress;
@@ -65,6 +71,7 @@ class MessageBubble extends StatelessWidget {
     this.line = true,
     this.onTap,
     this.read = false,
+    this.photoLost = false,
     this.picture,
     this.onLongPress,
   });
@@ -93,6 +100,8 @@ class MessageBubble extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context);
     final mark = !isMine || waiting != null
         ? null
+        : photoLost
+        ? photoLostMark
         : read
         ? readMark
         : statusMark(message.status);

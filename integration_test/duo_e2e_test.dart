@@ -290,12 +290,12 @@ Future<void> sendPicture(WidgetTester tester) async {
   await tester.tap(find.text('Gallery'));
   if (!await pumpUntilVisible(
     tester,
-    find.byTooltip('Remove photo'),
+    // There once the photo is prepared, and sending is on.
+    find.bySemanticsLabel('Photo to send'),
     timeout: const Duration(seconds: 30),
   )) {
     throw StateError('no preview of the picture');
   }
-  await pumpFor(tester, const Duration(seconds: 2));
   await sendChatMessage(tester, pictureCaption);
   final bytes = await waitForPicture(tester, outgoing: true);
   final ticks = find.descendant(

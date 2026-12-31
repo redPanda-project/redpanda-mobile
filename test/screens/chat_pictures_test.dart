@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/repositories/picture_repository.dart';
+import 'package:redpanda/router.dart';
+import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/screens/chat/picture_box.dart';
 import 'package:redpanda/services/gallery_saver.dart';
 import 'package:redpanda/services/picture_files.dart';
@@ -243,6 +247,91 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('a cancelled second pick leaves the first one to be prepared', (
+      tester,
+    ) async {
+      final ready = Completer<Uint8List>();
+      chat.prepare = (_) => ready.future;
+      await show(tester);
+      chat.picker.picked = jpeg;
+      // Not settling: the progress never stops by itself.
+      Future<void> frames() async {
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+      }
+
+      Future<void> pick() async {
+        await tester.tap(button);
+        await frames();
+        await tester.tap(find.text('Gallery'));
+        await frames();
+      }
+
+      await pick();
+      chat.picker.picked = null;
+      await pick();
+      expect(chat.picker.sources, hasLength(2));
+      ready.complete(jpeg);
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsLabel('Photo to send'), findsOneWidget);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(chat.sender.sends, hasLength(1));
+      await unmount(tester);
+    });
+
+    /// Sends a picture with a caption which fails once [meanwhile] is done.
+    Future<void> failAfter(
+      WidgetTester tester,
+      Future<void> Function() meanwhile,
+    ) async {
+      final gate = chat.sender.gate = Completer<void>();
+      await show(tester);
+      chat.picker.picked = jpeg;
+      await choose(tester);
+      await tester.enterText(find.byType(TextField), 'the caption');
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      await meanwhile();
+      chat.sender.failure = StateError('full');
+      gate.complete();
+      await tester.pumpAndSettle();
+    }
+
+    String typed(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    testWidgets('a caption which did not go stands before what was typed '
+        'meanwhile', (tester) async {
+      await failAfter(
+        tester,
+        () => tester.enterText(find.byType(TextField), 'n'),
+      );
+
+      expect(typed(tester), 'the caption n');
+      await unmount(tester);
+    });
+
+    testWidgets('a picture which did not go does not replace a newer one', (
+      tester,
+    ) async {
+      final newer = drawnPicture(width: 48, height: 48);
+      await failAfter(tester, () {
+        chat.picker.picked = newer;
+        return choose(tester);
+      });
+
+      expect(find.text('Could not send the earlier photo.'), findsOneWidget);
+      chat.sender.failure = null;
+      chat.sender.gate = null;
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(chat.sender.sends.single.$2, newer);
+      await unmount(tester);
+    });
+
     testWidgets('the chat is remembered while the picker is open', (
       tester,
     ) async {
@@ -397,7 +486,13 @@ void main() {
         'In the mailbox',
       ),
       ('complete', SendState.complete, MessageStatus.delivered, 'Delivered'),
-      ('refused', SendState.failed, MessageStatus.delivered, 'Not sent'),
+      (
+        'refused',
+        SendState.failed,
+        MessageStatus.delivered,
+        'Photo not delivered',
+      ),
+      ('given up', SendState.failed, MessageStatus.failed, 'Not sent'),
     ]) {
       testWidgets('own picture $name reads "$says"', (tester) async {
         await chat.picture(
@@ -413,6 +508,58 @@ void main() {
         await unmount(tester);
       });
     }
+
+    testWidgets('the details of a message without its picture do not say it '
+        'was not sent', (tester) async {
+      await chat.picture(
+        mine: true,
+        state: SendState.failed,
+        status: MessageStatus.delivered,
+        caption: 'Meet at 3?',
+        bytes: jpeg,
+      );
+      await show(tester);
+
+      await tester.longPress(find.text('Meet at 3?'));
+      await tester.pumpAndSettle();
+
+      // Under the bubble and in the sheet.
+      expect(find.text('Photo not delivered'), findsNWidgets(2));
+      expect(find.textContaining('Could not be delivered'), findsNothing);
+      expect(find.text('Send again now'), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('a waiting picture behind an older one says so after "Send '
+        'again", as the outbox decides', (tester) async {
+      tester.view.physicalSize = const Size(800, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (var i = 0; i < picturePlaces - 1; i++) {
+        await chat.picture(mine: true, state: SendState.sending, bytes: jpeg);
+      }
+      for (final caption in ['older', 'newer']) {
+        await chat.picture(
+          mine: true,
+          state: SendState.waiting,
+          status: MessageStatus.pending,
+          caption: caption,
+          bytes: jpeg,
+        );
+      }
+      await show(tester);
+
+      await tester.longPress(find.text('newer'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send again now'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.widgetWithText(SnackBar, 'Waiting for earlier photos'),
+        findsOneWidget,
+      );
+      await unmount(tester);
+    });
 
     testWidgets('"Read" only once the contact has all of it, and the line '
         'of the text before stays', (tester) async {
@@ -528,6 +675,64 @@ void main() {
   });
 
   group('full view', () {
+    testWidgets('a tap on a picture whose file is gone gives the details', (
+      tester,
+    ) async {
+      await chat.picture();
+      await show(tester);
+
+      await tester.tap(find.byType(PictureBox));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Sent: '), findsOneWidget);
+      expect(find.byType(InteractiveViewer), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('what arrives behind it stays unread until it is closed', (
+      tester,
+    ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await chat.picture(bytes: jpeg);
+      final router = GoRouter(
+        initialLocation: '/chat/$pictureChat',
+        routes: [
+          GoRoute(
+            path: '/chat/:id',
+            builder: (_, state) =>
+                ChatScreen(conversationId: state.pathParameters['id']!),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...chat.overrides,
+            routerProvider.overrideWithValue(router),
+          ],
+          child: MaterialApp.router(
+            theme: buildAppTheme(Brightness.light),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<int> readUpTo() async =>
+          (await db.select(db.chatStates).getSingle()).readUpTo;
+      final before = await readUpTo();
+      await tester.tap(find.byType(PictureBox));
+      await tester.pumpAndSettle();
+
+      final behind = await chat.text('behind', messageId: 'behind');
+      await tester.pumpAndSettle();
+      expect(await readUpTo(), before);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      expect(await readUpTo(), behind);
+      await unmount(tester);
+    });
+
     testWidgets('a tap shows it in full, "Save" alone saves, and says how it '
         'went', (tester) async {
       await chat.picture(bytes: jpeg);

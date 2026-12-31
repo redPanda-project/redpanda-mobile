@@ -80,12 +80,14 @@ class PictureDraft extends ChangeNotifier {
     bool camera = false,
   }) async {
     if (_disposed) return;
-    final turn = ++_turn;
+    // Raised only with a photo or an error: a cancelled pick changes nothing.
+    int? turn;
     bool stale() => _disposed || turn != _turn;
     Uint8List? original;
     try {
       original = await get();
-      if (original == null || stale()) return;
+      if (original == null || _disposed) return;
+      turn = ++_turn;
       jpeg = null;
       error = null;
       preparing = true;
@@ -94,7 +96,8 @@ class PictureDraft extends ChangeNotifier {
       if (stale()) return;
       jpeg = ready;
     } on PicturePickException catch (e) {
-      if (stale()) return;
+      if (_disposed) return;
+      _turn++;
       jpeg = null;
       error = e.failure != PicturePickFailure.accessDenied
           ? 'Could not get the photo.'
@@ -134,11 +137,15 @@ class PictureDraft extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Puts back a picture which did not go.
-  void putBack(Uint8List bytes, String why) {
+  /// Puts back a picture which did not go, unless a newer one is there.
+  void putBack(Uint8List bytes) {
     if (_disposed) return;
-    jpeg = bytes;
-    error = why;
+    if (jpeg != null || preparing) {
+      error = 'Could not send the earlier photo.';
+    } else {
+      jpeg = bytes;
+      error = 'Could not send the photo. Try again.';
+    }
     notifyListeners();
   }
 
