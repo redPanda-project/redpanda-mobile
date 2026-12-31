@@ -192,6 +192,58 @@ class ContactSigns extends Table {
   Set<Column> get primaryKey => {conversationId};
 }
 
+// The picture of a picture message, 1:1 only; [outgoing] tells the two
+// directions apart, ids are chosen by the sender. Times are milliseconds since
+// the epoch.
+@DataClassName('PictureRow')
+class Pictures extends Table {
+  TextColumn get conversationId => text()();
+  TextColumn get id => text()(); // hex
+  BoolColumn get outgoing => boolean()();
+  // `Messages.messageId` of its message.
+  TextColumn get messageId => text()();
+  // Null once the picture is finished.
+  BlobColumn get key => blob().nullable()();
+  IntColumn get size => integer()();
+  IntColumn get pieceCount => integer()();
+  IntColumn get pieceSize => integer()();
+  BlobColumn get sha256 => blob()();
+  IntColumn get state => integer()(); // PictureState
+  // One bit per piece, lowest first: received, or still to send.
+  BlobColumn get pieces => blob()();
+  // The last deed and the pauses already waited since it.
+  IntColumn get lastAt => integer()();
+  IntColumn get step => integer().withDefault(const Constant(0))();
+  IntColumn get createdAt => integer()();
+  // What the contact still has to hear: PictureTell.
+  IntColumn get tell => integer().withDefault(const Constant(0))();
+  // Connected time a due question has waited for the own mailboxes.
+  IntColumn get waited => integer().withDefault(const Constant(0))();
+  // Counts the reports about the pictures of the chat.
+  IntColumn get turn => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {conversationId, id, outgoing};
+}
+
+// Received pieces, still sealed. [pieceIndex] is null until it was opened.
+@DataClassName('StoredPiece')
+@TableIndex(
+  name: 'idx_picture_pieces_picture',
+  columns: {#conversationId, #pictureId},
+)
+class StoredPieces extends Table {
+  @override
+  String get tableName => 'picture_pieces';
+
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get conversationId => text()();
+  TextColumn get pictureId => text()(); // hex
+  IntColumn get pieceIndex => integer().nullable()();
+  BlobColumn get sealed => blob()();
+  IntColumn get receivedAt => integer()();
+}
+
 // MS08: one row per group this device is a member of. The crypto state
 // (sender chains, outer keys, epoch archive) is a JSON snapshot from the
 // network isolate (pattern = Channels.ratchetState) and is key material —
@@ -447,6 +499,8 @@ class OutboundHandles extends Table {
     UnsentInvites,
     ChatStates,
     ContactSigns,
+    Pictures,
+    StoredPieces,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -458,7 +512,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 28;
+  static const int currentSchemaVersion = 29;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -790,6 +844,12 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(messages, messages.readState);
             await m.database.customStatement(readBeforeSigns);
           }
+        }
+        if (from < 29 && to >= 29) {
+          // Pictures: two new tables, non-destructive.
+          await m.createTable(pictures);
+          await m.createTable(storedPieces);
+          await m.createIndex(idxPicturePiecesPicture);
         }
       }),
     );

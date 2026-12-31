@@ -32,10 +32,33 @@ const _fixtures = [
       'chat_states',
       'join_answers',
       'contact_signs',
+      'pictures',
+      'picture_pieces',
     },
   ),
-  (20, 15, {'unsent_invites', 'chat_states', 'join_answers', 'contact_signs'}),
-  (21, 16, {'chat_states', 'join_answers', 'contact_signs'}),
+  (
+    20,
+    15,
+    {
+      'unsent_invites',
+      'chat_states',
+      'join_answers',
+      'contact_signs',
+      'pictures',
+      'picture_pieces',
+    },
+  ),
+  (
+    21,
+    16,
+    {
+      'chat_states',
+      'join_answers',
+      'contact_signs',
+      'pictures',
+      'picture_pieces',
+    },
+  ),
 ];
 
 /// Columns of `group_channels` added by schema 22, with their value in rows
@@ -51,9 +74,10 @@ const _newGroupColumns = {
 
 /// The new tables, the columns, the admin flag, the code mark, the two
 /// indexes, the rows read, the pairing column, the name column and its update,
-/// the arrival time, the read state and its update, the version and the commit.
+/// the arrival time, the read state and its update, the index of the picture
+/// pieces, the version and the commit.
 int _steps(Set<String> newTables) =>
-    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 1 + 3 + 2 + 1;
+    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 1 + 3 + 3 + 1;
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 

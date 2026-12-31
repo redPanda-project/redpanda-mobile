@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
@@ -295,6 +296,30 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('a waiting picture message says so as a text does', (
+      tester,
+    ) async {
+      await db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: conversationUuid,
+              content: '',
+              timestamp: DateTime.now(),
+              status: MessageStatus.pending,
+              type: MessageType.picture,
+            ),
+          );
+
+      await tester.pumpWidget(app());
+      await tester.pump();
+
+      expect(find.text('Photo'), findsOneWidget);
+      expect(find.text('Sending…'), findsOneWidget);
+
+      await unmount(tester);
+    });
+
     for (final (status, icon, label) in [
       (MessageStatus.sent, Icons.arrow_upward, 'Sent'),
       (MessageStatus.routed, Icons.check, 'In the mailbox'),
@@ -580,7 +605,9 @@ void main() {
           MessagesCompanion.insert(
             conversationId: conversationUuid,
             content: content,
-            timestamp: DateTime.now().subtract(ago),
+            // A fixed time of day: relative to now the rows would fall on
+            // other days shortly after midnight.
+            timestamp: DateTime(2020, 5, 6, 12).subtract(ago),
             status: MessageStatus.received,
             type: 0,
             direction: Value(direction),
@@ -604,6 +631,33 @@ void main() {
       position.jumpTo(position.minScrollExtent + distance);
       await tester.pumpAndSettle();
     }
+
+    testWidgets('a new picture message is counted by the button', (
+      tester,
+    ) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.pumpAndSettle();
+
+      await db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: conversationUuid,
+              content: '',
+              timestamp: DateTime.now(),
+              status: MessageStatus.received,
+              type: MessageType.picture,
+              direction: const Value(MessageDirection.incoming),
+            ),
+          );
+      await tester.pumpAndSettle();
+
+      expect(find.text('1'), findsOneWidget);
+      await unmount(tester);
+    });
 
     testWidgets('new messages do not move it and are counted; the button '
         'goes down', (tester) async {

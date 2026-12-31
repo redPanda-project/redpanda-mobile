@@ -49,6 +49,7 @@
 /// | 26 | —         | channels.name_by_hand                               |
 /// | 27 | —         | messages.arrived_at                                 |
 /// | 28 | —         | contact_signs, messages.read_state                  |
+/// | 29 | —         | pictures, picture_pieces                            |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -342,6 +343,24 @@ const _steps = <int, List<String>>{
         'released_at INTEGER NULL, unanswered INTEGER NOT NULL DEFAULT 0, '
         'memory TEXT NULL, PRIMARY KEY (conversation_id))',
     'ALTER TABLE messages ADD COLUMN read_state INTEGER NOT NULL DEFAULT 0',
+  ],
+  29: <String>[
+    'CREATE TABLE pictures (conversation_id TEXT NOT NULL, id TEXT NOT NULL, '
+        'outgoing INTEGER NOT NULL CHECK (outgoing IN (0, 1)), '
+        'message_id TEXT NOT NULL, key BLOB NULL, size INTEGER NOT NULL, '
+        'piece_count INTEGER NOT NULL, piece_size INTEGER NOT NULL, '
+        'sha256 BLOB NOT NULL, state INTEGER NOT NULL, pieces BLOB NOT NULL, '
+        'last_at INTEGER NOT NULL, step INTEGER NOT NULL DEFAULT 0, '
+        'created_at INTEGER NOT NULL, '
+        'tell INTEGER NOT NULL DEFAULT 0, '
+        'waited INTEGER NOT NULL DEFAULT 0, turn INTEGER NOT NULL DEFAULT 0, '
+        'PRIMARY KEY (conversation_id, id, outgoing))',
+    'CREATE TABLE picture_pieces (id INTEGER NOT NULL PRIMARY KEY '
+        'AUTOINCREMENT, conversation_id TEXT NOT NULL, '
+        'picture_id TEXT NOT NULL, piece_index INTEGER NULL, '
+        'sealed BLOB NOT NULL, received_at INTEGER NOT NULL)',
+    'CREATE INDEX idx_picture_pieces_picture ON picture_pieces '
+        '(conversation_id, picture_id)',
   ],
 };
 

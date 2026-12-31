@@ -257,7 +257,7 @@ class MessageListState extends State<MessageList> {
         .where(
           (m) =>
               m.id > _anchor!.maxId &&
-              m.type == MessageType.text &&
+              MessageType.isFromPerson(m.type) &&
               m.direction == MessageDirection.incoming,
         )
         .length;

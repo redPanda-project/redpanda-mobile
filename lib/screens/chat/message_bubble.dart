@@ -2,6 +2,7 @@ import 'dart:math' show max, min;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
@@ -106,7 +107,9 @@ class MessageBubble extends StatelessWidget {
                     ),
                   ),
                 Text(
-                  message.content,
+                  message.type == MessageType.picture && message.content.isEmpty
+                      ? 'Photo'
+                      : message.content,
                   style: TextStyle(fontSize: 16, color: ink),
                 ),
                 if (waiting != null && showWaiting)

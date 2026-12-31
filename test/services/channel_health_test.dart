@@ -1,3 +1,7 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/shared/providers.dart';
+import '../helpers/test_database.dart';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
@@ -63,6 +67,33 @@ void main() {
   test('a missing connection is named in the words of the app', () {
     expect(fetchReason('no active peer'), 'Not connected to a node.');
     expect(fetchReason('status NOT_FOUND'), isNot(contains('status')));
+  });
+
+  test('a failed picture message is counted', () async {
+    final db = createTestDatabase();
+    final container = ProviderContainer(
+      overrides: [dbProvider.overrideWithValue(db)],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await db.close();
+    });
+    await db.customStatement('PRAGMA foreign_keys = OFF');
+    await db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: 'c',
+            content: '',
+            timestamp: DateTime(2026),
+            status: MessageStatus.failed,
+            type: MessageType.picture,
+          ),
+        );
+    final stats = conversationStatsProvider('c');
+    container.listen(stats, (_, _) {});
+
+    expect((await container.read(stats.future)).failedCount, 1);
   });
 
   group('computeChannelHealth', () {

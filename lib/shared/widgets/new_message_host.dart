@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/conversation_preview_repository.dart';
@@ -177,7 +178,9 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
               message.senderMemberId!,
             );
       detail = messageLine(
-        text: message.body.text,
+        text: message.body.picture != null && message.senderMemberId == null
+            ? pictureLine(message.body.text)
+            : message.body.text,
         fromGroupMember: message.senderMemberId != null,
         senderName: sender,
       );

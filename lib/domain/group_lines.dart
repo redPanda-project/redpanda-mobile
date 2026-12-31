@@ -9,7 +9,20 @@ class MessageType {
   /// A group change: [encodeGroupLine] as content, never sent and no message
   /// of anybody.
   static const int groupChange = 1;
+
+  /// A picture, with its caption as content.
+  static const int picture = 2;
+
+  /// Whether a person wrote it: a text or a picture.
+  static bool isFromPerson(int type) => type == text || type == picture;
+
+  /// [isFromPerson] in SQL, after the column.
+  static const String fromPersonSql = 'IN ($text, $picture)';
 }
+
+/// What stands for a picture message where there is one line for it.
+String pictureLine(String caption) =>
+    caption.isEmpty ? 'Photo' : 'Photo: $caption';
 
 /// The `Messages.messageId` of the line of change [recordId]. A sender's ids
 /// are hex, so no message can take this one.
