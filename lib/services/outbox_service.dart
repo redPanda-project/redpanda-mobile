@@ -10,6 +10,7 @@ import 'package:redpanda/domain/resend_plan.dart' as resend;
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/picture_repository.dart';
+import 'package:redpanda/repositories/reaction_repository.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -115,6 +116,7 @@ class OutboxService {
   final MessageRepository _messages;
   final RedPandaClient _client;
   final GroupRepository _groups;
+  late final _reactions = ReactionRepository(_messages.database);
 
   /// How long a change of a group can still lose.
   static const Duration removalCanLose = Duration(days: 7);
@@ -170,6 +172,9 @@ class OutboxService {
   /// Per conversation: the oldest picture message which found no place in the
   /// running pass.
   final Map<String, int> _noPlace = {};
+
+  /// The row being sent: its try is not noted in it yet.
+  int? _sending;
 
   /// Row ids the user asked to send again: not new messages.
   final Set<int> _asked = {};
@@ -361,22 +366,145 @@ class OutboxService {
       messageId: messageId,
     );
     final group = await _groups.getGroup(conversationId);
-    if (group != null &&
-        await _groups.noteRecipients(
-          conversationId: conversationId,
-          messageId: messageId,
-          ownMemberId: group.myMemberId,
-          writtenAt: _messages.now(),
-        )) {
-      await _messages.markSentToNobody(rowId);
+    if (group != null) {
+      await _noteRecipients(group, rowId, messageId, _messages.now());
     }
+    _kickSend();
+    return rowId;
+  }
+
+  /// Says [kind] to the message [targetId] of the chat; the kind already said
+  /// takes it back. False if nothing was done.
+  Future<bool> react(
+    String conversationId,
+    String targetId,
+    ReactionKind kind,
+  ) async {
+    final done = await _messages.transaction(() async {
+      final target = await _messages.getByNetworkId(conversationId, targetId);
+      if (target == null ||
+          !MessageType.isFromPerson(target.type) ||
+          !Reaction.isMessageId(targetId)) {
+        return false;
+      }
+      final group = await _groups.getGroup(conversationId);
+      if (group == null
+          ? !await _messages.hasChannel(conversationId)
+          : group.isOut) {
+        return false;
+      }
+      final previous = await _reactions.find(
+        conversationId,
+        targetId,
+        ownReactor,
+      );
+      final said = previous?.kind ?? ReactionKind.none.index;
+      final next = said == kind.index ? ReactionKind.none : kind;
+      if (next.index == said) return false;
+      final now = _messages.now();
+      final id = _newMessageId();
+      // What replaces a try without a confirmation is not new: it counts for
+      // the bound of the chat and waits at it.
+      var tried = false;
+      for (final old in await _messages.carriers(conversationId, targetId)) {
+        tried |=
+            old.status != MessageStatus.delivered &&
+            (old.retryCount != 0 ||
+                old.lastRetryAt != null ||
+                old.id == _sending);
+        await _discard(old);
+      }
+      // Newer than the last one, also with the clock set back.
+      var sentAtMs = now.millisecondsSinceEpoch;
+      if (previous != null && previous.sentAtMs >= sentAtMs) {
+        sentAtMs = previous.sentAtMs + 1;
+      }
+      await _reactions.write(
+        ReactionRow(
+          conversationId: conversationId,
+          targetId: targetId,
+          memberId: ownReactor,
+          kind: next.index,
+          sentAtMs: sentAtMs,
+          reactionId: id,
+          arrivedAt: now,
+        ),
+      );
+      final rowId = await _messages.insertCarrier(
+        conversationId: conversationId,
+        targetId: targetId,
+        reactionId: id,
+        retryCount: tried ? 1 : 0,
+      );
+      if (group != null) await _noteRecipients(group, rowId, id, now);
+      return true;
+    });
+    if (done) _kickSend();
+    return done;
+  }
+
+  void _kickSend() {
     unawaited(
       runPass().catchError(
         (Object e) => debugPrint('OutboxService: send pass failed: $e'),
       ),
     );
-    return rowId;
   }
+
+  /// Notes who gets the own group message of the row [rowId], while that is
+  /// there. With nobody to send it to it is done, if [waiting].
+  Future<void> _noteRecipients(
+    GroupChannelRow group,
+    int rowId,
+    String messageId,
+    DateTime writtenAt, {
+    bool waiting = true,
+  }) => _messages.transaction(() async {
+    if (await _messages.getMessage(rowId) == null) return;
+    if (await _groups.noteRecipients(
+          conversationId: group.groupId,
+          messageId: messageId,
+          ownMemberId: group.myMemberId,
+          writtenAt: writtenAt,
+        ) &&
+        waiting) {
+      await _messages.markSentToNobody(rowId);
+    }
+  });
+
+  Future<void> _discard(Message row) async {
+    await _messages.deleteWithReceipts(row);
+    _forget(row.conversationId, row.messageId);
+  }
+
+  /// What the carrier [row] says. Without that it is removed.
+  Future<ReactionRow?> _carried(Message row) => _messages.transaction(() async {
+    final own = await _reactions.find(
+      row.conversationId,
+      row.replyTo ?? '',
+      ownReactor,
+    );
+    final reaction = own?.reactionId == row.messageId ? own : null;
+    if (reaction == null) await _discard(row);
+    return reaction;
+  });
+
+  /// Stores the receipt of a member while the own message is there.
+  Future<void> _markReceipt(
+    String conversationId,
+    String messageId,
+    String memberId, {
+    bool delivered = false,
+  }) => _messages.transaction(() async {
+    if (!await _messages.isOwnMessage(conversationId, messageId)) return;
+    await _groups.markReceipt(
+      conversationId: conversationId,
+      messageId: messageId,
+      memberId: memberId,
+      routed: true,
+      delivered: delivered,
+    );
+  });
 
   /// "Send again now" from the UI: clears the backoff bookkeeping of a
   /// pending/failed message and attempts it immediately.
@@ -541,7 +669,14 @@ class OutboxService {
     final flushMessages = Set.of(_flushMessages);
     final cuts = _cuts;
     await _messages.requeueStaleSent(olderThan: staleSentThreshold);
-    final rows = await _messages.getUnsettledMessages();
+    final rows = <Message>[];
+    for (final row in await _messages.getUnsettledMessages()) {
+      // Before anything is noted or counted for it.
+      if (row.type == MessageType.reaction && await _carried(row) == null) {
+        continue;
+      }
+      rows.add(row);
+    }
     // Without a connection all of this stays for the pass which has one.
     if (_connected) {
       _taken(_heard, heard);
@@ -629,15 +764,13 @@ class OutboxService {
       for (final msg in rows) {
         final id = await _messageId(msg);
         if (noted.contains(id)) continue;
-        if (await _groups.noteRecipients(
-              conversationId: conversationId,
-              messageId: id,
-              ownMemberId: group.myMemberId,
-              writtenAt: msg.timestamp,
-            ) &&
-            msg.status == MessageStatus.pending) {
-          await _messages.markSentToNobody(msg.id);
-        }
+        await _noteRecipients(
+          group,
+          msg.id,
+          id,
+          msg.timestamp,
+          waiting: msg.status == MessageStatus.pending,
+        );
       }
     }
     final chain = await _chain(conversationId, group);
@@ -775,6 +908,34 @@ class OutboxService {
     required bool forced,
     void Function(Iterable<String> over)? onLimited,
   }) async {
+    // Set before the row is read; passes never overlap.
+    _sending = planned.id;
+    try {
+      return await _sendRow(
+        planned,
+        group,
+        bound: bound,
+        oneFree: oneFree,
+        released: released,
+        onlyMembers: onlyMembers,
+        forced: forced,
+        onLimited: onLimited,
+      );
+    } finally {
+      _sending = null;
+    }
+  }
+
+  Future<_Outcome?> _sendRow(
+    Message planned,
+    GroupChannelRow? group, {
+    required resend.ResendBound bound,
+    required bool oneFree,
+    required Set<String> released,
+    required Set<String>? onlyMembers,
+    required bool forced,
+    void Function(Iterable<String> over)? onLimited,
+  }) async {
     // Without a key nothing can be encrypted.
     if (group != null && group.keyEpoch == 0) return null;
     // T164 review L3: the snapshot may be seconds old by now (an earlier
@@ -782,6 +943,11 @@ class OutboxService {
     // the row meanwhile means there is nothing left to send.
     var current = await _messages.getMessage(planned.id);
     if (current == null || current.status != planned.status) return null;
+    ReactionRow? reaction;
+    if (current.type == MessageType.reaction) {
+      reaction = await _carried(current);
+      if (reaction == null) return null;
+    }
     final conversationId = current.conversationId;
     final asked = _asked.contains(current.id);
     final isNew = resend.isNew(current) && !asked;
@@ -889,6 +1055,7 @@ class OutboxService {
       counts: !isNew,
       members: members,
       completes: completes,
+      reaction: reaction,
     );
     if (!isNew) bound.count();
     _asked.remove(current.id);
@@ -984,6 +1151,7 @@ class OutboxService {
     required bool counts,
     Set<String>? members,
     bool completes = true,
+    ReactionRow? reaction,
   }) async {
     final attemptNo = msg.retryCount + 1;
     DeliveryFailure? failure;
@@ -1000,9 +1168,18 @@ class OutboxService {
       // at the receiver.
       await _client.sendMessage(
         msg.conversationId,
-        messageBodyOf(msg, picture: await _pictures?.referenceOf(msg)),
+        reaction == null
+            ? messageBodyOf(msg, picture: await _pictures?.referenceOf(msg))
+            : MessageBody(
+                text: '',
+                reaction: Reaction(
+                  target: reaction.targetId,
+                  kind: ReactionKind.values[reaction.kind],
+                ),
+              ),
         messageId: msg.messageId,
-        sentAtMs: msg.timestamp.millisecondsSinceEpoch,
+        // The row of a reaction has only seconds.
+        sentAtMs: reaction?.sentAtMs ?? msg.timestamp.millisecondsSinceEpoch,
         onlyMemberIds: members,
       );
       if (msg.status != MessageStatus.routed) {
@@ -1058,7 +1235,10 @@ class OutboxService {
       await _messages.markRetryAttempt(msg.id);
       failure = DeliveryFailure.transport;
     }
-    if (sentTo.isNotEmpty && failure != DeliveryFailure.tooLarge) {
+    if (sentTo.isNotEmpty &&
+        failure != DeliveryFailure.tooLarge &&
+        // Not for a row replaced meanwhile.
+        await _messages.getMessage(msg.id) != null) {
       final record = _sentTo[(msg.conversationId, msg.messageId!)] ??= {};
       for (final member in sentTo) {
         record[member] = (_messages.now(), (record[member]?.$2 ?? 0) + 1);
@@ -1078,7 +1258,8 @@ class OutboxService {
     DeliveryFailure? failure, {
     int unreachedMembers = 0,
   }) {
-    if (_attemptController.isClosed) return;
+    // A reaction is not reported: nobody waits for it.
+    if (_attemptController.isClosed || msg.type == MessageType.reaction) return;
     _attemptController.add(
       DeliveryAttempt(
         messageRowId: msg.id,
@@ -1134,12 +1315,7 @@ class OutboxService {
             messageId: update.messageIdHex,
             ownMemberId: group.myMemberId,
           )).notDeposited.contains(memberIdHex);
-      await _groups.markReceipt(
-        conversationId: update.channelId,
-        messageId: update.messageIdHex,
-        memberId: memberIdHex,
-        routed: true,
-      );
+      await _markReceipt(update.channelId, update.messageIdHex, memberIdHex);
       if (first) _onStored(update.channelId, memberIdHex);
       final complete = await _groups.allMembersConfirmed(
         conversationId: update.channelId,
@@ -1245,11 +1421,10 @@ class OutboxService {
             messageId: update.messageIdHex,
             ownMemberId: group.myMemberId,
           )).all.contains(memberIdHex);
-      await _groups.markReceipt(
-        conversationId: update.channelId,
-        messageId: update.messageIdHex,
-        memberId: memberIdHex,
-        routed: true,
+      await _markReceipt(
+        update.channelId,
+        update.messageIdHex,
+        memberIdHex,
         delivered: true,
       );
       if (first) onSignOfLife(update.channelId, memberId: memberIdHex);

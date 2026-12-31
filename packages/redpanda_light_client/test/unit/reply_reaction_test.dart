@@ -33,6 +33,18 @@ void main() {
   tearDownAll(() => ActivePeer.plaintextTransportForTesting = false);
 
   group('wire', () {
+    test('the order of the kinds is stored: only append', () {
+      expect(ReactionKind.values.map((k) => k.name), [
+        'none',
+        'thumbsUp',
+        'heart',
+        'laugh',
+        'surprised',
+        'sad',
+        'thanks',
+      ]);
+    });
+
     ChannelMessage both(Reaction? reaction, Uint8List? replyTo) =>
         ChannelMessage.decode(
           ChannelMessage(
@@ -210,6 +222,12 @@ void main() {
           replyTo: id(10),
           reaction: heart,
         ),
+        ChannelMessage(
+          messageId: id(3),
+          timestampMs: 1,
+          content: '',
+          reaction: const Reaction.unusable(),
+        ),
       ]) {
         mailbox.add(
           MailItem(
@@ -222,11 +240,31 @@ void main() {
           ),
         );
       }
+      final before = (await f.deposits(
+        GroupCryptoSession.versionGroupMessage,
+        atLeast: 4,
+      )).length;
       final got = await f.client.fetchMessages(into);
       expect(got.map((m) => m.body), [
         MessageBody(text: 'hi', replyTo: quoted),
         MessageBody(text: '', reaction: heart),
+        const MessageBody(text: '', reaction: Reaction.unusable()),
       ]);
+      // each of the three is confirmed to the two other members
+      final acked = <String>{};
+      final sent = <String>{};
+      for (final deposit in (await f.deposits(
+        GroupCryptoSession.versionGroupMessage,
+        atLeast: before + 6,
+      )).skip(before)) {
+        if (!sent.add(base64Encode(deposit.payload))) continue;
+        final opened = await peer.decrypt(deposit.payload);
+        final ack = ChannelMessage.decode(opened.plaintext).ackMessageId;
+        if (ack != null) acked.add(ack.map((b) => '$b').join(','));
+      }
+      expect(acked, {
+        for (final n in [1, 2, 3]) id(n).join(','),
+      });
     });
   });
 }
