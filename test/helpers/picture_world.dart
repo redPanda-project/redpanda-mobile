@@ -44,6 +44,16 @@ class PictureClient extends FakeRedPandaClient {
   Object? failure;
   final reports = <(String, PictureReport, int)>[];
 
+  /// Awaited by every deposit of a piece.
+  Future<void> Function()? onPiece;
+
+  @override
+  Future<void> sendPicturePiece(
+    String conversationId,
+    Uint8List bytes, {
+    required int turn,
+  }) async => onPiece?.call();
+
   @override
   Stream<ConnectionStatus> get connectionStatus => Stream.multi((out) {
     out.add(

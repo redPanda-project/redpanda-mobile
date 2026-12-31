@@ -100,7 +100,12 @@ class PairClient extends PictureClient {
     final id = PictureRepository.hex(PicturePieces.idOf(bytes)!);
     side.order.add('piece');
     side.turns.add(turn);
-    side.pair.post(side.other, PieceMail(bytes, turn));
+    // A full mailbox drops it and nobody learns of it.
+    if (side.pair.losePieces > 0) {
+      side.pair.losePieces--;
+    } else if (side.other.inbox.length < side.pair.capacity) {
+      side.pair.post(side.other, PieceMail(bytes, turn));
+    }
     final failure = side.pieceFailure;
     if (failure != null) {
       side.failed++;
@@ -208,9 +213,12 @@ class Side {
   }
 
   Future<void> settle() async {
-    await service.idle;
-    await outbox.settled;
-    await service.idle;
+    do {
+      await service.idle;
+      await service.sending;
+      await outbox.settled;
+      await service.idle;
+    } while (service.sending != null);
   }
 
   Future<void> connect(bool on) async {
@@ -336,6 +344,9 @@ class Pair {
   double loss = 0;
   double twice = 0;
   int capacity = 1 << 20;
+
+  /// The next pieces which get lost.
+  int losePieces = 0;
   Duration delay = const Duration(seconds: 1);
   bool jitter = false;
 

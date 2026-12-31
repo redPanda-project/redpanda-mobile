@@ -125,6 +125,136 @@ void main() {
     expect(p.mia.texts, hasLength(10));
   });
 
+  Future<int> onTheirWay(Side side) async =>
+      (await side.sent).where((r) => r.state == SendState.sending).length;
+
+  PictureReport allMissing(Iterable<PictureRow> rows) => PictureReport([
+    for (final row in rows)
+      report(row, PictureStanding.missing, [1]).pictures.single,
+  ]);
+
+  test('a report brings no expired picture back beyond the eight '
+      'places', () async {
+    final p = await silentPair();
+    for (var i = 0; i < 8; i++) {
+      await p.mia.sendPicture(small);
+    }
+    await route(p);
+    await p.advance(const Duration(days: 30));
+    final old = await p.mia.sent;
+    expect(old.map((r) => r.state).toSet(), {SendState.expired});
+    final before = [for (final m in await p.mia.rows()) m.status];
+    for (var i = 0; i < 8; i++) {
+      await p.mia.sendPicture(small);
+    }
+    await route(p);
+
+    await p.mia.report(allMissing(old));
+
+    expect(await onTheirWay(p.mia), 8);
+    expect(
+      [for (final m in await p.mia.rows()) m.status].take(8),
+      before,
+      reason: 'no receipt either',
+    );
+  });
+
+  test('a late report does not take a ninth place for a picture in line '
+      'again', () async {
+    final p = await silentPair();
+    await p.mia.connect(false);
+    await p.mia.sendPicture(small);
+    final first = await only(p.mia);
+    await p.mia.messages.markFinal(first.id, 0);
+    await p.mia.connect(true);
+    await route(p);
+    for (var i = 0; i < 8; i++) {
+      await p.mia.sendPicture(small);
+    }
+    await p.mia.outbox.retryNow(first.id);
+    await p.mia.settle();
+    final row = (await p.mia.sent).singleWhere(
+      (r) => r.messageId == first.messageId,
+    );
+    expect(row.state, SendState.waiting);
+
+    await p.mia.report(allMissing([row]));
+
+    expect(await onTheirWay(p.mia), 8);
+    expect((await p.mia.rows()).first.status, MessageStatus.pending);
+  });
+
+  test('a repeated report does not lift the bound on what is sent '
+      'again', () async {
+    final p = await silentPair();
+    await p.mia.sendPicture(small);
+    await route(p);
+    final row = (await p.mia.sent).single;
+    await p.mia.report(report(row, PictureStanding.missing, [1]));
+    for (var i = 0; i < 5; i++) {
+      await p.mia.messages.noteResend(chat, ['']);
+    }
+
+    await p.mia.report(report(row, PictureStanding.missing, [1]));
+
+    expect(await p.mia.messages.resendCount(chat, ''), 5);
+  });
+
+  test('a failed picture does not come back with its message', () async {
+    final p = await silentPair();
+    p.mia.pieceFailure = DepositException(DepositStatus.badRequest);
+    await p.mia.sendPicture(small);
+    await route(p);
+    p.mia.pieceFailure = null;
+    await p.advance(const Duration(days: 8));
+
+    expect(p.mia.texts.length, greaterThan(1), reason: 'sent again');
+    expect((await p.mia.sent).single.state, SendState.failed);
+    expect(deposits(p.mia), 1);
+  });
+
+  test('finished pictures are not read', () async {
+    final p = await Pair.create();
+    await p.mia.sendPicture(small);
+    await p.advance(const Duration(seconds: 5));
+    expect((await p.mia.sent).single.state, SendState.complete);
+    // Reading such a row would fail.
+    await p.mia.db.customStatement("UPDATE pictures SET size = 'x'");
+    await (p.mia.db.update(
+      p.mia.db.pictures,
+    )).write(const PicturesCompanion(stalled: Value(1)));
+
+    for (var i = 0; i < 9; i++) {
+      await p.mia.sendPicture(small);
+    }
+    // The ninth goes with the next tick of the outbox.
+    await p.advance(const Duration(seconds: 10));
+    await p.advance(const Duration(seconds: 10));
+
+    expect(deposits(p.mia), 10);
+    expect(
+      await p.mia.db
+          .customSelect('SELECT 1 FROM pictures WHERE state = 2')
+          .get(),
+      hasLength(10),
+    );
+  });
+
+  test(
+    'the first 3 pieces lost: asked for and complete within 2 min',
+    () async {
+      final p = await Pair.create();
+      p.losePieces = 3;
+      await p.mia.sendPicture(large);
+      for (var i = 0; i < 24; i++) {
+        await p.advance(const Duration(seconds: 5));
+      }
+
+      expect((await p.mia.sent).single.state, SendState.complete);
+      expect(deposits(p.mia), 6);
+    },
+  );
+
   test('every attempt carries the same reference, send again too', () async {
     final p = await silentPair();
     await p.mia.sendPicture(small);

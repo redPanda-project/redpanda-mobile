@@ -176,6 +176,10 @@ class PictureService {
   StreamSubscription<ConnectionStatus>? _connection;
   Timer? _timer;
   Duration _nextPiece = Duration.zero;
+
+  /// The piece on its way, beside the passes: a send which hangs holds back
+  /// nothing received.
+  Future<void>? _sending;
   bool _connected = false;
   bool _queued = false;
   bool _disposed = false;
@@ -184,6 +188,10 @@ class PictureService {
   /// Whether the timer runs.
   @visibleForTesting
   bool get hasTimer => _timer?.isActive ?? false;
+
+  /// Completes once the piece on its way is through; null if none is.
+  @visibleForTesting
+  Future<void>? get sending => _sending;
 
   /// Completes once what was asked of the service so far is done.
   @visibleForTesting
@@ -252,6 +260,7 @@ class PictureService {
     _timer?.cancel();
     await _connection?.cancel();
     await _pending;
+    await _sending;
     _timer?.cancel();
   }
 
@@ -375,7 +384,7 @@ class PictureService {
           case PictureStanding.complete:
             if (row.state != SendState.complete) {
               await _end(row, SendState.complete);
-              await _progress(chat);
+              await _store.progress(chat);
             }
           case PictureStanding.refused:
             if (row.state != SendState.complete) {
@@ -386,6 +395,18 @@ class PictureService {
                 !entry.missing.any((b) => b != 0)) {
               continue;
             }
+            // Without a place nothing of the entry counts: a waiting one keeps
+            // its turn, and the contact asks again.
+            if (row.state == SendState.waiting ||
+                row.state == SendState.expired) {
+              final message = await _messages.getByNetworkId(
+                chat,
+                row.messageId,
+              );
+              if (message == null || !await _store.placeFree(message, _now())) {
+                continue;
+              }
+            }
             if (await _round(row, entry.missing, one: one)) one = false;
         }
         confirmed.add(row.messageId);
@@ -395,6 +416,9 @@ class PictureService {
     return () async {
       // A report is a receipt of its picture message.
       for (final messageId in confirmed) {
+        // Only once: it lifts the bound on what is sent again, and a repeated
+        // report proves nothing about newer encryptions.
+        if (!await _messages.isUnconfirmed(chat, messageId)) continue;
         await _outbox.onChannelAck(
           ChannelAckUpdate(channelId: chat, messageIdHex: messageId),
         );
@@ -423,14 +447,15 @@ class PictureService {
     var step = row.step;
     if (count < row.fewest) {
       step = 0;
-      await _progress(row.conversationId);
+      await _store.progress(row.conversationId);
     }
     final pause = roundPauses[min(step, roundPauses.length - 1)];
     final due =
         row.state == SendState.expired ||
         row.lastAt > now ||
         now - row.lastAt >= pause.inMilliseconds;
-    final single = due && one && await _stalled(row) >= maxStalled;
+    final single =
+        due && one && await _store.stalled(row.conversationId) >= maxStalled;
     await _store.update(
       row,
       PicturesCompanion(
@@ -457,19 +482,6 @@ class PictureService {
     return single;
   }
 
-  Future<int> _stalled(PictureRow of) async => [
-    for (final (row, _) in await _store.sentPictures(of.conversationId))
-      row.stalled,
-  ].fold<int>(0, (a, b) => a + b);
-
-  Future<void> _progress(String chat) async {
-    for (final (row, _) in await _store.sentPictures(chat)) {
-      if (row.stalled > 0) {
-        await _store.update(row, const PicturesCompanion(stalled: Value(0)));
-      }
-    }
-  }
-
   /// Nothing more of [row] goes. The key stays unless it is complete: the
   /// message may be sent again.
   Future<void> _end(PictureRow row, int state) => _store.update(
@@ -483,6 +495,12 @@ class PictureService {
     ),
   );
 
+  /// Fails [of], unless a report ended it meanwhile.
+  Future<void> _abandon(PictureRow of) => _store.transaction(() async {
+    final row = await _store.outgoing(of.conversationId, of.id);
+    if (row?.state == SendState.sending) await _end(row!, SendState.failed);
+  });
+
   /// Ends [row] without the contact: a message still waiting fails with it.
   Future<void> _fail(PictureRow row, Message message, int state) async {
     await _end(row, state);
@@ -491,12 +509,15 @@ class PictureService {
     }
   }
 
-  /// Deposits one piece if one is due.
+  /// Starts the deposit of one piece if one is due.
   Future<void> _feed(void Function(Duration) wake) async {
-    for (final (row, message) in await _store.sentPictures()) {
-      if (row.state != SendState.sending ||
-          message.status != MessageStatus.routed &&
-              message.status != MessageStatus.delivered) {
+    // The next pass follows the one on its way.
+    if (_sending != null) return;
+    for (final (row, message) in await _store.sentPictures([
+      SendState.sending,
+    ])) {
+      if (message.status != MessageStatus.routed &&
+          message.status != MessageStatus.delivered) {
         continue;
       }
       final c = _chat(row.conversationId);
@@ -526,7 +547,8 @@ class PictureService {
           row.pieceSize > picturePieceSize()) {
         await _store.transaction(() => _fail(row, message, SendState.failed));
         continue;
-      } else if (!row.single && await _stalled(row) >= maxStalled) {
+      } else if (!row.single &&
+          await _store.stalled(row.conversationId) >= maxStalled) {
         await _store.update(
           row,
           PicturesCompanion(pieces: Value(Uint8List(row.pieces.length))),
@@ -538,14 +560,30 @@ class PictureService {
         wake(_nextPiece - _elapsed());
         return;
       }
-      // Whatever the outbox would send now goes first.
-      await _outbox.runPass();
-      if (!_connected || _disposed) return;
-      await _deposit(row, index, nudge: nudge);
-      _nextPiece = _elapsed() + pieceGap;
-      wake(pieceGap);
+      _sending = _sendPiece(row, index, nudge: nudge);
       return;
     }
+  }
+
+  Future<void> _sendPiece(
+    PictureRow row,
+    int index, {
+    required bool nudge,
+  }) async {
+    var gap = pieceGap;
+    try {
+      // Whatever the outbox would send now goes first.
+      await _outbox.runPass();
+      if (_connected && !_disposed) {
+        await _deposit(row, index, nudge: nudge);
+      }
+    } catch (e) {
+      debugPrint('PictureService: piece (${e.runtimeType})');
+      gap = retryJoin;
+    }
+    _nextPiece = _elapsed() + gap;
+    _sending = null;
+    advance();
   }
 
   Future<void> _deposit(PictureRow of, int index, {required bool nudge}) async {
@@ -557,7 +595,7 @@ class PictureService {
     );
     final bytes = await file.exists() ? await file.readAsBytes() : null;
     if (bytes == null || bytes.length != row.size) {
-      await _end(row, SendState.failed);
+      await _abandon(row);
       return;
     }
     final picture = pictureOf(row);
@@ -576,7 +614,7 @@ class PictureService {
       );
     } catch (e) {
       if (e is DepositException && e.isBadRequest) {
-        await _end(row, SendState.failed);
+        await _abandon(row);
         return;
       }
       // No way to the contact, or it may have been sent: it goes again.
@@ -609,7 +647,6 @@ class PictureService {
           sent: Value(now.sent + 1),
           stalled: Value(now.stalled + 1),
           single: const Value(false),
-          lastAt: Value(_nowMs),
         ),
       );
     });
@@ -827,10 +864,10 @@ class PictureService {
   Future<void> _age() => _store.transaction(() async {
     final now = _nowMs;
     final ahead = now + clockTolerance.inMilliseconds;
-    for (final (row, message) in await _store.sentPictures()) {
-      if (row.state != SendState.waiting && row.state != SendState.sending) {
-        continue;
-      }
+    for (final (row, message) in await _store.sentPictures([
+      SendState.waiting,
+      SendState.sending,
+    ])) {
       if (isFinallyFailed(message, _now())) {
         await _end(row, SendState.failed);
       } else if (row.createdAt > ahead) {
