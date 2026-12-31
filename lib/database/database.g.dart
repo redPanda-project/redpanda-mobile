@@ -9856,6 +9856,336 @@ class StoredPiecesCompanion extends UpdateCompanion<StoredPiece> {
   }
 }
 
+class $ChainCountersTable extends ChainCounters
+    with TableInfo<$ChainCountersTable, ChainCounterRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ChainCountersTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _memberIdMeta = const VerificationMeta(
+    'memberId',
+  );
+  @override
+  late final GeneratedColumn<String> memberId = GeneratedColumn<String>(
+    'member_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _resendsMeta = const VerificationMeta(
+    'resends',
+  );
+  @override
+  late final GeneratedColumn<int> resends = GeneratedColumn<int>(
+    'resends',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _heardAtMeta = const VerificationMeta(
+    'heardAt',
+  );
+  @override
+  late final GeneratedColumn<int> heardAt = GeneratedColumn<int>(
+    'heard_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    conversationId,
+    memberId,
+    resends,
+    heardAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'chain_counters';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ChainCounterRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('member_id')) {
+      context.handle(
+        _memberIdMeta,
+        memberId.isAcceptableOrUnknown(data['member_id']!, _memberIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_memberIdMeta);
+    }
+    if (data.containsKey('resends')) {
+      context.handle(
+        _resendsMeta,
+        resends.isAcceptableOrUnknown(data['resends']!, _resendsMeta),
+      );
+    }
+    if (data.containsKey('heard_at')) {
+      context.handle(
+        _heardAtMeta,
+        heardAt.isAcceptableOrUnknown(data['heard_at']!, _heardAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {conversationId, memberId};
+  @override
+  ChainCounterRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ChainCounterRow(
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      memberId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}member_id'],
+      )!,
+      resends: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}resends'],
+      )!,
+      heardAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}heard_at'],
+      ),
+    );
+  }
+
+  @override
+  $ChainCountersTable createAlias(String alias) {
+    return $ChainCountersTable(attachedDatabase, alias);
+  }
+}
+
+class ChainCounterRow extends DataClass implements Insertable<ChainCounterRow> {
+  final String conversationId;
+
+  /// '' in a 1:1 chat.
+  final String memberId;
+
+  /// Encryptions for waiting messages since the member last confirmed one.
+  final int resends;
+
+  /// When the member was last heard from, in milliseconds since the epoch.
+  final int? heardAt;
+  const ChainCounterRow({
+    required this.conversationId,
+    required this.memberId,
+    required this.resends,
+    this.heardAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['member_id'] = Variable<String>(memberId);
+    map['resends'] = Variable<int>(resends);
+    if (!nullToAbsent || heardAt != null) {
+      map['heard_at'] = Variable<int>(heardAt);
+    }
+    return map;
+  }
+
+  ChainCountersCompanion toCompanion(bool nullToAbsent) {
+    return ChainCountersCompanion(
+      conversationId: Value(conversationId),
+      memberId: Value(memberId),
+      resends: Value(resends),
+      heardAt: heardAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(heardAt),
+    );
+  }
+
+  factory ChainCounterRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ChainCounterRow(
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      memberId: serializer.fromJson<String>(json['memberId']),
+      resends: serializer.fromJson<int>(json['resends']),
+      heardAt: serializer.fromJson<int?>(json['heardAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'conversationId': serializer.toJson<String>(conversationId),
+      'memberId': serializer.toJson<String>(memberId),
+      'resends': serializer.toJson<int>(resends),
+      'heardAt': serializer.toJson<int?>(heardAt),
+    };
+  }
+
+  ChainCounterRow copyWith({
+    String? conversationId,
+    String? memberId,
+    int? resends,
+    Value<int?> heardAt = const Value.absent(),
+  }) => ChainCounterRow(
+    conversationId: conversationId ?? this.conversationId,
+    memberId: memberId ?? this.memberId,
+    resends: resends ?? this.resends,
+    heardAt: heardAt.present ? heardAt.value : this.heardAt,
+  );
+  ChainCounterRow copyWithCompanion(ChainCountersCompanion data) {
+    return ChainCounterRow(
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      memberId: data.memberId.present ? data.memberId.value : this.memberId,
+      resends: data.resends.present ? data.resends.value : this.resends,
+      heardAt: data.heardAt.present ? data.heardAt.value : this.heardAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChainCounterRow(')
+          ..write('conversationId: $conversationId, ')
+          ..write('memberId: $memberId, ')
+          ..write('resends: $resends, ')
+          ..write('heardAt: $heardAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(conversationId, memberId, resends, heardAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ChainCounterRow &&
+          other.conversationId == this.conversationId &&
+          other.memberId == this.memberId &&
+          other.resends == this.resends &&
+          other.heardAt == this.heardAt);
+}
+
+class ChainCountersCompanion extends UpdateCompanion<ChainCounterRow> {
+  final Value<String> conversationId;
+  final Value<String> memberId;
+  final Value<int> resends;
+  final Value<int?> heardAt;
+  final Value<int> rowid;
+  const ChainCountersCompanion({
+    this.conversationId = const Value.absent(),
+    this.memberId = const Value.absent(),
+    this.resends = const Value.absent(),
+    this.heardAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ChainCountersCompanion.insert({
+    required String conversationId,
+    required String memberId,
+    this.resends = const Value.absent(),
+    this.heardAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : conversationId = Value(conversationId),
+       memberId = Value(memberId);
+  static Insertable<ChainCounterRow> custom({
+    Expression<String>? conversationId,
+    Expression<String>? memberId,
+    Expression<int>? resends,
+    Expression<int>? heardAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (memberId != null) 'member_id': memberId,
+      if (resends != null) 'resends': resends,
+      if (heardAt != null) 'heard_at': heardAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ChainCountersCompanion copyWith({
+    Value<String>? conversationId,
+    Value<String>? memberId,
+    Value<int>? resends,
+    Value<int?>? heardAt,
+    Value<int>? rowid,
+  }) {
+    return ChainCountersCompanion(
+      conversationId: conversationId ?? this.conversationId,
+      memberId: memberId ?? this.memberId,
+      resends: resends ?? this.resends,
+      heardAt: heardAt ?? this.heardAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (memberId.present) {
+      map['member_id'] = Variable<String>(memberId.value);
+    }
+    if (resends.present) {
+      map['resends'] = Variable<int>(resends.value);
+    }
+    if (heardAt.present) {
+      map['heard_at'] = Variable<int>(heardAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ChainCountersCompanion(')
+          ..write('conversationId: $conversationId, ')
+          ..write('memberId: $memberId, ')
+          ..write('resends: $resends, ')
+          ..write('heardAt: $heardAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -9884,6 +10214,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $ContactSignsTable contactSigns = $ContactSignsTable(this);
   late final $PicturesTable pictures = $PicturesTable(this);
   late final $StoredPiecesTable storedPieces = $StoredPiecesTable(this);
+  late final $ChainCountersTable chainCounters = $ChainCountersTable(this);
   late final Index idxMessagesConvMessageId = Index(
     'idx_messages_conv_message_id',
     'CREATE UNIQUE INDEX idx_messages_conv_message_id ON messages (conversation_id, message_id)',
@@ -9925,6 +10256,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     contactSigns,
     pictures,
     storedPieces,
+    chainCounters,
     idxMessagesConvMessageId,
     idxMessagesConversationId,
     idxMessagesStatus,
@@ -15838,6 +16170,189 @@ typedef $$StoredPiecesTableProcessedTableManager =
       StoredPiece,
       PrefetchHooks Function()
     >;
+typedef $$ChainCountersTableCreateCompanionBuilder =
+    ChainCountersCompanion Function({
+      required String conversationId,
+      required String memberId,
+      Value<int> resends,
+      Value<int?> heardAt,
+      Value<int> rowid,
+    });
+typedef $$ChainCountersTableUpdateCompanionBuilder =
+    ChainCountersCompanion Function({
+      Value<String> conversationId,
+      Value<String> memberId,
+      Value<int> resends,
+      Value<int?> heardAt,
+      Value<int> rowid,
+    });
+
+class $$ChainCountersTableFilterComposer
+    extends Composer<_$AppDatabase, $ChainCountersTable> {
+  $$ChainCountersTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get memberId => $composableBuilder(
+    column: $table.memberId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get resends => $composableBuilder(
+    column: $table.resends,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get heardAt => $composableBuilder(
+    column: $table.heardAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ChainCountersTableOrderingComposer
+    extends Composer<_$AppDatabase, $ChainCountersTable> {
+  $$ChainCountersTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get memberId => $composableBuilder(
+    column: $table.memberId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get resends => $composableBuilder(
+    column: $table.resends,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get heardAt => $composableBuilder(
+    column: $table.heardAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ChainCountersTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ChainCountersTable> {
+  $$ChainCountersTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get memberId =>
+      $composableBuilder(column: $table.memberId, builder: (column) => column);
+
+  GeneratedColumn<int> get resends =>
+      $composableBuilder(column: $table.resends, builder: (column) => column);
+
+  GeneratedColumn<int> get heardAt =>
+      $composableBuilder(column: $table.heardAt, builder: (column) => column);
+}
+
+class $$ChainCountersTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ChainCountersTable,
+          ChainCounterRow,
+          $$ChainCountersTableFilterComposer,
+          $$ChainCountersTableOrderingComposer,
+          $$ChainCountersTableAnnotationComposer,
+          $$ChainCountersTableCreateCompanionBuilder,
+          $$ChainCountersTableUpdateCompanionBuilder,
+          (
+            ChainCounterRow,
+            BaseReferences<_$AppDatabase, $ChainCountersTable, ChainCounterRow>,
+          ),
+          ChainCounterRow,
+          PrefetchHooks Function()
+        > {
+  $$ChainCountersTableTableManager(_$AppDatabase db, $ChainCountersTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ChainCountersTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ChainCountersTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ChainCountersTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> conversationId = const Value.absent(),
+                Value<String> memberId = const Value.absent(),
+                Value<int> resends = const Value.absent(),
+                Value<int?> heardAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChainCountersCompanion(
+                conversationId: conversationId,
+                memberId: memberId,
+                resends: resends,
+                heardAt: heardAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String conversationId,
+                required String memberId,
+                Value<int> resends = const Value.absent(),
+                Value<int?> heardAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ChainCountersCompanion.insert(
+                conversationId: conversationId,
+                memberId: memberId,
+                resends: resends,
+                heardAt: heardAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ChainCountersTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ChainCountersTable,
+      ChainCounterRow,
+      $$ChainCountersTableFilterComposer,
+      $$ChainCountersTableOrderingComposer,
+      $$ChainCountersTableAnnotationComposer,
+      $$ChainCountersTableCreateCompanionBuilder,
+      $$ChainCountersTableUpdateCompanionBuilder,
+      (
+        ChainCounterRow,
+        BaseReferences<_$AppDatabase, $ChainCountersTable, ChainCounterRow>,
+      ),
+      ChainCounterRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -15882,4 +16397,6 @@ class $AppDatabaseManager {
       $$PicturesTableTableManager(_db, _db.pictures);
   $$StoredPiecesTableTableManager get storedPieces =>
       $$StoredPiecesTableTableManager(_db, _db.storedPieces);
+  $$ChainCountersTableTableManager get chainCounters =>
+      $$ChainCountersTableTableManager(_db, _db.chainCounters);
 }

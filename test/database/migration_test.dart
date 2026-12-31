@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 30', () {
-      expect(db.schemaVersion, equals(30));
+    test('schema version is 31', () {
+      expect(db.schemaVersion, equals(31));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -820,6 +820,21 @@ void main() {
       {for (final row in rows) row.id: row.readState},
       {1: 3, 2: 0, 3: 0, 4: 3, 5: 0},
     );
+  });
+
+  // The resend counters have their own table since schema 31.
+  test('v30: the old counters go, receipts stay', () async {
+    final db = createTestDatabaseAtVersion(30, [
+      ...ddlForSchemaVersion(30),
+      'INSERT INTO message_receipts (conversation_id, message_id, member_id, '
+          "delivered) VALUES ('hike', 'ab', 'ben', 1), "
+          "('hike', '#resends:7', 'ben', 0), ('mia', '#heard:5', '', 0)",
+    ]);
+    addTearDown(db.close);
+
+    final receipt = await db.select(db.messageReceipts).getSingle();
+    expect((receipt.messageId, receipt.delivered), ('ab', true));
+    expect(await db.select(db.chainCounters).get(), isEmpty);
   });
 
   // Sending pictures counts since schema 30.

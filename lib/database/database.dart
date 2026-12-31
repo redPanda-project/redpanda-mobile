@@ -405,6 +405,24 @@ class MessageReceipts extends Table {
   Set<Column> get primaryKey => {conversationId, messageId, memberId};
 }
 
+// What bounds the resends of a chat, per member.
+@DataClassName('ChainCounterRow')
+class ChainCounters extends Table {
+  TextColumn get conversationId => text()();
+
+  /// '' in a 1:1 chat.
+  TextColumn get memberId => text()();
+
+  /// Encryptions for waiting messages since the member last confirmed one.
+  IntColumn get resends => integer().withDefault(const Constant(0))();
+
+  /// When the member was last heard from, in milliseconds since the epoch.
+  IntColumn get heardAt => integer().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {conversationId, memberId};
+}
+
 // MS06: R-ACK-based reliability of known full nodes (garlic hop candidates).
 // Written from NodeScore snapshots emitted by the network isolate and fed
 // back on startup so scores survive app restarts. The row class is renamed
@@ -511,6 +529,7 @@ class OutboundHandles extends Table {
     ContactSigns,
     Pictures,
     StoredPieces,
+    ChainCounters,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -522,7 +541,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 30;
+  static const int currentSchemaVersion = 31;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -874,6 +893,14 @@ class AppDatabase extends _$AppDatabase {
           ]) {
             await m.addColumn(pictures, column);
           }
+        }
+        if (from < 31 && to >= 31) {
+          // Resend counters in a table of their own. They were rows of
+          // message_receipts and may lapse.
+          await m.createTable(chainCounters);
+          await m.database.customStatement(
+            "DELETE FROM message_receipts WHERE message_id LIKE '#%'",
+          );
         }
       }),
     );

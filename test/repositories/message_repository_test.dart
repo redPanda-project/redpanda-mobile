@@ -22,7 +22,7 @@ void main() {
   group('MessageRepository: resends', () {
     test('nothing is written for a removed chat', () async {
       Future<String> rows() async =>
-          '${await db.select(db.messageReceipts).get()}';
+          '${await db.select(db.chainCounters).get()}';
       await repo.noteResend('gone', ['']);
       final before = await rows();
       repo.noteRemoved('gone');
@@ -31,10 +31,10 @@ void main() {
       expect(await rows(), before);
       await repo.takeBackResend('gone', ['']);
       expect(await rows(), before);
-      await db.delete(db.messageReceipts).go();
+      await db.delete(db.chainCounters).go();
       // A group, which has no channel row, is written as before.
       await repo.noteResend('group', ['ben']);
-      expect(await db.select(db.messageReceipts).get(), hasLength(1));
+      expect(await db.select(db.chainCounters).get(), hasLength(1));
     });
   });
 

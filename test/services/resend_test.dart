@@ -839,6 +839,18 @@ void main() {
     expect((await a.repo.resendBound('c', [''])).isOver(''), isTrue);
   });
 
+  test('a removed member and a left group take their counters along', () async {
+    final groups = await group();
+    await a.repo.noteResend('c', [_one, _two]);
+
+    await groups.applyStateUpdate(state([info(_me), info(_one)]));
+    expect(await a.repo.resendCount('c', _two), 0);
+    expect(await a.repo.resendCount('c', _one), 1);
+
+    await groups.deleteGroup('c');
+    expect(await a.db.select(a.db.chainCounters).get(), isEmpty);
+  });
+
   test('an own rejoin makes what could still be sent final', () async {
     final groups = await group();
     await a.write('sent');

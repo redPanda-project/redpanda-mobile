@@ -200,6 +200,12 @@ class GroupRepository {
                   t.delivered.equals(false),
             ))
             .go();
+        await (_db.delete(_db.chainCounters)..where(
+              (t) =>
+                  t.conversationId.equals(update.groupId) &
+                  t.memberId.isIn(gone),
+            ))
+            .go();
       }
       await _replaceMembers(update.groupId, update.members);
       // In the same step: a removal later on must find no answer left.
@@ -664,6 +670,9 @@ class GroupRepository {
       )..where((t) => t.groupId.equals(groupId))).go();
       await (_db.delete(
         _db.messageReceipts,
+      )..where((t) => t.conversationId.equals(groupId))).go();
+      await (_db.delete(
+        _db.chainCounters,
       )..where((t) => t.conversationId.equals(groupId))).go();
       await deleteInvite(groupId);
       await deleteUnsentInvites(groupId);

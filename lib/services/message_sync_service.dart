@@ -488,6 +488,9 @@ class MessageSyncService {
           _db.messageReceipts,
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
+          _db.chainCounters,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
           _db.sessionTags,
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(

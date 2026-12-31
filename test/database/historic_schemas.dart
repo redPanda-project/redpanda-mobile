@@ -51,6 +51,7 @@
 /// | 28 | —         | contact_signs, messages.read_state                  |
 /// | 29 | —         | pictures, picture_pieces                            |
 /// | 30 | —         | six counting columns on pictures                    |
+/// | 31 | —         | chain_counters                                      |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -371,6 +372,11 @@ const _steps = <int, List<String>>{
         'CHECK (single IN (0, 1))',
     'ALTER TABLE pictures ADD COLUMN nudges INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE pictures ADD COLUMN nudged_at INTEGER NOT NULL DEFAULT 0',
+  ],
+  31: <String>[
+    'CREATE TABLE chain_counters (conversation_id TEXT NOT NULL, '
+        'member_id TEXT NOT NULL, resends INTEGER NOT NULL DEFAULT 0, '
+        'heard_at INTEGER NULL, PRIMARY KEY (conversation_id, member_id))',
   ],
 };
 
