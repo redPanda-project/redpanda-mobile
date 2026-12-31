@@ -338,6 +338,31 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('tapping leaves a page which is not one of the router, as the '
+      'full view of a picture', (tester) async {
+    await pumpApp(tester);
+    unawaited(router.push('/chat/chan-mia'));
+    await tester.pumpAndSettle();
+    unawaited(router.push('/chat/other'));
+    await tester.pumpAndSettle();
+    unawaited(
+      Navigator.of(
+        tester.element(find.text('chat other')),
+        rootNavigator: true,
+      ).push(MaterialPageRoute<void>(builder: (_) => const Text('picture'))),
+    );
+    await tester.pumpAndSettle();
+    await arrive(tester, [hello]);
+
+    await tester.tap(find.byType(NewMessageStrip));
+    await tester.pumpAndSettle();
+
+    expect(stack(), ['/', '/chat/chan-mia']);
+    expect(find.text('chat chan-mia'), findsOneWidget);
+    expect(find.text('picture'), findsNothing);
+    await unmount(tester);
+  });
+
   testWidgets('several messages at once make one strip', (tester) async {
     await pumpApp(tester);
     await arrive(tester, [

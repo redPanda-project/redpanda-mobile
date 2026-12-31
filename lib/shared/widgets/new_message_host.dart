@@ -235,9 +235,10 @@ class _NewMessageHostState extends ConsumerState<NewMessageHost>
   }
 
   void _popTo(int index) {
-    // A dialog or sheet on top would swallow a pop: close those first.
+    // What lies over the pages of the router, as a sheet or the full view of a
+    // picture, would swallow a pop: close that first.
     _router.routerDelegate.navigatorKey.currentState?.popUntil(
-      (route) => route is! PopupRoute,
+      (route) => route.settings is Page,
     );
     final pops = _stack().length - 1 - index;
     for (var i = 0; i < pops; i++) {

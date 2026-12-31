@@ -10,7 +10,6 @@ import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/router.dart';
-import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/screens/chat/reply.dart';
 import 'package:redpanda/screens/home/home_screen.dart';
 import 'package:redpanda/screens/pairing/aurora_sky.dart';
@@ -168,24 +167,62 @@ void main() {
     await end(tester);
   });
 
-  testWidgets('a touch the system takes over leaves one way back', (
+  /// Android's own gesture from the edges is on, or off again.
+  void systemGesture(WidgetTester tester, {required bool on}) {
+    final inset = on ? 90.0 : 0.0;
+    tester.view.systemGestureInsets = FakeViewPadding(
+      left: inset,
+      right: inset,
+    );
+    addTearDown(tester.view.reset);
+  }
+
+  // What Android does with its own gesture: the touch is cancelled once it is
+  // known, then "back" comes. A fast one has moved the page by then.
+  for (final (name, steps) in [
+    ('2000 px/s', [4.0, 16.0, 16.0]),
+    ('1000 px/s', [4.0, 8.0, 8.0, 8.0]),
+    ('speeding up', [2.0, 5.0, 8.0, 10.0]),
+  ]) {
+    testWidgets('a flick the system takes over goes back one page, $name', (
+      tester,
+    ) async {
+      systemGesture(tester, on: true);
+      await start(tester);
+      unawaited(router.push('/channels/mia/status'));
+      await settle(tester);
+
+      final finger = await tester.startGesture(const Offset(3, 300));
+      var time = Duration.zero;
+      for (final step in steps) {
+        time += const Duration(milliseconds: 8);
+        await finger.moveBy(Offset(step, 0), timeStamp: time);
+      }
+      await finger.cancel(timeStamp: time + const Duration(milliseconds: 4));
+      await settle(tester);
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+
+      expect(pageStack(router), ['/', '/chat/mia']);
+      await end(tester);
+    });
+  }
+
+  testWidgets('the drag back follows the setting while the app runs', (
     tester,
   ) async {
     await start(tester);
+    await tester.enterText(find.byType(TextField), 'half a sentence');
 
-    // What Android does with its own gesture: cancel, then "back".
-    final finger = await tester.startGesture(edge(tester));
-    await finger.moveBy(const Offset(30, 0));
-    await finger.moveBy(const Offset(30, 0));
-    await tester.pump();
-    // The page took it: it moved.
-    expect(tester.getTopLeft(find.byType(ChatScreen)).dx, greaterThan(0));
-    await finger.cancel();
+    systemGesture(tester, on: true);
     await settle(tester);
+    await pull(tester, edge(tester), 600);
     expect(pageStack(router), ['/', '/chat/mia']);
+    expect(find.text('half a sentence'), findsOneWidget);
 
-    await tester.binding.handlePopRoute();
+    systemGesture(tester, on: false);
     await settle(tester);
+    await pull(tester, edge(tester), 600);
     expect(pageStack(router), ['/']);
     await end(tester);
   });
