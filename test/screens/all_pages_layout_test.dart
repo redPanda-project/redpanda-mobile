@@ -270,7 +270,7 @@ void main() {
   tearDown(AuroraSky.resetLoader);
   setUp(() {
     // Drawing the program in software takes seconds for each frame.
-    AuroraSky.load = () async => throw StateError('not in this test');
+    AuroraSky.load = (_) async => throw StateError('not in this test');
     // The camera has no platform side here.
     for (final name in ['method', 'event', 'deviceOrientation']) {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

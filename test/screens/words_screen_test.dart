@@ -87,7 +87,7 @@ void main() {
     }
     vibrations = 0;
     // Drawing the program in software takes seconds for each frame.
-    AuroraSky.load = () async => throw StateError('not in this test');
+    AuroraSky.load = (_) async => throw StateError('not in this test');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
           if (call.method == 'HapticFeedback.vibrate') vibrations++;

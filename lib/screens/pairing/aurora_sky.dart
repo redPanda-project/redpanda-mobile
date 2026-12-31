@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/domain/aurora_look.dart';
 
 /// Loads the program of the light; tests replace it.
-typedef AuroraLoader = Future<FragmentProgram> Function();
+typedef AuroraLoader = Future<FragmentProgram> Function(String asset);
 
 /// Moving northern lights over the whole box, or a plain gradient where the
 /// program cannot be loaded. It moves only while [moving] is true, the app is
@@ -57,13 +57,10 @@ class AuroraSky extends StatefulWidget {
   static const breathStep = Duration(milliseconds: 200);
 
   @visibleForTesting
-  static AuroraLoader load = _loadAsset;
-
-  static Future<FragmentProgram> _loadAsset() =>
-      FragmentProgram.fromAsset('shaders/aurora.frag');
+  static AuroraLoader load = FragmentProgram.fromAsset;
 
   @visibleForTesting
-  static void resetLoader() => load = _loadAsset;
+  static void resetLoader() => load = FragmentProgram.fromAsset;
 
   /// The time the light is drawn for, in seconds; tests replace it. By the
   /// clock, so that two phones show the same moment.
@@ -115,7 +112,11 @@ class _AuroraSkyState extends State<AuroraSky>
 
   Future<void> _load() async {
     try {
-      final program = await AuroraSky.load();
+      final program = await AuroraSky.load(
+        widget.breath == null
+            ? 'shaders/aurora.frag'
+            : 'shaders/aurora_breath.frag',
+      );
       if (mounted) setState(() => _shader = program.fragmentShader());
     } catch (e) {
       debugPrint('The light cannot be drawn (${e.runtimeType})');
@@ -230,7 +231,7 @@ class _ShaderSky extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    _setUniforms(shader, size, look, time.value, power, 0);
+    _setUniforms(shader, size, look, time.value, power: power);
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
 
@@ -246,21 +247,21 @@ void _setUniforms(
   FragmentShader shader,
   Size size,
   AuroraLook look,
-  double time,
-  double power,
-  double breath,
-) {
+  double time, {
+  double? power,
+  double? breath,
+}) {
   final values = [
     size.width,
     size.height,
     time,
-    power,
+    ?power,
     ...look.palette.first,
     ...look.palette.second,
     ...look.palette.third,
     look.seedX,
     look.seedY,
-    breath,
+    ?breath,
   ];
   for (final (index, value) in values.indexed) {
     shader.setFloat(index, value);
@@ -308,7 +309,7 @@ class _ShaderBreath extends CustomPainter {
     final width = (size.width * _small).ceil();
     final height = (size.height * _small).ceil();
     final small = Offset.zero & Size(width.toDouble(), height.toDouble());
-    _setUniforms(shader, small.size, look, time.value, 1, strength);
+    _setUniforms(shader, small.size, look, time.value, breath: strength);
     ui.Image picture(void Function(Canvas) draw) {
       final recorder = PictureRecorder();
       draw(Canvas(recorder));

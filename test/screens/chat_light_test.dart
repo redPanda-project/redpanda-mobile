@@ -431,7 +431,7 @@ void main() {
   });
 
   testWidgets('without the program it is a plain gradient', (tester) async {
-    AuroraSky.load = () async => throw StateError('no shader');
+    AuroraSky.load = (_) async => throw StateError('no shader');
     await pump(tester, _words(compared: true));
     expect(
       find.descendant(
