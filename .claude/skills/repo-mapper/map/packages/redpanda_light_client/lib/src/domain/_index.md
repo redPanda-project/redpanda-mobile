@@ -21,7 +21,9 @@
 
 * 📄 **loopback_result.dart** — `LoopbackResult`: Ergebnis des Loopback-Selbsttests (T20).
 
-* 📄 **message_body.dart** — `MessageBody`: was eine Chat-Nachricht sagt (heute nur Text).
+* 📄 **message_body.dart** — `MessageBody`: was eine Chat-Nachricht sagt: Text, Bildverweis, Zitat oder Reaktion.
+
+* 📄 **reaction.dart** — `Reaction`, `ReactionKind`: Reaktion auf eine Nachricht und ihr Codec; die App speichert den Index.
 
 * 📄 **oh_descriptor.dart** — `OHDescriptor`: Endpoint + oh_id + Public Key eines Outbound Handles.
 

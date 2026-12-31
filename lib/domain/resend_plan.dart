@@ -178,9 +178,20 @@ ResendPlan planResend(
     final routedAgain = _routedAgain(row, now);
     final revivable = isRevivable(row, now);
     if (!pending && !routedAgain && !revivable) continue;
+    // Took the place of one that was tried, and was not tried itself: it
+    // waits for nobody's turn.
+    final replaced = pending && row.retryCount > 0 && row.lastRetryAt == null;
     var take =
-        isNew(row) || forced.contains(row.id) || heard || (through && pending);
-    if (pending && !isNew(row) && !probed && !held.contains(row.id)) {
+        isNew(row) ||
+        replaced ||
+        forced.contains(row.id) ||
+        heard ||
+        (through && pending);
+    if (pending &&
+        !isNew(row) &&
+        !replaced &&
+        !probed &&
+        !held.contains(row.id)) {
       probed = true;
       take =
           take ||
