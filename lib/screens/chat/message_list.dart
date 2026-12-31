@@ -1,5 +1,6 @@
 import 'dart:math' show max, min;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:redpanda/database/database.dart';
@@ -11,6 +12,9 @@ import 'package:redpanda/shared/app_theme.dart';
 
 /// How far from the newest message still counts as being at it.
 const double _atNewest = 40;
+
+/// What the row of a bubble and of a group line is high at least.
+const double _leastBubble = 36, _leastLine = 20;
 
 /// The messages of a chat, newest at the bottom, with a button back down.
 ///
@@ -239,8 +243,31 @@ class MessageListState extends State<MessageList> {
     if (mounted) widget.onJumped();
   });
 
+  /// Whether `messages[index]` and the older ones are sure to fill [room];
+  /// [heights] has those which are built.
+  static bool _fill(
+    double room,
+    List<Message> messages,
+    int index,
+    Map<int, double> heights,
+  ) {
+    var filled = 0.0;
+    for (var i = index; i < messages.length && filled < room; i++) {
+      filled +=
+          heights[i] ??
+          (messages[i].type == MessageType.groupChange
+              ? _leastLine
+              : _leastBubble);
+    }
+    return filled >= room;
+  }
+
   /// Whatever changes may lie below the reading place: the lists are split
-  /// anew at the lowest message in view, which then stays where it is.
+  /// anew at the lowest message in view, which then stays where it is. If no
+  /// message came or went and that one ends below the view, what changed may
+  /// be its lower end: the split is above it then, and it grows downwards.
+  /// Not with less than a view of older ones, which could then be scrolled
+  /// past the top.
   @override
   void didUpdateWidget(MessageList oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -249,6 +276,8 @@ class MessageListState extends State<MessageList> {
     final position = widget.controller.position;
     Message? read;
     var bottom = double.infinity;
+    var top = double.infinity;
+    final heights = <int, double>{};
     for (final (key, below) in [(_center, false), (_below, true)]) {
       final list = key.currentContext?.findRenderObject();
       if (list is! RenderSliverList) continue;
@@ -261,6 +290,7 @@ class MessageListState extends State<MessageList> {
             : _newer + data.index! - _extra;
         if (offset != null && (below || data.index! >= _extra)) {
           final height = child.size.height;
+          if (index >= 0) heights[index] = height;
           final edge = below ? -(offset + height) : offset;
           // Its message, not only a day or time above it, must be in view.
           if (index >= 0 &&
@@ -271,12 +301,30 @@ class MessageListState extends State<MessageList> {
               edge < bottom) {
             read = oldWidget.messages[index];
             bottom = edge;
+            top = edge + height;
           }
         }
         child = list.childAfter(child);
       }
     }
-    final at = read;
+    // The next older one is what stays then. The oldest has none.
+    Message? older;
+    if (read != null &&
+        bottom < position.pixels &&
+        listEquals(
+          [for (final m in widget.messages) m.id],
+          [for (final m in oldWidget.messages) m.id],
+        )) {
+      final id = read.id;
+      final next = widget.messages.indexWhere((m) => m.id == id) + 1;
+      final room = position.viewportDimension - 8 - widget.topInset;
+      if (next < widget.messages.length &&
+          _fill(room, widget.messages, next, heights)) {
+        older = widget.messages[next];
+        bottom = top;
+      }
+    }
+    final at = older ?? read;
     // Nothing below it and the split already there: nothing to do.
     if (at == null ||
         widget.messages.isEmpty ||

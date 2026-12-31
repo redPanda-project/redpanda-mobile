@@ -21,6 +21,7 @@ import 'package:redpanda/screens/chat/picture_providers.dart';
 import 'package:redpanda/screens/chat/picture_view.dart';
 import 'package:redpanda/services/picture_service.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/repositories/reaction_repository.dart';
 import 'package:redpanda/repositories/sign_repository.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/screens/chat/chat_composer.dart';
@@ -46,7 +47,7 @@ import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/page_on_top.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart'
-    show ConnectionStatus, MessageBody, Reaction;
+    show ConnectionStatus, MessageBody, Reaction, ReactionKind;
 
 /// The time the header of a chat counts its days from.
 final chatClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
@@ -337,6 +338,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  void _react(String target, ReactionKind kind) => unawaited(
+    ref
+        .read(outboxServiceProvider)
+        .react(widget.conversationId, target, kind)
+        .then<void>(
+          (_) {},
+          onError: (Object e) {
+            debugPrint('Reacting failed (${e.runtimeType})');
+          },
+        ),
+  );
+
   Future<void> _choosePicture() async {
     final source = await choosePictureSource(context);
     if (source != null && mounted) await _picture.pick(source);
@@ -617,6 +630,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         (sentPicture(messages[index])?.state ?? SendState.complete) ==
             SendState.complete;
     final full = pictures != null && _placesTaken(pictures.values);
+    final reactions = ref.watch(reactionsProvider(id)).value;
 
     final now = DateTime.now();
     final waiting = [
@@ -862,7 +876,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   final row = messages[index];
                   final answer = canAnswer(row) ? () => _reply(row) : null;
                   final target = byNetworkId[row.replyTo];
+                  final said = reactions?[row.messageId];
                   return MessageBubble(
+                    reactions: reactions == null
+                        ? null
+                        : said ?? const MessageReactions({}, null),
                     message: msg,
                     isMine: isMine,
                     // MS08: authenticated sender name for group messages.
@@ -891,6 +909,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       text: row.content,
                       onReply: answer,
                       onInfo: () => details(context),
+                      own: said?.own,
+                      // What can be answered can be reacted to.
+                      onReact: answer == null
+                          ? null
+                          : (kind) => _react(row.messageId!, kind),
                     ),
                     onReply: answer,
                     quote: row.replyTo == null

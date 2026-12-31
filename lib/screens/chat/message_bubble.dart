@@ -6,7 +6,10 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/reaction_choices.dart';
+import 'package:redpanda/repositories/reaction_repository.dart';
 import 'package:redpanda/screens/chat/picture_box.dart' show pictureSide;
+import 'package:redpanda/screens/chat/reaction_pill.dart';
 import 'package:redpanda/screens/chat/reply.dart';
 import 'package:redpanda/screens/chat/swipe_to_reply.dart';
 import 'package:redpanda/shared/app_theme.dart';
@@ -71,6 +74,9 @@ class MessageBubble extends StatelessWidget {
   /// A swipe to the right; null where nothing can be answered.
   final VoidCallback? onReply;
 
+  /// What was said to it; null while not loaded.
+  final MessageReactions? reactions;
+
   const MessageBubble({
     super.key,
     required this.message,
@@ -87,6 +93,7 @@ class MessageBubble extends StatelessWidget {
     this.quote,
     this.onQuoteTap,
     this.onReply,
+    this.reactions,
   });
 
   /// What is said of an own message; also what tells runs apart.
@@ -130,12 +137,20 @@ class MessageBubble extends StatelessWidget {
         : '${MaterialLocalizations.of(context).formatShortMonthDay(readAt)}, '
               '${clockTime(context, readAt)}';
     final state = !isMine ? null : waiting ?? mark?.label;
-    final spoken = readAt == null || mark == null ? state : '$state $readTime';
+    final spokenState = readAt == null || mark == null
+        ? state
+        : '$state $readTime';
     final meta = TextStyle(
       fontSize: 13,
       color: failed ? colors.warn : colors.soft,
       fontWeight: failed ? FontWeight.w700 : null,
     );
+    final spoken = [
+      time,
+      ?spokenState,
+      if (reactions case final said? when said.counts.isNotEmpty)
+        spokenReactions(said.counts),
+    ].join(', ');
     final side = isMine ? Alignment.centerRight : Alignment.centerLeft;
     final text = message.type == MessageType.picture && message.content.isEmpty
         ? 'Photo'
@@ -242,6 +257,7 @@ class MessageBubble extends StatelessWidget {
                         ],
                       ),
                     ),
+                    ReactionPill(reactions: reactions),
                     if (line && state != null)
                       ExcludeSemantics(
                         child: Padding(
@@ -276,7 +292,7 @@ class MessageBubble extends StatelessWidget {
                 right: 0,
                 bottom: 0,
                 child: Semantics(
-                  label: spoken == null ? time : '$time, $spoken',
+                  label: spoken,
                   child: const SizedBox.square(dimension: 1),
                 ),
               ),

@@ -41,6 +41,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hex/hex.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:redpanda/domain/reaction_choices.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
@@ -178,6 +179,20 @@ Future<String> detectRole() async {
 Future<void> pumpFrame(WidgetTester tester) => tester.binding.framesEnabled
     ? tester.pump()
     : Future<void>.delayed(const Duration(milliseconds: 50));
+
+/// A long press which opens a sheet. The Navigator then cancels the pointer,
+/// which the live binding takes for an event of the device and keeps from the
+/// widgets: the recognizer stays with that press and ignores all later ones.
+Future<void> longPressForSheet(WidgetTester tester, Finder finder) async {
+  final binding = tester.binding as LiveTestWidgetsFlutterBinding;
+  final before = binding.shouldPropagateDevicePointerEvents;
+  binding.shouldPropagateDevicePointerEvents = true;
+  try {
+    await tester.longPress(finder);
+  } finally {
+    binding.shouldPropagateDevicePointerEvents = before;
+  }
+}
 
 Future<bool> pumpUntil(
   WidgetTester tester,
@@ -538,7 +553,7 @@ final readTicks = find.byWidgetPredicate(
 Future<void> expectInfoOfRead(WidgetTester tester, String text) async {
   // The quote of the answer says the same and comes first in the list, which
   // runs from the newest.
-  await tester.longPress(find.text(text).last);
+  await longPressForSheet(tester, find.text(text).last);
   await expectSign(tester, find.text('Info'));
   await pumpFor(tester, const Duration(seconds: 1));
   await tester.tap(find.text('Info'));
@@ -651,6 +666,8 @@ Future<void> expectPicture(WidgetTester tester) async {
 // Roles
 // ---------------------------------------------------------------------------
 
+final thumbsUp = reactionChoices[ReactionKind.thumbsUp]!.sign;
+
 Future<void> runAlice(WidgetTester tester) async {
   await completeOnboarding(tester, 'Alice');
 
@@ -741,6 +758,25 @@ Future<void> runAlice(WidgetTester tester) async {
     throw StateError('Bob never confirmed receipt of the S1 message');
   }
   log('S1 delivered');
+
+  // Bob reacts to it and takes that back.
+  if (!await pumpUntilVisible(
+    tester,
+    find.text(thumbsUp),
+    timeout: const Duration(minutes: 5),
+    what: 'reaction to the S1 message',
+  )) {
+    throw StateError('the reaction never arrived');
+  }
+  await kvPut('alice_saw_reaction', '1');
+  if (!await pumpUntil(
+    tester,
+    () => find.text(thumbsUp).evaluate().isEmpty,
+    timeout: const Duration(minutes: 5),
+    what: 'reaction taken back',
+  )) {
+    throw StateError('the reaction stayed');
+  }
 
   // Bob answers it; here the quote shows what was answered.
   await awaitChatMessage(
@@ -975,8 +1011,32 @@ Future<void> runBob(WidgetTester tester) async {
     timeout: const Duration(minutes: 10),
   );
 
+  // React to it by the menu, and take that back once Alice saw it.
+  Future<void> tapThumbsUp() async {
+    await longPressForSheet(tester, find.text(s1Message));
+    final choice = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.text(thumbsUp),
+    );
+    if (!await pumpUntilVisible(
+      tester,
+      choice,
+      timeout: const Duration(seconds: 30),
+      what: 'reactions in the menu',
+    )) {
+      throw StateError('the menu did not open');
+    }
+    await pumpFor(tester, const Duration(seconds: 1));
+    await tester.tap(choice);
+    await pumpFor(tester, const Duration(seconds: 1));
+  }
+
+  await tapThumbsUp();
+  await expectKv(tester, 'alice_saw_reaction');
+  await tapThumbsUp();
+
   // Answer it, by the menu.
-  await tester.longPress(find.text(s1Message));
+  await longPressForSheet(tester, find.text(s1Message));
   if (!await pumpUntilVisible(
     tester,
     find.text('Reply'),
