@@ -25,20 +25,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hex/hex.dart';
-import 'package:image/image.dart' as img;
 import 'package:integration_test/integration_test.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
-import 'package:redpanda/repositories/picture_repository.dart';
 import 'package:redpanda/screens/chat/message_bubble.dart';
-import 'package:redpanda/screens/chat/picture_providers.dart';
 import 'package:redpanda/services/contact_code_service.dart';
-import 'package:redpanda/services/picture_files.dart';
-import 'package:redpanda/services/picture_picker.dart';
-import 'package:redpanda/services/picture_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+import 'picture_steps.dart';
 
 /// What the chat is called here: the other one's own name, which Bob has from
 /// Alice's code and Alice from the comparison of words.
@@ -230,45 +226,6 @@ Future<void> sendChatMessage(WidgetTester tester, String text) async {
   log('sent message: "$text"');
 }
 
-const pictureCaption = 'Hills';
-
-/// Hands out a drawing instead of opening the gallery.
-class DrawnPicker extends PicturePicker {
-  @override
-  Future<Uint8List?> pick(ImageSource source) async {
-    final picture = img.Image(width: 640, height: 480);
-    img.fill(picture, color: img.ColorRgb8(178, 208, 226));
-    img.fillCircle(
-      picture,
-      x: 160,
-      y: 480,
-      radius: 260,
-      color: img.ColorRgb8(128, 164, 128),
-    );
-    return img.encodeJpg(picture);
-  }
-}
-
-/// The bytes of the only picture of this direction, once it is complete.
-Future<Uint8List?> completePicture(
-  WidgetTester tester, {
-  required bool outgoing,
-}) async {
-  final container = containerOf(tester);
-  final db = container.read(dbProvider);
-  final rows = await (db.select(
-    db.pictures,
-  )..where((t) => t.outgoing.equals(outgoing))).get();
-  final complete = outgoing ? SendState.complete : PictureState.complete;
-  if (rows.length != 1 || rows.single.state != complete) return null;
-  final row = rows.single;
-  final file = await container
-      .read(pictureServiceProvider)
-      .files
-      .file(PictureFiles.name(row.conversationId, row.id, outgoing: outgoing));
-  return file.readAsBytes();
-}
-
 Future<Uint8List> waitForPicture(
   WidgetTester tester, {
   required bool outgoing,
@@ -276,7 +233,10 @@ Future<Uint8List> waitForPicture(
   final deadline = DateTime.now().add(const Duration(minutes: 8));
   while (DateTime.now().isBefore(deadline)) {
     await pumpFor(tester, const Duration(seconds: 1));
-    final bytes = await completePicture(tester, outgoing: outgoing);
+    final bytes = await completePicture(
+      containerOf(tester),
+      outgoing: outgoing,
+    );
     if (bytes != null) return bytes;
   }
   dumpVisibleTexts(tester);
@@ -655,10 +615,7 @@ void main() {
     rendezvous.createSync(recursive: true);
     log('starting app (dataHome=${Platform.environment['XDG_DATA_HOME']})');
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [picturePickerProvider.overrideWithValue(DrawnPicker())],
-        child: const MyApp(),
-      ),
+      ProviderScope(overrides: [drawnPicker], child: const MyApp()),
     );
 
     try {
