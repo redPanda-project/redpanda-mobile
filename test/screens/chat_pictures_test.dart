@@ -813,6 +813,26 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('a drag from the left edge leaves the full picture', (
+      tester,
+    ) async {
+      await chat.picture(bytes: jpeg);
+      await show(tester);
+      await tester.tap(find.byType(PictureBox));
+      await tester.pumpAndSettle();
+
+      await tester.timedDragFrom(
+        const Offset(5, 300),
+        const Offset(600, 0),
+        const Duration(milliseconds: 300),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(InteractiveViewer), findsNothing);
+      expect(find.byType(PictureBox), findsOneWidget);
+      await unmount(tester);
+    });
+
     testWidgets('a tap shows it in full, "Save" alone saves, and says how it '
         'went', (tester) async {
       await chat.picture(bytes: jpeg);

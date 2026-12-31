@@ -274,10 +274,20 @@ ThemeData buildAppTheme(Brightness brightness, {AppColors? colors}) {
       states.contains(WidgetState.disabled)
       ? color.withValues(alpha: 0.38)
       : color;
+  // Pages slide in as on the iPhone and can be dragged back from the left
+  // edge. Taken from the default for iOS: material_ui does not export it.
+  final slide = const PageTransitionsTheme().builders[TargetPlatform.iOS]!;
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     extensions: [c],
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: slide,
+        TargetPlatform.iOS: slide,
+        TargetPlatform.macOS: slide,
+      },
+    ),
     scaffoldBackgroundColor: c.bg,
     materialTapTargetSize: MaterialTapTargetSize.padded,
     appBarTheme: AppBarTheme(
