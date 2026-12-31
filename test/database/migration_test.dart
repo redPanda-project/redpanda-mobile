@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 29', () {
-      expect(db.schemaVersion, equals(29));
+    test('schema version is 30', () {
+      expect(db.schemaVersion, equals(30));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -820,6 +820,23 @@ void main() {
       {for (final row in rows) row.id: row.readState},
       {1: 3, 2: 0, 3: 0, 4: 3, 5: 0},
     );
+  });
+
+  // Sending pictures counts since schema 30.
+  test('v29: a stored picture stays, its counters start at nothing', () async {
+    final db = createTestDatabaseAtVersion(29, [
+      ...ddlForSchemaVersion(29),
+      'INSERT INTO pictures (conversation_id, id, outgoing, message_id, size, '
+          'piece_count, piece_size, sha256, state, pieces, last_at, '
+          "created_at) VALUES ('mia', 'p', 0, 'm', 9, 1, 9, x'00', 0, x'00', "
+          '1, 1)',
+    ]);
+    addTearDown(db.close);
+
+    final row = await db.select(db.pictures).getSingle();
+    expect(row.id, 'p');
+    expect((row.sent, row.stalled, row.fewest), (0, 0, 0));
+    expect((row.single, row.nudges, row.nudgedAt), (false, 0, 0));
   });
 
   // Pictures since schema 29.

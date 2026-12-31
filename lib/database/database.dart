@@ -219,7 +219,6 @@ class Pictures extends Table {
   IntColumn get tell => integer().withDefault(const Constant(0))();
   // Connected time a due question has waited for the own mailboxes.
   IntColumn get waited => integer().withDefault(const Constant(0))();
-  // Counts the reports about the pictures of the chat.
   // Received: counts the reports about the pictures of the chat. Sent: the
   // rounds asked for.
   IntColumn get turn => integer().withDefault(const Constant(0))();
@@ -523,7 +522,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 29;
+  static const int currentSchemaVersion = 30;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -861,6 +860,20 @@ class AppDatabase extends _$AppDatabase {
           await m.createTable(pictures);
           await m.createTable(storedPieces);
           await m.createIndex(idxPicturePiecesPicture);
+        }
+        // Step 29 creates the table as it is now, these columns included.
+        if (from == 29 && to >= 30) {
+          // What sending pictures counts.
+          for (final column in [
+            pictures.sent,
+            pictures.stalled,
+            pictures.fewest,
+            pictures.single,
+            pictures.nudges,
+            pictures.nudgedAt,
+          ]) {
+            await m.addColumn(pictures, column);
+          }
         }
       }),
     );
