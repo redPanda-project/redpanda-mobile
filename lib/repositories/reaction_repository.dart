@@ -147,8 +147,10 @@ final reactionRepositoryProvider = Provider<ReactionRepository>(
   (ref) => ReactionRepository(ref.watch(dbProvider)),
 );
 
-final reactionsProvider =
-    StreamProvider.family<Map<String, MessageReactions>, String>(
+// Disposed with the chat: opened again, it must not start from what it was
+// then, or what came meanwhile would count as new.
+final reactionsProvider = StreamProvider.autoDispose
+    .family<Map<String, MessageReactions>, String>(
       (ref, conversationId) =>
           ref.watch(reactionRepositoryProvider).watch(conversationId),
     );

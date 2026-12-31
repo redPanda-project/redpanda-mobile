@@ -41,6 +41,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:hex/hex.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:redpanda/domain/reaction_choices.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
@@ -635,6 +636,8 @@ Future<void> expectPicture(WidgetTester tester) async {
 // Roles
 // ---------------------------------------------------------------------------
 
+final thumbsUp = reactionChoices[ReactionKind.thumbsUp]!.sign;
+
 Future<void> runAlice(WidgetTester tester) async {
   await completeOnboarding(tester, 'Alice');
 
@@ -725,6 +728,25 @@ Future<void> runAlice(WidgetTester tester) async {
     throw StateError('Bob never confirmed receipt of the S1 message');
   }
   log('S1 delivered');
+
+  // Bob reacts to it and takes that back.
+  if (!await pumpUntilVisible(
+    tester,
+    find.text(thumbsUp),
+    timeout: const Duration(minutes: 5),
+    what: 'reaction to the S1 message',
+  )) {
+    throw StateError('the reaction never arrived');
+  }
+  await kvPut('alice_saw_reaction', '1');
+  if (!await pumpUntil(
+    tester,
+    () => find.text(thumbsUp).evaluate().isEmpty,
+    timeout: const Duration(minutes: 5),
+    what: 'reaction taken back',
+  )) {
+    throw StateError('the reaction stayed');
+  }
 
   // Bob answers it; here the quote shows what was answered.
   await awaitChatMessage(
@@ -957,6 +979,30 @@ Future<void> runBob(WidgetTester tester) async {
     s1Message,
     timeout: const Duration(minutes: 10),
   );
+
+  // React to it by the menu, and take that back once Alice saw it.
+  Future<void> tapThumbsUp() async {
+    await tester.longPress(find.text(s1Message));
+    final choice = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.text(thumbsUp),
+    );
+    if (!await pumpUntilVisible(
+      tester,
+      choice,
+      timeout: const Duration(seconds: 30),
+      what: 'reactions in the menu',
+    )) {
+      throw StateError('the menu did not open');
+    }
+    await pumpFor(tester, const Duration(seconds: 1));
+    await tester.tap(choice);
+    await pumpFor(tester, const Duration(seconds: 1));
+  }
+
+  await tapThumbsUp();
+  await expectKv(tester, 'alice_saw_reaction');
+  await tapThumbsUp();
 
   // Answer it, by the menu.
   await tester.longPress(find.text(s1Message));

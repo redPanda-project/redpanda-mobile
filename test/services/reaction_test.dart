@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/resend_plan.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
+import 'package:redpanda/repositories/conversation_preview_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/reaction_repository.dart';
 import 'package:redpanda/services/outbox_service.dart';
@@ -279,6 +281,28 @@ void main() {
     expect(heard, 3);
     expect(announced, 0);
     expect(await mia.rows(), hasLength(1));
+    await sub.cancel();
+  });
+
+  test('a reaction leaves overview, unread count and strip alone', () async {
+    final previews = ConversationPreviewRepository(mia.db);
+    final chats = ChatStateRepository(mia.db);
+    var announced = 0;
+    final sub = mia.sync.newMessages.listen((_) => announced++);
+    Future<Object> overview() async => (
+      (await previews.watchLastMessages().first)
+          .map((chat, last) => MapEntry(chat, (last.content, last.time)))
+          .toString(),
+      (await chats.watchUnreadCounts().first).toString(),
+    );
+    final before = await overview();
+
+    await _arrives(mia, id: _id(1), sentAtMs: 10);
+    await pumpEventQueue();
+
+    expect((await _stored(mia)).single.kind, ReactionKind.heart.index);
+    expect(await overview(), before);
+    expect(announced, 0);
     await sub.cancel();
   });
 
