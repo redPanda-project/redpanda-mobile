@@ -340,63 +340,26 @@ class MessageRepository {
     return rows.isNotEmpty;
   }
 
-  // What bounds the resends of a chat is kept in the receipts table, in rows
-  // whose message id no message can have: `#resends:<n>`, the encryptions for
-  // waiting messages since that member last confirmed one, and `#heard:<ms>`.
-  // The member of a 1:1 chat is ''.
+  // What bounds the resends of a chat is kept in [ChainCounters]. The member
+  // of a 1:1 chat is ''.
 
-  static const String _resends = '#resends:';
-  static const String _heard = '#heard:';
+  Future<List<ChainCounterRow>> _counters(String conversationId) => (_db.select(
+    _db.chainCounters,
+  )..where((t) => t.conversationId.equals(conversationId))).get();
 
-  /// The rows of [t] whose message id starts with [prefix] (ends in ':'). A
-  /// range, so the primary key serves it.
-  static drift.Expression<bool> _isMark(
-    $MessageReceiptsTable t,
-    String prefix,
-  ) {
-    final end = '${prefix.substring(0, prefix.length - 1)};';
-    return t.messageId.isBiggerOrEqualValue(prefix) &
-        t.messageId.isSmallerThanValue(end);
-  }
-
-  /// The number stored under [prefix], per member.
-  Future<Map<String, int>> _marks(String conversationId, String prefix) async {
-    final rows =
-        await (_db.select(_db.messageReceipts)..where(
-              (t) =>
-                  t.conversationId.equals(conversationId) & _isMark(t, prefix),
-            ))
-            .get();
-    return {
-      for (final r in rows)
-        r.memberId: int.parse(r.messageId.substring(prefix.length)),
-    };
-  }
-
-  /// Replaces what is stored under [prefix] for the members of [values].
-  Future<void> _setMarks(
+  /// Changes the rows there are of [conversationId], of [members] if given,
+  /// which count [atLeast] resends.
+  Future<void> _updateCounters(
     String conversationId,
-    String prefix,
-    Map<String, int?> values,
-  ) {
-    return _db.batch((b) {
-      b.deleteWhere(
-        _db.messageReceipts,
-        (t) =>
-            t.conversationId.equals(conversationId) &
-            t.memberId.isIn(values.keys) &
-            _isMark(t, prefix),
-      );
-      b.insertAll(_db.messageReceipts, [
-        for (final e in values.entries)
-          if (e.value != null)
-            MessageReceiptsCompanion.insert(
-              conversationId: conversationId,
-              messageId: '$prefix${e.value}',
-              memberId: e.key,
-            ),
-      ]);
-    });
+    drift.Insertable<ChainCounterRow> change, {
+    Iterable<String>? members,
+    int atLeast = 0,
+  }) {
+    final update = _db.update(_db.chainCounters)
+      ..where((t) => t.conversationId.equals(conversationId))
+      ..where((t) => t.resends.isBiggerOrEqualValue(atLeast));
+    if (members != null) update.where((t) => t.memberId.isIn(members));
+    return update.write(change);
   }
 
   /// How far the resends of a chat with [members] have gone. Members not
@@ -406,23 +369,37 @@ class MessageRepository {
     String conversationId,
     Iterable<String> members,
   ) async {
-    final heard = await _marks(conversationId, _heard);
+    final rows = await _counters(conversationId);
     final since = now().subtract(resendPeriod).millisecondsSinceEpoch;
-    return ResendBound(
-      members,
-      members.where((m) => (heard[m] ?? 0) > since),
-      await _marks(conversationId, _resends),
-    );
+    final alive = {
+      for (final r in rows)
+        if ((r.heardAt ?? 0) > since) r.memberId,
+    };
+    return ResendBound(members, members.where(alive.contains), {
+      for (final r in rows) r.memberId: r.resends,
+    });
   }
 
   /// One more such encryption; it moves the chain for all of [members].
   Future<void> noteResend(String conversationId, Iterable<String> members) {
     return _db.transaction(() async {
       if (await _isRemoved(conversationId)) return;
-      final sent = await _marks(conversationId, _resends);
-      await _setMarks(conversationId, _resends, {
-        for (final m in members) m: (sent[m] ?? 0) + 1,
-      });
+      for (final member in members) {
+        await _db
+            .into(_db.chainCounters)
+            .insert(
+              ChainCountersCompanion.insert(
+                conversationId: conversationId,
+                memberId: member,
+                resends: const drift.Value(1),
+              ),
+              onConflict: drift.DoUpdate(
+                (old) => ChainCountersCompanion.custom(
+                  resends: old.resends + const drift.Constant(1),
+                ),
+              ),
+            );
+      }
     });
   }
 
@@ -430,17 +407,24 @@ class MessageRepository {
   Future<void> takeBackResend(String conversationId, Iterable<String> members) {
     return _db.transaction(() async {
       if (await _isRemoved(conversationId)) return;
-      final sent = await _marks(conversationId, _resends);
-      await _setMarks(conversationId, _resends, {
-        for (final m in members)
-          if ((sent[m] ?? 0) > 0) m: sent[m]! - 1,
-      });
+      await _updateCounters(
+        conversationId,
+        ChainCountersCompanion.custom(
+          resends: _db.chainCounters.resends - const drift.Constant(1),
+        ),
+        members: members,
+        atLeast: 1,
+      );
     });
   }
 
   /// How many such encryptions are counted for [memberId].
-  Future<int> resendCount(String conversationId, String memberId) async =>
-      (await _marks(conversationId, _resends))[memberId] ?? 0;
+  Future<int> resendCount(String conversationId, String memberId) async {
+    for (final row in await _counters(conversationId)) {
+      if (row.memberId == memberId) return row.resends;
+    }
+    return 0;
+  }
 
   /// [memberId] got the encryption counted as number [upTo]: only what came
   /// after it may still be missing. A count below [upTo] started anew since
@@ -451,12 +435,15 @@ class MessageRepository {
     int upTo,
   ) {
     return _db.transaction(() async {
-      if (await _isRemoved(conversationId)) return;
-      final sent = await resendCount(conversationId, memberId);
-      if (upTo <= 0 || upTo > sent) return;
-      await _setMarks(conversationId, _resends, {
-        memberId: sent == upTo ? null : sent - upTo,
-      });
+      if (upTo <= 0 || await _isRemoved(conversationId)) return;
+      await _updateCounters(
+        conversationId,
+        ChainCountersCompanion.custom(
+          resends: _db.chainCounters.resends - drift.Constant(upTo),
+        ),
+        members: [memberId],
+        atLeast: upTo,
+      );
     });
   }
 
@@ -466,21 +453,25 @@ class MessageRepository {
     Iterable<String> members,
     DateTime time,
   ) async {
-    final heard = await _marks(conversationId, _heard);
-    return members.any((m) => (heard[m] ?? 0) > time.millisecondsSinceEpoch);
+    final since = time.millisecondsSinceEpoch;
+    return (await _counters(
+      conversationId,
+    )).any((r) => (r.heardAt ?? 0) > since && members.contains(r.memberId));
   }
 
   /// [memberId] confirmed an own message: what they miss starts anew.
   Future<void> noteConfirmed(String conversationId, String memberId) =>
-      _setMarks(conversationId, _resends, {memberId: null});
+      _updateCounters(
+        conversationId,
+        const ChainCountersCompanion(resends: drift.Value(0)),
+        members: [memberId],
+      );
 
   /// The own chain of the group starts anew: nothing is missed on it.
-  Future<void> clearResends(String conversationId) =>
-      (_db.delete(_db.messageReceipts)..where(
-            (t) =>
-                t.conversationId.equals(conversationId) & _isMark(t, _resends),
-          ))
-          .go();
+  Future<void> clearResends(String conversationId) => _updateCounters(
+    conversationId,
+    const ChainCountersCompanion(resends: drift.Value(0)),
+  );
 
   /// Told whenever a 1:1 contact was heard from.
   void Function(String conversationId)? onHeard;
@@ -489,9 +480,19 @@ class MessageRepository {
   Future<void> noteHeard(String conversationId, String memberId) async {
     await _db.transaction(() async {
       if (await _isRemoved(conversationId)) return;
-      await _setMarks(conversationId, _heard, {
-        memberId: now().millisecondsSinceEpoch,
-      });
+      final at = drift.Value(now().millisecondsSinceEpoch);
+      await _db
+          .into(_db.chainCounters)
+          .insert(
+            ChainCountersCompanion.insert(
+              conversationId: conversationId,
+              memberId: memberId,
+              heardAt: at,
+            ),
+            onConflict: drift.DoUpdate(
+              (_) => ChainCountersCompanion(heardAt: at),
+            ),
+          );
     });
     if (memberId.isEmpty) onHeard?.call(conversationId);
   }

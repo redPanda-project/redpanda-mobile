@@ -62,6 +62,11 @@ void main() {
           ),
         );
     await db
+        .into(db.chainCounters)
+        .insert(
+          ChainCountersCompanion.insert(conversationId: id, memberId: ''),
+        );
+    await db
         .into(db.sessionTags)
         .insert(
           SessionTagsCompanion.insert(
@@ -115,6 +120,7 @@ void main() {
       db.channels,
       db.messages,
       db.messageReceipts,
+      db.chainCounters,
       db.sessionTags,
       db.outboundHandles,
       db.chatStates,
@@ -153,7 +159,7 @@ void main() {
     await sync.removeContact(removed);
 
     expect(client.removedChannels, [removed]);
-    expect(await rows(), List.filled(9, 1));
+    expect(await rows(), List.filled(10, 1));
 
     await sync.handleIncomingMessage(
       const DecryptedMessage(
@@ -184,7 +190,7 @@ void main() {
         ],
       ),
     );
-    expect(await rows(), List.filled(9, 1));
+    expect(await rows(), List.filled(10, 1));
   });
 
   test('a late invite over a removed contact is not stored', () async {

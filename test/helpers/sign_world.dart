@@ -266,9 +266,8 @@ class Side {
 
   Future<ContactPresence> get presence => service.presenceOf(chat);
 
-  Future<int> get resends async => (await db.select(db.messageReceipts).get())
-      .where((r) => r.messageId.startsWith('#resends:'))
-      .fold<int>(0, (sum, r) => sum + int.parse(r.messageId.split(':')[1]));
+  Future<int> get resends async => (await db.select(db.chainCounters).get())
+      .fold<int>(0, (sum, r) => sum + r.resends);
 
   Future<void> receive(Mail mail) async {
     unanswered = 0;

@@ -34,6 +34,7 @@ const _fixtures = [
       'contact_signs',
       'pictures',
       'picture_pieces',
+      'chain_counters',
     },
   ),
   (
@@ -46,6 +47,7 @@ const _fixtures = [
       'contact_signs',
       'pictures',
       'picture_pieces',
+      'chain_counters',
     },
   ),
   (
@@ -57,6 +59,7 @@ const _fixtures = [
       'contact_signs',
       'pictures',
       'picture_pieces',
+      'chain_counters',
     },
   ),
 ];
@@ -75,9 +78,9 @@ const _newGroupColumns = {
 /// The new tables, the columns, the admin flag, the code mark, the two
 /// indexes, the rows read, the pairing column, the name column and its update,
 /// the arrival time, the read state and its update, the index of the picture
-/// pieces, the version and the commit.
+/// pieces, the old counters dropped, the version and the commit.
 int _steps(Set<String> newTables) =>
-    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 1 + 3 + 3 + 1;
+    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 1 + 3 + 3 + 1 + 1;
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 
