@@ -329,7 +329,7 @@ void main() {
       await unmount(tester);
     });
 
-    testWidgets('a run of waiting messages says it once, a retry in flight '
+    testWidgets('each waiting message has its own line, a retry in flight '
         'keeps it', (tester) async {
       await MessageRepository(db).insertIncomingIfNew(
         messageId: 'bb' * 8,
@@ -358,7 +358,7 @@ void main() {
 
       expect(
         find.text('Will be sent when Test Channel is back'),
-        findsOneWidget,
+        findsNWidgets(2),
       );
       expect(find.byIcon(Icons.arrow_upward), findsNothing);
 
@@ -434,21 +434,22 @@ void main() {
     });
   });
 
-  for (final (status, mark) in [
-    (MessageStatus.delivered, find.byIcon(Icons.done_all)),
-    (MessageStatus.failed, find.text('Not sent')),
+  for (final (status, icon, state) in [
+    (MessageStatus.delivered, Icons.done_all, 'Delivered'),
+    (MessageStatus.failed, Icons.error_outline, 'Not sent'),
   ]) {
-    testWidgets('time and mark of a short message share a line ($status)', (
+    testWidgets('mark and state share a line under the bubble ($state)', (
       tester,
     ) async {
       await insertMessage('ok', status);
       await tester.pumpWidget(app());
       await tester.pumpAndSettle();
-      final time = find.textContaining(RegExp(r'^\d{1,2}:\d\d'));
+      final mark = tester.getCenter(find.byIcon(icon));
       expect(
-        tester.getCenter(mark).dy,
-        moreOrLessEquals(tester.getCenter(time).dy, epsilon: 1),
+        mark.dy,
+        moreOrLessEquals(tester.getCenter(find.text(state)).dy, epsilon: 1),
       );
+      expect(mark.dy, greaterThan(tester.getBottomLeft(find.text('ok')).dy));
       await unmount(tester);
     });
   }
@@ -580,7 +581,9 @@ void main() {
           MessagesCompanion.insert(
             conversationId: conversationUuid,
             content: content,
-            timestamp: DateTime.now().subtract(ago),
+            // A fixed time of day: relative to now the rows would fall on
+            // other days shortly after midnight.
+            timestamp: DateTime(2020, 5, 6, 12).subtract(ago),
             status: MessageStatus.received,
             type: 0,
             direction: Value(direction),
@@ -757,6 +760,8 @@ void main() {
       await add('tall${'\nmore' * 12}', ago: Duration.zero);
       await tester.pumpAndSettle();
       await scrollTo(tester, 100);
+      // Again: how far down the newest is, is only known once it is laid out.
+      await scrollTo(tester, 100);
       final tall = find.textContaining('tall');
       final before = tester.getTopLeft(tall);
 
@@ -819,10 +824,74 @@ void main() {
         await tester.pumpAndSettle();
         if (read == null) continue;
         checked++;
-        expect(inView(read.$1)?.$2, read.$2, reason: 'step $step');
+        // Heights are fractions of a pixel: sums of them differ by rounding.
+        expect(
+          inView(read.$1)?.$2,
+          rectMoreOrLessEquals(read.$2, epsilon: 0.001),
+          reason: 'step $step',
+        );
       }
       expect(checked, greaterThan(60));
       await unmount(tester);
+    });
+
+    testWidgets('a line which goes with the next message does not move what '
+        'is read', (tester) async {
+      Future<void> mine(String text, Duration ago) async {
+        await add(text, ago: ago, direction: MessageDirection.outgoing);
+        await (db.update(
+          db.messages,
+        )..where((t) => t.content.equals(text))).write(
+          const MessagesCompanion(status: Value(MessageStatus.delivered)),
+        );
+      }
+
+      await fill();
+      await mine('the last one', const Duration(minutes: 2));
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await scrollTo(tester, 42);
+      expect(jump, findsOneWidget);
+      final before = tester.getTopLeft(find.text('the last one'));
+
+      await mine('one more', const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(find.text('the last one')), before);
+      // Its line stays while it is what is read.
+      expect(find.text('Delivered', skipOffstage: false), findsNWidgets(2));
+      await unmount(tester);
+    });
+
+    testWidgets('one line under a run, five minutes end it', (tester) async {
+      final handle = tester.ensureSemantics();
+      for (final (text, ago) in [('a', 20), ('b', 12), ('c', 11)]) {
+        await add(
+          text,
+          ago: Duration(minutes: ago),
+          direction: MessageDirection.outgoing,
+        );
+      }
+      await (db.update(
+        db.messages,
+      )).write(const MessagesCompanion(status: Value(MessageStatus.delivered)));
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delivered'), findsNWidgets(2));
+      // Read aloud, each keeps its time and state.
+      for (final (text, time) in [
+        ('a', '11:40 AM'),
+        ('b', '11:48 AM'),
+        ('c', '11:49 AM'),
+      ]) {
+        expect(
+          find.bySemanticsLabel(RegExp('^$text\n$time, Delivered\$')),
+          findsOneWidget,
+        );
+      }
+      await unmount(tester);
+      handle.dispose();
     });
 
     testWidgets('sending goes down', (tester) async {

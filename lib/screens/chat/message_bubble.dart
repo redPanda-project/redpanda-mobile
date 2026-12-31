@@ -2,6 +2,7 @@ import 'dart:math' show max, min;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
@@ -26,7 +27,8 @@ String clockTime(BuildContext context, DateTime time) =>
 /// The mark of an own message the contact read.
 const readMark = (icon: Icons.done_all, label: 'Read');
 
-/// One message: own ones on the right, others on the left.
+/// One message: own ones on the right, others on the left, with the time and
+/// the state under the last one of a run.
 class MessageBubble extends StatelessWidget {
   final Message message;
   final bool isMine;
@@ -34,10 +36,11 @@ class MessageBubble extends StatelessWidget {
   /// Who wrote it, in groups.
   final String? senderName;
 
-  /// What an own waiting message says when read aloud; null if it does not
-  /// wait. Shown as text only if [showWaiting].
+  /// What an own waiting message says; null if it does not wait.
   final String? waiting;
-  final bool showWaiting;
+
+  /// Whether time and state stand under it. Read aloud they always do.
+  final bool line;
   final VoidCallback? onTap;
 
   /// An own message the contact read.
@@ -49,115 +52,141 @@ class MessageBubble extends StatelessWidget {
     required this.isMine,
     this.senderName,
     this.waiting,
-    this.showWaiting = true,
+    this.line = true,
     this.onTap,
     this.read = false,
   });
+
+  /// What is said of an own message; also what tells runs apart.
+  static String? stateOf(
+    Message message, {
+    String? waiting,
+    bool read = false,
+  }) {
+    if (message.direction != MessageDirection.outgoing) return null;
+    if (waiting != null) return waiting;
+    return (read ? readMark : statusMark(message.status))?.label;
+  }
+
+  /// Whether it always has its own line: it waits or it failed.
+  static bool standsAlone(Message message, {String? waiting}) =>
+      message.direction == MessageDirection.outgoing &&
+      (waiting != null ||
+          statusMark(message.status)?.icon == Icons.error_outline);
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final width = MediaQuery.sizeOf(context).width;
-    // `soft` and `accent` are too faint on the own bubble.
-    final ink = isMine ? colors.onMine : colors.ink;
-    final meta = TextStyle(
-      fontSize: 13,
-      color: isMine ? colors.onMine : colors.soft,
-    );
+    final scaler = MediaQuery.textScalerOf(context);
     final mark = !isMine || waiting != null
         ? null
         : read
         ? readMark
         : statusMark(message.status);
     final failed = mark?.icon == Icons.error_outline;
-    const round = Radius.circular(20);
-    const corner = Radius.circular(6);
+    final time = clockTime(context, message.timestamp);
+    final state = !isMine ? null : waiting ?? mark?.label;
+    final meta = TextStyle(
+      fontSize: 13,
+      color: failed ? colors.warn : colors.soft,
+      fontWeight: failed ? FontWeight.w700 : null,
+    );
+    final side = isMine ? Alignment.centerRight : Alignment.centerLeft;
     return Align(
-      alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          constraints: BoxConstraints(
-            maxWidth: min(max(290, width * 0.78), width - 32),
-          ),
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-          decoration: BoxDecoration(
-            color: isMine ? colors.mine : colors.theirs,
-            borderRadius: BorderRadius.only(
-              topLeft: round,
-              topRight: round,
-              bottomLeft: isMine ? round : corner,
-              bottomRight: isMine ? corner : round,
-            ),
-          ),
-          child: IntrinsicWidth(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (senderName != null)
-                  Text(
-                    senderName!,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: colors.warn,
-                    ),
-                  ),
-                Text(
-                  message.content,
-                  style: TextStyle(fontSize: 16, color: ink),
+      alignment: side,
+      child: MergeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 3,
                 ),
-                if (waiting != null && showWaiting)
-                  Text(
-                    waiting!,
-                    textAlign: TextAlign.end,
-                    style: meta.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                // Spaced by padding: a `Wrap` leaves its spacing out of its
-                // intrinsic width, which sizes the bubble.
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: isMine
+                      ? CrossAxisAlignment.end
+                      : CrossAxisAlignment.start,
                   children: [
-                    Text(clockTime(context, message.timestamp), style: meta),
-                    if (failed)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 4),
-                        child: Text(
-                          'Not sent',
-                          style: meta.copyWith(fontWeight: FontWeight.w700),
-                        ),
+                    Container(
+                      constraints: BoxConstraints(
+                        // Wider with a large font.
+                        maxWidth: min(max(280, scaler.scale(280)), width - 32),
                       ),
-                    if (mark != null)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 4),
-                        // The blue of "Read" needs the ground under it.
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: read ? colors.bg : null,
-                            borderRadius: BorderRadius.circular(999),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isMine ? colors.mine : colors.theirs,
+                        borderRadius: BorderRadius.circular(19),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (senderName != null)
+                            Text(
+                              senderName!,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: colors.warn,
+                              ),
+                            ),
+                          Text(
+                            message.content,
+                            style: TextStyle(
+                              fontSize: 17,
+                              height: 1.3,
+                              color: isMine ? colors.onMine : colors.ink,
+                            ),
                           ),
-                          child: Icon(
-                            mark.icon,
-                            size: 16,
-                            color: read ? colors.read : colors.onMine,
-                            // "Not sent" already stands beside it.
-                            semanticLabel: failed ? null : mark.label,
+                        ],
+                      ),
+                    ),
+                    if (line && state != null)
+                      ExcludeSemantics(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 3),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (mark != null) ...[
+                                Icon(
+                                  mark.icon,
+                                  size: 16,
+                                  color: read ? colors.read : meta.color,
+                                ),
+                                const SizedBox(width: 4),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  read ? '${mark!.label} $time' : state,
+                                  textAlign: TextAlign.end,
+                                  style: meta,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    // Read aloud for those of a run which show no text.
-                    if (waiting != null && !showWaiting)
-                      Semantics(
-                        label: waiting,
-                        child: const SizedBox.square(dimension: 1),
                       ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              // Every message is read aloud with its time and state.
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Semantics(
+                  label: state == null ? time : '$time, $state',
+                  child: const SizedBox.square(dimension: 1),
+                ),
+              ),
+            ],
           ),
         ),
       ),

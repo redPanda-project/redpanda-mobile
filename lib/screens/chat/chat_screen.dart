@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/aurora_look.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/waiting_text.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
@@ -24,6 +26,7 @@ import 'package:redpanda/screens/contact/change_name_dialog.dart';
 import 'package:redpanda/screens/contact/remove_contact_dialog.dart';
 import 'package:redpanda/screens/group/group_actions.dart';
 import 'package:redpanda/screens/home/chat_time.dart';
+import 'package:redpanda/screens/pairing/aurora_sky.dart';
 import 'package:redpanda/screens/pairing/words_screen.dart';
 import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
@@ -520,19 +523,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
 
     void openInfo() => context.push('/groups/$id/info');
-    final textScaler = MediaQuery.textScalerOf(context);
-    final above =
-        MediaQuery.paddingOf(context).top + ChatHeader.heightFor(textScaler);
+    final height = ChatHeader.heightFor(context, status);
+    final above = MediaQuery.paddingOf(context).top + height;
+    final words = group == null && pairing is PairingWords ? pairing : null;
+    final look = words == null ? null : AuroraLook.from(words.light);
+    final dark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
       backgroundColor: AppColors.of(context).bg,
+      extendBodyBehindAppBar: true,
       appBar: ChatHeader(
-        conversationId: id,
         name: group?.label ?? channel?.label ?? '',
-        isGroup: group != null,
         status: status,
-        textScaler: textScaler,
-        onTap: group != null ? openInfo : null,
+        height: height,
+        onTap: group != null
+            ? openInfo
+            : words == null
+            ? null
+            : () => context.push(
+                '/channels/$id/${words.compared ? 'light' : 'words'}',
+              ),
         menu: {
           if (group != null) 'Group info': openInfo,
           if (group == null && channel != null) ...{
@@ -560,57 +570,128 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 onSend: _sendMessage,
               ),
       ),
-      body: messagesAsync.when(
-        data: (_) {
-          if (messages.isEmpty && !suggestSecondAdmin) {
-            // Nothing to invite to where nothing can be written.
-            return isOut
-                ? const SizedBox.shrink()
-                : const Center(child: Text('Say hi!'));
-          }
-          return MessageList(
-            key: _list,
-            controller: _scroll,
-            onJumped: _markReadIfSeen,
-            onMoved: _lookSoon,
-            messages: messages,
-            groupNames: groupNames,
-            footer: suggestSecondAdmin ? SecondAdminCard(groupId: id) : null,
-            bubble: (index) {
-              final msg = messages[index];
-              // T114: the message says which way it went.
-              final isMine = msg.direction == MessageDirection.outgoing;
-              final text = waiting[index];
-              final read = readByContact(msg);
-              return MessageBubble(
-                message: msg,
-                isMine: isMine,
-                // MS08: authenticated sender name for group messages.
-                senderName: !isMine && msg.senderMemberId != null
-                    ? groupNames.of(msg.senderMemberId!)
+      // Under the bar, whose height the body learns as padding.
+      body: Builder(
+        builder: (context) {
+          final top = MediaQuery.paddingOf(context).top;
+          final content = messagesAsync.when(
+            data: (_) {
+              if (messages.isEmpty && !suggestSecondAdmin) {
+                // Nothing to invite to where nothing can be written.
+                return isOut
+                    ? const SizedBox.shrink()
+                    : const Center(child: Text('Say hi!'));
+              }
+              return MessageList(
+                key: _list,
+                controller: _scroll,
+                topInset: top,
+                onJumped: _markReadIfSeen,
+                onMoved: _lookSoon,
+                messages: messages,
+                groupNames: groupNames,
+                footer: suggestSecondAdmin
+                    ? SecondAdminCard(groupId: id)
                     : null,
-                waiting: text,
-                read: read,
-                // Once per run of messages waiting for the same.
-                showWaiting: index == 0 || waiting[index - 1] != text,
-                onTap: () => showDeliveryDetails(
-                  context,
-                  msg,
-                  isOut: isOut,
-                  waiting: text,
-                  onRetry: () => _retryNow(msg.id),
-                  read: read,
+                state: (index) => MessageBubble.stateOf(
+                  messages[index],
+                  waiting: waiting[index],
+                  read: readByContact(messages[index]),
                 ),
+                alone: (index) => MessageBubble.standsAlone(
+                  messages[index],
+                  waiting: waiting[index],
+                ),
+                bubble: (index, {required line, required first}) {
+                  final msg = messages[index];
+                  // T114: the message says which way it went.
+                  final isMine = msg.direction == MessageDirection.outgoing;
+                  final text = waiting[index];
+                  final read = readByContact(msg);
+                  return MessageBubble(
+                    message: msg,
+                    isMine: isMine,
+                    // MS08: authenticated sender name for group messages.
+                    senderName: first && !isMine && msg.senderMemberId != null
+                        ? groupNames.of(msg.senderMemberId!)
+                        : null,
+                    waiting: text,
+                    read: read,
+                    line: line,
+                    onTap: () => showDeliveryDetails(
+                      context,
+                      msg,
+                      isOut: isOut,
+                      waiting: text,
+                      onRetry: () => _retryNow(msg.id),
+                      read: read,
+                    ),
+                  );
+                },
               );
             },
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (e, s) {
+              debugPrint('Loading the messages failed (${e.runtimeType})');
+              return const Center(child: Text('Could not load the messages.'));
+            },
           );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, s) {
-          debugPrint('Loading the messages failed (${e.runtimeType})');
-          return const Center(child: Text('Could not load the messages.'));
+          return Stack(
+            children: [
+              if (look != null)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: max(210, top + 100),
+                  child: AuroraSky.breath(
+                    look: look,
+                    // Faint enough for 4.5:1 under the texts of the bar.
+                    strength: dark ? chatLightDark : chatLightLight,
+                  ),
+                ),
+              Positioned.fill(
+                child: _FadeUnderBar(top: top, child: content),
+              ),
+            ],
+          );
         },
       ),
     );
   }
+}
+
+/// How dense the light behind the head of a chat gets at most.
+const chatLightLight = 0.30;
+const chatLightDark = 0.42;
+
+/// How much of the list still shows through the texts of the bar.
+const chatFadeUnderBar = 0.1;
+
+/// Lets what scrolls under the bar fade out, so that the bar stays readable.
+class _FadeUnderBar extends StatelessWidget {
+  final double top;
+  final Widget child;
+
+  const _FadeUnderBar({required this.top, required this.child});
+
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (bounds) {
+      double at(double y) =>
+          bounds.height <= 0 ? 0 : (y / bounds.height).clamp(0, 1);
+      return LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: [0, at(top - 8), at(top + 6)],
+        colors: [
+          const Color(0x00000000),
+          const Color.from(alpha: chatFadeUnderBar, red: 0, green: 0, blue: 0),
+          const Color(0xFF000000),
+        ],
+      ).createShader(bounds);
+    },
+    child: child,
+  );
 }

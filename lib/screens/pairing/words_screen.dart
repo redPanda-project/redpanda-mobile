@@ -22,7 +22,6 @@ final pairingViewProvider = StreamProvider.autoDispose
     );
 
 /// Colours of the page, the same in light and dark: it is always night.
-@visibleForTesting
 abstract final class PairingColors {
   static const ground = Color(0xFF07080F);
 

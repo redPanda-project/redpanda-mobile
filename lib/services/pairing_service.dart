@@ -38,12 +38,21 @@ class PairingWords extends PairingView {
   /// The user has said that the words are the same.
   final bool compared;
 
-  const PairingWords(this.words, this.light, {required this.compared});
+  /// The day of that, if it is known.
+  final DateTime? comparedAt;
+
+  const PairingWords(
+    this.words,
+    this.light, {
+    required this.compared,
+    this.comparedAt,
+  });
 
   @override
   bool operator ==(Object other) =>
       other is PairingWords &&
       compared == other.compared &&
+      comparedAt == other.comparedAt &&
       listEquals(words, other.words) &&
       listEquals(light, other.light);
 
@@ -127,6 +136,8 @@ class PairingService {
             sends: record.sends,
             sentAt: record.sentAt,
             compared: true,
+            // Saying it again keeps the day of the first time.
+            comparedAt: record.compared ? record.comparedAt : _now(),
           ),
         );
       });
@@ -255,6 +266,7 @@ class PairingService {
         sends: record.sends + (send ? 1 : 0),
         sentAt: send ? now : record.sentAt,
         compared: record.compared && !state.failed,
+        comparedAt: state.failed ? null : record.comparedAt,
       );
       await _write(conversationId, next);
       if (record.state.result == null && state.result != null) {
@@ -338,6 +350,7 @@ class PairingService {
         sends: before.sends,
         sentAt: before.sentAt,
         compared: record.compared,
+        comparedAt: record.comparedAt,
       ),
     );
   });
@@ -369,7 +382,12 @@ class PairingService {
     final result = record.state.result;
     return result == null
         ? const PairingWaiting()
-        : PairingWords(result.words, result.light, compared: record.compared);
+        : PairingWords(
+            result.words,
+            result.light,
+            compared: record.compared,
+            comparedAt: record.comparedAt,
+          );
   }
 }
 
