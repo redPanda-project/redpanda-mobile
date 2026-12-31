@@ -8,7 +8,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
-import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/picture_repository.dart';
 import 'package:redpanda/services/outbox_service.dart';
@@ -16,6 +15,10 @@ import 'package:redpanda/services/picture_files.dart';
 import 'package:redpanda/services/picture_preparation.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+/// How far ahead of the own clock a stored time may lie before the clock
+/// counts as set back.
+const Duration _clockTolerance = Duration(minutes: 2);
 
 /// Width and height of an encoded picture, read without decoding it; null if
 /// it is none.
@@ -863,7 +866,7 @@ class PictureService {
   /// What time alone changes, and the outbox.
   Future<void> _age() => _store.transaction(() async {
     final now = _nowMs;
-    final ahead = now + clockTolerance.inMilliseconds;
+    final ahead = now + _clockTolerance.inMilliseconds;
     for (final (row, message) in await _store.sentPictures([
       SendState.waiting,
       SendState.sending,
@@ -874,6 +877,11 @@ class PictureService {
         await _store.update(row, PicturesCompanion(createdAt: Value(now)));
       } else if (now - row.createdAt >= givenUpAfter.inMilliseconds) {
         await _fail(row, message, SendState.expired);
+      } else if (row.state == SendState.waiting &&
+          message.status == MessageStatus.delivered) {
+        // Confirmed by an earlier try: the outbox, which gives out the
+        // places, does not send this message any more.
+        await _store.claim(message, _now());
       }
     }
     await _store.dropUnknownOutside(now - unknownKept.inMilliseconds, ahead);

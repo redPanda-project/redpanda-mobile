@@ -198,13 +198,10 @@ ResendPlan planResend(
   return ResendPlan(expired, send, routedProbes);
 }
 
-/// How far ahead of the own clock a sender's time may be.
-const Duration clockTolerance = Duration(minutes: 2);
-
 /// Where an incoming message belongs in the chat: the time the sender names,
-/// or [nowMs], the own time of receiving it, if none is named or it is more
-/// than [clockTolerance] ahead.
+/// but never after [nowMs], the own time of receiving it, which also counts
+/// if none is named. So what is written in reply stands below.
 int placedAtMs({required int? sentAtMs, required int nowMs}) {
   if (sentAtMs == null || sentAtMs <= 0) return nowMs;
-  return sentAtMs - nowMs > clockTolerance.inMilliseconds ? nowMs : sentAtMs;
+  return min(sentAtMs, nowMs);
 }

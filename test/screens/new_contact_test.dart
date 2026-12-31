@@ -432,6 +432,32 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('a name said after leaving the scanner is the cleaned one', (
+    tester,
+  ) async {
+    final code = (await tester.runAsync(
+      () => Channel.fromSecret(
+        'No\u202era  \n1',
+        List.filled(32, 1),
+        isCreator: false,
+      ),
+    ))!.toJson();
+    final gate = Completer<void>();
+    await pumpApp(tester, channels: _SlowAdds(db, gate.future));
+    unawaited(router.push('/join', extra: code));
+    await pumpUntil(tester, find.byType(ScanView));
+    await tester.pump(const Duration(seconds: 1));
+    unawaited(
+      showDialog<void>(
+        context: router.routerDelegate.navigatorKey.currentContext!,
+        builder: (_) => const AlertDialog(title: Text('over it')),
+      ),
+    );
+    gate.complete();
+    await pumpUntil(tester, find.text('Nora 1 added'));
+    await unmount(tester);
+  });
+
   testWidgets('the own code is refused', (tester) async {
     final code = (await tester.runAsync(() async {
       await pumpApp(tester);
