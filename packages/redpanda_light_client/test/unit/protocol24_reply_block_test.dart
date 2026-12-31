@@ -834,8 +834,9 @@ Future<void> main() async {
       final inner = await hops.open(world.packets.single, [1]);
       expect(inner.first, GarlicBuilder.cmdDeliverAcked);
 
-      await world.time.advance(const Duration(seconds: 10));
-      await pumpEventQueue();
+      // runs a connection check, which dials what is stored
+      world.client.onResume();
+      await pumpEventQueue(times: 50);
       expect(world.dialled, {_node});
       expect(world.peers.knownAddresses.toSet(), {_node});
     });
