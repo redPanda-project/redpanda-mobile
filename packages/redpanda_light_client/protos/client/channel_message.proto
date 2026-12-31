@@ -54,6 +54,26 @@ message ChannelMessage {
   // Never a chat message, never acknowledged (1:1 only). ack_message_id is
   // then the own message_id, so that an app without this field shows nothing.
   Sign sign = 15;
+  bytes reply_to = 16; // the message this one answers: its message_id
+  // Never a chat message, but acknowledged like one; content is then ignored.
+  Reaction reaction = 17;
+}
+
+// What somebody says to one message. The newest of a person counts, by
+// timestamp_ms and then message_id.
+message Reaction {
+  enum Kind {
+    UNSPECIFIED = 0; // not usable
+    NONE = 1;        // taken back
+    THUMBS_UP = 2;
+    HEART = 3;
+    LAUGH = 4;
+    SURPRISED = 5;
+    SAD = 6;
+    THANKS = 7;
+  }
+  bytes target = 1; // message_id of that message, 16 bytes
+  Kind kind = 2;
 }
 
 // What a picture is, apart from where its bytes lie.
