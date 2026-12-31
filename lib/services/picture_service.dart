@@ -877,6 +877,11 @@ class PictureService {
         await _store.update(row, PicturesCompanion(createdAt: Value(now)));
       } else if (now - row.createdAt >= givenUpAfter.inMilliseconds) {
         await _fail(row, message, SendState.expired);
+      } else if (row.state == SendState.waiting &&
+          message.status == MessageStatus.delivered) {
+        // Confirmed by an earlier try: the outbox, which gives out the
+        // places, does not send this message any more.
+        await _store.claim(message, _now());
       }
     }
     await _store.dropUnknownOutside(now - unknownKept.inMilliseconds, ahead);
