@@ -8,6 +8,12 @@ library;
 /// enum.
 abstract final class DepositStatus {
   static const String badRequest = 'BAD_REQUEST';
+
+  /// Of a picture piece: no route or connection now; nothing left.
+  static const String noRoute = 'NO_ROUTE';
+
+  /// Of a picture piece: the connection did not take it.
+  static const String lost = 'LOST';
 }
 
 /// A message could not be deposited.
@@ -113,9 +119,10 @@ class GroupNotRegisteredException extends StateError {
   GroupNotRegisteredException(this.groupId, super.message);
 }
 
-/// A sign did not go out. With [encrypted] false nothing was encrypted, so
-/// the ratchet has not moved; else it was encrypted and not deposited.
-class SignSendException implements Exception {
+/// What is no chat message did not go out. With [encrypted] false nothing was
+/// encrypted, so the ratchet has not moved; else it was encrypted and not
+/// deposited.
+sealed class QuietSendException implements Exception {
   final String channelId;
   final String message;
   final bool encrypted;
@@ -123,7 +130,7 @@ class SignSendException implements Exception {
   /// Nothing of this chat is sent until a restart.
   final bool blocked;
 
-  SignSendException(
+  QuietSendException(
     this.channelId,
     this.message, {
     this.encrypted = false,
@@ -131,5 +138,31 @@ class SignSendException implements Exception {
   });
 
   @override
+  String toString() => '$runtimeType($channelId): $message';
+}
+
+/// A sign did not go out.
+class SignSendException extends QuietSendException {
+  SignSendException(
+    super.channelId,
+    super.message, {
+    super.encrypted,
+    super.blocked,
+  });
+
+  @override
   String toString() => 'SignSendException($channelId): $message';
+}
+
+/// A picture report did not go out.
+class PictureReportSendException extends QuietSendException {
+  PictureReportSendException(
+    super.channelId,
+    super.message, {
+    super.encrypted,
+    super.blocked,
+  });
+
+  @override
+  String toString() => 'PictureReportSendException($channelId): $message';
 }

@@ -27,6 +27,14 @@ abstract final class PictureLimits {
   static int bitmapLength(int count) => (count + 7) ~/ 8;
 }
 
+bool _same(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
 /// Why a reference or a report cannot be used.
 enum PictureFault {
   /// An unknown version, or a place this build does not know.
@@ -64,6 +72,16 @@ final class MailboxPieces extends PicturePlace {
       count <= PictureLimits.maxPieces &&
       pieceSize >= PictureLimits.minPieceSize &&
       pieceSize <= PictureLimits.maxPieceSize;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MailboxPieces &&
+      other.count == count &&
+      other.pieceSize == pieceSize &&
+      _same(other.id, id);
+
+  @override
+  int get hashCode => Object.hash(count, pieceSize, Object.hashAll(id));
 
   @override
   String toString() => 'MailboxPieces($count of $pieceSize)';
@@ -162,6 +180,17 @@ final class ShownPicture extends PictureReference {
   );
 
   @override
+  bool operator ==(Object other) =>
+      other is ShownPicture &&
+      other.size == size &&
+      other.place == place &&
+      _same(other.key, key) &&
+      _same(other.sha256, sha256);
+
+  @override
+  int get hashCode => Object.hash(size, place, Object.hashAll(sha256));
+
+  @override
   String toString() => 'ShownPicture($size bytes, $place)';
 }
 
@@ -174,6 +203,13 @@ final class UnshownPicture extends PictureReference {
   @override
   client_pb.Picture toProto() =>
       throw StateError('an unreadable picture reference is not sent');
+
+  @override
+  bool operator ==(Object other) =>
+      other is UnshownPicture && other.fault == fault;
+
+  @override
+  int get hashCode => fault.hashCode;
 
   @override
   String toString() => 'UnshownPicture(${fault.name})';

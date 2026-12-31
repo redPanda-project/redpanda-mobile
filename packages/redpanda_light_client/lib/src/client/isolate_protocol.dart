@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'package:redpanda_light_client/src/domain/message_body.dart';
+import 'package:redpanda_light_client/src/domain/picture_reference.dart';
 import 'package:redpanda_light_client/src/domain/channel_doctor_report.dart';
 import 'package:redpanda_light_client/src/domain/crypto_state_update.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
@@ -179,6 +180,44 @@ class CmdSendSign extends IsolateCommand {
     this.conversationId,
     this.sign, {
     required this.otherMailbox,
+    required this.deadlineMs,
+  });
+}
+
+/// Sends a picture piece; answered like [CmdSendMessage].
+class CmdSendPicturePiece extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.queuedUntilWorkerReady;
+
+  @override
+  final int requestId;
+  final String conversationId;
+  final Uint8List bytes;
+  final int turn;
+  CmdSendPicturePiece(
+    this.requestId,
+    this.conversationId,
+    this.bytes, {
+    required this.turn,
+  });
+}
+
+/// Sends a picture report; answered and bounded like [CmdSendSign].
+class CmdSendPictureReport extends IsolateCommand {
+  @override
+  CommandRecovery get recovery => CommandRecovery.queuedUntilWorkerReady;
+
+  @override
+  final int requestId;
+  final String conversationId;
+  final PictureReport report;
+  final int turn;
+  final int deadlineMs;
+  CmdSendPictureReport(
+    this.requestId,
+    this.conversationId,
+    this.report, {
+    required this.turn,
     required this.deadlineMs,
   });
 }
