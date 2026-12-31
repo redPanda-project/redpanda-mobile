@@ -247,18 +247,25 @@ class MessageSyncService {
         return pictures?.store(update);
       case MailboxDrained():
         return () async => pictures?.drained(update);
+      case PictureReportReceived():
+        return pictures?.storeReport(update);
       case PairingReceived():
         return () async => pairing?.onReceived(update);
       case GarlicSessionUpdate():
         await handleGarlicSessionUpdate(update);
       case RoutingAckUpdate():
         // T112: delivery lifecycle transitions belong to the outbox.
-        return () => _outbox.onRoutingAck(update);
+        return () async {
+          await _outbox.onRoutingAck(update);
+          // The pieces of a picture go once its message is in a mailbox.
+          pictures?.advance();
+        };
       case ChannelAckUpdate():
         return () async {
           if (await _outbox.onChannelAck(update)) {
             await pairing?.onSignOfLife(update.channelId);
           }
+          pictures?.advance();
         };
       case NodeScoreUpdate():
         await handleNodeScores(update.scores);

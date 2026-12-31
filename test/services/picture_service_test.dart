@@ -1,5 +1,6 @@
 // The receiving of a picture: each rule, and the difficult courses.
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -32,6 +33,35 @@ Future<void> complete(World w, Sent sent) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('a piece which hangs on its way holds back no received '
+      'picture', () async {
+    final w = await World.create();
+    final started = Completer<void>();
+    final release = Completer<void>();
+    // So that a failure ends: closing waits for the piece.
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    w.client.onPiece = () {
+      if (!started.isCompleted) started.complete();
+      return release.future;
+    };
+    await w.service.send(chat, Uint8List(100), '');
+    await w.outbox.settled;
+    final mine = (await w.db.select(w.db.messages).get()).single;
+    await w.messages.markRoutedByNetworkId(chat, mine.messageId!);
+    w.service.advance();
+    await started.future;
+
+    final a = Sent(1);
+    await w.reference(a);
+    await w.pieces(a, [0, 1, 2, 3]);
+
+    expect((await w.row(a))!.state, PictureState.complete);
+    release.complete();
+    await w.service.sending;
+  });
 
   test('reference first: pieces in any order make the picture, then nothing '
       'runs', () async {

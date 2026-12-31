@@ -8424,6 +8424,73 @@ class $PicturesTable extends Pictures
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _sentMeta = const VerificationMeta('sent');
+  @override
+  late final GeneratedColumn<int> sent = GeneratedColumn<int>(
+    'sent',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _stalledMeta = const VerificationMeta(
+    'stalled',
+  );
+  @override
+  late final GeneratedColumn<int> stalled = GeneratedColumn<int>(
+    'stalled',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _fewestMeta = const VerificationMeta('fewest');
+  @override
+  late final GeneratedColumn<int> fewest = GeneratedColumn<int>(
+    'fewest',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _singleMeta = const VerificationMeta('single');
+  @override
+  late final GeneratedColumn<bool> single = GeneratedColumn<bool>(
+    'single',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("single" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _nudgesMeta = const VerificationMeta('nudges');
+  @override
+  late final GeneratedColumn<int> nudges = GeneratedColumn<int>(
+    'nudges',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _nudgedAtMeta = const VerificationMeta(
+    'nudgedAt',
+  );
+  @override
+  late final GeneratedColumn<int> nudgedAt = GeneratedColumn<int>(
+    'nudged_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     conversationId,
@@ -8443,6 +8510,12 @@ class $PicturesTable extends Pictures
     tell,
     waited,
     turn,
+    sent,
+    stalled,
+    fewest,
+    single,
+    nudges,
+    nudgedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -8582,6 +8655,42 @@ class $PicturesTable extends Pictures
         turn.isAcceptableOrUnknown(data['turn']!, _turnMeta),
       );
     }
+    if (data.containsKey('sent')) {
+      context.handle(
+        _sentMeta,
+        sent.isAcceptableOrUnknown(data['sent']!, _sentMeta),
+      );
+    }
+    if (data.containsKey('stalled')) {
+      context.handle(
+        _stalledMeta,
+        stalled.isAcceptableOrUnknown(data['stalled']!, _stalledMeta),
+      );
+    }
+    if (data.containsKey('fewest')) {
+      context.handle(
+        _fewestMeta,
+        fewest.isAcceptableOrUnknown(data['fewest']!, _fewestMeta),
+      );
+    }
+    if (data.containsKey('single')) {
+      context.handle(
+        _singleMeta,
+        single.isAcceptableOrUnknown(data['single']!, _singleMeta),
+      );
+    }
+    if (data.containsKey('nudges')) {
+      context.handle(
+        _nudgesMeta,
+        nudges.isAcceptableOrUnknown(data['nudges']!, _nudgesMeta),
+      );
+    }
+    if (data.containsKey('nudged_at')) {
+      context.handle(
+        _nudgedAtMeta,
+        nudgedAt.isAcceptableOrUnknown(data['nudged_at']!, _nudgedAtMeta),
+      );
+    }
     return context;
   }
 
@@ -8659,6 +8768,30 @@ class $PicturesTable extends Pictures
         DriftSqlType.int,
         data['${effectivePrefix}turn'],
       )!,
+      sent: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sent'],
+      )!,
+      stalled: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}stalled'],
+      )!,
+      fewest: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fewest'],
+      )!,
+      single: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}single'],
+      )!,
+      nudges: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}nudges'],
+      )!,
+      nudgedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}nudged_at'],
+      )!,
     );
   }
 
@@ -8686,6 +8819,12 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
   final int tell;
   final int waited;
   final int turn;
+  final int sent;
+  final int stalled;
+  final int fewest;
+  final bool single;
+  final int nudges;
+  final int nudgedAt;
   const PictureRow({
     required this.conversationId,
     required this.id,
@@ -8704,6 +8843,12 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     required this.tell,
     required this.waited,
     required this.turn,
+    required this.sent,
+    required this.stalled,
+    required this.fewest,
+    required this.single,
+    required this.nudges,
+    required this.nudgedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -8727,6 +8872,12 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     map['tell'] = Variable<int>(tell);
     map['waited'] = Variable<int>(waited);
     map['turn'] = Variable<int>(turn);
+    map['sent'] = Variable<int>(sent);
+    map['stalled'] = Variable<int>(stalled);
+    map['fewest'] = Variable<int>(fewest);
+    map['single'] = Variable<bool>(single);
+    map['nudges'] = Variable<int>(nudges);
+    map['nudged_at'] = Variable<int>(nudgedAt);
     return map;
   }
 
@@ -8749,6 +8900,12 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
       tell: Value(tell),
       waited: Value(waited),
       turn: Value(turn),
+      sent: Value(sent),
+      stalled: Value(stalled),
+      fewest: Value(fewest),
+      single: Value(single),
+      nudges: Value(nudges),
+      nudgedAt: Value(nudgedAt),
     );
   }
 
@@ -8775,6 +8932,12 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
       tell: serializer.fromJson<int>(json['tell']),
       waited: serializer.fromJson<int>(json['waited']),
       turn: serializer.fromJson<int>(json['turn']),
+      sent: serializer.fromJson<int>(json['sent']),
+      stalled: serializer.fromJson<int>(json['stalled']),
+      fewest: serializer.fromJson<int>(json['fewest']),
+      single: serializer.fromJson<bool>(json['single']),
+      nudges: serializer.fromJson<int>(json['nudges']),
+      nudgedAt: serializer.fromJson<int>(json['nudgedAt']),
     );
   }
   @override
@@ -8798,6 +8961,12 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
       'tell': serializer.toJson<int>(tell),
       'waited': serializer.toJson<int>(waited),
       'turn': serializer.toJson<int>(turn),
+      'sent': serializer.toJson<int>(sent),
+      'stalled': serializer.toJson<int>(stalled),
+      'fewest': serializer.toJson<int>(fewest),
+      'single': serializer.toJson<bool>(single),
+      'nudges': serializer.toJson<int>(nudges),
+      'nudgedAt': serializer.toJson<int>(nudgedAt),
     };
   }
 
@@ -8819,6 +8988,12 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     int? tell,
     int? waited,
     int? turn,
+    int? sent,
+    int? stalled,
+    int? fewest,
+    bool? single,
+    int? nudges,
+    int? nudgedAt,
   }) => PictureRow(
     conversationId: conversationId ?? this.conversationId,
     id: id ?? this.id,
@@ -8837,6 +9012,12 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     tell: tell ?? this.tell,
     waited: waited ?? this.waited,
     turn: turn ?? this.turn,
+    sent: sent ?? this.sent,
+    stalled: stalled ?? this.stalled,
+    fewest: fewest ?? this.fewest,
+    single: single ?? this.single,
+    nudges: nudges ?? this.nudges,
+    nudgedAt: nudgedAt ?? this.nudgedAt,
   );
   PictureRow copyWithCompanion(PicturesCompanion data) {
     return PictureRow(
@@ -8861,6 +9042,12 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
       tell: data.tell.present ? data.tell.value : this.tell,
       waited: data.waited.present ? data.waited.value : this.waited,
       turn: data.turn.present ? data.turn.value : this.turn,
+      sent: data.sent.present ? data.sent.value : this.sent,
+      stalled: data.stalled.present ? data.stalled.value : this.stalled,
+      fewest: data.fewest.present ? data.fewest.value : this.fewest,
+      single: data.single.present ? data.single.value : this.single,
+      nudges: data.nudges.present ? data.nudges.value : this.nudges,
+      nudgedAt: data.nudgedAt.present ? data.nudgedAt.value : this.nudgedAt,
     );
   }
 
@@ -8883,13 +9070,19 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
           ..write('createdAt: $createdAt, ')
           ..write('tell: $tell, ')
           ..write('waited: $waited, ')
-          ..write('turn: $turn')
+          ..write('turn: $turn, ')
+          ..write('sent: $sent, ')
+          ..write('stalled: $stalled, ')
+          ..write('fewest: $fewest, ')
+          ..write('single: $single, ')
+          ..write('nudges: $nudges, ')
+          ..write('nudgedAt: $nudgedAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     conversationId,
     id,
     outgoing,
@@ -8907,7 +9100,13 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     tell,
     waited,
     turn,
-  );
+    sent,
+    stalled,
+    fewest,
+    single,
+    nudges,
+    nudgedAt,
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -8928,7 +9127,13 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
           other.createdAt == this.createdAt &&
           other.tell == this.tell &&
           other.waited == this.waited &&
-          other.turn == this.turn);
+          other.turn == this.turn &&
+          other.sent == this.sent &&
+          other.stalled == this.stalled &&
+          other.fewest == this.fewest &&
+          other.single == this.single &&
+          other.nudges == this.nudges &&
+          other.nudgedAt == this.nudgedAt);
 }
 
 class PicturesCompanion extends UpdateCompanion<PictureRow> {
@@ -8949,6 +9154,12 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
   final Value<int> tell;
   final Value<int> waited;
   final Value<int> turn;
+  final Value<int> sent;
+  final Value<int> stalled;
+  final Value<int> fewest;
+  final Value<bool> single;
+  final Value<int> nudges;
+  final Value<int> nudgedAt;
   final Value<int> rowid;
   const PicturesCompanion({
     this.conversationId = const Value.absent(),
@@ -8968,6 +9179,12 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
     this.tell = const Value.absent(),
     this.waited = const Value.absent(),
     this.turn = const Value.absent(),
+    this.sent = const Value.absent(),
+    this.stalled = const Value.absent(),
+    this.fewest = const Value.absent(),
+    this.single = const Value.absent(),
+    this.nudges = const Value.absent(),
+    this.nudgedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   PicturesCompanion.insert({
@@ -8988,6 +9205,12 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
     this.tell = const Value.absent(),
     this.waited = const Value.absent(),
     this.turn = const Value.absent(),
+    this.sent = const Value.absent(),
+    this.stalled = const Value.absent(),
+    this.fewest = const Value.absent(),
+    this.single = const Value.absent(),
+    this.nudges = const Value.absent(),
+    this.nudgedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : conversationId = Value(conversationId),
        id = Value(id),
@@ -9019,6 +9242,12 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
     Expression<int>? tell,
     Expression<int>? waited,
     Expression<int>? turn,
+    Expression<int>? sent,
+    Expression<int>? stalled,
+    Expression<int>? fewest,
+    Expression<bool>? single,
+    Expression<int>? nudges,
+    Expression<int>? nudgedAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -9039,6 +9268,12 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
       if (tell != null) 'tell': tell,
       if (waited != null) 'waited': waited,
       if (turn != null) 'turn': turn,
+      if (sent != null) 'sent': sent,
+      if (stalled != null) 'stalled': stalled,
+      if (fewest != null) 'fewest': fewest,
+      if (single != null) 'single': single,
+      if (nudges != null) 'nudges': nudges,
+      if (nudgedAt != null) 'nudged_at': nudgedAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -9061,6 +9296,12 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
     Value<int>? tell,
     Value<int>? waited,
     Value<int>? turn,
+    Value<int>? sent,
+    Value<int>? stalled,
+    Value<int>? fewest,
+    Value<bool>? single,
+    Value<int>? nudges,
+    Value<int>? nudgedAt,
     Value<int>? rowid,
   }) {
     return PicturesCompanion(
@@ -9081,6 +9322,12 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
       tell: tell ?? this.tell,
       waited: waited ?? this.waited,
       turn: turn ?? this.turn,
+      sent: sent ?? this.sent,
+      stalled: stalled ?? this.stalled,
+      fewest: fewest ?? this.fewest,
+      single: single ?? this.single,
+      nudges: nudges ?? this.nudges,
+      nudgedAt: nudgedAt ?? this.nudgedAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -9139,6 +9386,24 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
     if (turn.present) {
       map['turn'] = Variable<int>(turn.value);
     }
+    if (sent.present) {
+      map['sent'] = Variable<int>(sent.value);
+    }
+    if (stalled.present) {
+      map['stalled'] = Variable<int>(stalled.value);
+    }
+    if (fewest.present) {
+      map['fewest'] = Variable<int>(fewest.value);
+    }
+    if (single.present) {
+      map['single'] = Variable<bool>(single.value);
+    }
+    if (nudges.present) {
+      map['nudges'] = Variable<int>(nudges.value);
+    }
+    if (nudgedAt.present) {
+      map['nudged_at'] = Variable<int>(nudgedAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -9165,6 +9430,12 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
           ..write('tell: $tell, ')
           ..write('waited: $waited, ')
           ..write('turn: $turn, ')
+          ..write('sent: $sent, ')
+          ..write('stalled: $stalled, ')
+          ..write('fewest: $fewest, ')
+          ..write('single: $single, ')
+          ..write('nudges: $nudges, ')
+          ..write('nudgedAt: $nudgedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -14824,6 +15095,12 @@ typedef $$PicturesTableCreateCompanionBuilder =
       Value<int> tell,
       Value<int> waited,
       Value<int> turn,
+      Value<int> sent,
+      Value<int> stalled,
+      Value<int> fewest,
+      Value<bool> single,
+      Value<int> nudges,
+      Value<int> nudgedAt,
       Value<int> rowid,
     });
 typedef $$PicturesTableUpdateCompanionBuilder =
@@ -14845,6 +15122,12 @@ typedef $$PicturesTableUpdateCompanionBuilder =
       Value<int> tell,
       Value<int> waited,
       Value<int> turn,
+      Value<int> sent,
+      Value<int> stalled,
+      Value<int> fewest,
+      Value<bool> single,
+      Value<int> nudges,
+      Value<int> nudgedAt,
       Value<int> rowid,
     });
 
@@ -14939,6 +15222,36 @@ class $$PicturesTableFilterComposer
 
   ColumnFilters<int> get turn => $composableBuilder(
     column: $table.turn,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sent => $composableBuilder(
+    column: $table.sent,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get stalled => $composableBuilder(
+    column: $table.stalled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fewest => $composableBuilder(
+    column: $table.fewest,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get single => $composableBuilder(
+    column: $table.single,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get nudges => $composableBuilder(
+    column: $table.nudges,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get nudgedAt => $composableBuilder(
+    column: $table.nudgedAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -15036,6 +15349,36 @@ class $$PicturesTableOrderingComposer
     column: $table.turn,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get sent => $composableBuilder(
+    column: $table.sent,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get stalled => $composableBuilder(
+    column: $table.stalled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fewest => $composableBuilder(
+    column: $table.fewest,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get single => $composableBuilder(
+    column: $table.single,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get nudges => $composableBuilder(
+    column: $table.nudges,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get nudgedAt => $composableBuilder(
+    column: $table.nudgedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$PicturesTableAnnotationComposer
@@ -15101,6 +15444,24 @@ class $$PicturesTableAnnotationComposer
 
   GeneratedColumn<int> get turn =>
       $composableBuilder(column: $table.turn, builder: (column) => column);
+
+  GeneratedColumn<int> get sent =>
+      $composableBuilder(column: $table.sent, builder: (column) => column);
+
+  GeneratedColumn<int> get stalled =>
+      $composableBuilder(column: $table.stalled, builder: (column) => column);
+
+  GeneratedColumn<int> get fewest =>
+      $composableBuilder(column: $table.fewest, builder: (column) => column);
+
+  GeneratedColumn<bool> get single =>
+      $composableBuilder(column: $table.single, builder: (column) => column);
+
+  GeneratedColumn<int> get nudges =>
+      $composableBuilder(column: $table.nudges, builder: (column) => column);
+
+  GeneratedColumn<int> get nudgedAt =>
+      $composableBuilder(column: $table.nudgedAt, builder: (column) => column);
 }
 
 class $$PicturesTableTableManager
@@ -15151,6 +15512,12 @@ class $$PicturesTableTableManager
                 Value<int> tell = const Value.absent(),
                 Value<int> waited = const Value.absent(),
                 Value<int> turn = const Value.absent(),
+                Value<int> sent = const Value.absent(),
+                Value<int> stalled = const Value.absent(),
+                Value<int> fewest = const Value.absent(),
+                Value<bool> single = const Value.absent(),
+                Value<int> nudges = const Value.absent(),
+                Value<int> nudgedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PicturesCompanion(
                 conversationId: conversationId,
@@ -15170,6 +15537,12 @@ class $$PicturesTableTableManager
                 tell: tell,
                 waited: waited,
                 turn: turn,
+                sent: sent,
+                stalled: stalled,
+                fewest: fewest,
+                single: single,
+                nudges: nudges,
+                nudgedAt: nudgedAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -15191,6 +15564,12 @@ class $$PicturesTableTableManager
                 Value<int> tell = const Value.absent(),
                 Value<int> waited = const Value.absent(),
                 Value<int> turn = const Value.absent(),
+                Value<int> sent = const Value.absent(),
+                Value<int> stalled = const Value.absent(),
+                Value<int> fewest = const Value.absent(),
+                Value<bool> single = const Value.absent(),
+                Value<int> nudges = const Value.absent(),
+                Value<int> nudgedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PicturesCompanion.insert(
                 conversationId: conversationId,
@@ -15210,6 +15589,12 @@ class $$PicturesTableTableManager
                 tell: tell,
                 waited: waited,
                 turn: turn,
+                sent: sent,
+                stalled: stalled,
+                fewest: fewest,
+                single: single,
+                nudges: nudges,
+                nudgedAt: nudgedAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

@@ -44,6 +44,16 @@ class PictureClient extends FakeRedPandaClient {
   Object? failure;
   final reports = <(String, PictureReport, int)>[];
 
+  /// Awaited by every deposit of a piece.
+  Future<void> Function()? onPiece;
+
+  @override
+  Future<void> sendPicturePiece(
+    String conversationId,
+    Uint8List bytes, {
+    required int turn,
+  }) async => onPiece?.call();
+
   @override
   Stream<ConnectionStatus> get connectionStatus => Stream.multi((out) {
     out.add(
@@ -124,6 +134,7 @@ class World {
 
   late MessageRepository messages;
   late PictureService service;
+  late OutboxService outbox;
   late MessageSyncService sync;
 
   DateTime get wall => base.add(time + skew);
@@ -168,10 +179,13 @@ class World {
     timers.clear();
     final repository = PictureRepository(db);
     messages = MessageRepository(db, now: () => wall);
+    final groups = GroupRepository(db);
+    outbox = OutboxService(messages, client, groups, pictures: repository);
     service = PictureService(
       client,
       repository,
       messages,
+      outbox,
       files: HookedFiles(
         onWrite: () async => onWrite?.call(),
         keep: () => PictureService.fileNames(repository),
@@ -186,14 +200,13 @@ class World {
       },
       sizeOf: (_) async => dimensions,
     );
-    final groups = GroupRepository(db);
     sync = MessageSyncService(
       client,
       messages,
       OutboundHandleRepository(db),
       db,
       groups,
-      OutboxService(messages, client, groups),
+      outbox,
       pictures: service,
     );
     service.start();

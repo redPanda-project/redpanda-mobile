@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/picture_repository.dart';
+import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/services/picture_files.dart';
+import 'package:redpanda/services/picture_preparation.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -30,6 +34,18 @@ Future<(int, int)?> encodedSize(Uint8List bytes) async {
   }
 }
 
+/// A picture which is not sent.
+enum PictureRejection { captionTooLong, tooLarge, noContact }
+
+class PictureRejected implements Exception {
+  const PictureRejected(this.reason);
+
+  final PictureRejection reason;
+
+  @override
+  String toString() => 'PictureRejected(${reason.name})';
+}
+
 /// What is kept about a chat while the app runs.
 class _Chat {
   /// The own mailboxes which said "nothing more", and when they were asked.
@@ -43,16 +59,22 @@ class _Chat {
   Duration? notBefore;
 
   bool blocked = false;
+
+  /// No piece goes before this, after one which did not; and the pause.
+  Duration? resting;
+  int rests = 0;
 }
 
-/// The receiving side of the pictures: opens and joins the pieces, and tells
-/// the contact what is missing or finished. All of it follows from the tables,
-/// so a restart just carries on.
+/// The pictures of the chats. Received: opens and joins the pieces, and tells
+/// the contact what is missing or finished. Sent: deposits the pieces, and
+/// again those the contact asks for. All of it follows from the tables, so a
+/// restart just carries on.
 class PictureService {
   PictureService(
     this._client,
     this._store,
-    this._messages, {
+    this._messages,
+    this._outbox, {
     PictureFiles? files,
     DateTime Function()? now,
     Duration Function()? elapsed,
@@ -105,10 +127,42 @@ class PictureService {
   static const int maxUnknown = 1000;
   static const int maxOpen = 8;
   static const int maxSide = 2048;
+  static const int maxCaptionBytes = 900;
+
+  /// The pauses before a round which the contact asks for.
+  static const List<Duration> roundPauses = [
+    Duration(seconds: 30),
+    Duration(minutes: 2),
+    Duration(minutes: 10),
+    Duration(hours: 1),
+    Duration(hours: 6),
+    Duration(days: 1),
+  ];
+
+  /// The silence before one piece goes unasked.
+  static const List<Duration> nudgePauses = [
+    Duration(minutes: 10),
+    Duration(hours: 1),
+    Duration(hours: 6),
+    Duration(days: 1),
+  ];
+  static const List<Duration> restPauses = [
+    Duration(minutes: 1),
+    Duration(minutes: 5),
+    Duration(minutes: 30),
+  ];
+  static const Duration pieceGap = Duration(milliseconds: 200);
+
+  /// A picture takes at most this many times its pieces.
+  static const int maxSendsPerPiece = 10;
+
+  /// Pieces of a chat without progress; beyond, one for each report.
+  static const int maxStalled = 300;
 
   final RedPandaClient _client;
   final PictureRepository _store;
   final MessageRepository _messages;
+  final OutboxService _outbox;
   final PictureFiles files;
   final DateTime Function() _now;
   final Duration Function() _elapsed;
@@ -121,6 +175,11 @@ class PictureService {
   final Map<(String, String), (Duration, Duration)> _unwritten = {};
   StreamSubscription<ConnectionStatus>? _connection;
   Timer? _timer;
+  Duration _nextPiece = Duration.zero;
+
+  /// The piece on its way, beside the passes: a send which hangs holds back
+  /// nothing received.
+  Future<void>? _sending;
   bool _connected = false;
   bool _queued = false;
   bool _disposed = false;
@@ -129,6 +188,10 @@ class PictureService {
   /// Whether the timer runs.
   @visibleForTesting
   bool get hasTimer => _timer?.isActive ?? false;
+
+  /// Completes once the piece on its way is through; null if none is.
+  @visibleForTesting
+  Future<void>? get sending => _sending;
 
   /// Completes once what was asked of the service so far is done.
   @visibleForTesting
@@ -150,6 +213,9 @@ class PictureService {
       if (connected == _connected) return;
       _connected = connected;
       if (connected) {
+        for (final c in _chats.values) {
+          c.resting = null;
+        }
         advance();
       } else {
         _timer?.cancel();
@@ -194,6 +260,7 @@ class PictureService {
     _timer?.cancel();
     await _connection?.cancel();
     await _pending;
+    await _sending;
     _timer?.cancel();
   }
 
@@ -216,6 +283,375 @@ class PictureService {
     });
   }
 
+  // --- Sending ---------------------------------------------------------------
+
+  /// Sends [jpeg] to the contact of [conversationId] and returns the id of the
+  /// message row, or 0 if the chat was removed meanwhile. Throws
+  /// [PictureRejected].
+  Future<int> send(
+    String conversationId,
+    Uint8List jpeg,
+    String caption,
+  ) async {
+    if (utf8.encode(caption).length > maxCaptionBytes) {
+      throw const PictureRejected(PictureRejection.captionTooLong);
+    }
+    if (jpeg.isEmpty || jpeg.length > maxPictureBytes) {
+      throw const PictureRejected(PictureRejection.tooLarge);
+    }
+    if (!await _store.isContact(conversationId)) {
+      throw const PictureRejected(PictureRejection.noContact);
+    }
+    final pieceSize = picturePieceSize();
+    final picture = ShownPicture(
+      key: crypto.random.bytes(PictureLimits.keyLength),
+      size: jpeg.length,
+      sha256: crypto.digest.hash(jpeg),
+      place: MailboxPieces(
+        id: crypto.random.bytes(PictureLimits.idLength),
+        count: (jpeg.length + pieceSize - 1) ~/ pieceSize,
+        pieceSize: pieceSize,
+      ),
+    );
+    final id = PictureRepository.hex(picture.place.id);
+    final messageId = PictureRepository.hex(crypto.random.bytes(16));
+    final name = PictureFiles.name(conversationId, id, outgoing: true);
+    await files.write(name, jpeg);
+    var rowId = 0;
+    try {
+      await _store.transaction(() async {
+        rowId = await _messages.insertOutgoing(
+          conversationId: conversationId,
+          body: MessageBody(text: caption, picture: picture),
+          messageId: messageId,
+        );
+        if (rowId == 0) return;
+        final now = _nowMs;
+        final count = picture.place.count;
+        await _store.insert(
+          PicturesCompanion.insert(
+            conversationId: conversationId,
+            id: id,
+            outgoing: true,
+            messageId: messageId,
+            key: Value(picture.key),
+            size: picture.size,
+            pieceCount: count,
+            pieceSize: pieceSize,
+            sha256: picture.sha256,
+            state: SendState.waiting,
+            pieces: allPieces(count),
+            lastAt: now,
+            createdAt: now,
+            fewest: Value(count),
+          ),
+        );
+      });
+    } catch (_) {
+      await files.delete([name]);
+      rethrow;
+    }
+    if (rowId == 0) {
+      await files.delete([name]);
+      return 0;
+    }
+    unawaited(
+      _outbox.runPass().catchError(
+        (Object e) => debugPrint('PictureService: send (${e.runtimeType})'),
+      ),
+    );
+    return rowId;
+  }
+
+  /// Takes a report about the sent pictures, in the transaction of its batch,
+  /// and returns what follows after the commit.
+  Future<Future<void> Function()?> storeReport(
+    PictureReportReceived update,
+  ) async {
+    final chat = update.conversationId;
+    if (update.report.fault != null) return null;
+    final confirmed = <String>[];
+    await _store.transaction(() async {
+      final seen = <String>{};
+      // Beyond the bound of the chat a report lets one piece go.
+      var one = true;
+      for (final entry in update.report.pictures) {
+        final id = PictureRepository.hex(entry.id);
+        if (!seen.add(id)) continue;
+        final row = await _store.outgoing(chat, id);
+        if (row == null) continue;
+        switch (entry.standing) {
+          case PictureStanding.complete:
+            if (row.state != SendState.complete) {
+              await _end(row, SendState.complete);
+              await _store.progress(chat);
+            }
+          case PictureStanding.refused:
+            if (row.state != SendState.complete) {
+              await _end(row, SendState.failed);
+            }
+          case PictureStanding.missing:
+            if (!entry.fitsCount(row.pieceCount) ||
+                !entry.missing.any((b) => b != 0)) {
+              continue;
+            }
+            // Without a place nothing of the entry counts: a waiting one keeps
+            // its turn, and the contact asks again.
+            if (row.state == SendState.waiting ||
+                row.state == SendState.expired) {
+              final message = await _messages.getByNetworkId(
+                chat,
+                row.messageId,
+              );
+              if (message == null || !await _store.placeFree(message, _now())) {
+                continue;
+              }
+            }
+            if (await _round(row, entry.missing, one: one)) one = false;
+        }
+        confirmed.add(row.messageId);
+      }
+    });
+    if (confirmed.isEmpty) return null;
+    return () async {
+      // A report is a receipt of its picture message.
+      for (final messageId in confirmed) {
+        // Only once: it lifts the bound on what is sent again, and a repeated
+        // report proves nothing about newer encryptions.
+        if (!await _messages.isUnconfirmed(chat, messageId)) continue;
+        await _outbox.onChannelAck(
+          ChannelAckUpdate(channelId: chat, messageIdHex: messageId),
+        );
+      }
+      _chat(chat).resting = null;
+      advance();
+    };
+  }
+
+  /// The pieces the contact misses go again, if it is time; true if one was
+  /// let go beyond the bound.
+  Future<bool> _round(
+    PictureRow row,
+    Uint8List missing, {
+    required bool one,
+  }) async {
+    // A report can also meet a picture which is in line again.
+    if (row.state == SendState.complete || row.state == SendState.failed) {
+      return false;
+    }
+    final now = _nowMs;
+    var count = 0;
+    for (var i = 0; i < row.pieceCount; i++) {
+      if (hasPiece(missing, i)) count++;
+    }
+    var step = row.step;
+    if (count < row.fewest) {
+      step = 0;
+      await _store.progress(row.conversationId);
+    }
+    final pause = roundPauses[min(step, roundPauses.length - 1)];
+    final due =
+        row.state == SendState.expired ||
+        row.lastAt > now ||
+        now - row.lastAt >= pause.inMilliseconds;
+    final single =
+        due && one && await _store.stalled(row.conversationId) >= maxStalled;
+    await _store.update(
+      row,
+      PicturesCompanion(
+        fewest: Value(min(row.fewest, count)),
+        step: Value(due ? step + 1 : step),
+        state: const Value(SendState.sending),
+        createdAt: row.state == SendState.expired
+            ? Value(now)
+            : const Value.absent(),
+        pieces: due
+            ? Value(
+                Uint8List.fromList([
+                  for (var i = 0; i < missing.length; i++)
+                    row.pieces[i] | missing[i],
+                ]),
+              )
+            : const Value.absent(),
+        turn: due ? Value(row.turn + 1) : const Value.absent(),
+        lastAt: due ? Value(now) : const Value.absent(),
+        nudges: due ? const Value(0) : const Value.absent(),
+        single: due ? Value(single) : const Value.absent(),
+      ),
+    );
+    return single;
+  }
+
+  /// Nothing more of [row] goes. The key stays unless it is complete: the
+  /// message may be sent again.
+  Future<void> _end(PictureRow row, int state) => _store.update(
+    row,
+    PicturesCompanion(
+      state: Value(state),
+      pieces: Value(Uint8List(row.pieces.length)),
+      key: state == SendState.complete
+          ? const Value(null)
+          : const Value.absent(),
+    ),
+  );
+
+  /// Fails [of], unless a report ended it meanwhile.
+  Future<void> _abandon(PictureRow of) => _store.transaction(() async {
+    final row = await _store.outgoing(of.conversationId, of.id);
+    if (row?.state == SendState.sending) await _end(row!, SendState.failed);
+  });
+
+  /// Ends [row] without the contact: a message still waiting fails with it.
+  Future<void> _fail(PictureRow row, Message message, int state) async {
+    await _end(row, state);
+    if (message.status == MessageStatus.pending) {
+      await _messages.markFinal(message.id, 0);
+    }
+  }
+
+  /// Starts the deposit of one piece if one is due.
+  Future<void> _feed(void Function(Duration) wake) async {
+    // The next pass follows the one on its way.
+    if (_sending != null) return;
+    for (final (row, message) in await _store.sentPictures([
+      SendState.sending,
+    ])) {
+      if (message.status != MessageStatus.routed &&
+          message.status != MessageStatus.delivered) {
+        continue;
+      }
+      final c = _chat(row.conversationId);
+      final resting = c.resting;
+      if (resting != null && resting > _elapsed()) {
+        wake(resting - _elapsed());
+        continue;
+      }
+      var index = 0;
+      while (index < row.pieceCount && !hasPiece(row.pieces, index)) {
+        index++;
+      }
+      final nudge = index == row.pieceCount;
+      if (nudge) {
+        // Without the message the contact asks by itself once it is there.
+        if (message.status != MessageStatus.delivered) continue;
+        final now = _nowMs;
+        final last = row.nudges == 0 ? row.lastAt : row.nudgedAt;
+        final pause = nudgePauses[min(row.nudges, nudgePauses.length - 1)];
+        final left = last + pause.inMilliseconds - now;
+        if (last <= now && left > 0) {
+          wake(Duration(milliseconds: left));
+          continue;
+        }
+        index = row.nudges % row.pieceCount;
+      } else if (row.sent >= maxSendsPerPiece * row.pieceCount ||
+          row.pieceSize > picturePieceSize()) {
+        await _store.transaction(() => _fail(row, message, SendState.failed));
+        continue;
+      } else if (!row.single &&
+          await _store.stalled(row.conversationId) >= maxStalled) {
+        await _store.update(
+          row,
+          PicturesCompanion(pieces: Value(Uint8List(row.pieces.length))),
+        );
+        wake(Duration.zero);
+        continue;
+      }
+      if (_nextPiece > _elapsed()) {
+        wake(_nextPiece - _elapsed());
+        return;
+      }
+      _sending = _sendPiece(row, index, nudge: nudge);
+      return;
+    }
+  }
+
+  Future<void> _sendPiece(
+    PictureRow row,
+    int index, {
+    required bool nudge,
+  }) async {
+    var gap = pieceGap;
+    try {
+      // Whatever the outbox would send now goes first.
+      await _outbox.runPass();
+      if (_connected && !_disposed) {
+        await _deposit(row, index, nudge: nudge);
+      }
+    } catch (e) {
+      debugPrint('PictureService: piece (${e.runtimeType})');
+      gap = retryJoin;
+    }
+    _nextPiece = _elapsed() + gap;
+    _sending = null;
+    advance();
+  }
+
+  Future<void> _deposit(PictureRow of, int index, {required bool nudge}) async {
+    final chat = of.conversationId;
+    final row = await _store.outgoing(chat, of.id);
+    if (row == null || row.state != SendState.sending) return;
+    final file = await files.file(
+      PictureFiles.name(chat, row.id, outgoing: true),
+    );
+    final bytes = await file.exists() ? await file.readAsBytes() : null;
+    if (bytes == null || bytes.length != row.size) {
+      await _abandon(row);
+      return;
+    }
+    final picture = pictureOf(row);
+    final sealed = await PicturePieces.seal(
+      channelId: chat,
+      picture: picture,
+      index: index,
+      bytes: PicturePieces.slice(picture, bytes, index),
+    );
+    final c = _chat(chat);
+    try {
+      await _client.sendPicturePiece(
+        chat,
+        sealed,
+        turn: index + row.turn + row.nudges,
+      );
+    } catch (e) {
+      if (e is DepositException && e.isBadRequest) {
+        await _abandon(row);
+        return;
+      }
+      // No way to the contact, or it may have been sent: it goes again.
+      c.resting = _elapsed() + restPauses[min(c.rests, restPauses.length - 1)];
+      c.rests++;
+      debugPrint('PictureService: piece (${e.runtimeType})');
+      return;
+    }
+    c.rests = 0;
+    await _store.transaction(() async {
+      // A report may have come meanwhile.
+      final now = await _store.outgoing(chat, row.id);
+      if (now == null || now.state != SendState.sending) return;
+      if (nudge) {
+        await _store.update(
+          now,
+          PicturesCompanion(
+            nudges: Value(now.nudges + 1),
+            nudgedAt: Value(_nowMs),
+          ),
+        );
+        return;
+      }
+      final left = Uint8List.fromList(now.pieces);
+      left[index >> 3] &= ~(1 << (index & 7));
+      await _store.update(
+        now,
+        PicturesCompanion(
+          pieces: Value(left),
+          sent: Value(now.sent + 1),
+          stalled: Value(now.stalled + 1),
+          single: const Value(false),
+        ),
+      );
+    });
+  }
+
   // --- What is received, in the transaction of its batch ---------------------
 
   /// Keeps the piece and returns what follows after the commit.
@@ -229,6 +665,8 @@ class PictureService {
       if (!await _store.isContact(chat)) return;
       final now = _nowMs;
       final row = await _store.incoming(chat, id);
+      // A piece of a picture sent from here is none of ours to read.
+      if (row == null && await _store.outgoing(chat, id) != null) return;
       if (row != null && row.state != PictureState.open) {
         // The contact may not know yet that it is finished.
         if (row.tell == PictureTell.nothing) {
@@ -404,6 +842,8 @@ class PictureService {
       if (again != null) wake(again.$1 - _elapsed());
     }
 
+    if (_connected && !_disposed) await guarded(() => _feed(wake));
+
     if (_connected && !_disposed) {
       final chats = <String, List<PictureRow>>{};
       for (final row in await _store.pending()) {
@@ -420,10 +860,22 @@ class PictureService {
     _timer = _createTimer(next!.isNegative ? Duration.zero : next!, advance);
   }
 
-  /// What time alone changes.
+  /// What time alone changes, and the outbox.
   Future<void> _age() => _store.transaction(() async {
     final now = _nowMs;
     final ahead = now + clockTolerance.inMilliseconds;
+    for (final (row, message) in await _store.sentPictures([
+      SendState.waiting,
+      SendState.sending,
+    ])) {
+      if (isFinallyFailed(message, _now())) {
+        await _end(row, SendState.failed);
+      } else if (row.createdAt > ahead) {
+        await _store.update(row, PicturesCompanion(createdAt: Value(now)));
+      } else if (now - row.createdAt >= givenUpAfter.inMilliseconds) {
+        await _fail(row, message, SendState.expired);
+      }
+    }
     await _store.dropUnknownOutside(now - unknownKept.inMilliseconds, ahead);
     for (final row in await _store.pending()) {
       if (row.state != PictureState.open) continue;
@@ -441,22 +893,6 @@ class PictureService {
     }
   });
 
-  static Uint8List _id(PictureRow row) => Uint8List.fromList([
-    for (var i = 0; i < row.id.length; i += 2)
-      int.parse(row.id.substring(i, i + 2), radix: 16),
-  ]);
-
-  static ShownPicture _picture(PictureRow row) => ShownPicture(
-    key: row.key!,
-    size: row.size,
-    sha256: row.sha256,
-    place: MailboxPieces(
-      id: _id(row),
-      count: row.pieceCount,
-      pieceSize: row.pieceSize,
-    ),
-  );
-
   static bool _allThere(PictureRow row) {
     for (var i = 0; i < row.pieceCount; i++) {
       if (!hasPiece(row.pieces, i)) return false;
@@ -466,7 +902,7 @@ class PictureService {
 
   /// Notes the new pieces of one picture; anything else goes.
   Future<void> _open(PictureRow of, List<StoredPiece> pieces) async {
-    final picture = _picture(of);
+    final picture = pictureOf(of);
     final opened = [
       for (final piece in pieces)
         (
@@ -511,7 +947,7 @@ class PictureService {
   /// row are there.
   Future<void> _join(PictureRow row) async {
     final chat = row.conversationId;
-    final picture = _picture(row);
+    final picture = pictureOf(row);
     final parts = <int, Uint8List>{};
     for (final piece in await _store.pieces(chat, row.id)) {
       if (piece.pieceIndex == null) continue;
@@ -744,7 +1180,7 @@ class PictureService {
       }
     }
     return PictureStatus(
-      id: _id(row),
+      id: Uint8List.fromList(HEX.decode(row.id)),
       standing: open
           ? PictureStanding.missing
           : row.state == PictureState.complete
@@ -799,6 +1235,7 @@ final pictureServiceProvider = Provider<PictureService>((ref) {
     ref.watch(redPandaClientProvider),
     PictureRepository(ref.watch(dbProvider)),
     ref.watch(messageRepositoryProvider),
+    ref.watch(outboxServiceProvider),
   );
   ref.onDispose(() => unawaited(service.dispose()));
   return service;

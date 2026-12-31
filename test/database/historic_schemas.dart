@@ -50,6 +50,7 @@
 /// | 27 | —         | messages.arrived_at                                 |
 /// | 28 | —         | contact_signs, messages.read_state                  |
 /// | 29 | —         | pictures, picture_pieces                            |
+/// | 30 | —         | six counting columns on pictures                    |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -361,6 +362,15 @@ const _steps = <int, List<String>>{
         'sealed BLOB NOT NULL, received_at INTEGER NOT NULL)',
     'CREATE INDEX idx_picture_pieces_picture ON picture_pieces '
         '(conversation_id, picture_id)',
+  ],
+  30: <String>[
+    'ALTER TABLE pictures ADD COLUMN sent INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE pictures ADD COLUMN stalled INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE pictures ADD COLUMN fewest INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE pictures ADD COLUMN single INTEGER NOT NULL DEFAULT 0 '
+        'CHECK (single IN (0, 1))',
+    'ALTER TABLE pictures ADD COLUMN nudges INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE pictures ADD COLUMN nudged_at INTEGER NOT NULL DEFAULT 0',
   ],
 };
 

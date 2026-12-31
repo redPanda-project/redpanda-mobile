@@ -21,7 +21,8 @@ export 'package:redpanda/domain/message_lifecycle.dart'
 export 'package:redpanda/domain/message_direction.dart' show MessageDirection;
 
 /// The body a stored row holds.
-MessageBody messageBodyOf(Message row) => MessageBody(text: row.content);
+MessageBody messageBodyOf(Message row, {PictureReference? picture}) =>
+    MessageBody(text: row.content, picture: picture);
 
 /// The columns a body is stored in.
 ({int type, String content}) _bodyColumns(MessageBody body) => (
@@ -161,6 +162,15 @@ class MessageRepository {
       _db.messages,
     )..where((t) => t.id.equals(id))).getSingleOrNull();
   }
+
+  /// The message of [conversationId] with the network id [messageId], or null.
+  Future<Message?> getByNetworkId(String conversationId, String messageId) =>
+      (_db.select(_db.messages)..where(
+            (t) =>
+                t.conversationId.equals(conversationId) &
+                t.messageId.equals(messageId),
+          ))
+          .getSingleOrNull();
 
   /// All messages still waiting to be sent (status pending).
   Future<List<Message>> getPendingMessages() {
