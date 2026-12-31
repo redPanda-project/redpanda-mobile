@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -305,6 +306,27 @@ void main() {
       await unmount(tester);
     });
   }
+
+  testWidgets('a reaction comes in under a held finger: the menu opens', (
+    tester,
+  ) async {
+    await add('hello');
+    await show(tester);
+
+    final finger = await tester.startGesture(
+      tester.getCenter(find.text('hello')),
+    );
+    await tester.pump(kLongPressTimeout ~/ 2);
+    await react(1, ReactionKind.heart);
+    await untilPill(tester, '❤️');
+    expect(find.byType(BottomSheet), findsNothing);
+    await tester.pump(kLongPressTimeout);
+    await finger.up();
+    await tester.pumpAndSettle();
+
+    expect(inMenu(ReactionKind.heart), findsOneWidget);
+    await unmount(tester);
+  });
 
   testWidgets('what is there when the chat opens does not fade', (
     tester,

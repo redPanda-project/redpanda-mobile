@@ -180,6 +180,20 @@ Future<void> pumpFrame(WidgetTester tester) => tester.binding.framesEnabled
     ? tester.pump()
     : Future<void>.delayed(const Duration(milliseconds: 50));
 
+/// A long press which opens a sheet. The Navigator then cancels the pointer,
+/// which the live binding takes for an event of the device and keeps from the
+/// widgets: the recognizer stays with that press and ignores all later ones.
+Future<void> longPressForSheet(WidgetTester tester, Finder finder) async {
+  final binding = tester.binding as LiveTestWidgetsFlutterBinding;
+  final before = binding.shouldPropagateDevicePointerEvents;
+  binding.shouldPropagateDevicePointerEvents = true;
+  try {
+    await tester.longPress(finder);
+  } finally {
+    binding.shouldPropagateDevicePointerEvents = before;
+  }
+}
+
 Future<bool> pumpUntil(
   WidgetTester tester,
   bool Function() condition, {
@@ -539,7 +553,7 @@ final readTicks = find.byWidgetPredicate(
 Future<void> expectInfoOfRead(WidgetTester tester, String text) async {
   // The quote of the answer says the same and comes first in the list, which
   // runs from the newest.
-  await tester.longPress(find.text(text).last);
+  await longPressForSheet(tester, find.text(text).last);
   await expectSign(tester, find.text('Info'));
   await pumpFor(tester, const Duration(seconds: 1));
   await tester.tap(find.text('Info'));
@@ -999,7 +1013,7 @@ Future<void> runBob(WidgetTester tester) async {
 
   // React to it by the menu, and take that back once Alice saw it.
   Future<void> tapThumbsUp() async {
-    await tester.longPress(find.text(s1Message));
+    await longPressForSheet(tester, find.text(s1Message));
     final choice = find.descendant(
       of: find.byType(BottomSheet),
       matching: find.text(thumbsUp),
@@ -1022,7 +1036,7 @@ Future<void> runBob(WidgetTester tester) async {
   await tapThumbsUp();
 
   // Answer it, by the menu.
-  await tester.longPress(find.text(s1Message));
+  await longPressForSheet(tester, find.text(s1Message));
   if (!await pumpUntilVisible(
     tester,
     find.text('Reply'),
