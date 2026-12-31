@@ -13,9 +13,6 @@ uniform vec3 uFirst;
 uniform vec3 uSecond;
 uniform vec3 uThird;
 uniform vec2 uSeed;
-// Above 0: only a breath of the light, clear around it, never denser than
-// this. 0 draws the night sky.
-uniform float uBreath;
 
 out vec4 fragColor;
 
@@ -52,21 +49,6 @@ vec3 curtain(vec2 u, vec3 colour, float z, float y0, float bend) {
 void main() {
   vec2 pixel = FlutterFragCoord().xy;
   vec2 u = vec2(pixel.x / uSize.x, 1.0 - pixel.y / uSize.y);
-  if (uBreath > 0.0) {
-    vec3 sum = curtain(u, uSecond, 0.0, 0.70, 1.0) +
-               curtain(u, uFirst, 1.0, 0.55, 1.7) +
-               curtain(u, uThird, 2.0, 0.85, 2.3);
-    float lit = max(sum.r, max(sum.g, sum.b));
-    vec3 colour = clamp((sum + uFirst * 0.3) / (lit + 0.3), 0.0, 1.0);
-    // Every factor is at most 1: text above it stays readable.
-    float a = uBreath * smoothstep(0.02, 0.85, u.y) *
-              (0.55 + 0.45 * clamp(lit, 0.0, 1.0)) *
-              (0.7 + 0.3 * noise(vec2(u.x * 2.5 - uTime * 0.09 + uSeed.x,
-                                      uTime * 0.05 + uSeed.y)));
-    // Premultiplied, as Flutter expects it.
-    fragColor = vec4(colour * a, a);
-    return;
-  }
   vec3 col = mix(vec3(0.020, 0.022, 0.050), vec3(0.045, 0.050, 0.105), u.y);
 
   vec2 grid = vec2(pixel.x, uSize.y - pixel.y) / uSize.x * 46.0;
