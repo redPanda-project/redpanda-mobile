@@ -240,6 +240,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (!mounted || _latestId <= _readId || _viewing) return;
     if (isInBackground(WidgetsBinding.instance.lifecycleState)) return;
     if (!isOnTop(_router, '/chat/${widget.conversationId}')) return;
+    // [MessageList.onJumped] looks again after a jump.
+    if (_list.currentState?.jumping ?? false) return;
     if (!MessageList.isAtNewest(_scroll)) return;
     final before = _readId;
     final shown = _latestId;
