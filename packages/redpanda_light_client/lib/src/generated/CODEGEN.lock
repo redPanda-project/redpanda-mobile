@@ -3,7 +3,7 @@
 # (vendored *.proto -> ./, local client/*.proto -> client/).
 # Verified by test/unit/vendored_protos_test.dart: a hand-edit of the
 # generated code fails CI, which is how the pre-T107 drift stayed invisible.
-# protoc: libprotoc 25.1
+# protoc: libprotoc 35.1
 # protoc_plugin: 25.1.0
 4f992e29e636bf6cc20008644a8f02b327d754824a5b3a6164a2106688e69915  client/channel_message.pb.dart
 16b8d93e477c112839a65addd7c60fda005d27d63f27a75a8a9916171f2a67e3  client/channel_message.pbenum.dart
@@ -14,7 +14,7 @@ e64597ff01727b4e2d9417f1674243f5c33a1f3a3a779f685aacf154a17d0abb  client/group_c
 16479f9e69a00a458e52ba3699f19e92381145dfa1e90fdbf96225f8547e2d1d  client/reverse_garlic_block.pb.dart
 bc388ceba61e873a6ff0b2784fa6c7399e41bca8aafe3ca9591f9a3518cb17e4  client/reverse_garlic_block.pbenum.dart
 471adb32816b2ee8e018cbf63840435590c2c5b32577e6e681bdee4e3da77c8e  client/reverse_garlic_block.pbjson.dart
-8e2819ce4d66a4d912b97cf99f0a3e163dd0b89ca45d68eeac80cd4153fa0ac9  commands.pb.dart
+28d0d935cadef6ce53a8319b6d60e207d255a27c5da70c4e7ca468d0304934e2  commands.pb.dart
 6fc2bc83c5c48c35da977de635468d58fc4d799b3fb463c184f1d8a66b0a92b8  commands.pbenum.dart
 33a4b63f0b6d164e174e423d949c519287c3a90ffd10974cd5ce115d76f8352f  commands.pbjson.dart
 819f48d10f6ee31d167fb6612619d35634043f3e68f7b988b4af4621c8df9fa2  crypto.pb.dart
