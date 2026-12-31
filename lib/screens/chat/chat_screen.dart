@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' show max;
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,12 @@ import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/repositories/picture_repository.dart';
+import 'package:redpanda/screens/chat/picture_box.dart';
+import 'package:redpanda/screens/chat/picture_draft.dart';
+import 'package:redpanda/screens/chat/picture_providers.dart';
+import 'package:redpanda/screens/chat/picture_view.dart';
+import 'package:redpanda/services/picture_service.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/repositories/sign_repository.dart';
 import 'package:redpanda/router.dart';
@@ -90,9 +97,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Renews the day in the header.
   Timer? _midnight;
 
+  /// The picture above the composer.
+  late final PictureDraft _picture;
+
+  /// Whether a picture is shown in full, which covers the messages.
+  bool _viewing = false;
+
   @override
   void initState() {
     super.initState();
+    _picture = PictureDraft(
+      widget.conversationId,
+      ref.read(picturePickerProvider),
+      ref.read(picturePreparerProvider),
+    );
+    unawaited(_picture.restore());
     // Subscribed here rather than through a provider, so that a report made
     // while this chat is closed is dropped, not delivered when it is opened
     // again.
@@ -192,7 +211,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// The incoming messages on screen were seen by the reader.
   void _reportSeen() {
     _lookTimer = null;
-    if (!mounted || !_shown) return;
+    if (!mounted || !_shown || _viewing) return;
     if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
       return;
     }
@@ -211,7 +230,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Messages count as read while they are in view: this page on top, the app
   /// in the foreground and the list at the newest one.
   void _markReadIfSeen() {
-    if (!mounted || _latestId <= _readId) return;
+    if (!mounted || _latestId <= _readId || _viewing) return;
     if (isInBackground(WidgetsBinding.instance.lifecycleState)) return;
     if (!isOnTop(_router, '/chat/${widget.conversationId}')) return;
     if (!MessageList.isAtNewest(_scroll)) return;
@@ -238,6 +257,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (_shown) unawaited(_signs.chatHidden(widget.conversationId));
     _messageController.removeListener(_onText);
     _messageController.dispose();
+    _picture.dispose();
     _router.routerDelegate.removeListener(_onRoute);
     WidgetsBinding.instance.removeObserver(this);
     _scroll.dispose();
@@ -251,6 +271,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// exception handling).
   void _sendMessage() async {
     final content = _messageController.text.trim();
+    if (_picture.preparing) return;
+    final jpeg = _picture.jpeg;
+    if (jpeg != null) return _sendPicture(jpeg, content);
     if (content.isEmpty) return;
     _messageController.clear();
     _draftTimer?.cancel();
@@ -266,6 +289,56 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
           conversationId: widget.conversationId,
           body: MessageBody(text: content),
         );
+  }
+
+  /// Picture and caption go as one message.
+  Future<void> _sendPicture(Uint8List jpeg, String caption) async {
+    if (captionTooLong(caption)) return;
+    final pictures = ref.read(pictureServiceProvider);
+    final typed = _messageController.text;
+    _picture.drop();
+    _messageController.clear();
+    _draftTimer?.cancel();
+    _draftDirty = false;
+    _storeDraft('');
+    _list.currentState?.jumpToNewest();
+    try {
+      await pictures.send(widget.conversationId, jpeg, caption);
+    } catch (e) {
+      debugPrint('Sending the picture failed (${e.runtimeType})');
+      if (!mounted) return _storeDraft(typed);
+      if (_messageController.text.isEmpty) _messageController.text = typed;
+      _picture.putBack(jpeg, 'Could not send the photo. Try again.');
+    }
+  }
+
+  Future<void> _choosePicture() async {
+    final source = await choosePictureSource(context);
+    if (source != null && mounted) await _picture.pick(source);
+  }
+
+  Future<void> _viewPicture(
+    String file,
+    String label,
+    void Function(BuildContext) onInfo,
+  ) async {
+    final bytes = await ref.read(pictureReaderProvider)(file);
+    if (bytes == null || !mounted || _viewing) return;
+    _viewing = true;
+    await showDialog<void>(
+      context: context,
+      useSafeArea: false,
+      builder: (_) => PictureView(
+        bytes: bytes,
+        label: label,
+        saver: ref.read(gallerySaverProvider),
+        onInfo: onInfo,
+      ),
+    );
+    _viewing = false;
+    if (!mounted) return;
+    _markReadIfSeen();
+    _lookSoon();
   }
 
   /// T112: the outbox reports what became of the message the user just sent.
@@ -369,11 +442,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final requeued = await outbox.retryNow(messageRowId);
     final heldBack = !requeued && await outbox.isHeldBack(messageRowId);
     final heard = heldBack && await outbox.heardSinceLastTry(messageRowId);
+    // A picture without a free place does not go yet.
+    final inLine = requeued && await _waitsForPlace(messageRowId);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            requeued
+            inLine
+                ? _waitingForPlace
+                : requeued
                 ? 'Sending again…'
                 : heard
                 ? 'Not sent yet. Write a new message to try again.'
@@ -384,6 +461,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ),
       );
     }
+  }
+
+  static const _waitingForPlace = 'Waiting for earlier photos';
+
+  static bool _placesTaken(Iterable<PictureRow> rows) =>
+      rows.where((r) => r.outgoing && r.state == SendState.sending).length >=
+      picturePlaces;
+
+  Future<bool> _waitsForPlace(int messageRowId) async {
+    final message = await ref
+        .read(messageRepositoryProvider)
+        .getMessage(messageRowId);
+    if (message?.type != MessageType.picture) return false;
+    final rows = await ref.read(
+      chatPicturesProvider(widget.conversationId).future,
+    );
+    return rows[(message!.messageId ?? '', true)]?.state == SendState.waiting &&
+        _placesTaken(rows.values);
   }
 
   @override
@@ -478,6 +573,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         knownCounterpartMailboxes(channel).isEmpty &&
         !messages.any((m) => m.direction == MessageDirection.incoming);
 
+    final pictures = ref.watch(chatPicturesProvider(id)).value;
+    PictureRow? sentPicture(Message msg) =>
+        msg.direction == MessageDirection.outgoing &&
+            msg.type == MessageType.picture
+        ? (pictures?[(msg.messageId ?? '', true)])
+        : null;
+    // As they read here: a picture is delivered once the contact has all of it.
+    final shown = [
+      for (final msg in messages) shownState(msg, sentPicture(msg)),
+    ];
+    bool wasRead(int index) =>
+        readByContact(messages[index]) &&
+        (sentPicture(messages[index])?.state ?? SendState.complete) ==
+            SendState.complete;
+    final full = pictures != null && _placesTaken(pictures.values);
+
     final now = DateTime.now();
     final waiting = [
       for (final msg in messages)
@@ -497,6 +608,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               )
             : null,
     ];
+    for (var i = 0; i < messages.length; i++) {
+      if (full &&
+          connected &&
+          waiting[i] != null &&
+          sentPicture(messages[i])?.state == SendState.waiting) {
+        waiting[i] = _waitingForPlace;
+      }
+    }
 
     final String? status;
     if (group != null) {
@@ -565,9 +684,36 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         above: above,
         child: isOut
             ? OutNotice(groupOutText(left: left))
-            : ChatComposer(
-                controller: _messageController,
-                onSend: _sendMessage,
+            : ListenableBuilder(
+                listenable: Listenable.merge([_picture, _messageController]),
+                builder: (context, _) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Shares the height only while there is something, so
+                    // that a long text alone keeps all of it.
+                    Flexible(
+                      flex: _picture.isEmpty ? 0 : 1,
+                      child: SingleChildScrollView(
+                        child: PicturePreview(
+                          draft: _picture,
+                          caption: _messageController,
+                        ),
+                      ),
+                    ),
+                    Flexible(
+                      child: ChatComposer(
+                        controller: _messageController,
+                        onSend:
+                            _picture.preparing ||
+                                _picture.jpeg != null &&
+                                    captionTooLong(_messageController.text)
+                            ? null
+                            : _sendMessage,
+                        onPicture: oneToOne ? _choosePicture : null,
+                      ),
+                    ),
+                  ],
+                ),
               ),
       ),
       // Under the bar, whose height the body learns as padding.
@@ -594,20 +740,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     ? SecondAdminCard(groupId: id)
                     : null,
                 state: (index) => MessageBubble.stateOf(
-                  messages[index],
+                  shown[index],
                   waiting: waiting[index],
-                  read: readByContact(messages[index]),
+                  read: wasRead(index),
                 ),
                 alone: (index) => MessageBubble.standsAlone(
-                  messages[index],
+                  shown[index],
                   waiting: waiting[index],
                 ),
                 bubble: (index, {required line, required first}) {
-                  final msg = messages[index];
+                  final msg = shown[index];
                   // T114: the message says which way it went.
                   final isMine = msg.direction == MessageDirection.outgoing;
                   final text = waiting[index];
-                  final read = readByContact(msg);
+                  final read = wasRead(index);
+                  // Only a message the outbox still has goes again.
+                  final stored = messages[index].status;
+                  final retry =
+                      stored == MessageStatus.pending ||
+                      stored == MessageStatus.failed;
+                  void details(BuildContext context) => showDeliveryDetails(
+                    context,
+                    msg,
+                    isOut: isOut,
+                    waiting: text,
+                    onRetry: () => _retryNow(msg.id),
+                    read: read,
+                    retry: retry,
+                  );
+                  final picture = msg.type == MessageType.picture && oneToOne
+                      ? PictureShown.of(
+                          msg,
+                          outgoing: isMine,
+                          pictures: pictures,
+                        )
+                      : null;
+                  final label = [
+                    isMine ? 'Your photo' : 'Photo from ${channel?.label}',
+                    if (msg.content.isNotEmpty) msg.content,
+                  ].join(', ');
+                  final file = picture?.name;
                   return MessageBubble(
                     message: msg,
                     isMine: isMine,
@@ -619,14 +791,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     waiting: text,
                     read: read,
                     line: line,
-                    onTap: () => showDeliveryDetails(
-                      context,
-                      msg,
-                      isOut: isOut,
-                      waiting: text,
-                      onRetry: () => _retryNow(msg.id),
-                      read: read,
-                    ),
+                    picture: picture == null
+                        ? null
+                        : PictureBox(
+                            shown: picture,
+                            label: label,
+                            color: isMine
+                                ? AppColors.of(context).onMine
+                                : AppColors.of(context).ink,
+                          ),
+                    onTap: file == null
+                        ? () => details(context)
+                        : () => _viewPicture(file, label, details),
+                    onLongPress: file == null ? null : () => details(context),
                   );
                 },
               );

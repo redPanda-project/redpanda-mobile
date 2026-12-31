@@ -5,6 +5,7 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/screens/chat/picture_box.dart' show pictureSide;
 import 'package:redpanda/shared/app_theme.dart';
 
 /// The time of day as the phone writes it.
@@ -50,6 +51,10 @@ class MessageBubble extends StatelessWidget {
   /// An own message the contact read.
   final bool read;
 
+  /// The picture of a picture message, above its caption. [spoken] names it.
+  final Widget? picture;
+  final VoidCallback? onLongPress;
+
   const MessageBubble({
     super.key,
     required this.message,
@@ -60,6 +65,8 @@ class MessageBubble extends StatelessWidget {
     this.line = true,
     this.onTap,
     this.read = false,
+    this.picture,
+    this.onLongPress,
   });
 
   /// What is said of an own message; also what tells runs apart.
@@ -101,11 +108,23 @@ class MessageBubble extends StatelessWidget {
     final text = message.type == MessageType.picture && message.content.isEmpty
         ? 'Photo'
         : message.content;
+    final words = Text(
+      text,
+      semanticsLabel: senderName == null || showName
+          ? null
+          : '$senderName\n$text',
+      style: TextStyle(
+        fontSize: 17,
+        height: 1.3,
+        color: isMine ? colors.onMine : colors.ink,
+      ),
+    );
     return Align(
       alignment: side,
       child: MergeSemantics(
         child: GestureDetector(
           onTap: onTap,
+          onLongPress: onLongPress,
           child: Stack(
             children: [
               Padding(
@@ -122,12 +141,19 @@ class MessageBubble extends StatelessWidget {
                     Container(
                       constraints: BoxConstraints(
                         // Wider with a large font.
-                        maxWidth: min(max(280, scaler.scale(280)), width - 32),
+                        maxWidth: picture != null
+                            ? pictureSide(context)
+                            : min(max(280, scaler.scale(280)), width - 32),
                       ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
+                      clipBehavior: picture != null
+                          ? Clip.antiAlias
+                          : Clip.none,
+                      padding: picture != null
+                          ? EdgeInsets.zero
+                          : const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
                       decoration: BoxDecoration(
                         color: isMine ? colors.mine : colors.theirs,
                         borderRadius: BorderRadius.circular(19),
@@ -145,17 +171,22 @@ class MessageBubble extends StatelessWidget {
                                 color: colors.warn,
                               ),
                             ),
-                          Text(
-                            text,
-                            semanticsLabel: senderName == null || showName
-                                ? null
-                                : '$senderName\n$text',
-                            style: TextStyle(
-                              fontSize: 17,
-                              height: 1.3,
-                              color: isMine ? colors.onMine : colors.ink,
-                            ),
-                          ),
+                          if (picture == null)
+                            words
+                          else ...[
+                            picture!,
+                            // Read aloud with the picture.
+                            if (message.content.isNotEmpty)
+                              ExcludeSemantics(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 8,
+                                  ),
+                                  child: words,
+                                ),
+                              ),
+                          ],
                         ],
                       ),
                     ),

@@ -42,9 +42,11 @@ void showDeliveryDetails(
   required String? waiting,
   required VoidCallback onRetry,
   bool read = false,
+  bool retry = true,
 }) {
   final incoming = msg.direction == MessageDirection.incoming;
   final canRetry =
+      retry &&
       !read &&
       !isOut &&
       (msg.status == MessageStatus.pending ||

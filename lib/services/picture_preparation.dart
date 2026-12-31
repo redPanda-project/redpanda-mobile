@@ -12,12 +12,18 @@ const int maxPictureBytes = 50 * 1024;
 /// first, so a small file with a huge size could take all the memory.
 const int _maxPixelsInFull = 50 * 1000 * 1000;
 
+/// A JPEG beyond this is not decoded at all: a progressive one is held in full.
+const int _maxJpegPixels = 200 * 1000 * 1000;
+
 const List<int> _sides = [1280, 960, 720, 480, 360, 240];
 const List<int> _qualities = [80, 70, 60, 50, 40];
 
 /// The picture is in no format this device can read, or cannot be processed.
 class PictureUnreadableException implements Exception {
-  const PictureUnreadableException();
+  const PictureUnreadableException({this.tooLarge = false});
+
+  /// It has more pixels than are decoded.
+  final bool tooLarge;
 
   @override
   String toString() => 'PictureUnreadableException';
@@ -35,6 +41,8 @@ Future<Uint8List> preparePicture(Uint8List original) async {
   try {
     final (pixels, width, height) = await _decode(original);
     return await _encodeInIsolate(pixels, width, height);
+  } on PictureUnreadableException {
+    rethrow;
   } catch (_) {
     // The cause is dropped on purpose: it may quote content.
     throw const PictureUnreadableException();
@@ -51,8 +59,8 @@ Future<(Uint8List, int, int)> _decode(Uint8List original) async {
   final codec = await ui.instantiateImageCodecWithSize(
     buffer,
     getTargetSize: (width, height) {
-      if (!isJpeg && width * height > _maxPixelsInFull) {
-        throw const PictureUnreadableException();
+      if (width * height > (isJpeg ? _maxJpegPixels : _maxPixelsInFull)) {
+        throw const PictureUnreadableException(tooLarge: true);
       }
       final longer = max(width, height);
       if (longer <= _sides.first) return const ui.TargetImageSize();

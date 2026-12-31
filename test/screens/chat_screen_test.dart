@@ -12,6 +12,7 @@ import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
 import 'package:redpanda/screens/chat/message_bubble.dart';
+import 'package:redpanda/screens/chat/picture_box.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/services/outbox_service.dart';
 import 'package:redpanda/repositories/chat_state_repository.dart';
@@ -314,7 +315,7 @@ void main() {
       await tester.pumpWidget(app());
       await tester.pump();
 
-      expect(find.text('Photo'), findsOneWidget);
+      expect(find.byType(PictureBox), findsOneWidget);
       expect(find.text('Sending…'), findsOneWidget);
 
       await unmount(tester);
