@@ -75,6 +75,62 @@ class MessageRepository {
     });
   }
 
+  AppDatabase get database => _db;
+
+  Future<T> transaction<T>(Future<T> Function() action) =>
+      _db.transaction(action);
+
+  /// Whether [conversationId] is a 1:1 chat which is there.
+  Future<bool> hasChannel(String conversationId) async =>
+      await (_db.select(_db.channels)
+            ..where((c) => c.conversationId.equals(conversationId)))
+          .getSingleOrNull() !=
+      null;
+
+  /// The rows which carry an own reaction to [targetId].
+  Future<List<Message>> carriers(String conversationId, String targetId) =>
+      (_db.select(_db.messages)..where(
+            (t) =>
+                t.conversationId.equals(conversationId) &
+                t.type.equals(MessageType.reaction) &
+                t.replyTo.equals(targetId),
+          ))
+          .get();
+
+  /// Queues the row which sends the own reaction [reactionId] to [targetId];
+  /// what it says stays in [Reactions].
+  Future<int> insertCarrier({
+    required String conversationId,
+    required String targetId,
+    required String reactionId,
+    required int retryCount,
+  }) => _db
+      .into(_db.messages)
+      .insert(
+        MessagesCompanion.insert(
+          conversationId: conversationId,
+          content: '',
+          timestamp: now(),
+          status: MessageStatus.pending,
+          type: MessageType.reaction,
+          direction: const drift.Value(MessageDirection.outgoing),
+          messageId: drift.Value(reactionId),
+          replyTo: drift.Value(targetId),
+          retryCount: drift.Value(retryCount),
+        ),
+      );
+
+  /// Removes [row] with its receipts.
+  Future<void> deleteWithReceipts(Message row) => _db.transaction(() async {
+    await (_db.delete(_db.messages)..where((t) => t.id.equals(row.id))).go();
+    await (_db.delete(_db.messageReceipts)..where(
+          (t) =>
+              t.conversationId.equals(row.conversationId) &
+              t.messageId.equals(row.messageId ?? ''),
+        ))
+        .go();
+  });
+
   /// Chats this device removed in this run of the app.
   final Set<String> _removed = {};
 

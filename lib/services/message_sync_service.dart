@@ -6,12 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/repositories/reaction_repository.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/crypto_state_store.dart';
 import 'package:redpanda/services/group_service.dart';
@@ -542,8 +544,9 @@ class MessageSyncService {
       // Without a channel association the message cannot be shown anywhere.
       return null;
     }
-    // Not a chat message; nothing is kept of it yet.
-    if (msg.body.reaction != null) return null;
+    if (msg.body.reaction case final reaction?) {
+      return _storeReaction(msg, conversationId, reaction);
+    }
     var stored = false;
     await _db.transaction(() async {
       // T251: a group message can still be on its way when the group is left.
@@ -603,6 +606,51 @@ class MessageSyncService {
       await pairing?.onSignOfLife(conversationId);
       if (msg.body.picture != null) pictures?.advance();
     };
+  }
+
+  /// A reaction is no chat message: nothing is announced of it. A new one is
+  /// a sign of life, a second copy is not.
+  Future<Future<void> Function()?> _storeReaction(
+    DecryptedMessage msg,
+    String conversationId,
+    Reaction reaction,
+  ) async {
+    final target = reaction.target;
+    final kind = reaction.kind;
+    final sentAtMs = msg.sentAtMs;
+    if (target == null ||
+        kind == null ||
+        sentAtMs == null ||
+        sentAtMs <= 0 ||
+        !Reaction.isMessageId(msg.id)) {
+      return null;
+    }
+    final sender = msg.senderMemberIdHex;
+    final stored = await _db.transaction(() async {
+      if (sender != null
+          ? !await _groups.isGroup(conversationId)
+          : !await _hasChannel(conversationId)) {
+        return false;
+      }
+      final message = await _messages.getByNetworkId(conversationId, target);
+      if (message != null && !MessageType.isFromPerson(message.type)) {
+        return false;
+      }
+      return ReactionRepository(_db).storeIncoming(
+        ReactionRow(
+          conversationId: conversationId,
+          targetId: target,
+          memberId: sender ?? '',
+          kind: kind.index,
+          sentAtMs: sentAtMs,
+          reactionId: msg.id,
+          arrivedAt: _messages.now(),
+        ),
+        targetKnown: message != null,
+      );
+    });
+    if (!stored) return null;
+    return () => _outbox.onMessageFrom(conversationId, memberId: sender);
   }
 
   /// Persists cursor/expiry after fetches and renewals; forwards overflow.
