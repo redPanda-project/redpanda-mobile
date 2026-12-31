@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/screens/contact/my_code_view.dart';
 import 'package:redpanda/screens/contact/scan_view.dart';
+import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -100,8 +102,12 @@ class _NewContactScreenState extends ConsumerState<NewContactScreen> {
         context.pushReplacement('/channels/${channel.id}/words');
       } else if (isNewChannel) {
         // Left or covered meanwhile: only said, and ready for the next code.
+        // The name as it was stored.
+        final name = cleanContactName(channel.label);
         messenger.showSnackBar(
-          SnackBar(content: Text('${channel.label} added')),
+          SnackBar(
+            content: Text('${name.isEmpty ? unnamedContact : name} added'),
+          ),
         );
         _isProcessing = false;
       } else if (mounted) {

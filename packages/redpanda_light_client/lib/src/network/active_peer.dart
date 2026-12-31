@@ -328,12 +328,10 @@ class ActivePeer {
 
       RpLog.debug('ActivePeer($address): Connecting...');
       final socket = await socketFactory(host, port);
-      if (protocol24) {
-        // given up while the dial was running
-        if (_isDisconnecting) {
-          socket.destroy();
-          return;
-        }
+      // given up while the dial was running
+      if (_isDisconnecting) {
+        socket.destroy();
+        return;
       }
       socket.setOption(SocketOption.tcpNoDelay, true);
       _socket = socket;

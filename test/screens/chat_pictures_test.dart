@@ -314,6 +314,17 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('a picture which comes back with too long a caption says '
+        'that first', (tester) async {
+      await failAfter(
+        tester,
+        () => tester.enterText(find.byType(TextField), 'ä' * 450),
+      );
+
+      expect(find.textContaining('caption is too long'), findsOneWidget);
+      await unmount(tester);
+    });
+
     testWidgets('a picture which did not go does not replace a newer one', (
       tester,
     ) async {
