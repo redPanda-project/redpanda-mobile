@@ -33,6 +33,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,12 +45,15 @@ import 'package:redpanda/main.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/contact_code_service.dart';
+import 'package:redpanda/screens/chat/message_bubble.dart';
 import 'package:redpanda/screens/contact/new_contact_screen.dart';
 import 'package:redpanda/screens/pairing/words_screen.dart';
 import 'package:redpanda/services/field_logging.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+import 'picture_steps.dart';
 
 /// Host as seen from inside the emulator (Android emulator NAT).
 const coordBase = String.fromEnvironment(
@@ -556,6 +560,75 @@ Future<void> expectKv(WidgetTester tester, String key) async {
   }
 }
 
+Future<Uint8List> waitForPicture(
+  WidgetTester tester, {
+  required bool outgoing,
+}) async {
+  final deadline = DateTime.now().add(const Duration(minutes: 8));
+  while (DateTime.now().isBefore(deadline)) {
+    await pumpFor(tester, const Duration(seconds: 1));
+    final bytes = await completePicture(
+      containerOf(tester),
+      outgoing: outgoing,
+    );
+    if (bytes != null) return bytes;
+  }
+  dumpVisibleTexts(tester);
+  throw StateError('the picture never completed');
+}
+
+/// Alice sends a picture and sees two ticks once Bob has all of it.
+Future<void> sendPicture(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Send a picture'));
+  await pumpFor(tester, const Duration(seconds: 1));
+  await tester.tap(find.text('Gallery'));
+  if (!await pumpUntilVisible(
+    tester,
+    // There once the photo is prepared, and sending is on.
+    find.bySemanticsLabel('Photo to send'),
+    timeout: const Duration(seconds: 30),
+  )) {
+    throw StateError('no preview of the picture');
+  }
+  await sendChatMessage(tester, pictureCaption);
+  final bytes = await waitForPicture(tester, outgoing: true);
+  final ticks = find.descendant(
+    of: find.ancestor(
+      of: find.text(pictureCaption),
+      matching: find.byType(MessageBubble),
+    ),
+    matching: find.byIcon(Icons.done_all),
+  );
+  if (!await pumpUntilVisible(
+    tester,
+    ticks,
+    timeout: const Duration(minutes: 1),
+  )) {
+    throw StateError('no two ticks under the picture');
+  }
+  await kvPut('alice_picture', base64Encode(bytes));
+  log('picture complete at Bob');
+}
+
+/// Bob gets the same bytes and shows the caption.
+Future<void> expectPicture(WidgetTester tester) async {
+  final bytes = await waitForPicture(tester, outgoing: false);
+  final sent = await waitForKv(
+    tester,
+    'alice_picture',
+    timeout: const Duration(minutes: 2),
+  );
+  if (base64Encode(bytes) != sent) {
+    throw StateError('the picture differs, or its sender never saw it arrive');
+  }
+  await awaitChatMessage(
+    tester,
+    pictureCaption,
+    timeout: const Duration(minutes: 1),
+  );
+  log('received the picture');
+}
+
 // ---------------------------------------------------------------------------
 // Roles
 // ---------------------------------------------------------------------------
@@ -659,6 +732,8 @@ Future<void> runAlice(WidgetTester tester) async {
   await expectSign(tester, find.textContaining('Last online'));
   await kvPut('alice_saw_gone', '1');
   log('online, read and last online shown');
+
+  await sendPicture(tester);
 
   // --- S2: ping-pong, Alice sends the odd messages ---
   if (runS2) {
@@ -872,6 +947,7 @@ Future<void> runBob(WidgetTester tester) async {
   await setAppVisible(tester, false);
   await expectKv(tester, 'alice_saw_gone');
   await setAppVisible(tester, true);
+  await expectPicture(tester);
 
   // --- S2: ping-pong, Bob sends the even messages ---
   if (runS2) {
@@ -1005,6 +1081,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          drawnPicker,
           // Point the client at the harness node instead of the testnet.
           redPandaClientProvider.overrideWithValue(
             RedPandaIsolateClient(seeds: seeds),

@@ -61,7 +61,7 @@ void main() {
 
     expect(bytes, Uint8List.fromList([1, 2, 3]));
     expect(copy.existsSync(), isFalse);
-    expect(plugin.asked, (ImageSource.camera, null, null, false));
+    expect(plugin.asked, (ImageSource.camera, 2048.0, 2048.0, false));
   });
 
   test('removes what earlier calls left, and nothing else', () async {
@@ -166,5 +166,22 @@ void main() {
       picker().retrieveLost(),
       throwsA(isA<PicturePickException>()),
     );
+  });
+
+  test('removes the smaller copy the plugin makes', () async {
+    final smaller = write('${cache.path}/scaled_IMG_7.jpg');
+
+    await picker().pick(ImageSource.gallery);
+
+    expect(smaller.existsSync(), isFalse);
+  });
+
+  test('an empty answer about a lost picture removes nothing', () async {
+    final copy = write('${cache.path}/scaled_IMG_7.jpg');
+    plugin.lost = LostDataResponse.empty();
+
+    expect(await picker().retrieveLost(), isNull);
+
+    expect(copy.existsSync(), isTrue);
   });
 }

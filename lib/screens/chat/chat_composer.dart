@@ -37,12 +37,18 @@ class ChatBottomBar extends StatelessWidget {
 
 class ChatComposer extends StatelessWidget {
   final TextEditingController controller;
-  final VoidCallback onSend;
+
+  /// Null while sending waits.
+  final VoidCallback? onSend;
+
+  /// "Send a picture", where pictures can be sent.
+  final VoidCallback? onPicture;
 
   const ChatComposer({
     super.key,
     required this.controller,
     required this.onSend,
+    this.onPicture,
   });
 
   @override
@@ -57,7 +63,7 @@ class ChatComposer extends StatelessWidget {
     // Beside one line of a large font the button stands in its middle.
     final line = MediaQuery.textScalerOf(context).scale(17) * 1.3;
     final lift = max(0.0, (line + 22 - 44) / 2);
-    return Stack(
+    final field = Stack(
       alignment: Alignment.bottomRight,
       children: [
         Padding(
@@ -98,6 +104,30 @@ class ChatComposer extends StatelessWidget {
             onPressed: onSend,
           ),
         ),
+      ],
+    );
+    if (onPicture == null) return field;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(bottom: lift),
+          child: IconButton(
+            tooltip: 'Send a picture',
+            style: IconButton.styleFrom(
+              backgroundColor: colors.fill,
+              foregroundColor: colors.soft,
+              fixedSize: const Size(44, 44),
+              minimumSize: const Size(44, 44),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+            icon: const Icon(Icons.photo_camera_outlined, size: 22),
+            onPressed: onPicture,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(child: field),
       ],
     );
   }

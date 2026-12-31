@@ -18,6 +18,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,9 +29,12 @@ import 'package:integration_test/integration_test.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda/screens/chat/message_bubble.dart';
 import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+import 'picture_steps.dart';
 
 /// What the chat is called here: the other one's own name, which Bob has from
 /// Alice's code and Alice from the comparison of words.
@@ -220,6 +224,81 @@ Future<void> sendChatMessage(WidgetTester tester, String text) async {
   await tester.tap(find.byTooltip('Send'));
   await tester.pump();
   log('sent message: "$text"');
+}
+
+Future<Uint8List> waitForPicture(
+  WidgetTester tester, {
+  required bool outgoing,
+}) async {
+  final deadline = DateTime.now().add(const Duration(minutes: 8));
+  while (DateTime.now().isBefore(deadline)) {
+    await pumpFor(tester, const Duration(seconds: 1));
+    final bytes = await completePicture(
+      containerOf(tester),
+      outgoing: outgoing,
+    );
+    if (bytes != null) return bytes;
+  }
+  dumpVisibleTexts(tester);
+  throw StateError('the picture never completed');
+}
+
+/// Alice sends a picture and sees two ticks once Bob has all of it.
+Future<void> sendPicture(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Send a picture'));
+  await pumpFor(tester, const Duration(seconds: 1));
+  await tester.tap(find.text('Gallery'));
+  if (!await pumpUntilVisible(
+    tester,
+    // There once the photo is prepared, and sending is on.
+    find.bySemanticsLabel('Photo to send'),
+    timeout: const Duration(seconds: 30),
+  )) {
+    throw StateError('no preview of the picture');
+  }
+  await sendChatMessage(tester, pictureCaption);
+  final bytes = await waitForPicture(tester, outgoing: true);
+  final ticks = find.descendant(
+    of: find.ancestor(
+      of: find.text(pictureCaption),
+      matching: find.byType(MessageBubble),
+    ),
+    matching: find.byIcon(Icons.done_all),
+  );
+  if (!await pumpUntilVisible(
+    tester,
+    ticks,
+    timeout: const Duration(minutes: 1),
+  )) {
+    throw StateError('no two ticks under the picture');
+  }
+  writeAtomically('alice_picture', base64Encode(bytes));
+  log('picture complete at Bob');
+}
+
+/// Bob waits with the chat open while the picture comes.
+Future<void> expectPictureArrives(WidgetTester tester) =>
+    waitForPicture(tester, outgoing: false);
+
+/// Bob has the same bytes and shows the caption.
+Future<void> expectPicture(WidgetTester tester) async {
+  final sent = await waitForFile(
+    tester,
+    'alice_picture',
+    timeout: const Duration(minutes: 1),
+  );
+  final bytes = await waitForPicture(tester, outgoing: false);
+  if (sent == null || base64Encode(bytes) != sent) {
+    throw StateError('the picture differs');
+  }
+  if (!await pumpUntilVisible(
+    tester,
+    find.text(pictureCaption),
+    timeout: const Duration(minutes: 1),
+  )) {
+    throw StateError('no caption under the picture');
+  }
+  log('received the picture');
 }
 
 ProviderContainer containerOf(WidgetTester tester) {
@@ -412,6 +491,7 @@ Future<void> runAlice(WidgetTester tester) async {
   // Both have the chat open; then Bob leaves the app.
   await expectSign(tester, find.text('Online'));
   await expectSign(tester, readTicks);
+  await sendPicture(tester);
   writeAtomically('alice_signs', 'ok');
   await expectSign(tester, find.textContaining('Last online'));
   log('online, read and last online shown');
@@ -504,6 +584,7 @@ Future<void> runBob(WidgetTester tester) async {
 
   await sendChatMessage(tester, bobMessage);
   await expectSign(tester, find.text('Online'));
+  await expectPictureArrives(tester);
   if (await waitForFile(
         tester,
         'alice_signs',
@@ -512,6 +593,7 @@ Future<void> runBob(WidgetTester tester) async {
       null) {
     throw StateError('Alice never saw the signs');
   }
+  await expectPicture(tester);
   await setAppVisible(tester, false);
   writeResult(true, 'received "$aliceMessage", sent "$bobMessage"');
 
@@ -532,7 +614,9 @@ void main() {
   testWidgets('duo e2e ($role)', (tester) async {
     rendezvous.createSync(recursive: true);
     log('starting app (dataHome=${Platform.environment['XDG_DATA_HOME']})');
-    await tester.pumpWidget(const ProviderScope(child: MyApp()));
+    await tester.pumpWidget(
+      ProviderScope(overrides: [drawnPicker], child: const MyApp()),
+    );
 
     try {
       if (role == 'alice') {

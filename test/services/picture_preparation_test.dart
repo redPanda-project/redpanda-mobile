@@ -186,6 +186,26 @@ void main() {
     );
   });
 
+  test('a JPEG of more than 200 megapixels by its header is refused', () async {
+    final jpeg = img.encodeJpg(img.Image(width: 16, height: 16));
+    // The height and width of the start of frame.
+    var at = 0;
+    while (jpeg[at] != 0xff || jpeg[at + 1] != 0xc0) {
+      at++;
+    }
+    jpeg.setRange(at + 5, at + 9, [0x3a, 0x98, 0x3a, 0x98]); // 15000 x 15000
+    await expectLater(
+      preparePicture(jpeg),
+      throwsA(
+        isA<PictureUnreadableException>().having(
+          (e) => e.tooLarge,
+          'tooLarge',
+          true,
+        ),
+      ),
+    );
+  });
+
   for (final (name, bytes) in [
     ('empty input', Uint8List(0)),
     ('half a photo', _half(_photo(_quarters(400, 300)))),

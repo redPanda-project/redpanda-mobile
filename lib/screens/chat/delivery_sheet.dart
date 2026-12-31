@@ -42,9 +42,12 @@ void showDeliveryDetails(
   required String? waiting,
   required VoidCallback onRetry,
   bool read = false,
+  bool retry = true,
+  bool photoLost = false,
 }) {
   final incoming = msg.direction == MessageDirection.incoming;
   final canRetry =
+      retry &&
       !read &&
       !isOut &&
       (msg.status == MessageStatus.pending ||
@@ -65,6 +68,8 @@ void showDeliveryDetails(
 
   final mark = waiting != null
       ? null
+      : photoLost
+      ? photoLostMark
       : read
       ? readMark
       : statusMark(msg.status);
@@ -94,7 +99,9 @@ void showDeliveryDetails(
                   ],
                   Expanded(
                     child: Text(
-                      read
+                      photoLost
+                          ? photoLostMark.label
+                          : read
                           ? 'Read'
                           : _statusLabel(msg, isOut: isOut, waiting: waiting),
                       style: Theme.of(sheetContext).textTheme.titleSmall,

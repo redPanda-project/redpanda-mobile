@@ -46,17 +46,22 @@ class PicturePicker {
   }
 
   /// The names the plugin gives: a random id as a folder or in front of
-  /// ".jpg" on Android, "image_picker_..." on iOS.
+  /// ".jpg" on Android, "image_picker_..." on iOS, and "scaled_" in front of
+  /// the name of the original for the smaller copy.
   static final RegExp _copyName = RegExp(
-    r'^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(-?\d+\.jpg)?$|image_picker_)',
+    r'^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(-?\d+\.jpg)?$|image_picker_|scaled_)',
   );
+
+  /// The longer side the plugin shrinks to, so that a huge photo is not held
+  /// in full while it is prepared.
+  static const double _maxSide = 2048;
 
   /// The picture's bytes, or null if the user cancelled.
   Future<Uint8List?> pick(ImageSource source) => _guard(() async {
-    // No size limit here: if the Android plugin scales, it leaves the full copy
-    // behind as well.
     final file = await _picker.pickImage(
       source: source,
+      maxWidth: _maxSide,
+      maxHeight: _maxSide,
       requestFullMetadata: false,
     );
     return file?.readAsBytes();
@@ -66,15 +71,21 @@ class PicturePicker {
   /// returns the picture chosen then, once, or null if there is none.
   Future<Uint8List?> retrieveLost() async {
     if (!_android) return null;
+    // An empty answer removes nothing: the plugin may still be writing.
+    var answered = false;
     return _guard(() async {
       final response = await _picker.retrieveLostData();
       final error = response.exception;
+      answered = error != null || response.file != null;
       if (error != null) throw error;
       return response.file?.readAsBytes();
-    });
+    }, clean: () => answered);
   }
 
-  Future<Uint8List?> _guard(Future<Uint8List?> Function() action) async {
+  Future<Uint8List?> _guard(
+    Future<Uint8List?> Function() action, {
+    bool Function()? clean,
+  }) async {
     var ended = true;
     try {
       return await action();
@@ -91,7 +102,7 @@ class PicturePicker {
       // Dropped: the message may contain a path.
       throw const PicturePickException(PicturePickFailure.failed);
     } finally {
-      if (ended) await _removeCopies();
+      if (ended && (clean?.call() ?? true)) await _removeCopies();
     }
   }
 
