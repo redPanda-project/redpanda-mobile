@@ -24,8 +24,10 @@ export 'package:redpanda/domain/message_direction.dart' show MessageDirection;
 MessageBody messageBodyOf(Message row) => MessageBody(text: row.content);
 
 /// The columns a body is stored in.
-({int type, String content}) _bodyColumns(MessageBody body) =>
-    (type: MessageType.text, content: body.text);
+({int type, String content}) _bodyColumns(MessageBody body) => (
+  type: body.picture == null ? MessageType.text : MessageType.picture,
+  content: body.text,
+);
 
 /// Data access for chat messages: pending-send queries, retry bookkeeping
 /// and deduplicated inserts of fetched messages.
@@ -99,7 +101,10 @@ class MessageRepository {
     String? senderMemberId,
     DateTime? arrivedAt,
   }) {
-    final columns = _bodyColumns(body);
+    // Pictures are 1:1 only.
+    final columns = _bodyColumns(
+      senderMemberId == null ? body : MessageBody(text: body.text),
+    );
     return _db.transaction(() async {
       if (messageId.isNotEmpty) {
         final exists = await messageExists(

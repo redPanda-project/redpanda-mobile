@@ -73,6 +73,11 @@ void main() {
     expect(await unread(), {'mia': 2, 'hike': 1});
   });
 
+  test('a picture message counts as one unread message', () async {
+    await add('mia', type: MessageType.picture);
+    expect(await unread(), {'mia': 1});
+  });
+
   test('a late message with an older time is unread', () async {
     await add('mia');
     await chats.markRead('mia');

@@ -8246,6 +8246,1260 @@ class ContactSignsCompanion extends UpdateCompanion<ContactSignRow> {
   }
 }
 
+class $PicturesTable extends Pictures
+    with TableInfo<$PicturesTable, PictureRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PicturesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _outgoingMeta = const VerificationMeta(
+    'outgoing',
+  );
+  @override
+  late final GeneratedColumn<bool> outgoing = GeneratedColumn<bool>(
+    'outgoing',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("outgoing" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _keyMeta = const VerificationMeta('key');
+  @override
+  late final GeneratedColumn<Uint8List> key = GeneratedColumn<Uint8List>(
+    'key',
+    aliasedName,
+    true,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sizeMeta = const VerificationMeta('size');
+  @override
+  late final GeneratedColumn<int> size = GeneratedColumn<int>(
+    'size',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pieceCountMeta = const VerificationMeta(
+    'pieceCount',
+  );
+  @override
+  late final GeneratedColumn<int> pieceCount = GeneratedColumn<int>(
+    'piece_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pieceSizeMeta = const VerificationMeta(
+    'pieceSize',
+  );
+  @override
+  late final GeneratedColumn<int> pieceSize = GeneratedColumn<int>(
+    'piece_size',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sha256Meta = const VerificationMeta('sha256');
+  @override
+  late final GeneratedColumn<Uint8List> sha256 = GeneratedColumn<Uint8List>(
+    'sha256',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _stateMeta = const VerificationMeta('state');
+  @override
+  late final GeneratedColumn<int> state = GeneratedColumn<int>(
+    'state',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _piecesMeta = const VerificationMeta('pieces');
+  @override
+  late final GeneratedColumn<Uint8List> pieces = GeneratedColumn<Uint8List>(
+    'pieces',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _lastAtMeta = const VerificationMeta('lastAt');
+  @override
+  late final GeneratedColumn<int> lastAt = GeneratedColumn<int>(
+    'last_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _stepMeta = const VerificationMeta('step');
+  @override
+  late final GeneratedColumn<int> step = GeneratedColumn<int>(
+    'step',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _tellMeta = const VerificationMeta('tell');
+  @override
+  late final GeneratedColumn<bool> tell = GeneratedColumn<bool>(
+    'tell',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("tell" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    conversationId,
+    id,
+    outgoing,
+    messageId,
+    key,
+    size,
+    pieceCount,
+    pieceSize,
+    sha256,
+    state,
+    pieces,
+    lastAt,
+    step,
+    createdAt,
+    tell,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'pictures';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PictureRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('outgoing')) {
+      context.handle(
+        _outgoingMeta,
+        outgoing.isAcceptableOrUnknown(data['outgoing']!, _outgoingMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_outgoingMeta);
+    }
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageIdMeta);
+    }
+    if (data.containsKey('key')) {
+      context.handle(
+        _keyMeta,
+        key.isAcceptableOrUnknown(data['key']!, _keyMeta),
+      );
+    }
+    if (data.containsKey('size')) {
+      context.handle(
+        _sizeMeta,
+        size.isAcceptableOrUnknown(data['size']!, _sizeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sizeMeta);
+    }
+    if (data.containsKey('piece_count')) {
+      context.handle(
+        _pieceCountMeta,
+        pieceCount.isAcceptableOrUnknown(data['piece_count']!, _pieceCountMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pieceCountMeta);
+    }
+    if (data.containsKey('piece_size')) {
+      context.handle(
+        _pieceSizeMeta,
+        pieceSize.isAcceptableOrUnknown(data['piece_size']!, _pieceSizeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pieceSizeMeta);
+    }
+    if (data.containsKey('sha256')) {
+      context.handle(
+        _sha256Meta,
+        sha256.isAcceptableOrUnknown(data['sha256']!, _sha256Meta),
+      );
+    } else if (isInserting) {
+      context.missing(_sha256Meta);
+    }
+    if (data.containsKey('state')) {
+      context.handle(
+        _stateMeta,
+        state.isAcceptableOrUnknown(data['state']!, _stateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_stateMeta);
+    }
+    if (data.containsKey('pieces')) {
+      context.handle(
+        _piecesMeta,
+        pieces.isAcceptableOrUnknown(data['pieces']!, _piecesMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_piecesMeta);
+    }
+    if (data.containsKey('last_at')) {
+      context.handle(
+        _lastAtMeta,
+        lastAt.isAcceptableOrUnknown(data['last_at']!, _lastAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_lastAtMeta);
+    }
+    if (data.containsKey('step')) {
+      context.handle(
+        _stepMeta,
+        step.isAcceptableOrUnknown(data['step']!, _stepMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('tell')) {
+      context.handle(
+        _tellMeta,
+        tell.isAcceptableOrUnknown(data['tell']!, _tellMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {conversationId, id, outgoing};
+  @override
+  PictureRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PictureRow(
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      outgoing: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}outgoing'],
+      )!,
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      )!,
+      key: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}key'],
+      ),
+      size: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}size'],
+      )!,
+      pieceCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}piece_count'],
+      )!,
+      pieceSize: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}piece_size'],
+      )!,
+      sha256: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}sha256'],
+      )!,
+      state: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}state'],
+      )!,
+      pieces: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}pieces'],
+      )!,
+      lastAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_at'],
+      )!,
+      step: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}step'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+      tell: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}tell'],
+      )!,
+    );
+  }
+
+  @override
+  $PicturesTable createAlias(String alias) {
+    return $PicturesTable(attachedDatabase, alias);
+  }
+}
+
+class PictureRow extends DataClass implements Insertable<PictureRow> {
+  final String conversationId;
+  final String id;
+  final bool outgoing;
+  final String messageId;
+  final Uint8List? key;
+  final int size;
+  final int pieceCount;
+  final int pieceSize;
+  final Uint8List sha256;
+  final int state;
+  final Uint8List pieces;
+  final int lastAt;
+  final int step;
+  final int createdAt;
+  final bool tell;
+  const PictureRow({
+    required this.conversationId,
+    required this.id,
+    required this.outgoing,
+    required this.messageId,
+    this.key,
+    required this.size,
+    required this.pieceCount,
+    required this.pieceSize,
+    required this.sha256,
+    required this.state,
+    required this.pieces,
+    required this.lastAt,
+    required this.step,
+    required this.createdAt,
+    required this.tell,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['id'] = Variable<String>(id);
+    map['outgoing'] = Variable<bool>(outgoing);
+    map['message_id'] = Variable<String>(messageId);
+    if (!nullToAbsent || key != null) {
+      map['key'] = Variable<Uint8List>(key);
+    }
+    map['size'] = Variable<int>(size);
+    map['piece_count'] = Variable<int>(pieceCount);
+    map['piece_size'] = Variable<int>(pieceSize);
+    map['sha256'] = Variable<Uint8List>(sha256);
+    map['state'] = Variable<int>(state);
+    map['pieces'] = Variable<Uint8List>(pieces);
+    map['last_at'] = Variable<int>(lastAt);
+    map['step'] = Variable<int>(step);
+    map['created_at'] = Variable<int>(createdAt);
+    map['tell'] = Variable<bool>(tell);
+    return map;
+  }
+
+  PicturesCompanion toCompanion(bool nullToAbsent) {
+    return PicturesCompanion(
+      conversationId: Value(conversationId),
+      id: Value(id),
+      outgoing: Value(outgoing),
+      messageId: Value(messageId),
+      key: key == null && nullToAbsent ? const Value.absent() : Value(key),
+      size: Value(size),
+      pieceCount: Value(pieceCount),
+      pieceSize: Value(pieceSize),
+      sha256: Value(sha256),
+      state: Value(state),
+      pieces: Value(pieces),
+      lastAt: Value(lastAt),
+      step: Value(step),
+      createdAt: Value(createdAt),
+      tell: Value(tell),
+    );
+  }
+
+  factory PictureRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PictureRow(
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      id: serializer.fromJson<String>(json['id']),
+      outgoing: serializer.fromJson<bool>(json['outgoing']),
+      messageId: serializer.fromJson<String>(json['messageId']),
+      key: serializer.fromJson<Uint8List?>(json['key']),
+      size: serializer.fromJson<int>(json['size']),
+      pieceCount: serializer.fromJson<int>(json['pieceCount']),
+      pieceSize: serializer.fromJson<int>(json['pieceSize']),
+      sha256: serializer.fromJson<Uint8List>(json['sha256']),
+      state: serializer.fromJson<int>(json['state']),
+      pieces: serializer.fromJson<Uint8List>(json['pieces']),
+      lastAt: serializer.fromJson<int>(json['lastAt']),
+      step: serializer.fromJson<int>(json['step']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+      tell: serializer.fromJson<bool>(json['tell']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'conversationId': serializer.toJson<String>(conversationId),
+      'id': serializer.toJson<String>(id),
+      'outgoing': serializer.toJson<bool>(outgoing),
+      'messageId': serializer.toJson<String>(messageId),
+      'key': serializer.toJson<Uint8List?>(key),
+      'size': serializer.toJson<int>(size),
+      'pieceCount': serializer.toJson<int>(pieceCount),
+      'pieceSize': serializer.toJson<int>(pieceSize),
+      'sha256': serializer.toJson<Uint8List>(sha256),
+      'state': serializer.toJson<int>(state),
+      'pieces': serializer.toJson<Uint8List>(pieces),
+      'lastAt': serializer.toJson<int>(lastAt),
+      'step': serializer.toJson<int>(step),
+      'createdAt': serializer.toJson<int>(createdAt),
+      'tell': serializer.toJson<bool>(tell),
+    };
+  }
+
+  PictureRow copyWith({
+    String? conversationId,
+    String? id,
+    bool? outgoing,
+    String? messageId,
+    Value<Uint8List?> key = const Value.absent(),
+    int? size,
+    int? pieceCount,
+    int? pieceSize,
+    Uint8List? sha256,
+    int? state,
+    Uint8List? pieces,
+    int? lastAt,
+    int? step,
+    int? createdAt,
+    bool? tell,
+  }) => PictureRow(
+    conversationId: conversationId ?? this.conversationId,
+    id: id ?? this.id,
+    outgoing: outgoing ?? this.outgoing,
+    messageId: messageId ?? this.messageId,
+    key: key.present ? key.value : this.key,
+    size: size ?? this.size,
+    pieceCount: pieceCount ?? this.pieceCount,
+    pieceSize: pieceSize ?? this.pieceSize,
+    sha256: sha256 ?? this.sha256,
+    state: state ?? this.state,
+    pieces: pieces ?? this.pieces,
+    lastAt: lastAt ?? this.lastAt,
+    step: step ?? this.step,
+    createdAt: createdAt ?? this.createdAt,
+    tell: tell ?? this.tell,
+  );
+  PictureRow copyWithCompanion(PicturesCompanion data) {
+    return PictureRow(
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      id: data.id.present ? data.id.value : this.id,
+      outgoing: data.outgoing.present ? data.outgoing.value : this.outgoing,
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      key: data.key.present ? data.key.value : this.key,
+      size: data.size.present ? data.size.value : this.size,
+      pieceCount: data.pieceCount.present
+          ? data.pieceCount.value
+          : this.pieceCount,
+      pieceSize: data.pieceSize.present ? data.pieceSize.value : this.pieceSize,
+      sha256: data.sha256.present ? data.sha256.value : this.sha256,
+      state: data.state.present ? data.state.value : this.state,
+      pieces: data.pieces.present ? data.pieces.value : this.pieces,
+      lastAt: data.lastAt.present ? data.lastAt.value : this.lastAt,
+      step: data.step.present ? data.step.value : this.step,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      tell: data.tell.present ? data.tell.value : this.tell,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PictureRow(')
+          ..write('conversationId: $conversationId, ')
+          ..write('id: $id, ')
+          ..write('outgoing: $outgoing, ')
+          ..write('messageId: $messageId, ')
+          ..write('key: $key, ')
+          ..write('size: $size, ')
+          ..write('pieceCount: $pieceCount, ')
+          ..write('pieceSize: $pieceSize, ')
+          ..write('sha256: $sha256, ')
+          ..write('state: $state, ')
+          ..write('pieces: $pieces, ')
+          ..write('lastAt: $lastAt, ')
+          ..write('step: $step, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('tell: $tell')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    conversationId,
+    id,
+    outgoing,
+    messageId,
+    $driftBlobEquality.hash(key),
+    size,
+    pieceCount,
+    pieceSize,
+    $driftBlobEquality.hash(sha256),
+    state,
+    $driftBlobEquality.hash(pieces),
+    lastAt,
+    step,
+    createdAt,
+    tell,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PictureRow &&
+          other.conversationId == this.conversationId &&
+          other.id == this.id &&
+          other.outgoing == this.outgoing &&
+          other.messageId == this.messageId &&
+          $driftBlobEquality.equals(other.key, this.key) &&
+          other.size == this.size &&
+          other.pieceCount == this.pieceCount &&
+          other.pieceSize == this.pieceSize &&
+          $driftBlobEquality.equals(other.sha256, this.sha256) &&
+          other.state == this.state &&
+          $driftBlobEquality.equals(other.pieces, this.pieces) &&
+          other.lastAt == this.lastAt &&
+          other.step == this.step &&
+          other.createdAt == this.createdAt &&
+          other.tell == this.tell);
+}
+
+class PicturesCompanion extends UpdateCompanion<PictureRow> {
+  final Value<String> conversationId;
+  final Value<String> id;
+  final Value<bool> outgoing;
+  final Value<String> messageId;
+  final Value<Uint8List?> key;
+  final Value<int> size;
+  final Value<int> pieceCount;
+  final Value<int> pieceSize;
+  final Value<Uint8List> sha256;
+  final Value<int> state;
+  final Value<Uint8List> pieces;
+  final Value<int> lastAt;
+  final Value<int> step;
+  final Value<int> createdAt;
+  final Value<bool> tell;
+  final Value<int> rowid;
+  const PicturesCompanion({
+    this.conversationId = const Value.absent(),
+    this.id = const Value.absent(),
+    this.outgoing = const Value.absent(),
+    this.messageId = const Value.absent(),
+    this.key = const Value.absent(),
+    this.size = const Value.absent(),
+    this.pieceCount = const Value.absent(),
+    this.pieceSize = const Value.absent(),
+    this.sha256 = const Value.absent(),
+    this.state = const Value.absent(),
+    this.pieces = const Value.absent(),
+    this.lastAt = const Value.absent(),
+    this.step = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.tell = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PicturesCompanion.insert({
+    required String conversationId,
+    required String id,
+    required bool outgoing,
+    required String messageId,
+    this.key = const Value.absent(),
+    required int size,
+    required int pieceCount,
+    required int pieceSize,
+    required Uint8List sha256,
+    required int state,
+    required Uint8List pieces,
+    required int lastAt,
+    this.step = const Value.absent(),
+    required int createdAt,
+    this.tell = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : conversationId = Value(conversationId),
+       id = Value(id),
+       outgoing = Value(outgoing),
+       messageId = Value(messageId),
+       size = Value(size),
+       pieceCount = Value(pieceCount),
+       pieceSize = Value(pieceSize),
+       sha256 = Value(sha256),
+       state = Value(state),
+       pieces = Value(pieces),
+       lastAt = Value(lastAt),
+       createdAt = Value(createdAt);
+  static Insertable<PictureRow> custom({
+    Expression<String>? conversationId,
+    Expression<String>? id,
+    Expression<bool>? outgoing,
+    Expression<String>? messageId,
+    Expression<Uint8List>? key,
+    Expression<int>? size,
+    Expression<int>? pieceCount,
+    Expression<int>? pieceSize,
+    Expression<Uint8List>? sha256,
+    Expression<int>? state,
+    Expression<Uint8List>? pieces,
+    Expression<int>? lastAt,
+    Expression<int>? step,
+    Expression<int>? createdAt,
+    Expression<bool>? tell,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (id != null) 'id': id,
+      if (outgoing != null) 'outgoing': outgoing,
+      if (messageId != null) 'message_id': messageId,
+      if (key != null) 'key': key,
+      if (size != null) 'size': size,
+      if (pieceCount != null) 'piece_count': pieceCount,
+      if (pieceSize != null) 'piece_size': pieceSize,
+      if (sha256 != null) 'sha256': sha256,
+      if (state != null) 'state': state,
+      if (pieces != null) 'pieces': pieces,
+      if (lastAt != null) 'last_at': lastAt,
+      if (step != null) 'step': step,
+      if (createdAt != null) 'created_at': createdAt,
+      if (tell != null) 'tell': tell,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PicturesCompanion copyWith({
+    Value<String>? conversationId,
+    Value<String>? id,
+    Value<bool>? outgoing,
+    Value<String>? messageId,
+    Value<Uint8List?>? key,
+    Value<int>? size,
+    Value<int>? pieceCount,
+    Value<int>? pieceSize,
+    Value<Uint8List>? sha256,
+    Value<int>? state,
+    Value<Uint8List>? pieces,
+    Value<int>? lastAt,
+    Value<int>? step,
+    Value<int>? createdAt,
+    Value<bool>? tell,
+    Value<int>? rowid,
+  }) {
+    return PicturesCompanion(
+      conversationId: conversationId ?? this.conversationId,
+      id: id ?? this.id,
+      outgoing: outgoing ?? this.outgoing,
+      messageId: messageId ?? this.messageId,
+      key: key ?? this.key,
+      size: size ?? this.size,
+      pieceCount: pieceCount ?? this.pieceCount,
+      pieceSize: pieceSize ?? this.pieceSize,
+      sha256: sha256 ?? this.sha256,
+      state: state ?? this.state,
+      pieces: pieces ?? this.pieces,
+      lastAt: lastAt ?? this.lastAt,
+      step: step ?? this.step,
+      createdAt: createdAt ?? this.createdAt,
+      tell: tell ?? this.tell,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (outgoing.present) {
+      map['outgoing'] = Variable<bool>(outgoing.value);
+    }
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (key.present) {
+      map['key'] = Variable<Uint8List>(key.value);
+    }
+    if (size.present) {
+      map['size'] = Variable<int>(size.value);
+    }
+    if (pieceCount.present) {
+      map['piece_count'] = Variable<int>(pieceCount.value);
+    }
+    if (pieceSize.present) {
+      map['piece_size'] = Variable<int>(pieceSize.value);
+    }
+    if (sha256.present) {
+      map['sha256'] = Variable<Uint8List>(sha256.value);
+    }
+    if (state.present) {
+      map['state'] = Variable<int>(state.value);
+    }
+    if (pieces.present) {
+      map['pieces'] = Variable<Uint8List>(pieces.value);
+    }
+    if (lastAt.present) {
+      map['last_at'] = Variable<int>(lastAt.value);
+    }
+    if (step.present) {
+      map['step'] = Variable<int>(step.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (tell.present) {
+      map['tell'] = Variable<bool>(tell.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PicturesCompanion(')
+          ..write('conversationId: $conversationId, ')
+          ..write('id: $id, ')
+          ..write('outgoing: $outgoing, ')
+          ..write('messageId: $messageId, ')
+          ..write('key: $key, ')
+          ..write('size: $size, ')
+          ..write('pieceCount: $pieceCount, ')
+          ..write('pieceSize: $pieceSize, ')
+          ..write('sha256: $sha256, ')
+          ..write('state: $state, ')
+          ..write('pieces: $pieces, ')
+          ..write('lastAt: $lastAt, ')
+          ..write('step: $step, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('tell: $tell, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $StoredPiecesTable extends StoredPieces
+    with TableInfo<$StoredPiecesTable, StoredPiece> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $StoredPiecesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pictureIdMeta = const VerificationMeta(
+    'pictureId',
+  );
+  @override
+  late final GeneratedColumn<String> pictureId = GeneratedColumn<String>(
+    'picture_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pieceIndexMeta = const VerificationMeta(
+    'pieceIndex',
+  );
+  @override
+  late final GeneratedColumn<int> pieceIndex = GeneratedColumn<int>(
+    'piece_index',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _sealedMeta = const VerificationMeta('sealed');
+  @override
+  late final GeneratedColumn<Uint8List> sealed = GeneratedColumn<Uint8List>(
+    'sealed',
+    aliasedName,
+    false,
+    type: DriftSqlType.blob,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _receivedAtMeta = const VerificationMeta(
+    'receivedAt',
+  );
+  @override
+  late final GeneratedColumn<int> receivedAt = GeneratedColumn<int>(
+    'received_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    conversationId,
+    pictureId,
+    pieceIndex,
+    sealed,
+    receivedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'picture_pieces';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<StoredPiece> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('picture_id')) {
+      context.handle(
+        _pictureIdMeta,
+        pictureId.isAcceptableOrUnknown(data['picture_id']!, _pictureIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pictureIdMeta);
+    }
+    if (data.containsKey('piece_index')) {
+      context.handle(
+        _pieceIndexMeta,
+        pieceIndex.isAcceptableOrUnknown(data['piece_index']!, _pieceIndexMeta),
+      );
+    }
+    if (data.containsKey('sealed')) {
+      context.handle(
+        _sealedMeta,
+        sealed.isAcceptableOrUnknown(data['sealed']!, _sealedMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sealedMeta);
+    }
+    if (data.containsKey('received_at')) {
+      context.handle(
+        _receivedAtMeta,
+        receivedAt.isAcceptableOrUnknown(data['received_at']!, _receivedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_receivedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  StoredPiece map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return StoredPiece(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      pictureId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}picture_id'],
+      )!,
+      pieceIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}piece_index'],
+      ),
+      sealed: attachedDatabase.typeMapping.read(
+        DriftSqlType.blob,
+        data['${effectivePrefix}sealed'],
+      )!,
+      receivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}received_at'],
+      )!,
+    );
+  }
+
+  @override
+  $StoredPiecesTable createAlias(String alias) {
+    return $StoredPiecesTable(attachedDatabase, alias);
+  }
+}
+
+class StoredPiece extends DataClass implements Insertable<StoredPiece> {
+  final int id;
+  final String conversationId;
+  final String pictureId;
+  final int? pieceIndex;
+  final Uint8List sealed;
+  final int receivedAt;
+  const StoredPiece({
+    required this.id,
+    required this.conversationId,
+    required this.pictureId,
+    this.pieceIndex,
+    required this.sealed,
+    required this.receivedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['picture_id'] = Variable<String>(pictureId);
+    if (!nullToAbsent || pieceIndex != null) {
+      map['piece_index'] = Variable<int>(pieceIndex);
+    }
+    map['sealed'] = Variable<Uint8List>(sealed);
+    map['received_at'] = Variable<int>(receivedAt);
+    return map;
+  }
+
+  StoredPiecesCompanion toCompanion(bool nullToAbsent) {
+    return StoredPiecesCompanion(
+      id: Value(id),
+      conversationId: Value(conversationId),
+      pictureId: Value(pictureId),
+      pieceIndex: pieceIndex == null && nullToAbsent
+          ? const Value.absent()
+          : Value(pieceIndex),
+      sealed: Value(sealed),
+      receivedAt: Value(receivedAt),
+    );
+  }
+
+  factory StoredPiece.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return StoredPiece(
+      id: serializer.fromJson<int>(json['id']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      pictureId: serializer.fromJson<String>(json['pictureId']),
+      pieceIndex: serializer.fromJson<int?>(json['pieceIndex']),
+      sealed: serializer.fromJson<Uint8List>(json['sealed']),
+      receivedAt: serializer.fromJson<int>(json['receivedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'pictureId': serializer.toJson<String>(pictureId),
+      'pieceIndex': serializer.toJson<int?>(pieceIndex),
+      'sealed': serializer.toJson<Uint8List>(sealed),
+      'receivedAt': serializer.toJson<int>(receivedAt),
+    };
+  }
+
+  StoredPiece copyWith({
+    int? id,
+    String? conversationId,
+    String? pictureId,
+    Value<int?> pieceIndex = const Value.absent(),
+    Uint8List? sealed,
+    int? receivedAt,
+  }) => StoredPiece(
+    id: id ?? this.id,
+    conversationId: conversationId ?? this.conversationId,
+    pictureId: pictureId ?? this.pictureId,
+    pieceIndex: pieceIndex.present ? pieceIndex.value : this.pieceIndex,
+    sealed: sealed ?? this.sealed,
+    receivedAt: receivedAt ?? this.receivedAt,
+  );
+  StoredPiece copyWithCompanion(StoredPiecesCompanion data) {
+    return StoredPiece(
+      id: data.id.present ? data.id.value : this.id,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      pictureId: data.pictureId.present ? data.pictureId.value : this.pictureId,
+      pieceIndex: data.pieceIndex.present
+          ? data.pieceIndex.value
+          : this.pieceIndex,
+      sealed: data.sealed.present ? data.sealed.value : this.sealed,
+      receivedAt: data.receivedAt.present
+          ? data.receivedAt.value
+          : this.receivedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('StoredPiece(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('pictureId: $pictureId, ')
+          ..write('pieceIndex: $pieceIndex, ')
+          ..write('sealed: $sealed, ')
+          ..write('receivedAt: $receivedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    conversationId,
+    pictureId,
+    pieceIndex,
+    $driftBlobEquality.hash(sealed),
+    receivedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is StoredPiece &&
+          other.id == this.id &&
+          other.conversationId == this.conversationId &&
+          other.pictureId == this.pictureId &&
+          other.pieceIndex == this.pieceIndex &&
+          $driftBlobEquality.equals(other.sealed, this.sealed) &&
+          other.receivedAt == this.receivedAt);
+}
+
+class StoredPiecesCompanion extends UpdateCompanion<StoredPiece> {
+  final Value<int> id;
+  final Value<String> conversationId;
+  final Value<String> pictureId;
+  final Value<int?> pieceIndex;
+  final Value<Uint8List> sealed;
+  final Value<int> receivedAt;
+  const StoredPiecesCompanion({
+    this.id = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.pictureId = const Value.absent(),
+    this.pieceIndex = const Value.absent(),
+    this.sealed = const Value.absent(),
+    this.receivedAt = const Value.absent(),
+  });
+  StoredPiecesCompanion.insert({
+    this.id = const Value.absent(),
+    required String conversationId,
+    required String pictureId,
+    this.pieceIndex = const Value.absent(),
+    required Uint8List sealed,
+    required int receivedAt,
+  }) : conversationId = Value(conversationId),
+       pictureId = Value(pictureId),
+       sealed = Value(sealed),
+       receivedAt = Value(receivedAt);
+  static Insertable<StoredPiece> custom({
+    Expression<int>? id,
+    Expression<String>? conversationId,
+    Expression<String>? pictureId,
+    Expression<int>? pieceIndex,
+    Expression<Uint8List>? sealed,
+    Expression<int>? receivedAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (pictureId != null) 'picture_id': pictureId,
+      if (pieceIndex != null) 'piece_index': pieceIndex,
+      if (sealed != null) 'sealed': sealed,
+      if (receivedAt != null) 'received_at': receivedAt,
+    });
+  }
+
+  StoredPiecesCompanion copyWith({
+    Value<int>? id,
+    Value<String>? conversationId,
+    Value<String>? pictureId,
+    Value<int?>? pieceIndex,
+    Value<Uint8List>? sealed,
+    Value<int>? receivedAt,
+  }) {
+    return StoredPiecesCompanion(
+      id: id ?? this.id,
+      conversationId: conversationId ?? this.conversationId,
+      pictureId: pictureId ?? this.pictureId,
+      pieceIndex: pieceIndex ?? this.pieceIndex,
+      sealed: sealed ?? this.sealed,
+      receivedAt: receivedAt ?? this.receivedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (pictureId.present) {
+      map['picture_id'] = Variable<String>(pictureId.value);
+    }
+    if (pieceIndex.present) {
+      map['piece_index'] = Variable<int>(pieceIndex.value);
+    }
+    if (sealed.present) {
+      map['sealed'] = Variable<Uint8List>(sealed.value);
+    }
+    if (receivedAt.present) {
+      map['received_at'] = Variable<int>(receivedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('StoredPiecesCompanion(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('pictureId: $pictureId, ')
+          ..write('pieceIndex: $pieceIndex, ')
+          ..write('sealed: $sealed, ')
+          ..write('receivedAt: $receivedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -8272,6 +9526,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $UnsentInvitesTable unsentInvites = $UnsentInvitesTable(this);
   late final $ChatStatesTable chatStates = $ChatStatesTable(this);
   late final $ContactSignsTable contactSigns = $ContactSignsTable(this);
+  late final $PicturesTable pictures = $PicturesTable(this);
+  late final $StoredPiecesTable storedPieces = $StoredPiecesTable(this);
   late final Index idxMessagesConvMessageId = Index(
     'idx_messages_conv_message_id',
     'CREATE UNIQUE INDEX idx_messages_conv_message_id ON messages (conversation_id, message_id)',
@@ -8283,6 +9539,10 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final Index idxMessagesStatus = Index(
     'idx_messages_status',
     'CREATE INDEX idx_messages_status ON messages (status)',
+  );
+  late final Index idxPicturePiecesPicture = Index(
+    'idx_picture_pieces_picture',
+    'CREATE INDEX idx_picture_pieces_picture ON picture_pieces (conversation_id, picture_id)',
   );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
@@ -8307,9 +9567,12 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     unsentInvites,
     chatStates,
     contactSigns,
+    pictures,
+    storedPieces,
     idxMessagesConvMessageId,
     idxMessagesConversationId,
     idxMessagesStatus,
+    idxPicturePiecesPicture,
   ];
 }
 
@@ -13457,6 +14720,616 @@ typedef $$ContactSignsTableProcessedTableManager =
       ContactSignRow,
       PrefetchHooks Function()
     >;
+typedef $$PicturesTableCreateCompanionBuilder =
+    PicturesCompanion Function({
+      required String conversationId,
+      required String id,
+      required bool outgoing,
+      required String messageId,
+      Value<Uint8List?> key,
+      required int size,
+      required int pieceCount,
+      required int pieceSize,
+      required Uint8List sha256,
+      required int state,
+      required Uint8List pieces,
+      required int lastAt,
+      Value<int> step,
+      required int createdAt,
+      Value<bool> tell,
+      Value<int> rowid,
+    });
+typedef $$PicturesTableUpdateCompanionBuilder =
+    PicturesCompanion Function({
+      Value<String> conversationId,
+      Value<String> id,
+      Value<bool> outgoing,
+      Value<String> messageId,
+      Value<Uint8List?> key,
+      Value<int> size,
+      Value<int> pieceCount,
+      Value<int> pieceSize,
+      Value<Uint8List> sha256,
+      Value<int> state,
+      Value<Uint8List> pieces,
+      Value<int> lastAt,
+      Value<int> step,
+      Value<int> createdAt,
+      Value<bool> tell,
+      Value<int> rowid,
+    });
+
+class $$PicturesTableFilterComposer
+    extends Composer<_$AppDatabase, $PicturesTable> {
+  $$PicturesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get outgoing => $composableBuilder(
+    column: $table.outgoing,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get key => $composableBuilder(
+    column: $table.key,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get size => $composableBuilder(
+    column: $table.size,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pieceCount => $composableBuilder(
+    column: $table.pieceCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pieceSize => $composableBuilder(
+    column: $table.pieceSize,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get sha256 => $composableBuilder(
+    column: $table.sha256,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get pieces => $composableBuilder(
+    column: $table.pieces,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastAt => $composableBuilder(
+    column: $table.lastAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get step => $composableBuilder(
+    column: $table.step,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get tell => $composableBuilder(
+    column: $table.tell,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PicturesTableOrderingComposer
+    extends Composer<_$AppDatabase, $PicturesTable> {
+  $$PicturesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get outgoing => $composableBuilder(
+    column: $table.outgoing,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get key => $composableBuilder(
+    column: $table.key,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get size => $composableBuilder(
+    column: $table.size,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pieceCount => $composableBuilder(
+    column: $table.pieceCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pieceSize => $composableBuilder(
+    column: $table.pieceSize,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get sha256 => $composableBuilder(
+    column: $table.sha256,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get pieces => $composableBuilder(
+    column: $table.pieces,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastAt => $composableBuilder(
+    column: $table.lastAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get step => $composableBuilder(
+    column: $table.step,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get tell => $composableBuilder(
+    column: $table.tell,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PicturesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PicturesTable> {
+  $$PicturesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<bool> get outgoing =>
+      $composableBuilder(column: $table.outgoing, builder: (column) => column);
+
+  GeneratedColumn<String> get messageId =>
+      $composableBuilder(column: $table.messageId, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get key =>
+      $composableBuilder(column: $table.key, builder: (column) => column);
+
+  GeneratedColumn<int> get size =>
+      $composableBuilder(column: $table.size, builder: (column) => column);
+
+  GeneratedColumn<int> get pieceCount => $composableBuilder(
+    column: $table.pieceCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get pieceSize =>
+      $composableBuilder(column: $table.pieceSize, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get sha256 =>
+      $composableBuilder(column: $table.sha256, builder: (column) => column);
+
+  GeneratedColumn<int> get state =>
+      $composableBuilder(column: $table.state, builder: (column) => column);
+
+  GeneratedColumn<Uint8List> get pieces =>
+      $composableBuilder(column: $table.pieces, builder: (column) => column);
+
+  GeneratedColumn<int> get lastAt =>
+      $composableBuilder(column: $table.lastAt, builder: (column) => column);
+
+  GeneratedColumn<int> get step =>
+      $composableBuilder(column: $table.step, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get tell =>
+      $composableBuilder(column: $table.tell, builder: (column) => column);
+}
+
+class $$PicturesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PicturesTable,
+          PictureRow,
+          $$PicturesTableFilterComposer,
+          $$PicturesTableOrderingComposer,
+          $$PicturesTableAnnotationComposer,
+          $$PicturesTableCreateCompanionBuilder,
+          $$PicturesTableUpdateCompanionBuilder,
+          (
+            PictureRow,
+            BaseReferences<_$AppDatabase, $PicturesTable, PictureRow>,
+          ),
+          PictureRow,
+          PrefetchHooks Function()
+        > {
+  $$PicturesTableTableManager(_$AppDatabase db, $PicturesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PicturesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PicturesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PicturesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> conversationId = const Value.absent(),
+                Value<String> id = const Value.absent(),
+                Value<bool> outgoing = const Value.absent(),
+                Value<String> messageId = const Value.absent(),
+                Value<Uint8List?> key = const Value.absent(),
+                Value<int> size = const Value.absent(),
+                Value<int> pieceCount = const Value.absent(),
+                Value<int> pieceSize = const Value.absent(),
+                Value<Uint8List> sha256 = const Value.absent(),
+                Value<int> state = const Value.absent(),
+                Value<Uint8List> pieces = const Value.absent(),
+                Value<int> lastAt = const Value.absent(),
+                Value<int> step = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<bool> tell = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PicturesCompanion(
+                conversationId: conversationId,
+                id: id,
+                outgoing: outgoing,
+                messageId: messageId,
+                key: key,
+                size: size,
+                pieceCount: pieceCount,
+                pieceSize: pieceSize,
+                sha256: sha256,
+                state: state,
+                pieces: pieces,
+                lastAt: lastAt,
+                step: step,
+                createdAt: createdAt,
+                tell: tell,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String conversationId,
+                required String id,
+                required bool outgoing,
+                required String messageId,
+                Value<Uint8List?> key = const Value.absent(),
+                required int size,
+                required int pieceCount,
+                required int pieceSize,
+                required Uint8List sha256,
+                required int state,
+                required Uint8List pieces,
+                required int lastAt,
+                Value<int> step = const Value.absent(),
+                required int createdAt,
+                Value<bool> tell = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PicturesCompanion.insert(
+                conversationId: conversationId,
+                id: id,
+                outgoing: outgoing,
+                messageId: messageId,
+                key: key,
+                size: size,
+                pieceCount: pieceCount,
+                pieceSize: pieceSize,
+                sha256: sha256,
+                state: state,
+                pieces: pieces,
+                lastAt: lastAt,
+                step: step,
+                createdAt: createdAt,
+                tell: tell,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PicturesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PicturesTable,
+      PictureRow,
+      $$PicturesTableFilterComposer,
+      $$PicturesTableOrderingComposer,
+      $$PicturesTableAnnotationComposer,
+      $$PicturesTableCreateCompanionBuilder,
+      $$PicturesTableUpdateCompanionBuilder,
+      (PictureRow, BaseReferences<_$AppDatabase, $PicturesTable, PictureRow>),
+      PictureRow,
+      PrefetchHooks Function()
+    >;
+typedef $$StoredPiecesTableCreateCompanionBuilder =
+    StoredPiecesCompanion Function({
+      Value<int> id,
+      required String conversationId,
+      required String pictureId,
+      Value<int?> pieceIndex,
+      required Uint8List sealed,
+      required int receivedAt,
+    });
+typedef $$StoredPiecesTableUpdateCompanionBuilder =
+    StoredPiecesCompanion Function({
+      Value<int> id,
+      Value<String> conversationId,
+      Value<String> pictureId,
+      Value<int?> pieceIndex,
+      Value<Uint8List> sealed,
+      Value<int> receivedAt,
+    });
+
+class $$StoredPiecesTableFilterComposer
+    extends Composer<_$AppDatabase, $StoredPiecesTable> {
+  $$StoredPiecesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get pictureId => $composableBuilder(
+    column: $table.pictureId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pieceIndex => $composableBuilder(
+    column: $table.pieceIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<Uint8List> get sealed => $composableBuilder(
+    column: $table.sealed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$StoredPiecesTableOrderingComposer
+    extends Composer<_$AppDatabase, $StoredPiecesTable> {
+  $$StoredPiecesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get pictureId => $composableBuilder(
+    column: $table.pictureId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pieceIndex => $composableBuilder(
+    column: $table.pieceIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<Uint8List> get sealed => $composableBuilder(
+    column: $table.sealed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$StoredPiecesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $StoredPiecesTable> {
+  $$StoredPiecesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get pictureId =>
+      $composableBuilder(column: $table.pictureId, builder: (column) => column);
+
+  GeneratedColumn<int> get pieceIndex => $composableBuilder(
+    column: $table.pieceIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<Uint8List> get sealed =>
+      $composableBuilder(column: $table.sealed, builder: (column) => column);
+
+  GeneratedColumn<int> get receivedAt => $composableBuilder(
+    column: $table.receivedAt,
+    builder: (column) => column,
+  );
+}
+
+class $$StoredPiecesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $StoredPiecesTable,
+          StoredPiece,
+          $$StoredPiecesTableFilterComposer,
+          $$StoredPiecesTableOrderingComposer,
+          $$StoredPiecesTableAnnotationComposer,
+          $$StoredPiecesTableCreateCompanionBuilder,
+          $$StoredPiecesTableUpdateCompanionBuilder,
+          (
+            StoredPiece,
+            BaseReferences<_$AppDatabase, $StoredPiecesTable, StoredPiece>,
+          ),
+          StoredPiece,
+          PrefetchHooks Function()
+        > {
+  $$StoredPiecesTableTableManager(_$AppDatabase db, $StoredPiecesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$StoredPiecesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$StoredPiecesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$StoredPiecesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<String> pictureId = const Value.absent(),
+                Value<int?> pieceIndex = const Value.absent(),
+                Value<Uint8List> sealed = const Value.absent(),
+                Value<int> receivedAt = const Value.absent(),
+              }) => StoredPiecesCompanion(
+                id: id,
+                conversationId: conversationId,
+                pictureId: pictureId,
+                pieceIndex: pieceIndex,
+                sealed: sealed,
+                receivedAt: receivedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String conversationId,
+                required String pictureId,
+                Value<int?> pieceIndex = const Value.absent(),
+                required Uint8List sealed,
+                required int receivedAt,
+              }) => StoredPiecesCompanion.insert(
+                id: id,
+                conversationId: conversationId,
+                pictureId: pictureId,
+                pieceIndex: pieceIndex,
+                sealed: sealed,
+                receivedAt: receivedAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$StoredPiecesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $StoredPiecesTable,
+      StoredPiece,
+      $$StoredPiecesTableFilterComposer,
+      $$StoredPiecesTableOrderingComposer,
+      $$StoredPiecesTableAnnotationComposer,
+      $$StoredPiecesTableCreateCompanionBuilder,
+      $$StoredPiecesTableUpdateCompanionBuilder,
+      (
+        StoredPiece,
+        BaseReferences<_$AppDatabase, $StoredPiecesTable, StoredPiece>,
+      ),
+      StoredPiece,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -13497,4 +15370,8 @@ class $AppDatabaseManager {
       $$ChatStatesTableTableManager(_db, _db.chatStates);
   $$ContactSignsTableTableManager get contactSigns =>
       $$ContactSignsTableTableManager(_db, _db.contactSigns);
+  $$PicturesTableTableManager get pictures =>
+      $$PicturesTableTableManager(_db, _db.pictures);
+  $$StoredPiecesTableTableManager get storedPieces =>
+      $$StoredPiecesTableTableManager(_db, _db.storedPieces);
 }

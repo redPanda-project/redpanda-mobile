@@ -20,7 +20,7 @@ class ChatStateRepository {
       'WHERE m.conversation_id = c.cid '
       'AND m.id > COALESCE(s.read_up_to, 0) '
       'AND m.direction = ${MessageDirection.incoming} '
-      'AND m.type = ${MessageType.text}) AS unread '
+      'AND m.type ${MessageType.fromPersonSql}) AS unread '
       'FROM (SELECT uuid AS cid FROM channels '
       'UNION SELECT group_id FROM group_channels) c '
       'LEFT JOIN chat_states s ON s.conversation_id = c.cid';

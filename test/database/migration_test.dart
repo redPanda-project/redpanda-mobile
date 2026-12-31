@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 28', () {
-      expect(db.schemaVersion, equals(28));
+    test('schema version is 29', () {
+      expect(db.schemaVersion, equals(29));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -819,6 +819,25 @@ void main() {
     expect(
       {for (final row in rows) row.id: row.readState},
       {1: 3, 2: 0, 3: 0, 4: 3, 5: 0},
+    );
+  });
+
+  // Pictures since schema 29.
+  test('v28: the picture tables and the index come, empty', () async {
+    final db = createTestDatabaseAtVersion(28, ddlForSchemaVersion(28));
+    addTearDown(db.close);
+
+    expect(await db.select(db.pictures).get(), isEmpty);
+    expect(await db.select(db.storedPieces).get(), isEmpty);
+    final index = await db
+        .customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'index' "
+          "AND tbl_name = 'picture_pieces'",
+        )
+        .get();
+    expect(
+      index.map((r) => r.read<String>('name')),
+      contains('idx_picture_pieces_picture'),
     );
   });
 

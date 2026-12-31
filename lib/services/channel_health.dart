@@ -158,7 +158,7 @@ final conversationStatsProvider =
       return (db.select(db.messages)..where(
             (t) =>
                 t.conversationId.equals(conversationId) &
-                t.type.equals(MessageType.text),
+                t.type.isIn([MessageType.text, MessageType.picture]),
           ))
           .watch()
           .map(

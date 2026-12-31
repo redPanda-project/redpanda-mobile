@@ -1,6 +1,7 @@
 import 'package:flutter/semantics.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -150,6 +151,26 @@ void main() {
       findsOneWidget,
     );
     await unmount(tester);
+  });
+
+  testWidgets('a picture message says Photo, with its caption', (tester) async {
+    final picture = ShownPicture(
+      key: Uint8List(32),
+      size: 1,
+      sha256: Uint8List(32),
+      place: MailboxPieces(id: Uint8List(16), count: 1, pieceSize: 256),
+    );
+    for (final (caption, line) in [('', 'Photo'), ('lake', 'Photo: lake')]) {
+      await pumpApp(tester);
+      await arrive(tester, [
+        NewMessage(
+          conversationId: hello.conversationId,
+          body: MessageBody(text: caption, picture: picture),
+        ),
+      ]);
+      expect(find.text(line), findsOneWidget);
+      await unmount(tester);
+    }
   });
 
   testWidgets('a group message shows the group and the sender', (tester) async {

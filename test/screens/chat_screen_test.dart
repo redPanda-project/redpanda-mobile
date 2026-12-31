@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hex/hex.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
@@ -291,6 +292,30 @@ void main() {
       expect(find.text('pending msg'), findsOneWidget);
       expect(find.text('Sending…'), findsOneWidget);
       expect(find.byIcon(Icons.access_time), findsNothing);
+
+      await unmount(tester);
+    });
+
+    testWidgets('a waiting picture message says so as a text does', (
+      tester,
+    ) async {
+      await db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: conversationUuid,
+              content: '',
+              timestamp: DateTime.now(),
+              status: MessageStatus.pending,
+              type: MessageType.picture,
+            ),
+          );
+
+      await tester.pumpWidget(app());
+      await tester.pump();
+
+      expect(find.text('Photo'), findsOneWidget);
+      expect(find.text('Sending…'), findsOneWidget);
 
       await unmount(tester);
     });
@@ -604,6 +629,33 @@ void main() {
       position.jumpTo(position.minScrollExtent + distance);
       await tester.pumpAndSettle();
     }
+
+    testWidgets('a new picture message is counted by the button', (
+      tester,
+    ) async {
+      await fill();
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+      await tester.pumpAndSettle();
+
+      await db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: conversationUuid,
+              content: '',
+              timestamp: DateTime.now(),
+              status: MessageStatus.received,
+              type: MessageType.picture,
+              direction: const Value(MessageDirection.incoming),
+            ),
+          );
+      await tester.pumpAndSettle();
+
+      expect(find.text('1'), findsOneWidget);
+      await unmount(tester);
+    });
 
     testWidgets('new messages do not move it and are counted; the button '
         'goes down', (tester) async {
