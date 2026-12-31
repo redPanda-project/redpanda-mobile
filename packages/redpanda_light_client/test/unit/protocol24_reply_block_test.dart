@@ -31,6 +31,8 @@ import 'package:redpanda_light_client/src/garlic/return_path24.dart';
 import 'package:redpanda_light_client/src/garlic/rgb_builder.dart';
 import 'package:redpanda_light_client/src/generated/client/reverse_garlic_block.pb.dart'
     as pb;
+import 'package:redpanda_light_client/src/generated/commands.pb.dart';
+import 'package:redpanda_light_client/src/generated/crypto.pb.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/models/key_pair.dart';
 import 'package:redpanda_light_client/src/models/node_id.dart';
@@ -102,6 +104,10 @@ class _World {
   late Socket24 socket;
   late final OHRegistration oh;
 
+  /// Every address the client has dialled, and what it has stored of nodes.
+  final Set<String> dialled = {};
+  final peers = InMemoryPeerRepository();
+
   static Future<_World> connect({
     int policy = 1,
     String? stored,
@@ -129,10 +135,14 @@ class _World {
         'publicKeys': [for (final key in await _rootKeys()) base64Encode(key)],
         'signedBaseline': base64Encode(_signed[1]!),
       }),
-      peerRepository: InMemoryPeerRepository(),
-      socketFactory: (host, port) async => '$host:$port' == _node
-          ? (dials++ == 0 ? world.socket : world.socket = dial())
-          : throw const SocketException('unreachable in this test'),
+      peerRepository: world.peers,
+      socketFactory: (host, port) async {
+        world.dialled.add('$host:$port');
+        if ('$host:$port' != _node) {
+          throw const SocketException('unreachable in this test');
+        }
+        return dials++ == 0 ? world.socket : world.socket = dial();
+      },
       now: world.time.clock,
       elapsed: () => world.time.now.difference(start),
       createTimer: world.time.create,
@@ -773,6 +783,62 @@ Future<void> main() async {
         () => world.client.submitForTesting(peer, Uint8List(1)),
         throwsStateError,
       );
+    });
+  });
+
+  group('a node a peer list names without an address', () {
+    test('relays once its bundle is fetched, and is never dialled', () async {
+      final world = await _World.connect();
+      final hidden = await Node24Identity.load(1);
+      List<Uint8List> requests() => [
+        for (final frame in world.socket.node.received)
+          if (frame.type == Command24.keyBundleRequest.byte) frame.body,
+      ];
+      expect(world.client.buildOwnRgbForTesting(_channel), isNull);
+
+      await world.socket.send(
+        Command24.sendPeerList.byte,
+        (SendPeerList()
+              ..peers.add(
+                PeerInfoProto()
+                  ..fingerprint = hidden.fingerprint.bytes
+                  ..bundleSeq = Int64(hidden.seq),
+              ))
+            .writeToBuffer(),
+      );
+      await pumpEventQueue();
+      await world.time.advance(const Duration(seconds: 2));
+      await waitFor(() => requests().isNotEmpty);
+      await world.socket.send(
+        Command24.keyBundleAnswer.byte,
+        KeyBundleAnswer(
+          fingerprint: hidden.fingerprint.bytes,
+          signedKeyBundle: hidden.signedBundle,
+        ).writeToBuffer(),
+      );
+      await waitFor(
+        () => world.client.hopBundles.containsKey(hidden.fingerprint),
+      );
+
+      final hiddenId = BundleHopSelector.nodeIdOf(hidden.fingerprint);
+      final hostId = BundleHopSelector.nodeIdOf(_identity.fingerprint);
+      // the own block passes it and ends at the host of the mailbox
+      final block = world.client.buildOwnRgbForTesting(_channel)!;
+      expect(block.hops.map((hop) => HEX.encode(hop.nodeId)), [
+        hiddenId,
+        hostId,
+      ]);
+      // a message to the partner goes through it, in a packet it can open
+      await world.send();
+      final hops = await _Hops.learn(world);
+      final inner = await hops.open(world.packets.single, [1]);
+      expect(inner.first, GarlicBuilder.cmdDeliverAcked);
+
+      // runs a connection check, which dials what is stored
+      world.client.onResume();
+      await pumpEventQueue(times: 50);
+      expect(world.dialled, {_node});
+      expect(world.peers.knownAddresses.toSet(), {_node});
     });
   });
 
