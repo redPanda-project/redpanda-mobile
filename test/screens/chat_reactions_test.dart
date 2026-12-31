@@ -441,6 +441,40 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('a view with no room, the oldest message cut: no error', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(640, 360)
+      ..devicePixelRatio = 1
+      // The status bar; the bar below it leaves the list nothing.
+      ..padding = const FakeViewPadding(top: 24)
+      ..viewInsets = const FakeViewPadding(bottom: 200);
+    addTearDown(tester.view.reset);
+    final long = List.filled(40, 'line').join('\n');
+    await add(long);
+    for (var i = 2; i <= 4; i++) {
+      await add('message $i');
+    }
+    await show(tester, scale: 2);
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    for (var i = 0; i < 30; i++) {
+      position.jumpTo(position.pixels + 20);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    final view = tester.getRect(find.byType(CustomScrollView));
+    expect(tester.getRect(find.text(long)).bottom, greaterThan(view.bottom));
+
+    await react(1, ReactionKind.heart);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    await unmount(tester);
+  });
+
   testWidgets('a read own message is read aloud with its time and reaction', (
     tester,
   ) async {

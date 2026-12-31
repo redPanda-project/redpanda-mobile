@@ -14,7 +14,7 @@ import 'package:redpanda/shared/app_theme.dart';
 const double _atNewest = 40;
 
 /// What the row of a bubble and of a group line is high at least.
-const double _leastBubble = 44, _leastLine = 25;
+const double _leastBubble = 36, _leastLine = 20;
 
 /// The messages of a chat, newest at the bottom, with a button back down.
 ///
@@ -318,7 +318,8 @@ class MessageListState extends State<MessageList> {
       final id = read.id;
       final next = widget.messages.indexWhere((m) => m.id == id) + 1;
       final room = position.viewportDimension - 8 - widget.topInset;
-      if (_fill(room, widget.messages, next, heights)) {
+      if (next < widget.messages.length &&
+          _fill(room, widget.messages, next, heights)) {
         older = widget.messages[next];
         bottom = top;
       }
