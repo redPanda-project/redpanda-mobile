@@ -207,7 +207,12 @@ class MessageListState extends State<MessageList> {
     super.dispose();
   }
 
+  /// While a jump is on its way the extents do not tell where the view is.
+  bool _jumping = false;
+  bool get jumping => _jumping;
+
   void _onScroll() {
+    if (_jumping) return;
     widget.onMoved();
     final atNewest = MessageList.isAtNewest(widget.controller);
     if (!atNewest && _anchor == null && widget.messages.isNotEmpty) {
@@ -316,17 +321,29 @@ class MessageListState extends State<MessageList> {
       _lines.clear();
       _anchor = (time: target.timestamp, id: target.id, maxId: maxId);
     });
+    _jumping = true;
     controller.jumpTo(0);
     // The sizes are known after the layout only.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !controller.hasClients) return;
+      if (!mounted || !controller.hasClients) {
+        _jumping = false;
+        return;
+      }
       _middle();
       // Only once, also after two jumps in one frame.
       controller
         ..removeListener(_onScroll)
         ..addListener(_onScroll);
-      _onScroll();
-      _afterFrame();
+      // Judged after the next layout only: until then the end below the
+      // target is a guess from the few bubbles built there.
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) {
+          _jumping = false;
+          if (!mounted || !controller.hasClients) return;
+          _onScroll();
+          _afterFrame();
+        })
+        ..ensureVisualUpdate();
     });
   }
 

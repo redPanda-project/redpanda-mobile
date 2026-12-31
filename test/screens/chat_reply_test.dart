@@ -3,9 +3,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:redpanda/router.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/repositories/chat_state_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/screens/chat/chat_composer.dart';
@@ -35,14 +38,30 @@ class _RecordingOutbox extends OutboxService {
   }
 }
 
+/// Fails to mark as read until told otherwise.
+class _Reads extends ChatStateRepository {
+  _Reads(super.db);
+
+  var failing = true;
+  final marked = <int?>[];
+
+  @override
+  Future<void> markRead(String conversationId, {int? upTo}) async {
+    if (failing) throw StateError('not yet');
+    marked.add(upTo);
+  }
+}
+
 void main() {
   late AppDatabase db;
   late FakeRedPandaClient client;
   late _RecordingOutbox outbox;
+  late _Reads reads;
   var rows = 0;
 
   setUp(() async {
     db = createTestDatabase();
+    reads = _Reads(db);
     client = FakeRedPandaClient();
     rows = 0;
     await db
@@ -98,12 +117,28 @@ void main() {
     WidgetTester tester, {
     String chat = 'mia',
     double scale = 1,
+    // With the app's router the chat marks as read what it shows.
+    bool routed = false,
   }) async {
+    final router = GoRouter(
+      initialLocation: '/chat/$chat',
+      routes: [
+        GoRoute(
+          path: '/chat/:id',
+          builder: (context, state) => ChatScreen(conversationId: chat),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           dbProvider.overrideWithValue(db),
           redPandaClientProvider.overrideWithValue(client),
+          if (routed) ...[
+            routerProvider.overrideWithValue(router),
+            chatStateRepositoryProvider.overrideWithValue(reads),
+          ],
           outboxServiceProvider.overrideWith(
             (ref) => outbox = _RecordingOutbox(
               ref.watch(messageRepositoryProvider),
@@ -112,14 +147,14 @@ void main() {
             ),
           ),
         ],
-        child: MaterialApp(
+        child: MaterialApp.router(
+          routerConfig: router,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(
               context,
             ).copyWith(textScaler: TextScaler.linear(scale)),
             child: child!,
           ),
-          home: ChatScreen(conversationId: chat),
         ),
       ),
     );
@@ -427,13 +462,54 @@ void main() {
 
     testWidgets('with the second newest stays at the bottom', (tester) async {
       await fill(39);
-      await show(tester);
+      await show(tester, routed: true);
       final before = tester.getTopLeft(bubble('asks'));
 
       await tapQuote(tester);
 
       expect(tester.getTopLeft(bubble('asks')), before);
       expect(jump, findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('with a long answer below short messages gets there and '
+        'marks nothing as read', (tester) async {
+      tester.view
+        ..physicalSize = const Size(390, 844)
+        ..devicePixelRatio = 1
+        ..padding = const FakeViewPadding(top: 24);
+      addTearDown(tester.view.reset);
+      for (var i = 1; i <= 20; i++) {
+        await add('line $i');
+      }
+      for (var i = 0; i < 5; i++) {
+        await add('b $i', mine: i.isEven);
+      }
+      await add('long${'\nmore' * 39}', replyTo: netId(20));
+      await show(tester, routed: true);
+      // Up to the top of the answer, where the quote is.
+      final header = tester.getBottomLeft(find.byType(ChatHeader)).dy;
+      final quote = find.byType(QuoteBox);
+      for (var i = 0; i < 40; i++) {
+        if (quote.evaluate().isNotEmpty &&
+            tester.getTopLeft(quote).dy > header + 10) {
+          break;
+        }
+        await tester.drag(list, const Offset(0, 60), warnIfMissed: false);
+        await tester.pumpAndSettle();
+      }
+
+      // Marking as read failed up to here, so it is still to do.
+      reads.failing = false;
+
+      await tapQuote(tester);
+
+      expectInView(tester, bubble('line 20'));
+      expect(jump, findsOneWidget);
+      expect(reads.marked, isEmpty);
+      await tester.tap(jump);
+      await tester.pumpAndSettle();
+      expect(reads.marked, isNotEmpty);
       await unmount(tester);
     });
 
