@@ -5,9 +5,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/resend_plan.dart' as resend;
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/repositories/picture_repository.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -197,7 +199,10 @@ class OutboxService {
   bool _disposed = false;
   final _attemptController = StreamController<DeliveryAttempt>.broadcast();
 
-  OutboxService(this._messages, this._client, this._groups);
+  /// The sent pictures: a picture message needs a place and its reference.
+  final PictureRepository? _pictures;
+
+  OutboxService(this._messages, this._client, this._groups, {this._pictures});
 
   /// Drops what is remembered about a removed conversation.
   void forgetConversation(String conversationId) {
@@ -834,8 +839,15 @@ class OutboxService {
         (m) => targets.contains(m) || recent.contains(m),
       );
     }
+    if (limited && !oneFree && (members ?? chain).any(bound.isOver)) {
+      return null;
+    }
+    // Without a place it stays as it is: not tried, nothing counted.
+    if (current.type == MessageType.picture &&
+        !(await _pictures?.claim(current, _messages.now()) ?? true)) {
+      return null;
+    }
     if (limited) {
-      if (!oneFree && (members ?? chain).any(bound.isOver)) return null;
       // A run under the bound has used its sign of life as well.
       onLimited?.call((members ?? chain).where(bound.isOver));
     }
@@ -963,7 +975,7 @@ class OutboxService {
       // at the receiver.
       await _client.sendMessage(
         msg.conversationId,
-        messageBodyOf(msg),
+        messageBodyOf(msg, picture: await _pictures?.referenceOf(msg)),
         messageId: msg.messageId,
         sentAtMs: msg.timestamp.millisecondsSinceEpoch,
         onlyMemberIds: members,
@@ -1252,6 +1264,7 @@ final outboxServiceProvider = Provider<OutboxService>((ref) {
     ref.watch(messageRepositoryProvider),
     ref.watch(redPandaClientProvider),
     ref.watch(groupRepositoryProvider),
+    pictures: PictureRepository(ref.watch(dbProvider)),
   );
   // The timer, the connection subscription and the attempt stream outlive
   // nothing: when the scope goes, so do they.

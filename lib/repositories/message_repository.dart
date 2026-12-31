@@ -21,7 +21,8 @@ export 'package:redpanda/domain/message_lifecycle.dart'
 export 'package:redpanda/domain/message_direction.dart' show MessageDirection;
 
 /// The body a stored row holds.
-MessageBody messageBodyOf(Message row) => MessageBody(text: row.content);
+MessageBody messageBodyOf(Message row, {PictureReference? picture}) =>
+    MessageBody(text: row.content, picture: picture);
 
 /// The columns a body is stored in.
 ({int type, String content}) _bodyColumns(MessageBody body) => (

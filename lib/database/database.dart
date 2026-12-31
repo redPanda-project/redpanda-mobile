@@ -220,7 +220,18 @@ class Pictures extends Table {
   // Connected time a due question has waited for the own mailboxes.
   IntColumn get waited => integer().withDefault(const Constant(0))();
   // Counts the reports about the pictures of the chat.
+  // Received: counts the reports about the pictures of the chat. Sent: the
+  // rounds asked for.
   IntColumn get turn => integer().withDefault(const Constant(0))();
+  // Sent pictures only: pieces deposited, in all and since the chat's last
+  // progress; the fewest pieces reported missing; whether one piece may go
+  // beyond the bound of the chat; the nudges since the last round.
+  IntColumn get sent => integer().withDefault(const Constant(0))();
+  IntColumn get stalled => integer().withDefault(const Constant(0))();
+  IntColumn get fewest => integer().withDefault(const Constant(0))();
+  BoolColumn get single => boolean().withDefault(const Constant(false))();
+  IntColumn get nudges => integer().withDefault(const Constant(0))();
+  IntColumn get nudgedAt => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {conversationId, id, outgoing};

@@ -124,6 +124,7 @@ class World {
 
   late MessageRepository messages;
   late PictureService service;
+  late OutboxService outbox;
   late MessageSyncService sync;
 
   DateTime get wall => base.add(time + skew);
@@ -168,10 +169,13 @@ class World {
     timers.clear();
     final repository = PictureRepository(db);
     messages = MessageRepository(db, now: () => wall);
+    final groups = GroupRepository(db);
+    outbox = OutboxService(messages, client, groups, pictures: repository);
     service = PictureService(
       client,
       repository,
       messages,
+      outbox,
       files: HookedFiles(
         onWrite: () async => onWrite?.call(),
         keep: () => PictureService.fileNames(repository),
@@ -186,14 +190,13 @@ class World {
       },
       sizeOf: (_) async => dimensions,
     );
-    final groups = GroupRepository(db);
     sync = MessageSyncService(
       client,
       messages,
       OutboundHandleRepository(db),
       db,
       groups,
-      OutboxService(messages, client, groups),
+      outbox,
       pictures: service,
     );
     service.start();

@@ -1,7 +1,11 @@
 import 'package:drift/drift.dart';
 import 'package:hex/hex.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
+import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// `Pictures.state` of a received picture.
 abstract final class PictureState {
@@ -17,6 +21,46 @@ abstract final class PictureState {
   /// Its reference needs a newer app, or cannot be used.
   static const int needsNewerApp = 4;
   static const int unusable = 5;
+}
+
+/// `Pictures.state` of a sent picture.
+abstract final class SendState {
+  /// Its message waits for one of the places.
+  static const int waiting = 0;
+  static const int sending = 1;
+  static const int complete = 2;
+  static const int failed = 3;
+
+  /// Not complete after 30 days; a report takes this back.
+  static const int expired = 4;
+}
+
+/// How many pictures of a chat are on their way at most.
+const int picturePlaces = 8;
+
+/// A message no attempt and no sign of life will send again.
+bool isFinallyFailed(Message message, DateTime now) =>
+    message.status == MessageStatus.failed && !isRevivable(message, now);
+
+/// The reference of the sent picture [row], which still has its key.
+ShownPicture pictureOf(PictureRow row) => ShownPicture(
+  key: row.key!,
+  size: row.size,
+  sha256: row.sha256,
+  place: MailboxPieces(
+    id: Uint8List.fromList(HEX.decode(row.id)),
+    count: row.pieceCount,
+    pieceSize: row.pieceSize,
+  ),
+);
+
+/// A bitmap with a bit set for each of [count] pieces.
+Uint8List allPieces(int count) {
+  final bitmap = Uint8List(PictureLimits.bitmapLength(count));
+  for (var i = 0; i < count; i++) {
+    bitmap[i >> 3] |= 1 << (i & 7);
+  }
+  return bitmap;
 }
 
 /// `Pictures.tell`.
@@ -64,9 +108,102 @@ class PictureRepository {
   Future<void> insert(PicturesCompanion row) =>
       _db.into(_db.pictures).insert(row);
 
-  Future<void> update(PictureRow row, PicturesCompanion values) => (_db.update(
-    _db.pictures,
-  )..where((t) => _is(t, row.conversationId, row.id))).write(values);
+  Future<void> update(PictureRow row, PicturesCompanion values) =>
+      (_db.update(_db.pictures)..where(
+            (t) =>
+                t.conversationId.equals(row.conversationId) &
+                t.id.equals(row.id) &
+                t.outgoing.equals(row.outgoing),
+          ))
+          .write(values);
+
+  /// The sent picture [id] of [chat].
+  Future<PictureRow?> outgoing(String chat, String id) =>
+      (_db.select(_db.pictures)..where(
+            (t) =>
+                t.conversationId.equals(chat) &
+                t.id.equals(id) &
+                t.outgoing.equals(true),
+          ))
+          .getSingleOrNull();
+
+  /// The sent pictures, of [chat] or of all, with their messages, the oldest
+  /// message first.
+  Future<List<(PictureRow, Message)>> sentPictures([String? chat]) async {
+    final p = _db.pictures;
+    final m = _db.messages;
+    final query = _db.select(p).join([
+      innerJoin(
+        m,
+        m.conversationId.equalsExp(p.conversationId) &
+            m.messageId.equalsExp(p.messageId),
+      ),
+    ])..where(p.outgoing.equals(true));
+    if (chat != null) query.where(p.conversationId.equals(chat));
+    query.orderBy([OrderingTerm.asc(m.id)]);
+    return [
+      for (final r in await query.get()) (r.readTable(p), r.readTable(m)),
+    ];
+  }
+
+  Future<PictureRow?> _ofMessage(Message message) =>
+      (_db.select(_db.pictures)..where(
+            (t) =>
+                t.conversationId.equals(message.conversationId) &
+                t.messageId.equals(message.messageId!) &
+                t.outgoing.equals(true),
+          ))
+          .getSingleOrNull();
+
+  /// The picture [message] carries, the same at every attempt.
+  Future<PictureReference?> referenceOf(Message message) async {
+    if (message.type != MessageType.picture) return null;
+    final row = await _ofMessage(message);
+    return row?.key == null ? null : pictureOf(row!);
+  }
+
+  /// Whether the picture message [message] may be sent now: its picture has
+  /// or takes a place. A failed one is put in line again.
+  Future<bool> claim(Message message, DateTime now) => transaction(() async {
+    final row = await _ofMessage(message);
+    if (row == null ||
+        row.state == SendState.sending ||
+        row.state == SendState.complete) {
+      return true;
+    }
+    if (row.state != SendState.waiting) {
+      await update(
+        row,
+        PicturesCompanion(
+          state: const Value(SendState.waiting),
+          pieces: Value(allPieces(row.pieceCount)),
+          createdAt: Value(now.millisecondsSinceEpoch),
+          sent: const Value(0),
+          step: const Value(0),
+          fewest: Value(row.pieceCount),
+          nudges: const Value(0),
+        ),
+      );
+    }
+    var before = 0;
+    for (final (other, its) in await sentPictures(message.conversationId)) {
+      if (other.state == SendState.sending && !isFinallyFailed(its, now) ||
+          other.state == SendState.waiting &&
+              its.status == MessageStatus.pending &&
+              its.id < message.id) {
+        before++;
+      }
+    }
+    if (before >= picturePlaces) return false;
+    await update(
+      row,
+      PicturesCompanion(
+        state: const Value(SendState.sending),
+        lastAt: Value(now.millisecondsSinceEpoch),
+      ),
+    );
+    return true;
+  });
 
   /// Received pictures with something left to do, oldest first.
   Future<List<PictureRow>> pending() =>
