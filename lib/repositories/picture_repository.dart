@@ -13,6 +13,21 @@ abstract final class PictureState {
 
   /// Not complete 30 days after its message.
   static const int expired = 3;
+
+  /// Its reference needs a newer app, or cannot be used.
+  static const int needsNewerApp = 4;
+  static const int unusable = 5;
+}
+
+/// `Pictures.tell`.
+abstract final class PictureTell {
+  static const int nothing = 0;
+
+  /// It has just finished.
+  static const int finished = 1;
+
+  /// A piece came for a finished one.
+  static const int again = 2;
 }
 
 /// Whether the bit of piece [index] is set.
@@ -59,9 +74,17 @@ class PictureRepository {
             ..where(
               (t) =>
                   t.outgoing.equals(false) &
-                  (t.state.equals(PictureState.open) | t.tell.equals(true)),
+                  (t.state.equals(PictureState.open) |
+                      t.tell.isBiggerThanValue(PictureTell.nothing)),
             )
             ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+          .get();
+
+  /// All received pictures of [chat].
+  Future<List<PictureRow>> allOf(String chat) =>
+      (_db.select(_db.pictures)..where(
+            (t) => t.conversationId.equals(chat) & t.outgoing.equals(false),
+          ))
           .get();
 
   /// The open received pictures of [chat], oldest first.
@@ -74,7 +97,7 @@ class PictureRepository {
   Future<void> finish(
     PictureRow row,
     int state, {
-    required bool tell,
+    required int tell,
     required int now,
   }) async {
     await update(
@@ -84,6 +107,7 @@ class PictureRepository {
         key: const Value(null),
         tell: Value(tell),
         lastAt: Value(now),
+        step: const Value(0),
       ),
     );
     await deletePieces(row.conversationId, row.id);

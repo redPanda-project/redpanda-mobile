@@ -35,15 +35,13 @@ class _Chat {
   /// The own mailboxes which said "nothing more", and when they were asked.
   final Map<String, int> drained = {};
 
-  /// Since when a question only waits for the mailboxes, on the monotonic
-  /// clock.
+  /// Up to when the waiting of a due question for the mailboxes is stored, on
+  /// the monotonic clock; null while none waits or nothing is connected.
   Duration? waiting;
 
   /// Nothing is sent before this, after a report which did not go.
   Duration? notBefore;
 
-  /// Which mailbox of the contact the next report takes.
-  int turn = 0;
   bool blocked = false;
 }
 
@@ -89,8 +87,13 @@ class PictureService {
   /// How long a question waits for the mailboxes to be read empty.
   static const Duration drainedWait = Duration(minutes: 10);
 
-  /// Between two answers to pieces of a finished picture.
-  static const Duration answerGap = Duration(minutes: 5);
+  /// Repeated answers are spaced per chat: the pause before each, growing.
+  static const List<Duration> answerGaps = [
+    Duration(minutes: 5),
+    Duration(hours: 1),
+    Duration(hours: 6),
+    Duration(days: 1),
+  ];
   static const Duration givenUpAfter = Duration(days: 30);
   static const Duration unknownKept = Duration(days: 7);
   static const Duration retrySend = Duration(minutes: 1);
@@ -143,20 +146,47 @@ class PictureService {
       final connected = status == ConnectionStatus.connected;
       if (connected == _connected) return;
       _connected = connected;
-      // The ten minutes are ten minutes of connection.
-      for (final chat in _chats.values) {
-        chat.waiting = null;
-      }
       if (connected) {
         advance();
       } else {
         _timer?.cancel();
+        _stopWaiting();
       }
     });
     advance();
   }
 
+  /// Stores the waiting up to now; the ten minutes are a sum of connected
+  /// time.
+  void _stopWaiting() {
+    final at = _elapsed();
+    // A pass asked for from now on runs after this.
+    _queued = false;
+    _pending = _pending.then((_) async {
+      try {
+        for (final MapEntry(key: chat, value: c) in _chats.entries.toList()) {
+          final since = c.waiting;
+          c.waiting = null;
+          if (since == null || at <= since) continue;
+          await _store.transaction(() async {
+            for (final row in await _store.openOf(chat)) {
+              await _store.update(
+                row,
+                PicturesCompanion(
+                  waited: Value(row.waited + (at - since).inMilliseconds),
+                ),
+              );
+            }
+          });
+        }
+      } catch (e) {
+        debugPrint('PictureService: waiting (${e.runtimeType})');
+      }
+    });
+  }
+
   Future<void> dispose() async {
+    if (_connected) _stopWaiting();
     _disposed = true;
     _timer?.cancel();
     await _connection?.cancel();
@@ -175,6 +205,10 @@ class PictureService {
         await _pass();
       } catch (e) {
         debugPrint('PictureService: pass (${e.runtimeType})');
+        _timer?.cancel();
+        if (_connected && !_disposed) {
+          _timer = _createTimer(retryJoin, advance);
+        }
       }
     });
   }
@@ -193,10 +227,12 @@ class PictureService {
       final now = _nowMs;
       final row = await _store.incoming(chat, id);
       if (row != null && row.state != PictureState.open) {
-        // The contact does not know yet that it is finished.
-        final since = now - row.lastAt;
-        if (!row.tell && (since < 0 || since >= answerGap.inMilliseconds)) {
-          await _store.update(row, const PicturesCompanion(tell: Value(true)));
+        // The contact may not know yet that it is finished.
+        if (row.tell == PictureTell.nothing) {
+          await _store.update(
+            row,
+            const PicturesCompanion(tell: Value(PictureTell.again)),
+          );
           kept = true;
         }
         return;
@@ -214,39 +250,87 @@ class PictureService {
     return kept ? () async => advance() : null;
   }
 
-  /// The reference of the message [messageId] was stored.
+  /// The reference of the message [messageId] was stored. Of a picture which
+  /// cannot be shown the row says why.
   Future<void> addReference(
     String chat,
     String messageId,
-    ShownPicture picture,
+    PictureReference reference,
   ) => _store.transaction(() async {
-    final id = PictureRepository.hex(picture.place.id);
-    // Of a second reference with a known id the first one stays; only its own
-    // pieces open for it.
-    if (await _store.incoming(chat, id) != null) return;
+    final bytes = switch (reference) {
+      ShownPicture(:final place) => place.id,
+      UnshownPicture(:final id) => id,
+    };
+    final id = bytes == null ? null : PictureRepository.hex(bytes);
+    final known = id == null ? null : await _store.incoming(chat, id);
     final now = _nowMs;
-    final open = await _store.openOf(chat);
-    for (final oldest in open.take(max(0, open.length - maxOpen + 1))) {
-      await _store.finish(oldest, PictureState.refused, tell: true, now: now);
+    // Of a second reference with a known id the first one stays; only its own
+    // pieces open for it. One which says something else is unusable.
+    if (known != null &&
+        reference is ShownPicture &&
+        _sameAs(known, reference)) {
+      return;
     }
+    final shown = known == null && reference is ShownPicture ? reference : null;
+    if (shown != null) await _makeRoom(chat, now);
+    // Without an id of its own the row is named after the message.
+    final own = known == null && id != null;
+    final rowId = own ? id : '$_noId$messageId';
+    if (own && shown == null) await _store.deletePieces(chat, rowId);
     await _store.insert(
       PicturesCompanion.insert(
         conversationId: chat,
-        id: id,
+        id: rowId,
         outgoing: false,
         messageId: messageId,
-        key: Value(picture.key),
-        size: picture.size,
-        pieceCount: picture.place.count,
-        pieceSize: picture.place.pieceSize,
-        sha256: picture.sha256,
-        state: PictureState.open,
-        pieces: Uint8List(PictureLimits.bitmapLength(picture.place.count)),
+        key: Value(shown?.key),
+        size: shown?.size ?? 0,
+        pieceCount: shown?.place.count ?? 0,
+        pieceSize: shown?.place.pieceSize ?? 0,
+        sha256: shown?.sha256 ?? Uint8List(0),
+        state: shown != null
+            ? PictureState.open
+            : reference is UnshownPicture &&
+                  reference.fault == PictureFault.needsNewerApp
+            ? PictureState.needsNewerApp
+            : PictureState.unusable,
+        pieces: Uint8List(PictureLimits.bitmapLength(shown?.place.count ?? 0)),
         lastAt: now,
         createdAt: now,
+        tell: Value(
+          own && shown == null ? PictureTell.finished : PictureTell.nothing,
+        ),
       ),
     );
   });
+
+  /// Before the id of a row which no piece and no report can name.
+  static const String _noId = 'msg:';
+
+  static bool _sameAs(PictureRow row, ShownPicture picture) =>
+      row.size == picture.size &&
+      row.pieceCount == picture.place.count &&
+      row.pieceSize == picture.place.pieceSize &&
+      listEquals(row.sha256, picture.sha256) &&
+      (row.key == null || listEquals(row.key, picture.key));
+
+  /// Gives up what is over the limit, those which lack pieces first, the
+  /// oldest of them first.
+  Future<void> _makeRoom(String chat, int now) async {
+    final open = await _store.openOf(chat);
+    final order = [
+      ...open.where((r) => !_allThere(r)),
+      ...open.where(_allThere),
+    ];
+    for (final row in order.take(max(0, open.length - maxOpen + 1))) {
+      await _store.finish(
+        row,
+        PictureState.refused,
+        tell: PictureTell.finished,
+        now: now,
+      );
+    }
+  }
 
   void drained(MailboxDrained update) {
     _chat(update.conversationId).drained[PictureRepository.hex(update.ohId)] =
@@ -260,7 +344,8 @@ class PictureService {
   /// returns the names of their files.
   Future<List<String>> deleteChat(String chat) async => [
     for (final row in await _store.deleteChat(chat))
-      PictureFiles.name(chat, row.id, outgoing: row.outgoing),
+      if (!row.id.startsWith(_noId))
+        PictureFiles.name(chat, row.id, outgoing: row.outgoing),
   ];
 
   /// After that transaction.
@@ -282,31 +367,51 @@ class PictureService {
     _timer?.cancel();
     await files.cleanUp();
     await _age();
-    for (final (row, piece) in await _store.unopened()) {
-      await _open(row, piece);
-    }
     Duration? next;
     void wake(Duration wait) {
       if (next == null || wait < next!) next = wait;
+    }
+
+    // A failure holds back neither the other pictures nor the other chats.
+    Future<void> guarded(Future<void> Function() action) async {
+      try {
+        await action();
+      } catch (e) {
+        debugPrint('PictureService: picture (${e.runtimeType})');
+        wake(retryJoin);
+      }
+    }
+
+    final unopened = <(String, String), (PictureRow, List<StoredPiece>)>{};
+    for (final (row, piece) in await _store.unopened()) {
+      (unopened[(row.conversationId, row.id)] ??= (row, [])).$2.add(piece);
+    }
+    for (final (row, pieces) in unopened.values) {
+      await guarded(() => _open(row, pieces));
     }
 
     for (final row in await _store.pending()) {
       if (row.state != PictureState.open || !_allThere(row)) continue;
       final key = (row.conversationId, row.id);
       final failed = _unwritten[key];
-      if (failed == null || failed.$1 <= _elapsed()) await _join(row);
+      if (failed == null || failed.$1 <= _elapsed()) {
+        await guarded(() => _join(row));
+      }
       final again = _unwritten[key];
       if (again != null) wake(again.$1 - _elapsed());
     }
 
-    if (!_connected || _disposed) return;
-    final chats = <String, List<PictureRow>>{};
-    for (final row in await _store.pending()) {
-      (chats[row.conversationId] ??= []).add(row);
-    }
-    for (final MapEntry(key: chat, value: rows) in chats.entries) {
-      final wait = await _report(chat, rows);
-      if (wait != null) wake(wait);
+    if (_connected && !_disposed) {
+      final chats = <String, List<PictureRow>>{};
+      for (final row in await _store.pending()) {
+        (chats[row.conversationId] ??= []).add(row);
+      }
+      for (final MapEntry(key: chat, value: rows) in chats.entries) {
+        await guarded(() async {
+          final wait = await _report(chat, rows);
+          if (wait != null) wake(wait);
+        });
+      }
     }
     if (next == null || !_connected || _disposed) return;
     _timer = _createTimer(next!.isNegative ? Duration.zero : next!, advance);
@@ -323,7 +428,12 @@ class PictureService {
         // The clock was set back: the 30 days start anew.
         await _store.update(row, PicturesCompanion(createdAt: Value(now)));
       } else if (now - row.createdAt >= givenUpAfter.inMilliseconds) {
-        await _store.finish(row, PictureState.expired, tell: false, now: now);
+        await _store.finish(
+          row,
+          PictureState.expired,
+          tell: PictureTell.nothing,
+          now: now,
+        );
       }
     }
   });
@@ -351,29 +461,43 @@ class PictureService {
     return true;
   }
 
-  /// A new piece is noted; anything else goes.
-  Future<void> _open(PictureRow of, StoredPiece piece) async {
-    final opened = await PicturePieces.open(
-      piece.sealed,
-      channelId: of.conversationId,
-      picture: _picture(of),
-    );
+  /// Notes the new pieces of one picture; anything else goes.
+  Future<void> _open(PictureRow of, List<StoredPiece> pieces) async {
+    final picture = _picture(of);
+    final opened = [
+      for (final piece in pieces)
+        (
+          piece.id,
+          await PicturePieces.open(
+            piece.sealed,
+            channelId: of.conversationId,
+            picture: picture,
+          ),
+        ),
+    ];
     await _store.transaction(() async {
       final row = await _store.incoming(of.conversationId, of.id);
       if (row == null || row.state != PictureState.open) return;
-      final index = opened?.index;
-      if (index == null || hasPiece(row.pieces, index)) {
-        return _store.deletePiece(piece.id);
+      final bitmap = Uint8List.fromList(row.pieces);
+      var fresh = false;
+      for (final (rowId, piece) in opened) {
+        final index = piece?.index;
+        if (index == null || hasPiece(bitmap, index)) {
+          await _store.deletePiece(rowId);
+          continue;
+        }
+        await _store.setIndex(rowId, index);
+        bitmap[index >> 3] |= 1 << (index & 7);
+        fresh = true;
       }
-      await _store.setIndex(piece.id, index);
+      if (!fresh) return;
       await _store.update(
         row,
         PicturesCompanion(
-          pieces: Value(
-            Uint8List.fromList(row.pieces)..[index >> 3] |= 1 << (index & 7),
-          ),
+          pieces: Value(bitmap),
           lastAt: Value(_nowMs),
           step: const Value(0),
+          waited: const Value(0),
         ),
       );
       _chat(row.conversationId).waiting = null;
@@ -404,7 +528,7 @@ class PictureService {
         await _store.finish(
           still!,
           PictureState.refused,
-          tell: true,
+          tell: PictureTell.finished,
           now: _nowMs,
         );
       });
@@ -436,7 +560,7 @@ class PictureService {
       await _store.finish(
         still!,
         PictureState.complete,
-        tell: true,
+        tell: PictureTell.finished,
         now: _nowMs,
       );
     });
@@ -460,14 +584,20 @@ class PictureService {
     if (c.blocked) return null;
     final finished = [
       for (final r in rows)
-        if (r.tell) r,
+        if (r.tell == PictureTell.finished) r,
+    ];
+    var repeated = [
+      for (final r in rows)
+        if (r.tell == PictureTell.again) r,
     ];
     var missing = [
       for (final r in rows)
         if (r.state == PictureState.open && !_allThere(r)) r,
     ];
     Duration? later;
-    if (missing.isNotEmpty) {
+    if (missing.isEmpty) {
+      c.waiting = null;
+    } else {
       final now = _nowMs;
       // Quiet since the newest deed; the freshest picture sets the pause.
       final last = missing.map((r) => r.lastAt).reduce(max);
@@ -475,9 +605,11 @@ class PictureService {
       final pause = pauses[min(step, pauses.length - 1)].inMilliseconds;
       var due = last + pause;
       if (last > now) due = 0;
+      var waited = missing.map((r) => r.waited).reduce(max);
       if (due > now) {
         later = Duration(milliseconds: due - now);
         c.waiting = null;
+        if (waited > 0) await _setWaited(missing, 0);
         missing = const [];
       } else {
         final own = await _store.ownMailboxes(chat, _now());
@@ -487,38 +619,74 @@ class PictureService {
               final asked = c.drained[id];
               return asked != null && asked >= due && asked <= now;
             });
-        final since = c.waiting ??= _elapsed();
-        if (!empty && _elapsed() - since < drainedWait) {
-          later = since + drainedWait - _elapsed();
+        final at = _elapsed();
+        final since = c.waiting;
+        if (since != null && at > since) {
+          waited += (at - since).inMilliseconds;
+          await _setWaited(missing, waited);
+        }
+        c.waiting = at;
+        final left = drainedWait - Duration(milliseconds: waited);
+        if (!empty && left > Duration.zero) {
+          later = left;
           missing = const [];
         }
       }
-    } else {
-      c.waiting = null;
     }
-    if (finished.isEmpty && missing.isEmpty) return later;
+    if (finished.isEmpty && repeated.isEmpty && missing.isEmpty) return later;
     final wait = c.notBefore;
     if (wait != null && wait > _elapsed()) return wait - _elapsed();
     c.notBefore = null;
 
-    final asked = [
-      ...finished,
-      ...missing,
-    ].take(PictureLimits.maxReportEntries).toList();
     final written = <(PictureRow, PicturesCompanion, PicturesCompanion)>[];
-    var counted = false;
+    var asked = <PictureRow>[];
+    var turn = 0;
     await _store.transaction(() async {
       if (!await _store.isContact(chat)) return;
       // Reports end where signs end, before the texts do.
-      if ((await _messages.resendBound(chat, [''])).isStopped('')) return;
+      final bound = await _messages.resendBound(chat, ['']);
+      if (bound.isStopped('')) return;
       final now = _nowMs;
+      final all = await _store.allOf(chat);
+      var level = 0;
+      if (repeated.isNotEmpty) {
+        var last = 0;
+        for (final row in all) {
+          if (row.state == PictureState.open) continue;
+          level = max(level, row.step);
+          last = max(last, row.lastAt);
+        }
+        final gap = answerGaps[min(level, answerGaps.length - 1)];
+        final since = now - last;
+        // Over the bound only first reports go.
+        if (bound.isOver('') || since >= 0 && since < gap.inMilliseconds) {
+          await _dropAnswers(repeated);
+          repeated = const [];
+        }
+      }
+      final due = [...finished, ...repeated, ...missing];
+      asked = due.take(PictureLimits.maxReportEntries).toList();
+      // What does not fit is not kept for a report of its own.
+      await _dropAnswers([
+        for (final row in repeated)
+          if (!asked.contains(row)) row,
+      ]);
+      if (asked.isEmpty) return;
+      turn = all.map((r) => r.turn).reduce(max);
       for (final row in asked) {
-        final done = row.state != PictureState.open;
+        final step = row.state == PictureState.open
+            ? row.step + 1
+            : row.tell == PictureTell.again
+            ? level + 1
+            : row.step;
         final after = PicturesCompanion(
-          tell: const Value(false),
+          tell: const Value(PictureTell.nothing),
           lastAt: Value(now),
-          step: Value(done ? row.step : row.step + 1),
+          step: Value(step),
+          waited: const Value(0),
+          turn: Value(turn + 1),
         );
+        // The turn only rises.
         final before = PicturesCompanion(
           tell: Value(row.tell),
           lastAt: Value(row.lastAt),
@@ -528,15 +696,30 @@ class PictureService {
         written.add((row, before, after));
       }
       await _messages.noteResend(chat, ['']);
-      counted = true;
     });
-    if (!counted) return later;
+    if (written.isEmpty) return later;
     c.waiting = null;
     final report = PictureReport([for (final row in asked) _status(row)]);
-    unawaited(_transmit(chat, c, report, c.turn++, written));
+    unawaited(_transmit(chat, c, report, turn, written));
     // Another pass sets the time of the next one.
     advance();
     return later;
+  }
+
+  Future<void> _setWaited(List<PictureRow> rows, int waited) =>
+      _store.transaction(() async {
+        for (final row in rows) {
+          await _store.update(row, PicturesCompanion(waited: Value(waited)));
+        }
+      });
+
+  Future<void> _dropAnswers(List<PictureRow> rows) async {
+    for (final row in rows) {
+      await _store.update(
+        row,
+        const PicturesCompanion(tell: Value(PictureTell.nothing)),
+      );
+    }
   }
 
   static PictureStatus _status(PictureRow row) {

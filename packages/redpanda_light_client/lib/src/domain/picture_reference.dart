@@ -3,7 +3,8 @@
 ///
 /// Both come from the chat partner. Reading them never throws: what cannot be
 /// used says why in its [PictureFault]. The version is read first, and of an
-/// unknown one nothing else. The constructors are for what is sent and throw
+/// unknown one nothing is used but the id of a reference, so that its sender
+/// can be told. The constructors are for what is sent and throw
 /// [ArgumentError] on values no reader would take.
 library;
 
@@ -94,7 +95,7 @@ sealed class PictureReference {
   factory PictureReference.fromProto(client_pb.Picture pb) {
     if (pb.version != PictureLimits.version ||
         pb.whichPlace() != client_pb.Picture_Place.mailbox) {
-      return const UnshownPicture(PictureFault.needsNewerApp);
+      return UnshownPicture(PictureFault.needsNewerApp, id: _idIn(pb));
     }
     final box = pb.mailbox;
     if (!MailboxPieces._fits(box.id, box.count, box.pieceSize) ||
@@ -105,7 +106,7 @@ sealed class PictureReference {
           box.count,
           box.pieceSize,
         )) {
-      return const UnshownPicture(PictureFault.unusable);
+      return UnshownPicture(PictureFault.unusable, id: _idIn(pb));
     }
     return ShownPicture(
       key: Uint8List.fromList(pb.key),
@@ -118,6 +119,12 @@ sealed class PictureReference {
       ),
     );
   }
+
+  static Uint8List? _idIn(client_pb.Picture pb) =>
+      pb.whichPlace() == client_pb.Picture_Place.mailbox &&
+          pb.mailbox.id.length == PictureLimits.idLength
+      ? Uint8List.fromList(pb.mailbox.id)
+      : null;
 
   /// Throws [StateError] for an [UnshownPicture]: it is never sent on.
   client_pb.Picture toProto();
@@ -198,7 +205,10 @@ final class ShownPicture extends PictureReference {
 final class UnshownPicture extends PictureReference {
   final PictureFault fault;
 
-  const UnshownPicture(this.fault);
+  /// The id of the picture, where it could be read.
+  final Uint8List? id;
+
+  const UnshownPicture(this.fault, {this.id});
 
   @override
   client_pb.Picture toProto() =>
@@ -206,10 +216,12 @@ final class UnshownPicture extends PictureReference {
 
   @override
   bool operator ==(Object other) =>
-      other is UnshownPicture && other.fault == fault;
+      other is UnshownPicture &&
+      other.fault == fault &&
+      _same(other.id ?? const [], id ?? const []);
 
   @override
-  int get hashCode => fault.hashCode;
+  int get hashCode => Object.hash(fault, Object.hashAll(id ?? const []));
 
   @override
   String toString() => 'UnshownPicture(${fault.name})';

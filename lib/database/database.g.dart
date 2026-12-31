@@ -8396,16 +8396,33 @@ class $PicturesTable extends Pictures
   );
   static const VerificationMeta _tellMeta = const VerificationMeta('tell');
   @override
-  late final GeneratedColumn<bool> tell = GeneratedColumn<bool>(
+  late final GeneratedColumn<int> tell = GeneratedColumn<int>(
     'tell',
     aliasedName,
     false,
-    type: DriftSqlType.bool,
+    type: DriftSqlType.int,
     requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'CHECK ("tell" IN (0, 1))',
-    ),
-    defaultValue: const Constant(false),
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _waitedMeta = const VerificationMeta('waited');
+  @override
+  late final GeneratedColumn<int> waited = GeneratedColumn<int>(
+    'waited',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _turnMeta = const VerificationMeta('turn');
+  @override
+  late final GeneratedColumn<int> turn = GeneratedColumn<int>(
+    'turn',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
   );
   @override
   List<GeneratedColumn> get $columns => [
@@ -8424,6 +8441,8 @@ class $PicturesTable extends Pictures
     step,
     createdAt,
     tell,
+    waited,
+    turn,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -8551,6 +8570,18 @@ class $PicturesTable extends Pictures
         tell.isAcceptableOrUnknown(data['tell']!, _tellMeta),
       );
     }
+    if (data.containsKey('waited')) {
+      context.handle(
+        _waitedMeta,
+        waited.isAcceptableOrUnknown(data['waited']!, _waitedMeta),
+      );
+    }
+    if (data.containsKey('turn')) {
+      context.handle(
+        _turnMeta,
+        turn.isAcceptableOrUnknown(data['turn']!, _turnMeta),
+      );
+    }
     return context;
   }
 
@@ -8617,8 +8648,16 @@ class $PicturesTable extends Pictures
         data['${effectivePrefix}created_at'],
       )!,
       tell: attachedDatabase.typeMapping.read(
-        DriftSqlType.bool,
+        DriftSqlType.int,
         data['${effectivePrefix}tell'],
+      )!,
+      waited: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}waited'],
+      )!,
+      turn: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}turn'],
       )!,
     );
   }
@@ -8644,7 +8683,9 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
   final int lastAt;
   final int step;
   final int createdAt;
-  final bool tell;
+  final int tell;
+  final int waited;
+  final int turn;
   const PictureRow({
     required this.conversationId,
     required this.id,
@@ -8661,6 +8702,8 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     required this.step,
     required this.createdAt,
     required this.tell,
+    required this.waited,
+    required this.turn,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -8681,7 +8724,9 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     map['last_at'] = Variable<int>(lastAt);
     map['step'] = Variable<int>(step);
     map['created_at'] = Variable<int>(createdAt);
-    map['tell'] = Variable<bool>(tell);
+    map['tell'] = Variable<int>(tell);
+    map['waited'] = Variable<int>(waited);
+    map['turn'] = Variable<int>(turn);
     return map;
   }
 
@@ -8702,6 +8747,8 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
       step: Value(step),
       createdAt: Value(createdAt),
       tell: Value(tell),
+      waited: Value(waited),
+      turn: Value(turn),
     );
   }
 
@@ -8725,7 +8772,9 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
       lastAt: serializer.fromJson<int>(json['lastAt']),
       step: serializer.fromJson<int>(json['step']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
-      tell: serializer.fromJson<bool>(json['tell']),
+      tell: serializer.fromJson<int>(json['tell']),
+      waited: serializer.fromJson<int>(json['waited']),
+      turn: serializer.fromJson<int>(json['turn']),
     );
   }
   @override
@@ -8746,7 +8795,9 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
       'lastAt': serializer.toJson<int>(lastAt),
       'step': serializer.toJson<int>(step),
       'createdAt': serializer.toJson<int>(createdAt),
-      'tell': serializer.toJson<bool>(tell),
+      'tell': serializer.toJson<int>(tell),
+      'waited': serializer.toJson<int>(waited),
+      'turn': serializer.toJson<int>(turn),
     };
   }
 
@@ -8765,7 +8816,9 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     int? lastAt,
     int? step,
     int? createdAt,
-    bool? tell,
+    int? tell,
+    int? waited,
+    int? turn,
   }) => PictureRow(
     conversationId: conversationId ?? this.conversationId,
     id: id ?? this.id,
@@ -8782,6 +8835,8 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     step: step ?? this.step,
     createdAt: createdAt ?? this.createdAt,
     tell: tell ?? this.tell,
+    waited: waited ?? this.waited,
+    turn: turn ?? this.turn,
   );
   PictureRow copyWithCompanion(PicturesCompanion data) {
     return PictureRow(
@@ -8804,6 +8859,8 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
       step: data.step.present ? data.step.value : this.step,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       tell: data.tell.present ? data.tell.value : this.tell,
+      waited: data.waited.present ? data.waited.value : this.waited,
+      turn: data.turn.present ? data.turn.value : this.turn,
     );
   }
 
@@ -8824,7 +8881,9 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
           ..write('lastAt: $lastAt, ')
           ..write('step: $step, ')
           ..write('createdAt: $createdAt, ')
-          ..write('tell: $tell')
+          ..write('tell: $tell, ')
+          ..write('waited: $waited, ')
+          ..write('turn: $turn')
           ..write(')'))
         .toString();
   }
@@ -8846,6 +8905,8 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
     step,
     createdAt,
     tell,
+    waited,
+    turn,
   );
   @override
   bool operator ==(Object other) =>
@@ -8865,7 +8926,9 @@ class PictureRow extends DataClass implements Insertable<PictureRow> {
           other.lastAt == this.lastAt &&
           other.step == this.step &&
           other.createdAt == this.createdAt &&
-          other.tell == this.tell);
+          other.tell == this.tell &&
+          other.waited == this.waited &&
+          other.turn == this.turn);
 }
 
 class PicturesCompanion extends UpdateCompanion<PictureRow> {
@@ -8883,7 +8946,9 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
   final Value<int> lastAt;
   final Value<int> step;
   final Value<int> createdAt;
-  final Value<bool> tell;
+  final Value<int> tell;
+  final Value<int> waited;
+  final Value<int> turn;
   final Value<int> rowid;
   const PicturesCompanion({
     this.conversationId = const Value.absent(),
@@ -8901,6 +8966,8 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
     this.step = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.tell = const Value.absent(),
+    this.waited = const Value.absent(),
+    this.turn = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   PicturesCompanion.insert({
@@ -8919,6 +8986,8 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
     this.step = const Value.absent(),
     required int createdAt,
     this.tell = const Value.absent(),
+    this.waited = const Value.absent(),
+    this.turn = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : conversationId = Value(conversationId),
        id = Value(id),
@@ -8947,7 +9016,9 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
     Expression<int>? lastAt,
     Expression<int>? step,
     Expression<int>? createdAt,
-    Expression<bool>? tell,
+    Expression<int>? tell,
+    Expression<int>? waited,
+    Expression<int>? turn,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -8966,6 +9037,8 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
       if (step != null) 'step': step,
       if (createdAt != null) 'created_at': createdAt,
       if (tell != null) 'tell': tell,
+      if (waited != null) 'waited': waited,
+      if (turn != null) 'turn': turn,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -8985,7 +9058,9 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
     Value<int>? lastAt,
     Value<int>? step,
     Value<int>? createdAt,
-    Value<bool>? tell,
+    Value<int>? tell,
+    Value<int>? waited,
+    Value<int>? turn,
     Value<int>? rowid,
   }) {
     return PicturesCompanion(
@@ -9004,6 +9079,8 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
       step: step ?? this.step,
       createdAt: createdAt ?? this.createdAt,
       tell: tell ?? this.tell,
+      waited: waited ?? this.waited,
+      turn: turn ?? this.turn,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -9054,7 +9131,13 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
       map['created_at'] = Variable<int>(createdAt.value);
     }
     if (tell.present) {
-      map['tell'] = Variable<bool>(tell.value);
+      map['tell'] = Variable<int>(tell.value);
+    }
+    if (waited.present) {
+      map['waited'] = Variable<int>(waited.value);
+    }
+    if (turn.present) {
+      map['turn'] = Variable<int>(turn.value);
     }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
@@ -9080,6 +9163,8 @@ class PicturesCompanion extends UpdateCompanion<PictureRow> {
           ..write('step: $step, ')
           ..write('createdAt: $createdAt, ')
           ..write('tell: $tell, ')
+          ..write('waited: $waited, ')
+          ..write('turn: $turn, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -14736,7 +14821,9 @@ typedef $$PicturesTableCreateCompanionBuilder =
       required int lastAt,
       Value<int> step,
       required int createdAt,
-      Value<bool> tell,
+      Value<int> tell,
+      Value<int> waited,
+      Value<int> turn,
       Value<int> rowid,
     });
 typedef $$PicturesTableUpdateCompanionBuilder =
@@ -14755,7 +14842,9 @@ typedef $$PicturesTableUpdateCompanionBuilder =
       Value<int> lastAt,
       Value<int> step,
       Value<int> createdAt,
-      Value<bool> tell,
+      Value<int> tell,
+      Value<int> waited,
+      Value<int> turn,
       Value<int> rowid,
     });
 
@@ -14838,8 +14927,18 @@ class $$PicturesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<bool> get tell => $composableBuilder(
+  ColumnFilters<int> get tell => $composableBuilder(
     column: $table.tell,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get waited => $composableBuilder(
+    column: $table.waited,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get turn => $composableBuilder(
+    column: $table.turn,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -14923,8 +15022,18 @@ class $$PicturesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<bool> get tell => $composableBuilder(
+  ColumnOrderings<int> get tell => $composableBuilder(
     column: $table.tell,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get waited => $composableBuilder(
+    column: $table.waited,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get turn => $composableBuilder(
+    column: $table.turn,
     builder: (column) => ColumnOrderings(column),
   );
 }
@@ -14984,8 +15093,14 @@ class $$PicturesTableAnnotationComposer
   GeneratedColumn<int> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
 
-  GeneratedColumn<bool> get tell =>
+  GeneratedColumn<int> get tell =>
       $composableBuilder(column: $table.tell, builder: (column) => column);
+
+  GeneratedColumn<int> get waited =>
+      $composableBuilder(column: $table.waited, builder: (column) => column);
+
+  GeneratedColumn<int> get turn =>
+      $composableBuilder(column: $table.turn, builder: (column) => column);
 }
 
 class $$PicturesTableTableManager
@@ -15033,7 +15148,9 @@ class $$PicturesTableTableManager
                 Value<int> lastAt = const Value.absent(),
                 Value<int> step = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
-                Value<bool> tell = const Value.absent(),
+                Value<int> tell = const Value.absent(),
+                Value<int> waited = const Value.absent(),
+                Value<int> turn = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PicturesCompanion(
                 conversationId: conversationId,
@@ -15051,6 +15168,8 @@ class $$PicturesTableTableManager
                 step: step,
                 createdAt: createdAt,
                 tell: tell,
+                waited: waited,
+                turn: turn,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -15069,7 +15188,9 @@ class $$PicturesTableTableManager
                 required int lastAt,
                 Value<int> step = const Value.absent(),
                 required int createdAt,
-                Value<bool> tell = const Value.absent(),
+                Value<int> tell = const Value.absent(),
+                Value<int> waited = const Value.absent(),
+                Value<int> turn = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PicturesCompanion.insert(
                 conversationId: conversationId,
@@ -15087,6 +15208,8 @@ class $$PicturesTableTableManager
                 step: step,
                 createdAt: createdAt,
                 tell: tell,
+                waited: waited,
+                turn: turn,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

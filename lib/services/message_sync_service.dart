@@ -558,8 +558,15 @@ class MessageSyncService {
       if (stored &&
           msg.senderMemberIdHex == null &&
           msg.id.isNotEmpty &&
-          picture is ShownPicture) {
-        await pictures?.addReference(conversationId, msg.id, picture);
+          picture != null) {
+        try {
+          // a savepoint of its own
+          await pictures?.addReference(conversationId, msg.id, picture);
+        } catch (e) {
+          // The message is kept, without its picture.
+          if (isStorageError(e)) rethrow;
+          debugPrint('MessageSyncService: picture left out (${e.runtimeType})');
+        }
       }
     });
     if (!stored) return null;

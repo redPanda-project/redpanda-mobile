@@ -131,6 +131,15 @@ void main() {
       expect(_fault(_proto()..clearPlace()), PictureFault.needsNewerApp);
     });
 
+    test('hands up the id of one it cannot show, where there is one', () {
+      Uint8List? id(client_pb.Picture pb) =>
+          (PictureReference.fromProto(pb) as UnshownPicture).id;
+      expect(id(_proto(version: 2)), Uint8List(16));
+      expect(id(_proto(size: 0, count: 0)), Uint8List(16));
+      expect(id(_proto(id: 15)), isNull);
+      expect(id(_proto(version: 2)..clearPlace()), isNull);
+    });
+
     test('nothing nonsensical can be made for sending', () {
       expect(
         () => MailboxPieces(id: Uint8List(16), count: 1, pieceSize: 100),

@@ -25,6 +25,19 @@ import 'test_database.dart';
 const chat = 'chat';
 final mailbox = List.filled(20, 7);
 
+/// Runs [onWrite] while a file is being written.
+class HookedFiles extends PictureFiles {
+  HookedFiles({required super.keep, super.support, required this.onWrite});
+
+  final Future<void> Function() onWrite;
+
+  @override
+  Future<void> write(String name, Uint8List bytes) async {
+    await onWrite();
+    await super.write(name, bytes);
+  }
+}
+
 class PictureClient extends FakeRedPandaClient {
   final status = StreamController<ConnectionStatus>.broadcast(sync: true);
   bool connected = true;
@@ -107,6 +120,8 @@ class World {
   /// What the header of a joined picture says.
   (int, int)? dimensions = (100, 100);
 
+  Future<void> Function()? onWrite;
+
   late MessageRepository messages;
   late PictureService service;
   late MessageSyncService sync;
@@ -116,16 +131,7 @@ class World {
   static Future<World> create() async {
     final support = await Directory.systemTemp.createTemp('pictures');
     final world = World._(support);
-    await world.db
-        .into(world.db.channels)
-        .insert(
-          ChannelsCompanion.insert(
-            conversationId: chat,
-            label: 'Ben',
-            encryptionKey: '00' * 32,
-            authPublicKey: '00' * 32,
-          ),
-        );
+    await world.addChat(chat);
     await world.db
         .into(world.db.outboundHandles)
         .insert(
@@ -146,6 +152,17 @@ class World {
     return world;
   }
 
+  Future<void> addChat(String id) => db
+      .into(db.channels)
+      .insert(
+        ChannelsCompanion.insert(
+          conversationId: id,
+          label: id,
+          encryptionKey: '00' * 32,
+          authPublicKey: '00' * 32,
+        ),
+      );
+
   Future<void> boot() async {
     _bootedAt = time;
     timers.clear();
@@ -155,7 +172,8 @@ class World {
       client,
       repository,
       messages,
-      files: PictureFiles(
+      files: HookedFiles(
+        onWrite: () async => onWrite?.call(),
         keep: () => PictureService.fileNames(repository),
         support: () async => support,
       ),
@@ -223,12 +241,17 @@ class World {
     await service.idle;
   }
 
-  Future<void> reference(Sent sent, {String? messageId}) async {
+  Future<void> reference(
+    Sent sent, {
+    String? messageId,
+    String to = chat,
+    PictureReference? picture,
+  }) async {
     await sync.handleIncomingMessage(
       DecryptedMessage(
         id: messageId ?? sent.messageId,
-        channelId: chat,
-        body: MessageBody(text: 'look', picture: sent.reference),
+        channelId: to,
+        body: MessageBody(text: 'look', picture: picture ?? sent.reference),
       ),
     );
     await service.idle;

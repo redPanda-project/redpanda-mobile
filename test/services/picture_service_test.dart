@@ -97,21 +97,51 @@ void main() {
   });
 
   test('without the word of a mailbox it asks after ten minutes of '
-      'connection', () async {
+      'connection, in as many parts as they come', () async {
     final w = await World.create();
     await w.reference(Sent(1));
 
-    await w.advance(const Duration(minutes: 5));
-    await w.connect(false);
-    await w.advance(const Duration(hours: 1));
-    expect(w.service.hasTimer, isFalse);
+    for (var part = 0; part < 3; part++) {
+      await w.advance(const Duration(minutes: 3));
+      await w.connect(false);
+      await w.advance(const Duration(hours: 1));
+      expect(w.service.hasTimer, isFalse);
+      await w.connect(true);
+    }
     expect(w.client.reports, isEmpty);
-    await w.connect(true);
-    await w.advance(const Duration(minutes: 9));
+    // 8 minutes 15 are waited.
+    await w.advance(const Duration(seconds: 104));
     expect(w.client.reports, isEmpty);
-    await w.advance(minute);
+    await w.advance(const Duration(seconds: 1));
 
     expect(w.client.reports, hasLength(1));
+  });
+
+  test('the waiting adds up over restarts', () async {
+    final w = await World.create();
+    await w.reference(Sent(1));
+
+    for (var run = 0; run < 3; run++) {
+      await w.advance(const Duration(minutes: 3));
+      await w.restart();
+    }
+    expect(w.client.reports, isEmpty);
+    await w.advance(const Duration(minutes: 2));
+
+    expect(w.client.reports, hasLength(1));
+  });
+
+  test('the mailboxes of the contact take turns over restarts', () async {
+    final w = await World.create();
+    await w.reference(Sent(1));
+
+    for (final pause in PictureService.pauses.take(3)) {
+      await w.restart();
+      await w.advance(pause);
+      await w.drain();
+    }
+
+    expect([for (final r in w.client.reports) r.$3], [0, 1, 2]);
   });
 
   test('the pauses grow, a new piece starts them anew, the mailboxes of the '
@@ -449,5 +479,173 @@ void main() {
 
     expect(w.client.confirmed.single.$2, isTrue);
     expect(await w.db.select(w.db.messages).get(), hasLength(1));
+  });
+  test('repeated answers are spaced per chat', () async {
+    final w = await World.create();
+    final both = [Sent(1), Sent(2)];
+    for (final sent in both) {
+      await w.reference(sent);
+      await w.pieces(sent, [0, 1, 2, 3]);
+    }
+
+    var turn = 0;
+    Future<void> answers(Duration gap) async {
+      final before = w.client.reports.length;
+      await w.advance(gap - const Duration(seconds: 1));
+      await w.pieces(both[turn++ % 2], [0]);
+      expect(w.client.reports, hasLength(before), reason: '$gap too early');
+      await w.advance(const Duration(seconds: 1));
+      await w.pieces(both[turn++ % 2], [0]);
+      expect(w.client.reports, hasLength(before + 1), reason: '$gap');
+    }
+
+    for (final gap in PictureService.answerGaps) {
+      await answers(gap);
+    }
+    await answers(const Duration(days: 1));
+  });
+
+  test(
+    'no repeated answer from 100 counted on, a first report still goes',
+    () async {
+      final w = await World.create();
+      final a = Sent(1);
+      await w.reference(a);
+      await w.pieces(a, [0, 1, 2, 3]);
+      for (var i = 1; i < 100; i++) {
+        await w.messages.noteResend(chat, ['']);
+      }
+      await w.advance(const Duration(days: 2));
+
+      await w.pieces(a, [0]);
+      expect(w.client.reports, hasLength(1));
+      expect(await w.resends, 100);
+
+      final b = Sent(2);
+      await w.reference(b);
+      await w.pieces(b, [0, 1, 2, 3]);
+      expect(w.client.reports, hasLength(2));
+    },
+  );
+
+  test(
+    'a picture which fails keeps a timer and holds back no other chat',
+    () async {
+      for (final failing in [
+        // completing the picture
+        'NEW.state = 1',
+        // counting its question
+        "NEW.conversation_id = 'chat' AND NEW.step > 0",
+      ]) {
+        final w = await World.create();
+        await w.addChat('other');
+        await w.db.customStatement(
+          'CREATE TRIGGER broken BEFORE UPDATE ON pictures WHEN $failing '
+          "BEGIN SELECT RAISE(ABORT, 'broken'); END",
+        );
+        final a = Sent(1);
+        await w.reference(a);
+        await w.reference(Sent(2), to: 'other');
+        if (failing == 'NEW.state = 1') await w.pieces(a, [0, 1, 2, 3]);
+
+        await w.advance(const Duration(minutes: 11));
+
+        expect(w.client.reports.map((r) => r.$1), contains('other'));
+        expect(w.service.hasTimer, isTrue, reason: failing);
+        await w.db.customStatement('DROP TRIGGER broken');
+        await w.advance(minute);
+        expect(w.client.reports.map((r) => r.$1), contains(chat));
+      }
+    },
+  );
+
+  test('a picture which cannot be stored leaves its message', () async {
+    final w = await World.create();
+    await w.db.customStatement(
+      'CREATE TRIGGER broken BEFORE INSERT ON pictures '
+      "BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    );
+
+    await w.reference(Sent(1));
+
+    final message = (await w.db.select(w.db.messages).get()).single;
+    expect(message.type, MessageType.picture);
+  });
+
+  test('a contact removed while the file is written leaves none', () async {
+    final w = await World.create();
+    final a = Sent(1);
+    await w.reference(a);
+    w.onWrite = () => w.sync.removeContact(chat);
+
+    await w.pieces(a, [0, 1, 2, 3]);
+
+    expect(await w.db.select(w.db.pictures).get(), isEmpty);
+    expect(await w.file(a).exists(), isFalse);
+  });
+
+  test('a picture which cannot be shown keeps why; with an id it is refused '
+      'once', () async {
+    for (final (fault, state) in [
+      (PictureFault.needsNewerApp, PictureState.needsNewerApp),
+      (PictureFault.unusable, PictureState.unusable),
+    ]) {
+      final w = await World.create();
+      final a = Sent(1);
+      await w.pieces(a, [0]);
+
+      await w.reference(
+        a,
+        picture: UnshownPicture(fault, id: a.reference.place.id),
+      );
+
+      expect((await w.row(a))!.state, state);
+      expect(await w.stored, 0);
+      expect(w.report.single.standing, PictureStanding.refused);
+      expect(w.report.single.id, a.reference.place.id);
+      await w.advance(const Duration(days: 2));
+      expect(w.client.reports, hasLength(1));
+
+      await w.reference(
+        a,
+        messageId: 'bb' * 16,
+        picture: UnshownPicture(fault),
+      );
+      final row = (await w.db.select(w.db.pictures).get()).last;
+      expect(row.messageId, 'bb' * 16);
+      expect(row.state, state);
+      expect(w.client.reports, hasLength(1));
+      await w.sync.removeContact(chat);
+    }
+  });
+
+  test('a second reference with other content is kept as unusable', () async {
+    final w = await World.create();
+    final a = Sent(1);
+    await w.reference(a);
+    await w.reference(a, messageId: 'cc' * 16);
+    await w.reference(Sent(1, length: 600), messageId: 'bb' * 16);
+
+    final rows = await w.db.select(w.db.pictures).get();
+    expect(
+      {for (final row in rows) row.messageId: row.state},
+      {a.messageId: PictureState.open, 'bb' * 16: PictureState.unusable},
+    );
+    expect(w.client.reports, isEmpty);
+  });
+
+  test('a picture which lacks nothing is not given up first', () async {
+    final w = await World.create();
+    // A file where the folder belongs: nothing can be written.
+    await File('${w.support.path}/pictures').create();
+    await w.reference(Sent(1));
+    await w.pieces(Sent(1), [0, 1, 2, 3]);
+    for (var i = 2; i <= 9; i++) {
+      await w.advance(const Duration(seconds: 1));
+      await w.reference(Sent(i));
+    }
+
+    expect((await w.row(Sent(1)))!.state, PictureState.open);
+    expect((await w.row(Sent(2)))!.state, PictureState.refused);
   });
 }

@@ -352,7 +352,8 @@ const _steps = <int, List<String>>{
         'sha256 BLOB NOT NULL, state INTEGER NOT NULL, pieces BLOB NOT NULL, '
         'last_at INTEGER NOT NULL, step INTEGER NOT NULL DEFAULT 0, '
         'created_at INTEGER NOT NULL, '
-        'tell INTEGER NOT NULL DEFAULT 0 CHECK (tell IN (0, 1)), '
+        'tell INTEGER NOT NULL DEFAULT 0, '
+        'waited INTEGER NOT NULL DEFAULT 0, turn INTEGER NOT NULL DEFAULT 0, '
         'PRIMARY KEY (conversation_id, id, outgoing))',
     'CREATE TABLE picture_pieces (id INTEGER NOT NULL PRIMARY KEY '
         'AUTOINCREMENT, conversation_id TEXT NOT NULL, '

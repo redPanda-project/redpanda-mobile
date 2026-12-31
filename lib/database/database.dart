@@ -215,8 +215,12 @@ class Pictures extends Table {
   IntColumn get lastAt => integer()();
   IntColumn get step => integer().withDefault(const Constant(0))();
   IntColumn get createdAt => integer()();
-  // The contact still has to hear that it is finished.
-  BoolColumn get tell => boolean().withDefault(const Constant(false))();
+  // What the contact still has to hear: PictureTell.
+  IntColumn get tell => integer().withDefault(const Constant(0))();
+  // Connected time a due question has waited for the own mailboxes.
+  IntColumn get waited => integer().withDefault(const Constant(0))();
+  // Counts the reports about the pictures of the chat.
+  IntColumn get turn => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {conversationId, id, outgoing};
