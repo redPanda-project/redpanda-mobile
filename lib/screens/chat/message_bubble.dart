@@ -1,11 +1,14 @@
 import 'dart:math' show max, min;
 
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/screens/chat/picture_box.dart' show pictureSide;
+import 'package:redpanda/screens/chat/reply.dart';
+import 'package:redpanda/screens/chat/swipe_to_reply.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
 /// The time of day as the phone writes it.
@@ -61,6 +64,13 @@ class MessageBubble extends StatelessWidget {
   final Widget? picture;
   final VoidCallback? onLongPress;
 
+  /// The message this one answers, and the way to it.
+  final Quote? quote;
+  final VoidCallback? onQuoteTap;
+
+  /// A swipe to the right; null where nothing can be answered.
+  final VoidCallback? onReply;
+
   const MessageBubble({
     super.key,
     required this.message,
@@ -74,6 +84,9 @@ class MessageBubble extends StatelessWidget {
     this.photoLost = false,
     this.picture,
     this.onLongPress,
+    this.quote,
+    this.onQuoteTap,
+    this.onReply,
   });
 
   /// What is said of an own message; also what tells runs apart.
@@ -119,7 +132,8 @@ class MessageBubble extends StatelessWidget {
         : message.content;
     final words = Text(
       text,
-      semanticsLabel: senderName == null || showName
+      // With a quote the name is said before that.
+      semanticsLabel: senderName == null || showName || quote != null
           ? null
           : '$senderName\n$text',
       style: TextStyle(
@@ -128,9 +142,21 @@ class MessageBubble extends StatelessWidget {
         color: isMine ? colors.onMine : colors.ink,
       ),
     );
-    return Align(
-      alignment: side,
-      child: MergeSemantics(
+    final quoted = quote == null
+        ? null
+        : QuoteBox(
+            quote: quote!,
+            color: isMine ? colors.onMine : colors.ink,
+            bar: isMine ? colors.onMine : colors.accent,
+            onTap: onQuoteTap,
+            sender: showName ? null : senderName,
+          );
+    Widget bubble = MergeSemantics(
+      child: Semantics(
+        customSemanticsActions: {
+          const CustomSemanticsAction(label: 'Go to quoted message'):
+              ?onQuoteTap,
+        },
         child: GestureDetector(
           onTap: onTap,
           onLongPress: onLongPress,
@@ -179,6 +205,13 @@ class MessageBubble extends StatelessWidget {
                                 fontWeight: FontWeight.w700,
                                 color: colors.warn,
                               ),
+                            ),
+                          if (quoted != null)
+                            Padding(
+                              padding: picture == null
+                                  ? const EdgeInsets.only(bottom: 6)
+                                  : const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                              child: quoted,
                             ),
                           if (picture == null)
                             words
@@ -242,5 +275,9 @@ class MessageBubble extends StatelessWidget {
         ),
       ),
     );
+    if (onReply != null) {
+      bubble = SwipeToReply(onReply: onReply!, child: bubble);
+    }
+    return Align(alignment: side, child: bubble);
   }
 }

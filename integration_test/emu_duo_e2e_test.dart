@@ -46,6 +46,7 @@ import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/screens/chat/message_bubble.dart';
+import 'package:redpanda/screens/chat/reply.dart';
 import 'package:redpanda/screens/contact/new_contact_screen.dart';
 import 'package:redpanda/screens/pairing/words_screen.dart';
 import 'package:redpanda/services/field_logging.dart';
@@ -74,6 +75,7 @@ const seedsRaw = String.fromEnvironment(
 /// Alice's code and Alice from the comparison of words.
 String get chatLabel => role == 'alice' ? 'Bob' : 'Alice';
 const s1Message = 'e2e-s1';
+const replyMessage = 'e2e-reply';
 const s2Count = 10;
 const s3Message = 'e2e-s3';
 const s4Message = 'e2e-s4';
@@ -724,6 +726,21 @@ Future<void> runAlice(WidgetTester tester) async {
   }
   log('S1 delivered');
 
+  // Bob answers it; here the quote shows what was answered.
+  await awaitChatMessage(
+    tester,
+    replyMessage,
+    timeout: const Duration(minutes: 5),
+  );
+  if (!await pumpUntilVisible(
+    tester,
+    find.descendant(of: find.byType(QuoteBox), matching: find.text(s1Message)),
+    timeout: const Duration(seconds: 30),
+    what: 'quote of the S1 message',
+  )) {
+    throw StateError('the reply does not quote');
+  }
+
   // Both have the chat open; then Bob leaves the app for a moment.
   await expectSign(tester, find.text('Online'));
   await expectSign(tester, readTicks);
@@ -940,6 +957,21 @@ Future<void> runBob(WidgetTester tester) async {
     s1Message,
     timeout: const Duration(minutes: 10),
   );
+
+  // Answer it, by the menu.
+  await tester.longPress(find.text(s1Message));
+  if (!await pumpUntilVisible(
+    tester,
+    find.text('Reply'),
+    timeout: const Duration(seconds: 30),
+    what: 'menu of the S1 message',
+  )) {
+    throw StateError('the menu did not open');
+  }
+  await pumpFor(tester, const Duration(seconds: 1));
+  await tester.tap(find.text('Reply'));
+  await pumpFor(tester, const Duration(seconds: 1));
+  await sendChatMessage(tester, replyMessage);
 
   await expectSign(tester, find.text('Online'));
   await kvPut('bob_online', '1');

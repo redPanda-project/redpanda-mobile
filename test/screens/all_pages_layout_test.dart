@@ -84,6 +84,7 @@ Future<void> _seed(AppDatabase db) async {
           status: MessageStatus.routed,
           type: 0,
           direction: const Value(MessageDirection.outgoing),
+          messageId: Value('ab' * 16),
         ),
       );
   for (final (id, member, role) in [
@@ -140,6 +141,14 @@ final _pages = <_Page>[
     [find.text('see you')],
     find.textContaining('Sent: '),
     find.textContaining('Sent: '),
+  ),
+  (
+    // Opened with a long press.
+    'message menu',
+    '/chat/mia',
+    [find.text('see you')],
+    find.text('Reply'),
+    find.text('Info'),
   ),
   (
     'words',
@@ -352,7 +361,9 @@ void main() {
           for (final target in taps) {
             await tester.ensureVisible(target.first);
             await settle();
-            await tester.tap(target.first);
+            await (name == 'message menu'
+                ? tester.longPress(target.first)
+                : tester.tap(target.first));
             await settle();
           }
           expect(here, findsWidgets);

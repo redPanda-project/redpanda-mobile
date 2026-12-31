@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -28,6 +28,8 @@ import 'package:redpanda/screens/chat/chat_header.dart';
 import 'package:redpanda/screens/chat/delivery_sheet.dart';
 import 'package:redpanda/screens/chat/message_bubble.dart';
 import 'package:redpanda/screens/chat/message_list.dart';
+import 'package:redpanda/screens/chat/message_menu.dart';
+import 'package:redpanda/screens/chat/reply.dart';
 import 'package:redpanda/screens/chat/share_qr_dialog.dart';
 import 'package:redpanda/screens/contact/change_name_dialog.dart';
 import 'package:redpanda/screens/contact/remove_contact_dialog.dart';
@@ -44,7 +46,7 @@ import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/page_on_top.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart'
-    show ConnectionStatus, MessageBody;
+    show ConnectionStatus, MessageBody, Reaction;
 
 /// The time the header of a chat counts its days from.
 final chatClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
@@ -102,6 +104,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// Whether a picture is shown in full, which covers the messages.
   bool _viewing = false;
+
+  /// The message the next one answers. Not stored: it goes with the page.
+  Message? _replyTo;
+
+  void _reply(Message? message) => setState(() => _replyTo = message);
 
   @override
   void initState() {
@@ -275,6 +282,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final jpeg = _picture.jpeg;
     if (jpeg != null) return _sendPicture(jpeg, content);
     if (content.isEmpty) return;
+    final replyTo = _replyTo?.messageId;
+    _reply(null);
     _messageController.clear();
     _draftTimer?.cancel();
     _draftDirty = false;
@@ -287,7 +296,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         .read(outboxServiceProvider)
         .enqueue(
           conversationId: widget.conversationId,
-          body: MessageBody(text: content),
+          body: MessageBody(text: content, replyTo: replyTo),
         );
   }
 
@@ -296,6 +305,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (captionTooLong(caption)) return;
     final pictures = ref.read(pictureServiceProvider);
     final typed = _messageController.text;
+    final reply = _replyTo;
+    _reply(null);
     _picture.drop();
     _messageController.clear();
     _draftTimer?.cancel();
@@ -303,7 +314,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     _storeDraft('');
     _list.currentState?.jumpToNewest();
     try {
-      await pictures.send(widget.conversationId, jpeg, caption);
+      await pictures.send(
+        widget.conversationId,
+        jpeg,
+        caption,
+        replyTo: reply?.messageId,
+      );
     } catch (e) {
       debugPrint('Sending the picture failed (${e.runtimeType})');
       if (!mounted) return _storeDraft(typed);
@@ -314,6 +330,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         since,
       ].where((t) => t.isNotEmpty).join(' ');
       _picture.putBack(jpeg);
+      // With its picture, unless something else is answered by now.
+      if (identical(_picture.jpeg, jpeg)) _reply(_replyTo ?? reply);
     }
   }
 
@@ -650,6 +668,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       };
     }
 
+    // What a quote can show: the messages of people in this chat.
+    final byNetworkId = {
+      for (final msg in messages)
+        if (MessageType.isFromPerson(msg.type) && msg.messageId != null)
+          msg.messageId!: msg,
+    };
+    Quote quoteOf(Message msg) => (
+      name: msg.direction == MessageDirection.outgoing
+          ? 'You'
+          : msg.senderMemberId != null
+          ? groupNames.of(msg.senderMemberId!)
+          : channel?.label ?? '',
+      text: msg.type == MessageType.picture ? 'Photo' : msg.content,
+    );
+    bool canAnswer(Message msg) =>
+        !isOut && Reaction.isMessageId(msg.messageId ?? '');
+
     void openInfo() => context.push('/groups/$id/info');
     final height = ChatHeader.heightFor(context, status);
     final above = MediaQuery.paddingOf(context).top + height;
@@ -695,33 +730,60 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ? OutNotice(groupOutText(left: left))
             : ListenableBuilder(
                 listenable: Listenable.merge([_picture, _messageController]),
-                builder: (context, _) => Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Shares the height only while there is something, so
-                    // that a long text alone keeps all of it.
-                    Flexible(
-                      flex: _picture.isEmpty ? 0 : 1,
-                      child: SingleChildScrollView(
-                        child: PicturePreview(
-                          draft: _picture,
-                          caption: _messageController,
+                builder: (context, _) => LayoutBuilder(
+                  builder: (context, constraints) {
+                    final reply = _replyTo;
+                    final only = reply == null && _picture.isEmpty;
+                    // One line of the field stays, whatever is above it.
+                    final line =
+                        MediaQuery.textScalerOf(context).scale(17) * 1.3;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          flex: only ? 0 : 1,
+                          child: SingleChildScrollView(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (reply != null)
+                                  ReplyPreview(
+                                    quote: quoteOf(reply),
+                                    onCancel: () => _reply(null),
+                                  ),
+                                PicturePreview(
+                                  draft: _picture,
+                                  caption: _messageController,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    Flexible(
-                      child: ChatComposer(
-                        controller: _messageController,
-                        onSend:
-                            _picture.preparing ||
-                                _picture.jpeg != null &&
-                                    captionTooLong(_messageController.text)
-                            ? null
-                            : _sendMessage,
-                        onPicture: oneToOne ? _choosePicture : null,
-                      ),
-                    ),
-                  ],
+                        // Laid out first, so it has what it needs and what is
+                        // above it scrolls in the rest.
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: only
+                                ? constraints.maxHeight
+                                : min(
+                                    constraints.maxHeight,
+                                    max(line + 26, constraints.maxHeight - 56),
+                                  ),
+                          ),
+                          child: ChatComposer(
+                            controller: _messageController,
+                            onSend:
+                                _picture.preparing ||
+                                    _picture.jpeg != null &&
+                                        captionTooLong(_messageController.text)
+                                ? null
+                                : _sendMessage,
+                            onPicture: oneToOne ? _choosePicture : null,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
       ),
@@ -794,6 +856,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     if (msg.content.isNotEmpty) msg.content,
                   ].join(', ');
                   final file = picture?.name;
+                  final row = messages[index];
+                  final answer = canAnswer(row) ? () => _reply(row) : null;
+                  final target = byNetworkId[row.replyTo];
                   return MessageBubble(
                     message: msg,
                     isMine: isMine,
@@ -818,7 +883,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     onTap: file == null
                         ? () => details(context)
                         : () => _viewPicture(file, label, details),
-                    onLongPress: file == null ? null : () => details(context),
+                    onLongPress: () => showMessageMenu(
+                      context,
+                      text: row.content,
+                      onReply: answer,
+                      onInfo: () => details(context),
+                    ),
+                    onReply: answer,
+                    quote: row.replyTo == null
+                        ? null
+                        : target == null
+                        ? missingQuote
+                        : quoteOf(target),
+                    onQuoteTap: target == null
+                        ? null
+                        : () => _list.currentState?.jumpTo(target.id),
                   );
                 },
               );

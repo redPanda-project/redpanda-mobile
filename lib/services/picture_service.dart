@@ -294,8 +294,9 @@ class PictureService {
   Future<int> send(
     String conversationId,
     Uint8List jpeg,
-    String caption,
-  ) async {
+    String caption, {
+    String? replyTo,
+  }) async {
     if (utf8.encode(caption).length > maxCaptionBytes) {
       throw const PictureRejected(PictureRejection.captionTooLong);
     }
@@ -325,7 +326,7 @@ class PictureService {
       await _store.transaction(() async {
         rowId = await _messages.insertOutgoing(
           conversationId: conversationId,
-          body: MessageBody(text: caption, picture: picture),
+          body: MessageBody(text: caption, picture: picture, replyTo: replyTo),
           messageId: messageId,
         );
         if (rowId == 0) return;

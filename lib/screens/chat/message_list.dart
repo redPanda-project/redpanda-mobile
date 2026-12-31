@@ -299,6 +299,65 @@ class MessageListState extends State<MessageList> {
     _afterFrame();
   }
 
+  /// Brings the message with [rowId] into view, about in the middle.
+  void jumpTo(int rowId) {
+    final controller = widget.controller;
+    if (!controller.hasClients) return;
+    final target = widget.messages.where((m) => m.id == rowId).firstOrNull;
+    if (target == null) return;
+    // As in [jumpToNewest]. The lists are split at the target.
+    controller.removeListener(_onScroll);
+    final maxId =
+        _anchor?.maxId ??
+        widget.messages.fold<int>(0, (m, r) => r.id > m ? r.id : m);
+    setState(() {
+      _center = GlobalKey();
+      _below = GlobalKey();
+      _lines.clear();
+      _anchor = (time: target.timestamp, id: target.id, maxId: maxId);
+    });
+    controller.jumpTo(0);
+    // The sizes are known after the layout only.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !controller.hasClients) return;
+      _middle();
+      // Only once, also after two jumps in one frame.
+      controller
+        ..removeListener(_onScroll)
+        ..addListener(_onScroll);
+      _onScroll();
+      _afterFrame();
+    });
+  }
+
+  /// Moves the message at the split towards the middle, as far as there is
+  /// something to show.
+  void _middle() {
+    final list = _center.currentContext?.findRenderObject();
+    if (list is! RenderSliverList) return;
+    var child = list.firstChild;
+    while (child != null &&
+        (child.parentData! as SliverMultiBoxAdaptorParentData).index !=
+            _extra) {
+      child = list.childAfter(child);
+    }
+    if (child == null) return;
+    final offset =
+        (child.parentData! as SliverMultiBoxAdaptorParentData).layoutOffset!;
+    final position = widget.controller.position;
+    final room = position.viewportDimension - widget.topInset;
+    final height = child.size.height;
+    // Of one higher than the view its start is shown.
+    var to = max(offset + (height - room) / 2, offset + height - room);
+    // Where the oldest ends; the extents say 0 if it ends within the view.
+    final end = list.geometry!.scrollExtent + 8 + widget.topInset;
+    final highest = end < position.viewportDimension
+        ? end - position.viewportDimension
+        : position.maxScrollExtent;
+    to = max(min(to, highest), position.minScrollExtent);
+    widget.controller.jumpTo(to);
+  }
+
   bool _isNewer(Message row) {
     final anchor = _anchor;
     if (anchor == null) return false;
