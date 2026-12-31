@@ -9,7 +9,7 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 16, 24, 4),
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
     child: Semantics(
       header: true,
       child: Text(

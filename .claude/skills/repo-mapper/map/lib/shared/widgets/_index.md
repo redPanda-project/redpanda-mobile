@@ -4,7 +4,7 @@
 
 ## Dateien
 
-* 📄 **chat_avatar.dart** — `ChatAvatar`: rundes Kontakt- oder Gruppenbild, Farbe fest aus der Chat-Kennung.
+* 📄 **chat_avatar.dart** — `ChatAvatar`: rundes Kontakt- oder Gruppenbild mit Verlauf in der Farbe des Lichts, sonst aus der Chat-Kennung.
 
 * 📄 **message_preview.dart** — Vorschautext einer Nachricht, gemeinsam für Übersicht und Einblendung.
 

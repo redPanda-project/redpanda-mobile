@@ -204,11 +204,11 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
                             padding: EdgeInsets.zero,
                             eyeStyle: QrEyeStyle(
                               eyeShape: QrEyeShape.square,
-                              color: AppColors.light.ink,
+                              color: AppColors.welcomeLight.ink,
                             ),
                             dataModuleStyle: QrDataModuleStyle(
                               dataModuleShape: QrDataModuleShape.square,
-                              color: AppColors.light.ink,
+                              color: AppColors.welcomeLight.ink,
                             ),
                             semanticsLabel: 'Your QR code',
                           ),
@@ -222,7 +222,7 @@ class _MyCodeViewState extends ConsumerState<MyCodeView> {
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.light.ink,
+                            color: AppColors.welcomeLight.ink,
                           ),
                         ),
                       ],

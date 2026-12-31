@@ -2,23 +2,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
-/// The plus at the bottom right, which offers what can be started.
+/// The plus in the bar of the overview, which offers what can be started.
 class NewChatButton extends StatelessWidget {
   const NewChatButton({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    return SizedBox.square(
-      dimension: 64,
-      child: FloatingActionButton(
-        tooltip: 'New chat or group',
-        backgroundColor: colors.accent,
-        foregroundColor: colors.onAccent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        onPressed: () => _showMenu(context),
-        child: const Icon(Icons.add_rounded, size: 30),
-      ),
+    return IconButton(
+      tooltip: 'New chat or group',
+      icon: Icon(Icons.add, size: 28, color: AppColors.of(context).accent),
+      onPressed: () => _showMenu(context),
     );
   }
 
@@ -108,7 +101,7 @@ class _Option extends StatelessWidget {
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: colors.tint,
+                  color: colors.theirs,
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Icon(icon, size: 26, color: colors.accent),

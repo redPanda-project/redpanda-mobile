@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:redpanda/shared/providers.dart';
+import 'package:redpanda/repositories/chat_light_repository.dart';
+import 'package:redpanda/domain/aurora_look.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
@@ -193,6 +197,30 @@ void main() {
     await pumpEventQueue(times: 100);
     await sync.stop();
     expect((await row(chat.id)).label, 'Aunt');
+  });
+
+  test('the chat pictures learn the light once there are words', () async {
+    final container = ProviderContainer(
+      overrides: [dbProvider.overrideWithValue(db)],
+    );
+    addTearDown(container.dispose);
+    Map<String, int>? lights;
+    container.listen(
+      chatLightsProvider,
+      (_, next) => lights = next.value,
+      fireImmediately: true,
+    );
+    final chat = await newChat();
+    await until(() => lights != null);
+    expect(lights, isEmpty);
+
+    await exchange(chat);
+    await until(() => lights!.isNotEmpty);
+    final light = (await record(chat.id)).state.result!.light;
+    expect(
+      AuroraLook.palettes[lights![chat.id]!],
+      AuroraLook.from(light).palette,
+    );
   });
 
   test('a send is stored before it goes out', () async {

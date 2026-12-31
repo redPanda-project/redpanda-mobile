@@ -209,7 +209,7 @@ class _WordsScreenState extends ConsumerState<WordsScreen> {
     }
 
     final page = Theme(
-      data: buildAppTheme(Brightness.dark),
+      data: buildAppTheme(Brightness.dark, colors: AppColors.welcomeDark),
       child: Scaffold(
         backgroundColor: red ? PairingColors.red : PairingColors.ground,
         body: Stack(

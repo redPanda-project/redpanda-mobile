@@ -36,7 +36,7 @@ class NodeList extends StatelessWidget {
           for (final node in known.take(maxKnownNodes)) _NodeRow(node),
           if (capped || more > 0)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               child: Text(
                 capped ? 'and more' : 'and $more more',
                 style: TextStyle(
@@ -71,7 +71,7 @@ class _NodeRow extends StatelessWidget {
             builder: (_) => _NodeSheet(node),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
             child: Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,

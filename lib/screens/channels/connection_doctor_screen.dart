@@ -57,7 +57,7 @@ class _ConnectionDoctorScreenState
       appBar: AppBar(
         toolbarHeight: twoLineToolbarHeight(context),
         title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             const Text(
               'Connection doctor',

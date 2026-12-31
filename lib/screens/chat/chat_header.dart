@@ -45,8 +45,6 @@ class ChatHeader extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     return AppBar(
-      backgroundColor: colors.header,
-      foregroundColor: colors.ink,
       toolbarHeight: height,
       titleSpacing: 0,
       leading: IconButton(
