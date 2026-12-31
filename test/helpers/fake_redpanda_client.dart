@@ -57,6 +57,7 @@ class FakeRedPandaClient implements RedPandaClient {
 
   final List<({String channelId, String content, String? messageId})>
   sentMessages = [];
+  final List<MessageBody> sentBodies = [];
   final List<OHRegistration> restoredHandles = [];
   final Map<String, List<int>> channelKeys = {};
   final Map<String, bool> channelCreatorRoles = {};
@@ -167,6 +168,7 @@ class FakeRedPandaClient implements RedPandaClient {
       content: body.text,
       messageId: messageId,
     ));
+    sentBodies.add(body);
     sentTimes.add(sentAtMs);
     // Echo a caller-supplied id (retry path); otherwise mint a fresh one.
     return messageId ?? 'fake-${sentMessages.length}';

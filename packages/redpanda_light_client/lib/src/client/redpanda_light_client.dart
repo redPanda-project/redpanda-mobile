@@ -56,6 +56,7 @@ import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
 import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'package:redpanda_light_client/src/domain/sign_received.dart';
 import 'package:redpanda_light_client/src/domain/picture_reference.dart';
+import 'package:redpanda_light_client/src/domain/reaction.dart';
 import 'package:redpanda_light_client/src/domain/picture_updates.dart';
 import 'package:redpanda_light_client/src/crypto/picture_pieces.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
@@ -3621,6 +3622,10 @@ class RedPandaLightClient implements RedPandaClient {
     Set<String>? onlyMemberIds,
   }) async {
     final group = _groups[conversationId];
+    // A reaction says nothing else.
+    if (body.reaction != null) {
+      body = MessageBody(text: '', reaction: body.reaction);
+    }
     // Pictures are for 1:1 chats, and only a readable one is sent on.
     if (body.picture != null &&
         (group != null || body.picture is! ShownPicture)) {
@@ -3641,6 +3646,12 @@ class RedPandaLightClient implements RedPandaClient {
       messageId: messageId,
       sentAtMs: sentAtMs,
     );
+  }
+
+  Uint8List? _replyId(MessageBody body) {
+    final id = body.replyTo;
+    if (id == null || !Reaction.isMessageId(id)) return null;
+    return Uint8List.fromList(_hexDecode(id));
   }
 
   Future<String> _sendToChannel(
@@ -3721,6 +3732,8 @@ class RedPandaLightClient implements RedPandaClient {
           timestampMs: timestampMs,
           content: body.text,
           picture: body.picture,
+          replyTo: _replyId(body),
+          reaction: body.reaction,
           replyPath: reply?.serialize(),
           senderName: name,
         );
@@ -8347,11 +8360,16 @@ class RedPandaLightClient implements RedPandaClient {
     bool viaSessionTag = false,
   }) => DecryptedMessage(
     id: _hexEncode(message.messageId),
-    body: MessageBody(
-      text: message.content,
-      // 1:1 only: a member of a group has no say about pictures.
-      picture: senderMemberIdHex == null ? message.picture : null,
-    ),
+    body: message.reaction != null
+        ? MessageBody(text: '', reaction: message.reaction)
+        : MessageBody(
+            text: message.content,
+            // 1:1 only: a member of a group has no say about pictures.
+            picture: senderMemberIdHex == null ? message.picture : null,
+            replyTo: message.replyTo == null
+                ? null
+                : _hexEncode(message.replyTo!),
+          ),
     sentAtMs: message.timestampMs,
     channelId: channelId,
     senderMemberIdHex: senderMemberIdHex,
@@ -9148,6 +9166,8 @@ class RedPandaLightClient implements RedPandaClient {
       messageId: messageIdBytes,
       timestampMs: sentAtMs ?? DateTime.now().millisecondsSinceEpoch,
       content: body.text,
+      replyTo: _replyId(body),
+      reaction: body.reaction,
     );
     if (_sendablePeers.isEmpty) {
       throw StateError('sendMessage: no active peer available');

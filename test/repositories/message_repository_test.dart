@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' as drift;
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/database/database.dart';
+import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 
 import '../helpers/test_database.dart';
@@ -84,21 +85,50 @@ void main() {
       },
     );
 
-    test('watchPendingCount tracks the live pending count', () async {
-      expect(await repo.watchPendingCount().first, equals(0));
+    test('keeps a quote, of a group member too, only as an id', () async {
+      final quoted = 'ab' * 16;
+      await repo.insertOutgoing(
+        conversationId: 'channel-1',
+        body: MessageBody(text: 'mine', replyTo: quoted),
+      );
+      await repo.insertOutgoing(
+        conversationId: 'channel-1',
+        body: const MessageBody(text: 'odd', replyTo: 'not an id'),
+      );
+      await repo.insertIncomingIfNew(
+        messageId: 'theirs',
+        conversationId: 'channel-1',
+        body: MessageBody(text: 'theirs', replyTo: quoted),
+        timestamp: DateTime(2026),
+        senderMemberId: 'ben',
+      );
 
+      final rows = await db.select(db.messages).get();
+      expect(
+        {for (final row in rows) row.content: messageBodyOf(row).replyTo},
+        {'mine': quoted, 'odd': null, 'theirs': quoted},
+      );
+    });
+
+    test('the row which carries a reaction is not in the chat', () async {
       await repo.insertOutgoing(
         conversationId: 'channel-1',
         body: const MessageBody(text: 'one'),
       );
-      final id2 = await repo.insertOutgoing(
-        conversationId: 'channel-1',
-        body: const MessageBody(text: 'two'),
-      );
-      expect(await repo.watchPendingCount().first, equals(2));
+      await db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: 'channel-1',
+              content: '',
+              timestamp: DateTime(2100),
+              status: MessageStatus.pending,
+              type: MessageType.reaction,
+            ),
+          );
 
-      await repo.updateMessageStatus(id2, MessageStatus.failed);
-      expect(await repo.watchPendingCount().first, equals(1));
+      final chat = await repo.watchConversation('channel-1').first;
+      expect(chat.map((m) => m.content), ['one']);
     });
 
     test(

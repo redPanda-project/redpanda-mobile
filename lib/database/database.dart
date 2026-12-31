@@ -168,6 +168,33 @@ class Messages extends Table {
   // 2 the report arrived, 3 never to be reported. Outgoing: 1 read by the
   // contact.
   IntColumn get readState => integer().withDefault(const Constant(0))();
+
+  // `messageId` of the message this one answers (32 hex).
+  TextColumn get replyTo => text().nullable()();
+
+  // When this device learned that an own message was in a mailbox, delivered
+  // and read. Null while unknown and for rows from before schema 32.
+  DateTimeColumn get routedAt => dateTime().nullable()();
+  DateTimeColumn get deliveredAt => dateTime().nullable()();
+  DateTimeColumn get readAt => dateTime().nullable()();
+}
+
+// The newest reaction of each person to a message, one taken back included;
+// goes where the messages of the chat go.
+@DataClassName('ReactionRow')
+class Reactions extends Table {
+  TextColumn get conversationId => text()();
+  TextColumn get targetId => text()(); // `Messages.messageId` it is about
+  // 'me', '' for the contact of a 1:1 chat, else the group member id.
+  TextColumn get memberId => text()();
+  IntColumn get kind => integer()(); // ReactionKind.index
+  // Orders the reactions of a person, with [reactionId].
+  IntColumn get sentAtMs => integer()();
+  TextColumn get reactionId => text()(); // hex
+  DateTimeColumn get arrivedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {conversationId, targetId, memberId};
 }
 
 // What the signs between this device and a contact leave behind; goes with
@@ -530,6 +557,7 @@ class OutboundHandles extends Table {
     Pictures,
     StoredPieces,
     ChainCounters,
+    Reactions,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -541,7 +569,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 31;
+  static const int currentSchemaVersion = 32;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -901,6 +929,21 @@ class AppDatabase extends _$AppDatabase {
           await m.database.customStatement(
             "DELETE FROM message_receipts WHERE message_id LIKE '#%'",
           );
+        }
+        if (from < 32 && to >= 32) {
+          // Replies, reactions and the times of a message, non-destructive.
+          // Below v17 `messages` was just created with the columns.
+          await m.createTable(reactions);
+          if (from >= 17) {
+            for (final column in [
+              messages.replyTo,
+              messages.routedAt,
+              messages.deliveredAt,
+              messages.readAt,
+            ]) {
+              await m.addColumn(messages, column);
+            }
+          }
         }
       }),
     );

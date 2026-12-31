@@ -1470,6 +1470,48 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _replyToMeta = const VerificationMeta(
+    'replyTo',
+  );
+  @override
+  late final GeneratedColumn<String> replyTo = GeneratedColumn<String>(
+    'reply_to',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _routedAtMeta = const VerificationMeta(
+    'routedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> routedAt = GeneratedColumn<DateTime>(
+    'routed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _deliveredAtMeta = const VerificationMeta(
+    'deliveredAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> deliveredAt = GeneratedColumn<DateTime>(
+    'delivered_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _readAtMeta = const VerificationMeta('readAt');
+  @override
+  late final GeneratedColumn<DateTime> readAt = GeneratedColumn<DateTime>(
+    'read_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1485,6 +1527,10 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
     direction,
     arrivedAt,
     readState,
+    replyTo,
+    routedAt,
+    deliveredAt,
+    readAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1592,6 +1638,33 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         readState.isAcceptableOrUnknown(data['read_state']!, _readStateMeta),
       );
     }
+    if (data.containsKey('reply_to')) {
+      context.handle(
+        _replyToMeta,
+        replyTo.isAcceptableOrUnknown(data['reply_to']!, _replyToMeta),
+      );
+    }
+    if (data.containsKey('routed_at')) {
+      context.handle(
+        _routedAtMeta,
+        routedAt.isAcceptableOrUnknown(data['routed_at']!, _routedAtMeta),
+      );
+    }
+    if (data.containsKey('delivered_at')) {
+      context.handle(
+        _deliveredAtMeta,
+        deliveredAt.isAcceptableOrUnknown(
+          data['delivered_at']!,
+          _deliveredAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('read_at')) {
+      context.handle(
+        _readAtMeta,
+        readAt.isAcceptableOrUnknown(data['read_at']!, _readAtMeta),
+      );
+    }
     return context;
   }
 
@@ -1653,6 +1726,22 @@ class $MessagesTable extends Messages with TableInfo<$MessagesTable, Message> {
         DriftSqlType.int,
         data['${effectivePrefix}read_state'],
       )!,
+      replyTo: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reply_to'],
+      ),
+      routedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}routed_at'],
+      ),
+      deliveredAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}delivered_at'],
+      ),
+      readAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}read_at'],
+      ),
     );
   }
 
@@ -1676,6 +1765,10 @@ class Message extends DataClass implements Insertable<Message> {
   final int direction;
   final DateTime? arrivedAt;
   final int readState;
+  final String? replyTo;
+  final DateTime? routedAt;
+  final DateTime? deliveredAt;
+  final DateTime? readAt;
   const Message({
     required this.id,
     required this.conversationId,
@@ -1690,6 +1783,10 @@ class Message extends DataClass implements Insertable<Message> {
     required this.direction,
     this.arrivedAt,
     required this.readState,
+    this.replyTo,
+    this.routedAt,
+    this.deliveredAt,
+    this.readAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1715,6 +1812,18 @@ class Message extends DataClass implements Insertable<Message> {
       map['arrived_at'] = Variable<DateTime>(arrivedAt);
     }
     map['read_state'] = Variable<int>(readState);
+    if (!nullToAbsent || replyTo != null) {
+      map['reply_to'] = Variable<String>(replyTo);
+    }
+    if (!nullToAbsent || routedAt != null) {
+      map['routed_at'] = Variable<DateTime>(routedAt);
+    }
+    if (!nullToAbsent || deliveredAt != null) {
+      map['delivered_at'] = Variable<DateTime>(deliveredAt);
+    }
+    if (!nullToAbsent || readAt != null) {
+      map['read_at'] = Variable<DateTime>(readAt);
+    }
     return map;
   }
 
@@ -1741,6 +1850,18 @@ class Message extends DataClass implements Insertable<Message> {
           ? const Value.absent()
           : Value(arrivedAt),
       readState: Value(readState),
+      replyTo: replyTo == null && nullToAbsent
+          ? const Value.absent()
+          : Value(replyTo),
+      routedAt: routedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(routedAt),
+      deliveredAt: deliveredAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deliveredAt),
+      readAt: readAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(readAt),
     );
   }
 
@@ -1763,6 +1884,10 @@ class Message extends DataClass implements Insertable<Message> {
       direction: serializer.fromJson<int>(json['direction']),
       arrivedAt: serializer.fromJson<DateTime?>(json['arrivedAt']),
       readState: serializer.fromJson<int>(json['readState']),
+      replyTo: serializer.fromJson<String?>(json['replyTo']),
+      routedAt: serializer.fromJson<DateTime?>(json['routedAt']),
+      deliveredAt: serializer.fromJson<DateTime?>(json['deliveredAt']),
+      readAt: serializer.fromJson<DateTime?>(json['readAt']),
     );
   }
   @override
@@ -1782,6 +1907,10 @@ class Message extends DataClass implements Insertable<Message> {
       'direction': serializer.toJson<int>(direction),
       'arrivedAt': serializer.toJson<DateTime?>(arrivedAt),
       'readState': serializer.toJson<int>(readState),
+      'replyTo': serializer.toJson<String?>(replyTo),
+      'routedAt': serializer.toJson<DateTime?>(routedAt),
+      'deliveredAt': serializer.toJson<DateTime?>(deliveredAt),
+      'readAt': serializer.toJson<DateTime?>(readAt),
     };
   }
 
@@ -1799,6 +1928,10 @@ class Message extends DataClass implements Insertable<Message> {
     int? direction,
     Value<DateTime?> arrivedAt = const Value.absent(),
     int? readState,
+    Value<String?> replyTo = const Value.absent(),
+    Value<DateTime?> routedAt = const Value.absent(),
+    Value<DateTime?> deliveredAt = const Value.absent(),
+    Value<DateTime?> readAt = const Value.absent(),
   }) => Message(
     id: id ?? this.id,
     conversationId: conversationId ?? this.conversationId,
@@ -1815,6 +1948,10 @@ class Message extends DataClass implements Insertable<Message> {
     direction: direction ?? this.direction,
     arrivedAt: arrivedAt.present ? arrivedAt.value : this.arrivedAt,
     readState: readState ?? this.readState,
+    replyTo: replyTo.present ? replyTo.value : this.replyTo,
+    routedAt: routedAt.present ? routedAt.value : this.routedAt,
+    deliveredAt: deliveredAt.present ? deliveredAt.value : this.deliveredAt,
+    readAt: readAt.present ? readAt.value : this.readAt,
   );
   Message copyWithCompanion(MessagesCompanion data) {
     return Message(
@@ -1839,6 +1976,12 @@ class Message extends DataClass implements Insertable<Message> {
       direction: data.direction.present ? data.direction.value : this.direction,
       arrivedAt: data.arrivedAt.present ? data.arrivedAt.value : this.arrivedAt,
       readState: data.readState.present ? data.readState.value : this.readState,
+      replyTo: data.replyTo.present ? data.replyTo.value : this.replyTo,
+      routedAt: data.routedAt.present ? data.routedAt.value : this.routedAt,
+      deliveredAt: data.deliveredAt.present
+          ? data.deliveredAt.value
+          : this.deliveredAt,
+      readAt: data.readAt.present ? data.readAt.value : this.readAt,
     );
   }
 
@@ -1857,7 +2000,11 @@ class Message extends DataClass implements Insertable<Message> {
           ..write('senderMemberId: $senderMemberId, ')
           ..write('direction: $direction, ')
           ..write('arrivedAt: $arrivedAt, ')
-          ..write('readState: $readState')
+          ..write('readState: $readState, ')
+          ..write('replyTo: $replyTo, ')
+          ..write('routedAt: $routedAt, ')
+          ..write('deliveredAt: $deliveredAt, ')
+          ..write('readAt: $readAt')
           ..write(')'))
         .toString();
   }
@@ -1877,6 +2024,10 @@ class Message extends DataClass implements Insertable<Message> {
     direction,
     arrivedAt,
     readState,
+    replyTo,
+    routedAt,
+    deliveredAt,
+    readAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -1894,7 +2045,11 @@ class Message extends DataClass implements Insertable<Message> {
           other.senderMemberId == this.senderMemberId &&
           other.direction == this.direction &&
           other.arrivedAt == this.arrivedAt &&
-          other.readState == this.readState);
+          other.readState == this.readState &&
+          other.replyTo == this.replyTo &&
+          other.routedAt == this.routedAt &&
+          other.deliveredAt == this.deliveredAt &&
+          other.readAt == this.readAt);
 }
 
 class MessagesCompanion extends UpdateCompanion<Message> {
@@ -1911,6 +2066,10 @@ class MessagesCompanion extends UpdateCompanion<Message> {
   final Value<int> direction;
   final Value<DateTime?> arrivedAt;
   final Value<int> readState;
+  final Value<String?> replyTo;
+  final Value<DateTime?> routedAt;
+  final Value<DateTime?> deliveredAt;
+  final Value<DateTime?> readAt;
   const MessagesCompanion({
     this.id = const Value.absent(),
     this.conversationId = const Value.absent(),
@@ -1925,6 +2084,10 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.direction = const Value.absent(),
     this.arrivedAt = const Value.absent(),
     this.readState = const Value.absent(),
+    this.replyTo = const Value.absent(),
+    this.routedAt = const Value.absent(),
+    this.deliveredAt = const Value.absent(),
+    this.readAt = const Value.absent(),
   });
   MessagesCompanion.insert({
     this.id = const Value.absent(),
@@ -1940,6 +2103,10 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     this.direction = const Value.absent(),
     this.arrivedAt = const Value.absent(),
     this.readState = const Value.absent(),
+    this.replyTo = const Value.absent(),
+    this.routedAt = const Value.absent(),
+    this.deliveredAt = const Value.absent(),
+    this.readAt = const Value.absent(),
   }) : conversationId = Value(conversationId),
        content = Value(content),
        timestamp = Value(timestamp),
@@ -1959,6 +2126,10 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Expression<int>? direction,
     Expression<DateTime>? arrivedAt,
     Expression<int>? readState,
+    Expression<String>? replyTo,
+    Expression<DateTime>? routedAt,
+    Expression<DateTime>? deliveredAt,
+    Expression<DateTime>? readAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -1974,6 +2145,10 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       if (direction != null) 'direction': direction,
       if (arrivedAt != null) 'arrived_at': arrivedAt,
       if (readState != null) 'read_state': readState,
+      if (replyTo != null) 'reply_to': replyTo,
+      if (routedAt != null) 'routed_at': routedAt,
+      if (deliveredAt != null) 'delivered_at': deliveredAt,
+      if (readAt != null) 'read_at': readAt,
     });
   }
 
@@ -1991,6 +2166,10 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     Value<int>? direction,
     Value<DateTime?>? arrivedAt,
     Value<int>? readState,
+    Value<String?>? replyTo,
+    Value<DateTime?>? routedAt,
+    Value<DateTime?>? deliveredAt,
+    Value<DateTime?>? readAt,
   }) {
     return MessagesCompanion(
       id: id ?? this.id,
@@ -2006,6 +2185,10 @@ class MessagesCompanion extends UpdateCompanion<Message> {
       direction: direction ?? this.direction,
       arrivedAt: arrivedAt ?? this.arrivedAt,
       readState: readState ?? this.readState,
+      replyTo: replyTo ?? this.replyTo,
+      routedAt: routedAt ?? this.routedAt,
+      deliveredAt: deliveredAt ?? this.deliveredAt,
+      readAt: readAt ?? this.readAt,
     );
   }
 
@@ -2051,6 +2234,18 @@ class MessagesCompanion extends UpdateCompanion<Message> {
     if (readState.present) {
       map['read_state'] = Variable<int>(readState.value);
     }
+    if (replyTo.present) {
+      map['reply_to'] = Variable<String>(replyTo.value);
+    }
+    if (routedAt.present) {
+      map['routed_at'] = Variable<DateTime>(routedAt.value);
+    }
+    if (deliveredAt.present) {
+      map['delivered_at'] = Variable<DateTime>(deliveredAt.value);
+    }
+    if (readAt.present) {
+      map['read_at'] = Variable<DateTime>(readAt.value);
+    }
     return map;
   }
 
@@ -2069,7 +2264,11 @@ class MessagesCompanion extends UpdateCompanion<Message> {
           ..write('senderMemberId: $senderMemberId, ')
           ..write('direction: $direction, ')
           ..write('arrivedAt: $arrivedAt, ')
-          ..write('readState: $readState')
+          ..write('readState: $readState, ')
+          ..write('replyTo: $replyTo, ')
+          ..write('routedAt: $routedAt, ')
+          ..write('deliveredAt: $deliveredAt, ')
+          ..write('readAt: $readAt')
           ..write(')'))
         .toString();
   }
@@ -10186,6 +10385,480 @@ class ChainCountersCompanion extends UpdateCompanion<ChainCounterRow> {
   }
 }
 
+class $ReactionsTable extends Reactions
+    with TableInfo<$ReactionsTable, ReactionRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ReactionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetIdMeta = const VerificationMeta(
+    'targetId',
+  );
+  @override
+  late final GeneratedColumn<String> targetId = GeneratedColumn<String>(
+    'target_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _memberIdMeta = const VerificationMeta(
+    'memberId',
+  );
+  @override
+  late final GeneratedColumn<String> memberId = GeneratedColumn<String>(
+    'member_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<int> kind = GeneratedColumn<int>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sentAtMsMeta = const VerificationMeta(
+    'sentAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> sentAtMs = GeneratedColumn<int>(
+    'sent_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _reactionIdMeta = const VerificationMeta(
+    'reactionId',
+  );
+  @override
+  late final GeneratedColumn<String> reactionId = GeneratedColumn<String>(
+    'reaction_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _arrivedAtMeta = const VerificationMeta(
+    'arrivedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> arrivedAt = GeneratedColumn<DateTime>(
+    'arrived_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    conversationId,
+    targetId,
+    memberId,
+    kind,
+    sentAtMs,
+    reactionId,
+    arrivedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'reactions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ReactionRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('target_id')) {
+      context.handle(
+        _targetIdMeta,
+        targetId.isAcceptableOrUnknown(data['target_id']!, _targetIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_targetIdMeta);
+    }
+    if (data.containsKey('member_id')) {
+      context.handle(
+        _memberIdMeta,
+        memberId.isAcceptableOrUnknown(data['member_id']!, _memberIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_memberIdMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('sent_at_ms')) {
+      context.handle(
+        _sentAtMsMeta,
+        sentAtMs.isAcceptableOrUnknown(data['sent_at_ms']!, _sentAtMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sentAtMsMeta);
+    }
+    if (data.containsKey('reaction_id')) {
+      context.handle(
+        _reactionIdMeta,
+        reactionId.isAcceptableOrUnknown(data['reaction_id']!, _reactionIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_reactionIdMeta);
+    }
+    if (data.containsKey('arrived_at')) {
+      context.handle(
+        _arrivedAtMeta,
+        arrivedAt.isAcceptableOrUnknown(data['arrived_at']!, _arrivedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_arrivedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {conversationId, targetId, memberId};
+  @override
+  ReactionRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ReactionRow(
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      targetId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_id'],
+      )!,
+      memberId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}member_id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}kind'],
+      )!,
+      sentAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sent_at_ms'],
+      )!,
+      reactionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reaction_id'],
+      )!,
+      arrivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}arrived_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ReactionsTable createAlias(String alias) {
+    return $ReactionsTable(attachedDatabase, alias);
+  }
+}
+
+class ReactionRow extends DataClass implements Insertable<ReactionRow> {
+  final String conversationId;
+  final String targetId;
+  final String memberId;
+  final int kind;
+  final int sentAtMs;
+  final String reactionId;
+  final DateTime arrivedAt;
+  const ReactionRow({
+    required this.conversationId,
+    required this.targetId,
+    required this.memberId,
+    required this.kind,
+    required this.sentAtMs,
+    required this.reactionId,
+    required this.arrivedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['target_id'] = Variable<String>(targetId);
+    map['member_id'] = Variable<String>(memberId);
+    map['kind'] = Variable<int>(kind);
+    map['sent_at_ms'] = Variable<int>(sentAtMs);
+    map['reaction_id'] = Variable<String>(reactionId);
+    map['arrived_at'] = Variable<DateTime>(arrivedAt);
+    return map;
+  }
+
+  ReactionsCompanion toCompanion(bool nullToAbsent) {
+    return ReactionsCompanion(
+      conversationId: Value(conversationId),
+      targetId: Value(targetId),
+      memberId: Value(memberId),
+      kind: Value(kind),
+      sentAtMs: Value(sentAtMs),
+      reactionId: Value(reactionId),
+      arrivedAt: Value(arrivedAt),
+    );
+  }
+
+  factory ReactionRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ReactionRow(
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      targetId: serializer.fromJson<String>(json['targetId']),
+      memberId: serializer.fromJson<String>(json['memberId']),
+      kind: serializer.fromJson<int>(json['kind']),
+      sentAtMs: serializer.fromJson<int>(json['sentAtMs']),
+      reactionId: serializer.fromJson<String>(json['reactionId']),
+      arrivedAt: serializer.fromJson<DateTime>(json['arrivedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'conversationId': serializer.toJson<String>(conversationId),
+      'targetId': serializer.toJson<String>(targetId),
+      'memberId': serializer.toJson<String>(memberId),
+      'kind': serializer.toJson<int>(kind),
+      'sentAtMs': serializer.toJson<int>(sentAtMs),
+      'reactionId': serializer.toJson<String>(reactionId),
+      'arrivedAt': serializer.toJson<DateTime>(arrivedAt),
+    };
+  }
+
+  ReactionRow copyWith({
+    String? conversationId,
+    String? targetId,
+    String? memberId,
+    int? kind,
+    int? sentAtMs,
+    String? reactionId,
+    DateTime? arrivedAt,
+  }) => ReactionRow(
+    conversationId: conversationId ?? this.conversationId,
+    targetId: targetId ?? this.targetId,
+    memberId: memberId ?? this.memberId,
+    kind: kind ?? this.kind,
+    sentAtMs: sentAtMs ?? this.sentAtMs,
+    reactionId: reactionId ?? this.reactionId,
+    arrivedAt: arrivedAt ?? this.arrivedAt,
+  );
+  ReactionRow copyWithCompanion(ReactionsCompanion data) {
+    return ReactionRow(
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      targetId: data.targetId.present ? data.targetId.value : this.targetId,
+      memberId: data.memberId.present ? data.memberId.value : this.memberId,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      sentAtMs: data.sentAtMs.present ? data.sentAtMs.value : this.sentAtMs,
+      reactionId: data.reactionId.present
+          ? data.reactionId.value
+          : this.reactionId,
+      arrivedAt: data.arrivedAt.present ? data.arrivedAt.value : this.arrivedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReactionRow(')
+          ..write('conversationId: $conversationId, ')
+          ..write('targetId: $targetId, ')
+          ..write('memberId: $memberId, ')
+          ..write('kind: $kind, ')
+          ..write('sentAtMs: $sentAtMs, ')
+          ..write('reactionId: $reactionId, ')
+          ..write('arrivedAt: $arrivedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    conversationId,
+    targetId,
+    memberId,
+    kind,
+    sentAtMs,
+    reactionId,
+    arrivedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ReactionRow &&
+          other.conversationId == this.conversationId &&
+          other.targetId == this.targetId &&
+          other.memberId == this.memberId &&
+          other.kind == this.kind &&
+          other.sentAtMs == this.sentAtMs &&
+          other.reactionId == this.reactionId &&
+          other.arrivedAt == this.arrivedAt);
+}
+
+class ReactionsCompanion extends UpdateCompanion<ReactionRow> {
+  final Value<String> conversationId;
+  final Value<String> targetId;
+  final Value<String> memberId;
+  final Value<int> kind;
+  final Value<int> sentAtMs;
+  final Value<String> reactionId;
+  final Value<DateTime> arrivedAt;
+  final Value<int> rowid;
+  const ReactionsCompanion({
+    this.conversationId = const Value.absent(),
+    this.targetId = const Value.absent(),
+    this.memberId = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.sentAtMs = const Value.absent(),
+    this.reactionId = const Value.absent(),
+    this.arrivedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ReactionsCompanion.insert({
+    required String conversationId,
+    required String targetId,
+    required String memberId,
+    required int kind,
+    required int sentAtMs,
+    required String reactionId,
+    required DateTime arrivedAt,
+    this.rowid = const Value.absent(),
+  }) : conversationId = Value(conversationId),
+       targetId = Value(targetId),
+       memberId = Value(memberId),
+       kind = Value(kind),
+       sentAtMs = Value(sentAtMs),
+       reactionId = Value(reactionId),
+       arrivedAt = Value(arrivedAt);
+  static Insertable<ReactionRow> custom({
+    Expression<String>? conversationId,
+    Expression<String>? targetId,
+    Expression<String>? memberId,
+    Expression<int>? kind,
+    Expression<int>? sentAtMs,
+    Expression<String>? reactionId,
+    Expression<DateTime>? arrivedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (targetId != null) 'target_id': targetId,
+      if (memberId != null) 'member_id': memberId,
+      if (kind != null) 'kind': kind,
+      if (sentAtMs != null) 'sent_at_ms': sentAtMs,
+      if (reactionId != null) 'reaction_id': reactionId,
+      if (arrivedAt != null) 'arrived_at': arrivedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ReactionsCompanion copyWith({
+    Value<String>? conversationId,
+    Value<String>? targetId,
+    Value<String>? memberId,
+    Value<int>? kind,
+    Value<int>? sentAtMs,
+    Value<String>? reactionId,
+    Value<DateTime>? arrivedAt,
+    Value<int>? rowid,
+  }) {
+    return ReactionsCompanion(
+      conversationId: conversationId ?? this.conversationId,
+      targetId: targetId ?? this.targetId,
+      memberId: memberId ?? this.memberId,
+      kind: kind ?? this.kind,
+      sentAtMs: sentAtMs ?? this.sentAtMs,
+      reactionId: reactionId ?? this.reactionId,
+      arrivedAt: arrivedAt ?? this.arrivedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (targetId.present) {
+      map['target_id'] = Variable<String>(targetId.value);
+    }
+    if (memberId.present) {
+      map['member_id'] = Variable<String>(memberId.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<int>(kind.value);
+    }
+    if (sentAtMs.present) {
+      map['sent_at_ms'] = Variable<int>(sentAtMs.value);
+    }
+    if (reactionId.present) {
+      map['reaction_id'] = Variable<String>(reactionId.value);
+    }
+    if (arrivedAt.present) {
+      map['arrived_at'] = Variable<DateTime>(arrivedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ReactionsCompanion(')
+          ..write('conversationId: $conversationId, ')
+          ..write('targetId: $targetId, ')
+          ..write('memberId: $memberId, ')
+          ..write('kind: $kind, ')
+          ..write('sentAtMs: $sentAtMs, ')
+          ..write('reactionId: $reactionId, ')
+          ..write('arrivedAt: $arrivedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -10215,6 +10888,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $PicturesTable pictures = $PicturesTable(this);
   late final $StoredPiecesTable storedPieces = $StoredPiecesTable(this);
   late final $ChainCountersTable chainCounters = $ChainCountersTable(this);
+  late final $ReactionsTable reactions = $ReactionsTable(this);
   late final Index idxMessagesConvMessageId = Index(
     'idx_messages_conv_message_id',
     'CREATE UNIQUE INDEX idx_messages_conv_message_id ON messages (conversation_id, message_id)',
@@ -10257,6 +10931,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     pictures,
     storedPieces,
     chainCounters,
+    reactions,
     idxMessagesConvMessageId,
     idxMessagesConversationId,
     idxMessagesStatus,
@@ -11092,6 +11767,10 @@ typedef $$MessagesTableCreateCompanionBuilder =
       Value<int> direction,
       Value<DateTime?> arrivedAt,
       Value<int> readState,
+      Value<String?> replyTo,
+      Value<DateTime?> routedAt,
+      Value<DateTime?> deliveredAt,
+      Value<DateTime?> readAt,
     });
 typedef $$MessagesTableUpdateCompanionBuilder =
     MessagesCompanion Function({
@@ -11108,6 +11787,10 @@ typedef $$MessagesTableUpdateCompanionBuilder =
       Value<int> direction,
       Value<DateTime?> arrivedAt,
       Value<int> readState,
+      Value<String?> replyTo,
+      Value<DateTime?> routedAt,
+      Value<DateTime?> deliveredAt,
+      Value<DateTime?> readAt,
     });
 
 final class $$MessagesTableReferences
@@ -11206,6 +11889,26 @@ class $$MessagesTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<String> get replyTo => $composableBuilder(
+    column: $table.replyTo,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get routedAt => $composableBuilder(
+    column: $table.routedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get deliveredAt => $composableBuilder(
+    column: $table.deliveredAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get readAt => $composableBuilder(
+    column: $table.readAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$ChannelsTableFilterComposer get conversationId {
     final $$ChannelsTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -11299,6 +12002,26 @@ class $$MessagesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get replyTo => $composableBuilder(
+    column: $table.replyTo,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get routedAt => $composableBuilder(
+    column: $table.routedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get deliveredAt => $composableBuilder(
+    column: $table.deliveredAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get readAt => $composableBuilder(
+    column: $table.readAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$ChannelsTableOrderingComposer get conversationId {
     final $$ChannelsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -11374,6 +12097,20 @@ class $$MessagesTableAnnotationComposer
   GeneratedColumn<int> get readState =>
       $composableBuilder(column: $table.readState, builder: (column) => column);
 
+  GeneratedColumn<String> get replyTo =>
+      $composableBuilder(column: $table.replyTo, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get routedAt =>
+      $composableBuilder(column: $table.routedAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get deliveredAt => $composableBuilder(
+    column: $table.deliveredAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get readAt =>
+      $composableBuilder(column: $table.readAt, builder: (column) => column);
+
   $$ChannelsTableAnnotationComposer get conversationId {
     final $$ChannelsTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -11439,6 +12176,10 @@ class $$MessagesTableTableManager
                 Value<int> direction = const Value.absent(),
                 Value<DateTime?> arrivedAt = const Value.absent(),
                 Value<int> readState = const Value.absent(),
+                Value<String?> replyTo = const Value.absent(),
+                Value<DateTime?> routedAt = const Value.absent(),
+                Value<DateTime?> deliveredAt = const Value.absent(),
+                Value<DateTime?> readAt = const Value.absent(),
               }) => MessagesCompanion(
                 id: id,
                 conversationId: conversationId,
@@ -11453,6 +12194,10 @@ class $$MessagesTableTableManager
                 direction: direction,
                 arrivedAt: arrivedAt,
                 readState: readState,
+                replyTo: replyTo,
+                routedAt: routedAt,
+                deliveredAt: deliveredAt,
+                readAt: readAt,
               ),
           createCompanionCallback:
               ({
@@ -11469,6 +12214,10 @@ class $$MessagesTableTableManager
                 Value<int> direction = const Value.absent(),
                 Value<DateTime?> arrivedAt = const Value.absent(),
                 Value<int> readState = const Value.absent(),
+                Value<String?> replyTo = const Value.absent(),
+                Value<DateTime?> routedAt = const Value.absent(),
+                Value<DateTime?> deliveredAt = const Value.absent(),
+                Value<DateTime?> readAt = const Value.absent(),
               }) => MessagesCompanion.insert(
                 id: id,
                 conversationId: conversationId,
@@ -11483,6 +12232,10 @@ class $$MessagesTableTableManager
                 direction: direction,
                 arrivedAt: arrivedAt,
                 readState: readState,
+                replyTo: replyTo,
+                routedAt: routedAt,
+                deliveredAt: deliveredAt,
+                readAt: readAt,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -16353,6 +17106,248 @@ typedef $$ChainCountersTableProcessedTableManager =
       ChainCounterRow,
       PrefetchHooks Function()
     >;
+typedef $$ReactionsTableCreateCompanionBuilder =
+    ReactionsCompanion Function({
+      required String conversationId,
+      required String targetId,
+      required String memberId,
+      required int kind,
+      required int sentAtMs,
+      required String reactionId,
+      required DateTime arrivedAt,
+      Value<int> rowid,
+    });
+typedef $$ReactionsTableUpdateCompanionBuilder =
+    ReactionsCompanion Function({
+      Value<String> conversationId,
+      Value<String> targetId,
+      Value<String> memberId,
+      Value<int> kind,
+      Value<int> sentAtMs,
+      Value<String> reactionId,
+      Value<DateTime> arrivedAt,
+      Value<int> rowid,
+    });
+
+class $$ReactionsTableFilterComposer
+    extends Composer<_$AppDatabase, $ReactionsTable> {
+  $$ReactionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetId => $composableBuilder(
+    column: $table.targetId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get memberId => $composableBuilder(
+    column: $table.memberId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sentAtMs => $composableBuilder(
+    column: $table.sentAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reactionId => $composableBuilder(
+    column: $table.reactionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get arrivedAt => $composableBuilder(
+    column: $table.arrivedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ReactionsTableOrderingComposer
+    extends Composer<_$AppDatabase, $ReactionsTable> {
+  $$ReactionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetId => $composableBuilder(
+    column: $table.targetId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get memberId => $composableBuilder(
+    column: $table.memberId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sentAtMs => $composableBuilder(
+    column: $table.sentAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reactionId => $composableBuilder(
+    column: $table.reactionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get arrivedAt => $composableBuilder(
+    column: $table.arrivedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ReactionsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $ReactionsTable> {
+  $$ReactionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetId =>
+      $composableBuilder(column: $table.targetId, builder: (column) => column);
+
+  GeneratedColumn<String> get memberId =>
+      $composableBuilder(column: $table.memberId, builder: (column) => column);
+
+  GeneratedColumn<int> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<int> get sentAtMs =>
+      $composableBuilder(column: $table.sentAtMs, builder: (column) => column);
+
+  GeneratedColumn<String> get reactionId => $composableBuilder(
+    column: $table.reactionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get arrivedAt =>
+      $composableBuilder(column: $table.arrivedAt, builder: (column) => column);
+}
+
+class $$ReactionsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $ReactionsTable,
+          ReactionRow,
+          $$ReactionsTableFilterComposer,
+          $$ReactionsTableOrderingComposer,
+          $$ReactionsTableAnnotationComposer,
+          $$ReactionsTableCreateCompanionBuilder,
+          $$ReactionsTableUpdateCompanionBuilder,
+          (
+            ReactionRow,
+            BaseReferences<_$AppDatabase, $ReactionsTable, ReactionRow>,
+          ),
+          ReactionRow,
+          PrefetchHooks Function()
+        > {
+  $$ReactionsTableTableManager(_$AppDatabase db, $ReactionsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ReactionsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ReactionsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ReactionsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> conversationId = const Value.absent(),
+                Value<String> targetId = const Value.absent(),
+                Value<String> memberId = const Value.absent(),
+                Value<int> kind = const Value.absent(),
+                Value<int> sentAtMs = const Value.absent(),
+                Value<String> reactionId = const Value.absent(),
+                Value<DateTime> arrivedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ReactionsCompanion(
+                conversationId: conversationId,
+                targetId: targetId,
+                memberId: memberId,
+                kind: kind,
+                sentAtMs: sentAtMs,
+                reactionId: reactionId,
+                arrivedAt: arrivedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String conversationId,
+                required String targetId,
+                required String memberId,
+                required int kind,
+                required int sentAtMs,
+                required String reactionId,
+                required DateTime arrivedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ReactionsCompanion.insert(
+                conversationId: conversationId,
+                targetId: targetId,
+                memberId: memberId,
+                kind: kind,
+                sentAtMs: sentAtMs,
+                reactionId: reactionId,
+                arrivedAt: arrivedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ReactionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $ReactionsTable,
+      ReactionRow,
+      $$ReactionsTableFilterComposer,
+      $$ReactionsTableOrderingComposer,
+      $$ReactionsTableAnnotationComposer,
+      $$ReactionsTableCreateCompanionBuilder,
+      $$ReactionsTableUpdateCompanionBuilder,
+      (
+        ReactionRow,
+        BaseReferences<_$AppDatabase, $ReactionsTable, ReactionRow>,
+      ),
+      ReactionRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -16399,4 +17394,6 @@ class $AppDatabaseManager {
       $$StoredPiecesTableTableManager(_db, _db.storedPieces);
   $$ChainCountersTableTableManager get chainCounters =>
       $$ChainCountersTableTableManager(_db, _db.chainCounters);
+  $$ReactionsTableTableManager get reactions =>
+      $$ReactionsTableTableManager(_db, _db.reactions);
 }

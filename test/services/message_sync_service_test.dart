@@ -150,6 +150,28 @@ void main() {
       expect(await db.select(db.messages).get(), hasLength(1));
     });
 
+    test('a reaction is no message: no row, nothing reported', () async {
+      await insertChannel('channel-1');
+      final seen = <NewMessage>[];
+      final sub = service.newMessages.listen(seen.add);
+      addTearDown(sub.cancel);
+
+      await service.handleIncomingMessage(
+        DecryptedMessage(
+          id: 'msg-1',
+          body: MessageBody(
+            text: '',
+            reaction: Reaction(target: 'ab' * 16, kind: ReactionKind.heart),
+          ),
+          channelId: 'channel-1',
+        ),
+      );
+      await pumpEventQueue();
+
+      expect(await db.select(db.messages).get(), isEmpty);
+      expect(seen, isEmpty);
+    });
+
     test('reports a message once, not its re-delivery', () async {
       await insertChannel('channel-1');
       final seen = <NewMessage>[];

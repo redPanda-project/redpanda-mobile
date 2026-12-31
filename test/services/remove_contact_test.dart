@@ -39,6 +39,16 @@ void main() {
         ),
       );
 
+  ReactionsCompanion reaction(String chat) => ReactionsCompanion.insert(
+    conversationId: chat,
+    targetId: 't',
+    memberId: '',
+    kind: 2,
+    sentAtMs: 1,
+    reactionId: 'r',
+    arrivedAt: DateTime(2026),
+  );
+
   Future<void> addEverything(String id) async {
     await addChannel(id);
     await db
@@ -66,6 +76,7 @@ void main() {
         .insert(
           ChainCountersCompanion.insert(conversationId: id, memberId: ''),
         );
+    await db.into(db.reactions).insert(reaction(id));
     await db
         .into(db.sessionTags)
         .insert(
@@ -121,6 +132,7 @@ void main() {
       db.messages,
       db.messageReceipts,
       db.chainCounters,
+      db.reactions,
       db.sessionTags,
       db.outboundHandles,
       db.chatStates,
@@ -159,7 +171,7 @@ void main() {
     await sync.removeContact(removed);
 
     expect(client.removedChannels, [removed]);
-    expect(await rows(), List.filled(10, 1));
+    expect(await rows(), List.filled(11, 1));
 
     await sync.handleIncomingMessage(
       const DecryptedMessage(
@@ -190,7 +202,7 @@ void main() {
         ],
       ),
     );
-    expect(await rows(), List.filled(10, 1));
+    expect(await rows(), List.filled(11, 1));
   });
 
   test('a late invite over a removed contact is not stored', () async {
