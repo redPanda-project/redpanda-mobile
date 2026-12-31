@@ -127,23 +127,94 @@ class PictureRepository {
           ))
           .getSingleOrNull();
 
-  /// The sent pictures, of [chat] or of all, with their messages, the oldest
-  /// message first.
-  Future<List<(PictureRow, Message)>> sentPictures([String? chat]) async {
+  /// The sent pictures in one of [states] with their messages, the oldest
+  /// message first. Finished ones pile up, so none are read for nothing.
+  Future<List<(PictureRow, Message)>> sentPictures(List<int> states) async {
     final p = _db.pictures;
     final m = _db.messages;
-    final query = _db.select(p).join([
-      innerJoin(
-        m,
-        m.conversationId.equalsExp(p.conversationId) &
-            m.messageId.equalsExp(p.messageId),
-      ),
-    ])..where(p.outgoing.equals(true));
-    if (chat != null) query.where(p.conversationId.equals(chat));
-    query.orderBy([OrderingTerm.asc(m.id)]);
+    final query =
+        _db.select(p).join([
+            innerJoin(
+              m,
+              m.conversationId.equalsExp(p.conversationId) &
+                  m.messageId.equalsExp(p.messageId),
+            ),
+          ])
+          ..where(p.outgoing.equals(true) & p.state.isIn(states))
+          ..orderBy([OrderingTerm.asc(m.id)]);
     return [
       for (final r in await query.get()) (r.readTable(p), r.readTable(m)),
     ];
+  }
+
+  Expression<bool> _sentIn($PicturesTable t, String chat) =>
+      t.conversationId.equals(chat) & t.outgoing.equals(true);
+
+  /// Pieces of [chat] deposited since its last progress.
+  Future<int> stalled(String chat) async {
+    final sum = _db.pictures.stalled.sum();
+    final query = _db.selectOnly(_db.pictures)
+      ..addColumns([sum])
+      ..where(_sentIn(_db.pictures, chat));
+    return (await query.getSingle()).read(sum) ?? 0;
+  }
+
+  Future<void> progress(String chat) =>
+      (_db.update(_db.pictures)
+            ..where((t) => _sentIn(t, chat) & t.stalled.isBiggerThanValue(0)))
+          .write(const PicturesCompanion(stalled: Value(0)));
+
+  /// Whether one of the places of its chat is left for the picture of
+  /// [message]: those on their way hold one, and so do the older ones which
+  /// wait.
+  Future<bool> placeFree(Message message, DateTime now) async {
+    final p = _db.pictures;
+    final m = _db.messages;
+    // As [isFinallyFailed].
+    final given =
+        m.status.equals(MessageStatus.failed) &
+        (m.retryCount.isSmallerThanValue(longBackoffFrom) |
+            m.timestamp.isSmallerThanValue(now.subtract(resendPeriod)));
+    final count = countAll();
+    final query =
+        _db.selectOnly(p).join([
+            innerJoin(
+              m,
+              m.conversationId.equalsExp(p.conversationId) &
+                  m.messageId.equalsExp(p.messageId),
+            ),
+          ])
+          ..addColumns([count])
+          ..where(
+            _sentIn(p, message.conversationId) &
+                (p.state.equals(SendState.sending) & given.not() |
+                    p.state.equals(SendState.waiting) &
+                        m.status.equals(MessageStatus.pending) &
+                        m.id.isSmallerThanValue(message.id)),
+          );
+    return (await query.getSingle()).read(count)! < picturePlaces;
+  }
+
+  /// Puts a picture which ended without the contact in line again, for a user
+  /// who sends its message again.
+  Future<void> renew(Message message, DateTime now) async {
+    final row = await _ofMessage(message);
+    if (row == null ||
+        row.state != SendState.failed && row.state != SendState.expired) {
+      return;
+    }
+    await update(
+      row,
+      PicturesCompanion(
+        state: const Value(SendState.waiting),
+        pieces: Value(allPieces(row.pieceCount)),
+        createdAt: Value(now.millisecondsSinceEpoch),
+        sent: const Value(0),
+        step: const Value(0),
+        fewest: Value(row.pieceCount),
+        nudges: const Value(0),
+      ),
+    );
   }
 
   Future<PictureRow?> _ofMessage(Message message) =>
@@ -163,38 +234,21 @@ class PictureRepository {
   }
 
   /// Whether the picture message [message] may be sent now: its picture has
-  /// or takes a place. A failed one is put in line again.
-  Future<bool> claim(Message message, DateTime now) => transaction(() async {
+  /// or takes a place, or has ended. A message younger than [full], which
+  /// found none, finds none either; [onFull] tells of one which did not.
+  Future<bool> claim(
+    Message message,
+    DateTime now, {
+    int? full,
+    void Function()? onFull,
+  }) => transaction(() async {
     final row = await _ofMessage(message);
-    if (row == null ||
-        row.state == SendState.sending ||
-        row.state == SendState.complete) {
-      return true;
+    if (row == null || row.state != SendState.waiting) return true;
+    if (full != null && message.id > full) return false;
+    if (!await placeFree(message, now)) {
+      onFull?.call();
+      return false;
     }
-    if (row.state != SendState.waiting) {
-      await update(
-        row,
-        PicturesCompanion(
-          state: const Value(SendState.waiting),
-          pieces: Value(allPieces(row.pieceCount)),
-          createdAt: Value(now.millisecondsSinceEpoch),
-          sent: const Value(0),
-          step: const Value(0),
-          fewest: Value(row.pieceCount),
-          nudges: const Value(0),
-        ),
-      );
-    }
-    var before = 0;
-    for (final (other, its) in await sentPictures(message.conversationId)) {
-      if (other.state == SendState.sending && !isFinallyFailed(its, now) ||
-          other.state == SendState.waiting &&
-              its.status == MessageStatus.pending &&
-              its.id < message.id) {
-        before++;
-      }
-    }
-    if (before >= picturePlaces) return false;
     await update(
       row,
       PicturesCompanion(

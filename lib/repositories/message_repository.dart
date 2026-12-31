@@ -163,6 +163,15 @@ class MessageRepository {
     )..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
+  /// The message of [conversationId] with the network id [messageId], or null.
+  Future<Message?> getByNetworkId(String conversationId, String messageId) =>
+      (_db.select(_db.messages)..where(
+            (t) =>
+                t.conversationId.equals(conversationId) &
+                t.messageId.equals(messageId),
+          ))
+          .getSingleOrNull();
+
   /// All messages still waiting to be sent (status pending).
   Future<List<Message>> getPendingMessages() {
     return (_db.select(

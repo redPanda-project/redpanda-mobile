@@ -20,6 +20,17 @@ void main() {
   }
 }
 
+/// At most eight pictures of a side are on their way.
+Future<void> places(Pair p, int seed) async {
+  for (final side in p.sides) {
+    expect(
+      (await side.sent).where((s) => s.state == SendState.sending).length,
+      lessThanOrEqualTo(picturePlaces),
+      reason: 'seed $seed',
+    );
+  }
+}
+
 Future<void> run(int seed) async {
   final p = await Pair.create(seed: seed);
   final r = p.random;
@@ -69,6 +80,7 @@ Future<void> run(int seed) async {
         }
     }
     await p.advance(Duration(seconds: r.nextInt(r.nextInt(8) == 0 ? 900 : 60)));
+    await places(p, seed);
   }
 
   // Everything works again.
@@ -87,6 +99,7 @@ Future<void> run(int seed) async {
   var hours = 0;
   while (!(await p.mia.done && await p.ben.done) && hours < 24 * 25) {
     await p.advance(const Duration(hours: 1));
+    await places(p, seed);
     hours++;
   }
   await p.advance(const Duration(days: 2));
