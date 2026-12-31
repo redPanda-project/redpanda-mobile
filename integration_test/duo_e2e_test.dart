@@ -263,9 +263,9 @@ Future<void> compareWords(WidgetTester tester) async {
   log('words compared');
 }
 
-/// The ticks of a message the other one read.
+/// What stands under a message the other one read.
 final readTicks = find.byWidgetPredicate(
-  (w) => w is Icon && w.semanticLabel == 'Read',
+  (w) => w is Text && (w.data?.startsWith('Read ') ?? false),
 );
 
 /// Leaves the app, or comes back to it, as far as the app can tell.

@@ -12,11 +12,15 @@ class PairingRecord {
   final DateTime? sentAt;
   final bool compared;
 
+  /// When the user compared; null in records written before it was kept.
+  final DateTime? comparedAt;
+
   const PairingRecord({
     required this.state,
     this.sends = 0,
     this.sentAt,
     this.compared = false,
+    this.comparedAt,
   });
 
   /// The record of a new chat; [isCreator] is the side which showed the code.
@@ -34,6 +38,7 @@ class PairingRecord {
     'sends': sends,
     'sentAt': sentAt?.millisecondsSinceEpoch,
     'compared': compared,
+    if (comparedAt != null) 'comparedAt': comparedAt!.millisecondsSinceEpoch,
   });
 
   /// Throws [FormatException] on anything [toColumn] did not write.
@@ -45,10 +50,12 @@ class PairingRecord {
     final sends = map['sends'];
     final sentAt = map['sentAt'];
     final compared = map['compared'];
+    final comparedAt = map['comparedAt'];
     if (state is! String ||
         sends is! int ||
         (sentAt != null && sentAt is! int) ||
-        compared is! bool) {
+        compared is! bool ||
+        (comparedAt != null && comparedAt is! int)) {
       throw malformed;
     }
     return PairingRecord(
@@ -58,6 +65,9 @@ class PairingRecord {
           ? null
           : DateTime.fromMillisecondsSinceEpoch(sentAt as int),
       compared: compared,
+      comparedAt: comparedAt == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(comparedAt as int),
     );
   }
 }

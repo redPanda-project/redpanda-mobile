@@ -18,12 +18,16 @@ import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/main.dart';
+import 'package:redpanda/repositories/chat_light_repository.dart';
 import 'package:redpanda/router.dart';
+import 'package:redpanda/screens/pairing/words_screen.dart';
+import 'package:redpanda/services/pairing_service.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/contact_code_service.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
@@ -208,6 +212,7 @@ Future<void> _seed(AppDatabase db, String channelSecret) async {
 
 void main() {
   setUpAll(_loadFonts);
+  setUp(() => SharedPreferences.setMockInitialValues({}));
 
   Future<void> shoot(
     WidgetTester tester, {
@@ -261,6 +266,19 @@ void main() {
         child: ProviderScope(
           overrides: [
             ...overrides,
+            // Mia's light and words, without a real comparison.
+            chatLightsProvider.overrideWith((ref) => Stream.value({_mia: 0})),
+            pairingViewProvider.overrideWith(
+              (ref, id) => Stream.value(
+                id == _mia
+                    ? PairingWords(
+                        const ['river', 'lamp', 'winter', 'stone'],
+                        Uint8List.fromList([0, 40, 90, 200, 10]),
+                        compared: true,
+                      )
+                    : const PairingNone(),
+              ),
+            ),
             dbProvider.overrideWithValue(db),
             redPandaClientProvider.overrideWithValue(client),
             channelHealthProvider.overrideWith(

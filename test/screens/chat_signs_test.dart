@@ -301,7 +301,14 @@ void main() {
 
   /// Those of the incoming bubbles of which half, or half a list, shows.
   Set<String> halfShown(WidgetTester tester) {
-    final view = tester.getRect(find.byType(MessageList));
+    final list = tester.getRect(find.byType(MessageList));
+    // What is behind the bar is not seen.
+    final view = Rect.fromLTRB(
+      list.left,
+      tester.getRect(find.byType(AppBar)).bottom,
+      list.right,
+      list.bottom,
+    );
     return {
       for (final element in find.byType(MessageBubble).evaluate())
         if (!(element.widget as MessageBubble).isMine)
@@ -532,22 +539,13 @@ void main() {
           : AppColors.dark;
 
       final icon = tester.widget<Icon>(find.byIcon(Icons.done_all));
-      expect(icon.semanticLabel, 'Read');
       expect(icon.color, colors.read);
+      expect(find.textContaining(RegExp(r'^Read \d')), findsOneWidget);
+      // Tick and words stand on the ground, under the bubble.
       final a = colors.read.computeLuminance() + 0.05;
-      // The tick stands on a patch of the ground, not on the bubble itself.
-      final patch = tester.widget<DecoratedBox>(
-        find
-            .ancestor(
-              of: find.byIcon(Icons.done_all),
-              matching: find.byType(DecoratedBox),
-            )
-            .first,
-      );
-      expect((patch.decoration as BoxDecoration).color, colors.bg);
       final b = colors.bg.computeLuminance() + 0.05;
-      expect(max(a, b) / min(a, b), greaterThanOrEqualTo(3));
-      expect(find.bySemanticsLabel(RegExp('Read')), findsOneWidget);
+      expect(max(a, b) / min(a, b), greaterThanOrEqualTo(4.5));
+      expect(find.bySemanticsLabel(RegExp(r'\d, Read$')), findsOneWidget);
 
       await tester.tap(find.text('read one'));
       await look(tester);
@@ -557,10 +555,8 @@ void main() {
       Navigator.of(tester.element(find.text('Read'))).pop();
       signs.switches.value = (readReceipts: false, showOnline: true);
       await look(tester);
-      expect(
-        tester.widget<Icon>(find.byIcon(Icons.check)).semanticLabel,
-        'In the mailbox',
-      );
+      expect(find.byIcon(Icons.check), findsOneWidget);
+      expect(find.text('In the mailbox'), findsOneWidget);
       handle.dispose();
       await unmount(tester);
     });
@@ -574,8 +570,8 @@ void main() {
     await pump(tester);
 
     final icon = tester.widget<Icon>(find.byIcon(Icons.done_all));
-    expect(icon.semanticLabel, 'Delivered');
-    expect(icon.color, AppColors.light.onMine);
+    expect(icon.color, AppColors.light.soft);
+    expect(find.text('Delivered'), findsOneWidget);
     await unmount(tester);
   });
 

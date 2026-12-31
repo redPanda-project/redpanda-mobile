@@ -251,7 +251,46 @@ void main() {
 
     await pairing.confirmCompared(chat.id);
     await until(() => (views.last as PairingWords).compared);
+    expect((views.last as PairingWords).comparedAt, now);
     await subscription.cancel();
+  });
+
+  test(
+    'the day of the comparison stays when the record is written again',
+    () async {
+      final chat = await newChat();
+      await toContact(chat, sent());
+      await toApp(chat);
+      await until(() async => (await record(chat.id)).state.result != null);
+      final day = now;
+      await pairing.confirmCompared(chat.id);
+
+      now = now.add(const Duration(days: 2));
+      await pairing.confirmCompared(chat.id);
+      final before = (await record(chat.id)).sends;
+      // The contact repeats, which is answered and stored.
+      await toApp(chat);
+      await until(() async => (await record(chat.id)).sends > before);
+      await pairing.settled;
+
+      final after = await record(chat.id);
+      expect(after.sends, before + 1);
+      expect(after.compared, isTrue);
+      expect(after.comparedAt, day);
+    },
+  );
+
+  test('a record without the day of the comparison still reads', () async {
+    final chat = await newChat();
+    final column = (await row(chat.id)).pairing!;
+    expect(column, isNot(contains('comparedAt')));
+    final old = column.replaceFirst('"compared":false', '"compared":true');
+
+    final read = PairingRecord.fromColumn(old);
+
+    expect(read.compared, isTrue);
+    expect(read.comparedAt, isNull);
+    expect(read.toColumn(), old);
   });
 
   test('the creator reveals its number only once the binding is stored and '

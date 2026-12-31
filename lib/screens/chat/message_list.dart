@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
+import 'package:redpanda/screens/chat/message_bubble.dart' show clockTime;
 import 'package:redpanda/screens/home/chat_time.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
@@ -25,8 +26,19 @@ class MessageList extends StatefulWidget {
   /// Below the newest message.
   final Widget? footer;
 
-  /// The bubble of `messages[index]`.
-  final Widget Function(int index) bubble;
+  /// The bubble of `messages[index]`, with its [line] for time and state if
+  /// it is the last of a run; [first] is the first of one.
+  final Widget Function(int index, {required bool line, required bool first})
+  bubble;
+
+  /// What is said under an own message; null for others. A run has one.
+  final String? Function(int index) state;
+
+  /// Whether `messages[index]` always has its own line.
+  final bool Function(int index) alone;
+
+  /// How much of the top of the list lies under the bar.
+  final double topInset;
 
   /// Called once the list stands at the newest after a jump.
   final VoidCallback onJumped;
@@ -40,6 +52,9 @@ class MessageList extends StatefulWidget {
     required this.messages,
     required this.groupNames,
     required this.bubble,
+    required this.state,
+    required this.alone,
+    this.topInset = 0,
     required this.onJumped,
     required this.onMoved,
     this.footer,
@@ -70,7 +85,14 @@ class MessageListState extends State<MessageList> {
   List<String> seenIds() {
     final list = context.findRenderObject();
     if (list is! RenderBox || !list.hasSize) return const [];
-    final view = list.localToGlobal(Offset.zero) & list.size;
+    final all = list.localToGlobal(Offset.zero) & list.size;
+    // What is behind the bar is not seen.
+    final view = Rect.fromLTRB(
+      all.left,
+      all.top + widget.topInset,
+      all.right,
+      all.bottom,
+    );
     final ids = <String>[];
     for (final bubble in _bubbles) {
       final box = bubble.context.findRenderObject();
@@ -83,6 +105,87 @@ class MessageListState extends State<MessageList> {
     }
     return ids;
   }
+
+  /// Which rows had their line when last built, by row id, with what was said
+  /// under them and under the next newer one then.
+  final _lines =
+      <int, ({bool line, String? state, bool newest, String? newer})>{};
+
+  /// From this pause on a message has its time above it.
+  static const _pause = Duration(minutes: 15);
+
+  /// Messages this far apart are not of one run.
+  static const _runGap = Duration(minutes: 5);
+
+  static bool _firstOfDay(List<Message> messages, int index) =>
+      index == messages.length - 1 ||
+      !DateUtils.isSameDay(
+        messages[index].timestamp,
+        messages[index + 1].timestamp,
+      );
+
+  static bool _paused(List<Message> messages, int index) =>
+      !_firstOfDay(messages, index) &&
+      messages[index].timestamp.difference(messages[index + 1].timestamp) >=
+          _pause;
+
+  /// The height of the day or time above the message of [row].
+  static double _above(RenderBox row, List<Message> messages, int index) {
+    if (!_firstOfDay(messages, index) && !_paused(messages, index)) return 0;
+    RenderObject? box = row;
+    while (box is RenderProxyBox) {
+      box = box.child;
+    }
+    return box is RenderFlex ? box.firstChild!.size.height : 0;
+  }
+
+  /// Whether `messages[older]` and the next newer one are of one run.
+  bool _sameRun(int older) {
+    final a = widget.messages[older];
+    final b = widget.messages[older - 1];
+    return a.type != MessageType.groupChange &&
+        b.type != MessageType.groupChange &&
+        a.direction == b.direction &&
+        a.senderMemberId == b.senderMemberId &&
+        DateUtils.isSameDay(a.timestamp, b.timestamp) &&
+        b.timestamp.difference(a.timestamp).abs() < _runGap &&
+        !widget.alone(older) &&
+        !widget.alone(older - 1) &&
+        widget.state(older) == widget.state(older - 1);
+  }
+
+  /// Whether the line stands under `messages[index]`. At and above the reading
+  /// place it stays as it was, or the list would jump there, but only while
+  /// what it was decided by holds: else a line would be missing or claim the
+  /// state of a neighbour.
+  bool _lineOf(int index) {
+    final message = widget.messages[index];
+    final ends = index == 0 || !_sameRun(index);
+    final state = widget.state(index);
+    final newer = index == 0 ? null : widget.state(index - 1);
+    final kept = _anchor != null && !_isNewer(message)
+        ? _lines[message.id]
+        : null;
+    // What arrives below the newest one does not count as a change.
+    final holds =
+        kept != null &&
+        kept.state == state &&
+        (kept.newest || kept.newer == newer);
+    final line = widget.alone(index) || (holds ? kept.line : ends);
+    _lines[message.id] = (
+      line: line,
+      state: state,
+      newest: index == 0,
+      newer: newer,
+    );
+    return line;
+  }
+
+  Widget _bubble(int index) => widget.bubble(
+    index,
+    line: _lineOf(index),
+    first: index == widget.messages.length - 1 || !_sameRun(index + 1),
+  );
 
   /// Rows and footer of the two lists as last built.
   int _newer = 0;
@@ -109,6 +212,8 @@ class MessageListState extends State<MessageList> {
     final atNewest = MessageList.isAtNewest(widget.controller);
     if (!atNewest && _anchor == null && widget.messages.isNotEmpty) {
       final newest = widget.messages.first;
+      // What is built now is up to date; the rest is decided anew.
+      _lines.clear();
       setState(() {
         _anchor = (
           time: newest.timestamp,
@@ -152,11 +257,13 @@ class MessageListState extends State<MessageList> {
         if (offset != null && (below || data.index! >= _extra)) {
           final height = child.size.height;
           final edge = below ? -(offset + height) : offset;
-          if (edge + height > position.pixels &&
+          // Its message, not only a day or time above it, must be in view.
+          if (index >= 0 &&
+              index < oldWidget.messages.length &&
+              edge + height - _above(child, oldWidget.messages, index) >
+                  position.pixels &&
               edge < position.pixels + position.viewportDimension &&
-              edge < bottom &&
-              index >= 0 &&
-              index < oldWidget.messages.length) {
+              edge < bottom) {
             read = oldWidget.messages[index];
             bottom = edge;
           }
@@ -204,10 +311,13 @@ class MessageListState extends State<MessageList> {
     final message = messages[index];
     final colors = AppColors.of(context);
     final localizations = MaterialLocalizations.of(context);
-    final day = DateUtils.dateOnly(message.timestamp);
-    final firstOfDay =
-        index == messages.length - 1 ||
-        DateUtils.dateOnly(messages[index + 1].timestamp) != day;
+    final firstOfDay = _firstOfDay(messages, index);
+    final dayLabel = chatDayLabel(
+      message.timestamp,
+      DateTime.now(),
+      monthDay: localizations.formatShortMonthDay,
+      date: localizations.formatShortDate,
+    );
     Widget line(String text) => Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
       child: Text(
@@ -221,14 +331,9 @@ class MessageListState extends State<MessageList> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (firstOfDay)
-          line(
-            chatDayLabel(
-              message.timestamp,
-              DateTime.now(),
-              monthDay: localizations.formatShortMonthDay,
-              date: localizations.formatShortDate,
-            ),
-          ),
+          line('$dayLabel ${clockTime(context, message.timestamp)}')
+        else if (_paused(messages, index))
+          line(clockTime(context, message.timestamp)),
         if (message.type == MessageType.groupChange)
           line(groupLineText(message.content, widget.groupNames))
         else if (message.direction == MessageDirection.incoming &&
@@ -236,10 +341,10 @@ class MessageListState extends State<MessageList> {
           _Seeable(
             messageId: message.messageId!,
             bubbles: _bubbles,
-            child: widget.bubble(index),
+            child: _bubble(index),
           )
         else
-          widget.bubble(index),
+          _bubble(index),
       ],
     );
   }
@@ -317,7 +422,7 @@ class MessageListState extends State<MessageList> {
                   },
                 ),
               ),
-              const SliverPadding(padding: EdgeInsets.only(top: 8)),
+              SliverPadding(padding: EdgeInsets.only(top: 8 + widget.topInset)),
             ],
           ),
         ),

@@ -49,48 +49,54 @@ class ChatComposer extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     OutlineInputBorder border(Color color) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(26),
+      borderRadius: BorderRadius.circular(22),
       borderSide: BorderSide(color: color),
     );
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
+    // The button stands in the field. It is smaller to see than to tap, which
+    // takes the 2 above and below the field as well.
+    // Beside one line of a large font the button stands in its middle.
+    final line = MediaQuery.textScalerOf(context).scale(17) * 1.3;
+    final lift = max(0.0, (line + 22 - 44) / 2);
+    return Stack(
+      alignment: Alignment.bottomRight,
       children: [
-        Expanded(
+        Padding(
+          padding: const EdgeInsets.all(2),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 52),
+            constraints: const BoxConstraints(minHeight: 44),
             child: TextField(
               controller: controller,
               minLines: 1,
               maxLines: 5,
               textCapitalization: TextCapitalization.sentences,
-              style: TextStyle(fontSize: 16, color: colors.ink),
+              style: TextStyle(fontSize: 17, height: 1.3, color: colors.ink),
               decoration: InputDecoration(
                 hintText: 'Message',
+                isDense: true,
                 filled: true,
-                fillColor: colors.theirs,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 14,
-                ),
-                enabledBorder: border(Colors.transparent),
+                fillColor: colors.bg,
+                contentPadding: const EdgeInsets.fromLTRB(16, 11, 48, 11),
+                enabledBorder: border(colors.line),
                 focusedBorder: border(colors.accent),
               ),
             ),
           ),
         ),
-        const SizedBox(width: 8),
-        IconButton(
-          tooltip: 'Send',
-          style: IconButton.styleFrom(
-            backgroundColor: colors.accent,
-            foregroundColor: colors.onAccent,
-            fixedSize: const Size(52, 52),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
+        Padding(
+          padding: EdgeInsets.only(bottom: lift),
+          child: IconButton(
+            tooltip: 'Send',
+            style: IconButton.styleFrom(
+              backgroundColor: colors.mine,
+              foregroundColor: colors.onMine,
+              fixedSize: const Size(36, 36),
+              minimumSize: const Size(36, 36),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.padded,
             ),
+            icon: const Icon(Icons.arrow_upward_rounded, size: 22),
+            onPressed: onSend,
           ),
-          icon: const Icon(Icons.arrow_upward_rounded),
-          onPressed: onSend,
         ),
       ],
     );
