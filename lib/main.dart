@@ -168,11 +168,15 @@ class _MyAppState extends ConsumerState<MyApp> {
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
+    // Follows the setting of the phone while the app runs.
+    final systemBack = MediaQuery.systemGestureInsetsOf(context).left > 0;
+    ThemeData theme(Brightness brightness) =>
+        buildAppTheme(brightness, systemBackGesture: systemBack);
 
     return MaterialApp.router(
       title: 'RedPanda Chat',
-      theme: buildAppTheme(Brightness.light),
-      darkTheme: buildAppTheme(Brightness.dark),
+      theme: theme(Brightness.light),
+      darkTheme: theme(Brightness.dark),
       routerConfig: router,
       builder: (context, child) => SignVisibility(
         child: NewMessageHost(child: child ?? const SizedBox.shrink()),

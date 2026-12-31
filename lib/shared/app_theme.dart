@@ -221,8 +221,13 @@ class AppColors extends ThemeExtension<AppColors> {
 }
 
 /// The theme of the app, in [colors] where it is not the set of [brightness].
-/// It names no font: the phone's own one is used.
-ThemeData buildAppTheme(Brightness brightness, {AppColors? colors}) {
+/// It names no font: the phone's own one is used. [systemBackGesture] tells that
+/// the system itself takes a drag from the edge of the screen as "back".
+ThemeData buildAppTheme(
+  Brightness brightness, {
+  AppColors? colors,
+  bool systemBackGesture = false,
+}) {
   final c =
       colors ??
       (brightness == Brightness.dark ? AppColors.dark : AppColors.light);
@@ -274,10 +279,22 @@ ThemeData buildAppTheme(Brightness brightness, {AppColors? colors}) {
       states.contains(WidgetState.disabled)
       ? color.withValues(alpha: 0.38)
       : color;
+  final transitions = const PageTransitionsTheme().builders;
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
     extensions: [c],
+    // Where Android has no edge gesture of its own, pages slide as on the
+    // iPhone and are dragged back from the left edge. Beside the gesture such a
+    // drag could go back twice, so there the look stays Android's. The builder
+    // for iOS is taken from the defaults: material_ui does not export it.
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        ...transitions,
+        if (!systemBackGesture)
+          TargetPlatform.android: transitions[TargetPlatform.iOS]!,
+      },
+    ),
     scaffoldBackgroundColor: c.bg,
     materialTapTargetSize: MaterialTapTargetSize.padded,
     appBarTheme: AppBarTheme(

@@ -262,24 +262,90 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final (name, by, from, answers) in [
-      ('far to the right answers', 100.0, null, true),
-      ('a short way does not', 40.0, null, false),
-      ('to the left does not', -100.0, null, false),
-      ('from the edge is left to the system', 100.0, 18.0, false),
-    ]) {
-      testWidgets(name, (tester) async {
-        await add('pull me');
-        await show(tester);
-        final before = tester.getTopLeft(find.text('pull me').first);
+    for (final mine in [false, true]) {
+      // `from` is the distance to the edge the pull starts at.
+      for (final (name, by, from, answers) in [
+        ('far to the right answers', 100.0, null, true),
+        ('far to the left answers', -100.0, null, true),
+        ('a short way to the right does not', 40.0, null, false),
+        ('a short way to the left does not', -40.0, null, false),
+        (
+          'from the ${mine ? 'right' : 'left'} edge is left to the way back',
+          mine ? -100.0 : 100.0,
+          18.0,
+          false,
+        ),
+      ]) {
+        testWidgets('${mine ? 'own' : 'other'} bubble: $name', (tester) async {
+          await add('pull me', mine: mine);
+          await show(tester);
+          final bubble = find.text('pull me').first;
+          final before = tester.getTopLeft(bubble);
+          if (from != null) {
+            // The bubble reaches no edge by itself: the system's strip on its
+            // side is made as wide as to lie under the finger (3 px to one).
+            tester.view.systemGestureInsets = FakeViewPadding(
+              left: mine ? 0 : 600,
+              right: mine ? 600 : 0,
+            );
+            addTearDown(tester.view.reset);
+            await tester.pumpAndSettle();
+          }
 
-        await swipe(tester, by, from: from);
+          await swipe(tester, by, from: from == null ? null : before.dx + 5);
 
-        expect(preview, answers ? findsOneWidget : findsNothing);
-        expect(tester.getTopLeft(find.text('pull me').first).dx, before.dx);
-        await unmount(tester);
-      });
+          expect(preview, answers ? findsOneWidget : findsNothing);
+          expect(tester.getTopLeft(bubble).dx, before.dx);
+          await unmount(tester);
+        });
+      }
     }
+
+    testWidgets('the strip is as wide as the padding at a notch', (
+      tester,
+    ) async {
+      await add('pull me');
+      await show(tester);
+      // 3 px to one: a strip of 200.
+      tester.view.padding = const FakeViewPadding(left: 600);
+      addTearDown(tester.view.reset);
+      await tester.pumpAndSettle();
+      final left = tester.getTopLeft(find.text('pull me')).dx;
+
+      await swipe(tester, 100, from: left + 5);
+
+      expect(preview, findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('a pull which turns back goes through the middle', (
+      tester,
+    ) async {
+      await add('pull me');
+      await show(tester);
+      final text = find.text('pull me');
+      final before = tester.getTopLeft(text).dx;
+      final gesture = await tester.startGesture(tester.getCenter(text));
+      await gesture.moveBy(const Offset(30, 0));
+      await gesture.moveBy(const Offset(100, 0));
+      await gesture.moveBy(const Offset(-56, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(text).dx, before);
+
+      await gesture.moveBy(const Offset(-100, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(text).dx - before, -56);
+      // The sign stands where the bubble made room.
+      expect(
+        tester.getCenter(find.byIcon(Icons.reply)).dx,
+        greaterThan(tester.getCenter(text).dx),
+      );
+      await gesture.moveBy(const Offset(56, 0));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(preview, findsNothing);
+      await unmount(tester);
+    });
 
     testWidgets('the bubble follows 56 at most', (tester) async {
       await add('pull me');

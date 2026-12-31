@@ -365,14 +365,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // The file is gone: the box says so, the details stay reachable.
     if (bytes == null) return onInfo(context);
     _viewing = true;
-    await showDialog<void>(
-      context: context,
-      useSafeArea: false,
-      builder: (_) => PictureView(
-        bytes: bytes,
-        label: label,
-        saver: ref.read(gallerySaverProvider),
-        onInfo: onInfo,
+    // A page, not a dialog, so that the drag from the left edge leaves it.
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PictureView(
+          bytes: bytes,
+          label: label,
+          saver: ref.read(gallerySaverProvider),
+          onInfo: onInfo,
+        ),
       ),
     );
     _viewing = false;
