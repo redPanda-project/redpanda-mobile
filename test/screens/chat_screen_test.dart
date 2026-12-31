@@ -605,7 +605,9 @@ void main() {
           MessagesCompanion.insert(
             conversationId: conversationUuid,
             content: content,
-            timestamp: DateTime.now().subtract(ago),
+            // A fixed time of day: relative to now the rows would fall on
+            // other days shortly after midnight.
+            timestamp: DateTime(2020, 5, 6, 12).subtract(ago),
             status: MessageStatus.received,
             type: 0,
             direction: Value(direction),
