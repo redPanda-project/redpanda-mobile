@@ -177,13 +177,10 @@ class PicturePreview extends StatelessWidget {
       if (draft.isEmpty) {
         return const SizedBox.shrink();
       }
-      final note =
-          draft.error ??
-          (draft.preparing
-              ? 'Preparing the photo…'
-              : captionTooLong(caption.text)
-              ? 'The caption is too long. Shorten it to send.'
-              : null);
+      // What holds the sending back goes first.
+      final note = jpeg != null && captionTooLong(caption.text)
+          ? 'The caption is too long. Shorten it to send.'
+          : draft.error ?? (draft.preparing ? 'Preparing the photo…' : null);
       return Padding(
         padding: const EdgeInsets.fromLTRB(2, 2, 2, 6),
         child: Row(

@@ -184,6 +184,39 @@ void main() {
     expect((await p.mia.rows()).first.status, MessageStatus.pending);
   });
 
+  test('a picture sent again which an earlier try delivered takes the next '
+      'free place', () async {
+    final p = await silentPair();
+    await p.mia.connect(false);
+    await p.mia.sendPicture(small);
+    final first = await only(p.mia);
+    await p.mia.messages.markFinal(first.id, 0);
+    await p.mia.connect(true);
+    await route(p);
+    for (var i = 0; i < 8; i++) {
+      await p.mia.sendPicture(small);
+    }
+    await p.mia.outbox.retryNow(first.id);
+    await p.mia.settle();
+    await p.mia.outbox.onChannelAck(
+      ChannelAckUpdate(channelId: chat, messageIdHex: first.messageId!),
+    );
+    Future<PictureRow> again() async =>
+        (await p.mia.sent).singleWhere((r) => r.messageId == first.messageId);
+    await p.advance(const Duration(seconds: 2));
+    expect((await p.mia.rows()).first.status, MessageStatus.delivered);
+    expect((await again()).state, SendState.waiting);
+
+    final other = (await p.mia.sent).firstWhere(
+      (r) => r.state == SendState.sending,
+    );
+    await p.mia.report(report(other, PictureStanding.complete));
+    await p.advance(const Duration(seconds: 2));
+
+    expect((await again()).state, SendState.sending);
+    expect(await onTheirWay(p.mia), 8);
+  });
+
   test('a repeated report does not lift the bound on what is sent '
       'again', () async {
     final p = await silentPair();

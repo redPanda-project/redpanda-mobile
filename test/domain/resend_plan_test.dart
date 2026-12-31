@@ -116,7 +116,7 @@ void main() {
     expect(tries, lessThan(50));
   });
 
-  test('the time the sender names counts, unless missing or ahead', () {
+  test('the time the sender names counts, unless missing or in the future', () {
     const hour = 3600000;
     const minute = 60000;
     const now = 1000 * hour;
@@ -125,8 +125,9 @@ void main() {
     expect(at(now - 5 * hour), now - 5 * hour);
     expect(at(now - 40 * 24 * hour), now - 40 * 24 * hour);
     expect(at(1), 1);
-    expect(at(now + 2 * minute), now + 2 * minute);
-    expect(at(now + 2 * minute + 1), now);
+    expect(at(now), now);
+    expect(at(now + 1), now);
+    expect(at(now + 2 * minute), now);
     expect(at(now + hour), now);
     expect(at(null), now);
     expect(at(0), now);
