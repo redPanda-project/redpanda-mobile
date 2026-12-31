@@ -299,9 +299,8 @@ void main() {
     await unmount(tester);
   });
 
-  testWidgets('behind the name the light has its full strength', (
-    tester,
-  ) async {
+  testWidgets('above the ramp the light has its full strength', (tester) async {
+    AuroraSky.clock = () => 7;
     tester.view
       ..physicalSize = const Size(390, 210)
       ..devicePixelRatio = 1;
