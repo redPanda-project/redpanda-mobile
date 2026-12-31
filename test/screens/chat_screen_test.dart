@@ -120,6 +120,106 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
   }
 
+  /// The time beside [label] in the sheet of a message.
+  Finder timeOf(String label, Pattern time) => find.descendant(
+    of: find.ancestor(of: find.text(label), matching: find.byType(Wrap)),
+    matching: find.textContaining(time),
+  );
+
+  group('details of an own message', () {
+    Future<void> open(
+      WidgetTester tester,
+      int status, {
+      DateTime? routedAt,
+      DateTime? deliveredAt,
+      int retryCount = 0,
+    }) async {
+      await db
+          .into(db.messages)
+          .insert(
+            MessagesCompanion.insert(
+              conversationId: conversationUuid,
+              content: 'hello',
+              timestamp: DateTime(2020, 3, 4, 10, 5),
+              status: status,
+              type: 0,
+              direction: const Value(MessageDirection.outgoing),
+              routedAt: Value(routedAt),
+              deliveredAt: Value(deliveredAt),
+              retryCount: Value(retryCount),
+            ),
+          );
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('hello'));
+      await tester.pumpAndSettle();
+    }
+
+    /// The labels of the sheet, from the top.
+    List<String> lines(WidgetTester tester) => [
+      for (final wrap in find.byType(Wrap).evaluate())
+        (find
+                    .descendant(
+                      of: find.byWidget(wrap.widget),
+                      matching: find.byType(Text),
+                    )
+                    .evaluate()
+                    .first
+                    .widget
+                as Text)
+            .data!,
+    ];
+
+    testWidgets('each state has its time, read aloud together', (tester) async {
+      final handle = tester.ensureSemantics();
+      await open(
+        tester,
+        MessageStatus.delivered,
+        routedAt: DateTime(2020, 3, 4, 10, 6),
+        deliveredAt: DateTime(2020, 3, 5, 11, 7),
+        retryCount: 2,
+      );
+      expect(lines(tester), ['Written', 'In the mailbox', 'Delivered']);
+      expect(timeOf('Written', RegExp('10:05')), findsOneWidget);
+      expect(timeOf('In the mailbox', RegExp('10:06')), findsOneWidget);
+      expect(timeOf('Delivered', RegExp('11:07')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp(r'^Delivered\n.*11:07')),
+        findsOneWidget,
+      );
+      // It is no longer on its way.
+      expect(find.textContaining('Attempts'), findsNothing);
+      handle.dispose();
+      await unmount(tester);
+    });
+
+    testWidgets('a state skipped on the way is left out', (tester) async {
+      await open(
+        tester,
+        MessageStatus.delivered,
+        deliveredAt: DateTime(2020, 3, 4, 10, 7),
+      );
+      expect(lines(tester), ['Written', 'Delivered']);
+      await unmount(tester);
+    });
+
+    testWidgets('a state whose time is not known stands without one', (
+      tester,
+    ) async {
+      await open(tester, MessageStatus.delivered);
+      expect(lines(tester), ['Written', 'Delivered']);
+      expect(timeOf('Delivered', RegExp(r'\d')), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('in the mailbox it is still on its way', (tester) async {
+      await open(tester, MessageStatus.routed, retryCount: 2);
+      expect(lines(tester), ['Written', 'In the mailbox']);
+      expect(find.text('Attempts: 3'), findsOneWidget);
+      await unmount(tester);
+    });
+  });
+
   group('details of a message', () {
     Future<void> open(
       WidgetTester tester, {
@@ -153,8 +253,8 @@ void main() {
         direction: MessageDirection.incoming,
         arrivedAt: DateTime(2020, 3, 6, 18, 30),
       );
-      expect(find.textContaining(RegExp(r'^Sent: .*10:05')), findsOneWidget);
-      expect(find.textContaining(RegExp(r'^Arrived: .*6:30')), findsOneWidget);
+      expect(timeOf('Sent', RegExp('10:05')), findsOneWidget);
+      expect(timeOf('Arrived', RegExp('6:30')), findsOneWidget);
       expect(find.text('Send again now'), findsNothing);
       await unmount(tester);
     });
@@ -163,8 +263,8 @@ void main() {
       tester,
     ) async {
       await open(tester, direction: MessageDirection.incoming);
-      expect(find.textContaining('Sent: '), findsOneWidget);
-      expect(find.textContaining('Arrived'), findsNothing);
+      expect(find.text('Sent'), findsOneWidget);
+      expect(find.text('Arrived'), findsNothing);
       await unmount(tester);
     });
   });

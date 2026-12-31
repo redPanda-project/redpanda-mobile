@@ -7,6 +7,7 @@ import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/domain/resend_plan.dart';
+import 'package:redpanda/repositories/sign_repository.dart' show ReadState;
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
@@ -594,6 +595,7 @@ class MessageRepository {
             status: drift.Value(MessageStatus.pending),
             retryCount: drift.Value(0),
             lastRetryAt: drift.Value(null),
+            routedAt: drift.Value(null),
           ),
         );
   }
@@ -672,10 +674,13 @@ class MessageRepository {
   /// hand-written set — the "only upgrades" rule is stated once.
   ///
   /// Returns true if the message was not `routed` before and is now.
+  /// [timed] false leaves the time open: nothing was learnt just now. So
+  /// does a read message: that it arrived is older news.
   Future<bool> markRoutedByNetworkId(
     String conversationId,
-    String messageIdHex,
-  ) async {
+    String messageIdHex, {
+    bool timed = true,
+  }) async {
     final written =
         await (_db.update(_db.messages)..where(
               (t) =>
@@ -687,8 +692,19 @@ class MessageRepository {
                   ),
             ))
             .write(
-              const MessagesCompanion(
-                status: drift.Value(MessageStatus.routed),
+              MessagesCompanion.custom(
+                status: const drift.Constant(MessageStatus.routed),
+                routedAt: timed
+                    ? drift.CaseWhenExpression<DateTime>(
+                        cases: [
+                          drift.CaseWhen(
+                            _db.messages.readAt.isNull(),
+                            then: drift.Variable<DateTime>(now()),
+                          ),
+                        ],
+                        orElse: _db.messages.routedAt,
+                      )
+                    : null,
               ),
             );
     return written > 0;
@@ -699,21 +715,63 @@ class MessageRepository {
   /// earlier state — including failed — is upgraded (T112: again straight
   /// from [MessageLifecycle.sourcesOf]; incoming rows are excluded because
   /// `received` is not part of the outgoing lifecycle).
+  ///
+  /// Reading proves delivery: where the contact's read is known, the time is
+  /// that one. [timed] false leaves it open, as for [markRoutedByNetworkId].
   Future<void> markDeliveredByNetworkId(
     String conversationId,
-    String messageIdHex,
-  ) async {
+    String messageIdHex, {
+    bool timed = true,
+  }) async {
     await (_db.update(_db.messages)..where(
           (t) =>
               t.conversationId.equals(conversationId) &
               t.messageId.equals(messageIdHex) &
+              t.status.equals(MessageStatus.delivered).not() &
               t.status.isIn(
                 MessageLifecycle.sourcesOf(MessageStatus.delivered),
               ),
         ))
         .write(
-          const MessagesCompanion(status: drift.Value(MessageStatus.delivered)),
+          MessagesCompanion.custom(
+            status: const drift.Constant(MessageStatus.delivered),
+            deliveredAt: timed
+                ? drift.coalesce([
+                    _db.messages.readAt,
+                    drift.Variable<DateTime>(now()),
+                  ])
+                : null,
+          ),
         );
+  }
+
+  /// The contact has all of a picture: from now its message counts as
+  /// delivered, and as read if that was said before.
+  Future<void> restampPicture(
+    String conversationId,
+    String messageIdHex,
+  ) async {
+    Future<void> stamp(
+      drift.Expression<bool> Function($MessagesTable) state,
+      MessagesCompanion time,
+    ) =>
+        (_db.update(_db.messages)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.messageId.equals(messageIdHex) &
+                  t.direction.equals(MessageDirection.outgoing) &
+                  state(t),
+            ))
+            .write(time);
+    final at = drift.Value(now());
+    await stamp(
+      (t) => t.status.equals(MessageStatus.delivered),
+      MessagesCompanion(deliveredAt: at),
+    );
+    await stamp(
+      (t) => t.readState.equals(ReadState.readByContact),
+      MessagesCompanion(readAt: at),
+    );
   }
 
   /// MS06: re-queues a sent message whose R-ACK timed out (or whose ack

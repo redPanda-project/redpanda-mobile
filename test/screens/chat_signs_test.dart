@@ -232,8 +232,8 @@ void main() {
 
     await tester.tap(find.text('hi'));
     await look(tester);
-    expect(find.textContaining('Sent: '), findsOneWidget);
-    Navigator.of(tester.element(find.textContaining('Sent: '))).pop();
+    expect(find.text('Written'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Written'))).pop();
     unawaited(
       showDialog<void>(
         context: tester.element(find.byType(ChatScreen)),
@@ -550,6 +550,10 @@ void main() {
       await tester.tap(find.text('read one'));
       await look(tester);
       expect(find.text('Read'), findsOneWidget);
+      expect(find.text('Written'), findsOneWidget);
+      // Not confirmed yet, and the mailbox was never heard of.
+      expect(find.text('Delivered'), findsNothing);
+      expect(find.text('In the mailbox'), findsNothing);
       expect(find.text('Send again now'), findsNothing);
 
       Navigator.of(tester.element(find.text('Read'))).pop();
@@ -562,6 +566,32 @@ void main() {
     });
   }
 
+  testWidgets('"Read" says when the contact read it, with the date on another '
+      'day than the message', (tester) async {
+    Future<void> readAt(String id, DateTime at) =>
+        (db.update(db.messages)..where((m) => m.messageId.equals(id))).write(
+          MessagesCompanion(readAt: Value(at)),
+        );
+    final handle = tester.ensureSemantics();
+    // Written on 30 Dec at 9:01.
+    final id = await add('one', mine: true, readState: ReadState.readByContact);
+    await readAt(id, DateTime(2026, 12, 30, 23, 59));
+    await pump(tester);
+    expect(find.text('Read 23:59'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'Read 23:59$')), findsOneWidget);
+
+    await readAt(id, DateTime(2026, 12, 31, 0, 1));
+    await look(tester);
+    expect(find.text('Read Dec 31, 00:01'), findsOneWidget);
+
+    await tester.tap(find.text('one'));
+    await look(tester);
+    expect(find.text('Read'), findsOneWidget);
+    expect(find.textContaining('00:01'), findsNWidgets(2));
+    handle.dispose();
+    await unmount(tester);
+  });
+
   testWidgets('with read receipts off a read message shows as delivered', (
     tester,
   ) async {
@@ -572,6 +602,11 @@ void main() {
     final icon = tester.widget<Icon>(find.byIcon(Icons.done_all));
     expect(icon.color, AppColors.light.soft);
     expect(find.text('Delivered'), findsOneWidget);
+
+    await tester.tap(find.text('one'));
+    await look(tester);
+    expect(find.text('Written'), findsOneWidget);
+    expect(find.text('Read'), findsNothing);
     await unmount(tester);
   });
 

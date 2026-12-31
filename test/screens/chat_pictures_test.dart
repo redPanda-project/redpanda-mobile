@@ -719,6 +719,41 @@ void main() {
     });
   });
 
+  group('details of a picture the contact does not have in full', () {
+    for (final (state, headline, mailbox) in [
+      (SendState.sending, null, true),
+      (SendState.failed, 'Photo not delivered', false),
+    ]) {
+      testWidgets('list neither "Delivered" nor "Read", state $state', (
+        tester,
+      ) async {
+        // The message itself arrived and was read.
+        await chat.picture(
+          mine: true,
+          state: state,
+          bytes: jpeg,
+          status: MessageStatus.delivered,
+          readState: 1,
+        );
+        await show(tester);
+        await tester.longPress(find.byType(PictureBox));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Info'));
+        await tester.pumpAndSettle();
+
+        final sheet = find.byType(BottomSheet);
+        Finder inSheet(String text) =>
+            find.descendant(of: sheet, matching: find.text(text));
+        expect(inSheet('Written'), findsOneWidget);
+        expect(inSheet('In the mailbox'), mailbox ? findsOne : findsNothing);
+        if (headline != null) expect(inSheet(headline), findsOneWidget);
+        expect(inSheet('Delivered'), findsNothing);
+        expect(inSheet('Read'), findsNothing);
+        await unmount(tester);
+      });
+    }
+  });
+
   group('full view', () {
     testWidgets('a tap on a picture whose file is gone gives the details', (
       tester,
@@ -729,7 +764,7 @@ void main() {
       await tester.tap(find.byType(PictureBox));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Sent: '), findsOneWidget);
+      expect(find.text('Sent'), findsOneWidget);
       expect(find.byType(InteractiveViewer), findsNothing);
       await unmount(tester);
     });
@@ -799,7 +834,7 @@ void main() {
 
       await tester.tap(find.text('Info'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Sent: '), findsOneWidget);
+      expect(find.text('Sent'), findsOneWidget);
       await unmount(tester);
     });
   });

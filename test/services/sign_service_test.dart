@@ -970,11 +970,17 @@ void main() {
         w.loss.clear();
         await w.ben.see();
         await w.advance(s(5));
-        expect((await w.mia.message(id)).status, MessageStatus.delivered);
+        final row = await w.mia.message(id);
+        expect(row.status, MessageStatus.delivered);
+        expect(row.readAt, isNotNull);
+        expect(row.deliveredAt, isNotNull);
 
+        await w.advance(s(60));
         await w.mia.receive(AckMail(w.ben, 0, w.time, id));
         expect((await w.mia.message(id)).status, MessageStatus.delivered);
         expect((await w.mia.message(id)).readState, 1);
+        expect((await w.mia.message(id)).readAt, row.readAt);
+        expect((await w.mia.message(id)).deliveredAt, row.deliveredAt);
       },
     );
 
