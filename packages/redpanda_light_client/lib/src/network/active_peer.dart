@@ -1050,7 +1050,7 @@ class ActivePeer {
           seq: seq < 0 ? 0 : seq,
         ));
       }
-      // Only IPv4 literals can be dialled; the entry without ip is the sender.
+      // Only IPv4 literals can be dialled; entries without ip have none.
       if (entry.ip.length > maxPeerAddressLength) continue;
       final ip = InternetAddress.tryParse(entry.ip);
       if (ip?.type != InternetAddressType.IPv4) continue;
