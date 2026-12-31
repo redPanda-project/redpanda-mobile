@@ -35,6 +35,7 @@ const _fixtures = [
       'pictures',
       'picture_pieces',
       'chain_counters',
+      'reactions',
     },
   ),
   (
@@ -48,6 +49,7 @@ const _fixtures = [
       'pictures',
       'picture_pieces',
       'chain_counters',
+      'reactions',
     },
   ),
   (
@@ -60,6 +62,7 @@ const _fixtures = [
       'pictures',
       'picture_pieces',
       'chain_counters',
+      'reactions',
     },
   ),
 ];
@@ -78,9 +81,20 @@ const _newGroupColumns = {
 /// The new tables, the columns, the admin flag, the code mark, the two
 /// indexes, the rows read, the pairing column, the name column and its update,
 /// the arrival time, the read state and its update, the index of the picture
-/// pieces, the old counters dropped, the version and the commit.
+/// pieces, the old counters dropped, the four columns of schema 32, the
+/// version and the commit.
 int _steps(Set<String> newTables) =>
-    newTables.length + _newGroupColumns.length + 1 + 4 + 1 + 1 + 3 + 3 + 1 + 1;
+    newTables.length +
+    _newGroupColumns.length +
+    1 +
+    4 +
+    1 +
+    1 +
+    3 +
+    3 +
+    1 +
+    4 +
+    1;
 
 typedef _Dump = Map<String, List<Map<String, Object?>>>;
 
@@ -230,6 +244,15 @@ void _migrationTests(int schema, int tableCount, Set<String> newTables) {
     for (final row in dump['messages']!) {
       expect(row.containsKey('arrived_at'), isTrue);
       expect(row.remove('arrived_at'), null);
+      for (final column in [
+        'reply_to',
+        'routed_at',
+        'delivered_at',
+        'read_at',
+      ]) {
+        expect(row.containsKey(column), isTrue);
+        expect(row.remove(column), null);
+      }
       // what counts as read in a 1:1 chat is never reported
       final received =
           row['direction'] == MessageDirection.incoming &&

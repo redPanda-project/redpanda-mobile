@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 31', () {
-      expect(db.schemaVersion, equals(31));
+    test('schema version is 32', () {
+      expect(db.schemaVersion, equals(32));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,
@@ -835,6 +835,21 @@ void main() {
     final receipt = await db.select(db.messageReceipts).getSingle();
     expect((receipt.messageId, receipt.delivered), ('ab', true));
     expect(await db.select(db.chainCounters).get(), isEmpty);
+  });
+
+  // Replies, reactions and message times since schema 32.
+  test('v31: a message stays, without a quote and without times', () async {
+    final db = createTestDatabaseAtVersion(31, [
+      ...ddlForSchemaVersion(31),
+      'INSERT INTO messages (conversation_id, content, timestamp, status, '
+          "type, direction) VALUES ('mia', 'hi', 0, 4, 0, 0)",
+    ]);
+    addTearDown(db.close);
+
+    final row = await db.select(db.messages).getSingle();
+    expect((row.content, row.replyTo), ('hi', null));
+    expect((row.routedAt, row.deliveredAt, row.readAt), (null, null, null));
+    expect(await db.select(db.reactions).get(), isEmpty);
   });
 
   // Sending pictures counts since schema 30.

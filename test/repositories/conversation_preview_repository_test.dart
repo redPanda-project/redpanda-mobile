@@ -123,6 +123,24 @@ void main() {
     expect(last['group-1']!.fromGroupMember, isTrue);
   });
 
+  test('the row which carries a reaction is not the last message', () async {
+    await add('chan-a', 'hello', 1);
+    await db
+        .into(db.messages)
+        .insert(
+          MessagesCompanion.insert(
+            conversationId: 'chan-a',
+            content: '',
+            timestamp: DateTime(2026, 1, 1, 12, 9),
+            status: MessageStatus.pending,
+            type: MessageType.reaction,
+          ),
+        );
+
+    final last = await repository.watchLastMessages().first;
+    expect(last['chan-a']!.content, 'hello');
+  });
+
   test('the row id breaks a tie in time', () async {
     await add('chan-a', 'first', 1);
     await add('chan-a', 'second', 1);

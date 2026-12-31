@@ -22,13 +22,18 @@ export 'package:redpanda/domain/message_direction.dart' show MessageDirection;
 
 /// The body a stored row holds.
 MessageBody messageBodyOf(Message row, {PictureReference? picture}) =>
-    MessageBody(text: row.content, picture: picture);
+    MessageBody(text: row.content, picture: picture, replyTo: row.replyTo);
 
 /// The columns a body is stored in.
-({int type, String content}) _bodyColumns(MessageBody body) => (
-  type: body.picture == null ? MessageType.text : MessageType.picture,
-  content: body.text,
-);
+({int type, String content, String? replyTo}) _bodyColumns(MessageBody body) =>
+    (
+      type: body.picture == null ? MessageType.text : MessageType.picture,
+      content: body.text,
+      replyTo: switch (body.replyTo) {
+        final id? when Reaction.isMessageId(id) => id,
+        _ => null,
+      },
+    );
 
 /// Data access for chat messages: pending-send queries, retry bookkeeping
 /// and deduplicated inserts of fetched messages.
@@ -64,6 +69,7 @@ class MessageRepository {
               type: columns.type,
               direction: const drift.Value(MessageDirection.outgoing),
               messageId: drift.Value(messageId),
+              replyTo: drift.Value(columns.replyTo),
             ),
           );
     });
@@ -104,7 +110,9 @@ class MessageRepository {
   }) {
     // Pictures are 1:1 only.
     final columns = _bodyColumns(
-      senderMemberId == null ? body : MessageBody(text: body.text),
+      senderMemberId == null
+          ? body
+          : MessageBody(text: body.text, replyTo: body.replyTo),
     );
     return _db.transaction(() async {
       if (messageId.isNotEmpty) {
@@ -125,6 +133,7 @@ class MessageRepository {
               status: MessageStatus.received,
               type: columns.type,
               direction: const drift.Value(MessageDirection.incoming),
+              replyTo: drift.Value(columns.replyTo),
               // Store NULL (not empty string) for empty ids so the unique
               // index never groups malformed items together.
               messageId: drift.Value(messageId.isEmpty ? null : messageId),
@@ -740,22 +749,17 @@ class MessageRepository {
   /// The messages of one chat, newest first.
   Stream<List<Message>> watchConversation(String conversationId) =>
       (_db.select(_db.messages)
-            ..where((t) => t.conversationId.equals(conversationId))
+            ..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.type.isIn(MessageType.inChat),
+            )
             ..orderBy([
               (t) => drift.OrderingTerm.desc(t.timestamp),
               // Times are stored in seconds; several lines can share one.
               (t) => drift.OrderingTerm.desc(t.id),
             ]))
           .watch();
-
-  /// Number of messages still waiting to be sent, as a live stream.
-  Stream<int> watchPendingCount() {
-    final countExp = _db.messages.id.count();
-    final query = _db.selectOnly(_db.messages)
-      ..addColumns([countExp])
-      ..where(_db.messages.status.equals(MessageStatus.pending));
-    return query.watchSingle().map((row) => row.read(countExp) ?? 0);
-  }
 
   /// Records a failed send attempt: increments retryCount and stamps
   /// lastRetryAt so the backoff window starts now.
@@ -785,11 +789,6 @@ class MessageRepository {
 
 final messageRepositoryProvider = Provider<MessageRepository>((ref) {
   return MessageRepository(ref.watch(dbProvider));
-});
-
-/// Live count of messages waiting to be sent.
-final pendingMessageCountProvider = StreamProvider<int>((ref) {
-  return ref.watch(messageRepositoryProvider).watchPendingCount();
 });
 
 final messagesStreamProvider = StreamProvider.family<List<Message>, String>(

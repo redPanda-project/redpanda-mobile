@@ -14,6 +14,43 @@ import 'dart:core' as $core;
 
 import 'package:protobuf/protobuf.dart' as $pb;
 
+class Reaction_Kind extends $pb.ProtobufEnum {
+  static const Reaction_Kind UNSPECIFIED =
+      Reaction_Kind._(0, _omitEnumNames ? '' : 'UNSPECIFIED');
+  static const Reaction_Kind NONE =
+      Reaction_Kind._(1, _omitEnumNames ? '' : 'NONE');
+  static const Reaction_Kind THUMBS_UP =
+      Reaction_Kind._(2, _omitEnumNames ? '' : 'THUMBS_UP');
+  static const Reaction_Kind HEART =
+      Reaction_Kind._(3, _omitEnumNames ? '' : 'HEART');
+  static const Reaction_Kind LAUGH =
+      Reaction_Kind._(4, _omitEnumNames ? '' : 'LAUGH');
+  static const Reaction_Kind SURPRISED =
+      Reaction_Kind._(5, _omitEnumNames ? '' : 'SURPRISED');
+  static const Reaction_Kind SAD =
+      Reaction_Kind._(6, _omitEnumNames ? '' : 'SAD');
+  static const Reaction_Kind THANKS =
+      Reaction_Kind._(7, _omitEnumNames ? '' : 'THANKS');
+
+  static const $core.List<Reaction_Kind> values = <Reaction_Kind>[
+    UNSPECIFIED,
+    NONE,
+    THUMBS_UP,
+    HEART,
+    LAUGH,
+    SURPRISED,
+    SAD,
+    THANKS,
+  ];
+
+  static final $core.List<Reaction_Kind?> _byValue =
+      $pb.ProtobufEnum.$_initByValueList(values, 7);
+  static Reaction_Kind? valueOf($core.int value) =>
+      value < 0 || value >= _byValue.length ? null : _byValue[value];
+
+  const Reaction_Kind._(super.value, super.name);
+}
+
 class PictureState_State extends $pb.ProtobufEnum {
   static const PictureState_State UNSPECIFIED =
       PictureState_State._(0, _omitEnumNames ? '' : 'UNSPECIFIED');

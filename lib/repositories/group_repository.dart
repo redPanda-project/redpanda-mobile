@@ -661,6 +661,9 @@ class GroupRepository {
         await (_db.delete(
           _db.messages,
         )..where((t) => t.conversationId.equals(groupId))).go();
+        await (_db.delete(
+          _db.reactions,
+        )..where((t) => t.conversationId.equals(groupId))).go();
       }
       await (_db.delete(
         _db.groupMembers,

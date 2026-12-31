@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:fixnum/fixnum.dart';
 import 'package:redpanda_light_client/src/crypto/client_proto.dart';
 import 'package:redpanda_light_client/src/domain/picture_reference.dart';
+import 'package:redpanda_light_client/src/domain/reaction.dart';
 import 'package:redpanda_light_client/src/domain/sign.dart';
 import 'package:redpanda_light_client/src/generated/client/channel_message.pb.dart'
     as client_pb;
@@ -83,6 +84,13 @@ class ChannelMessage {
   /// signs takes it for a confirmation of something unknown. 1:1 only.
   final Sign? sign;
 
+  /// The message this one answers: its id, [Reaction.idLength] bytes.
+  final Uint8List? replyTo;
+
+  /// A reaction, also an unusable one; never a chat message, but acknowledged
+  /// like one.
+  final Reaction? reaction;
+
   const ChannelMessage({
     required this.messageId,
     required this.timestampMs,
@@ -98,6 +106,8 @@ class ChannelMessage {
     this.picture,
     this.pictureReport,
     this.sign,
+    this.replyTo,
+    this.reaction,
   });
 
   /// True when this message is a Channel-ACK (MS06).
@@ -140,6 +150,8 @@ class ChannelMessage {
     if (picture != null) pb.picture = picture!.toProto();
     if (pictureReport != null) pb.pictureReport = pictureReport!.toProto();
     if (sign != null) pb.sign = sign!.toProto();
+    if (replyTo?.length == Reaction.idLength) pb.replyTo = replyTo!;
+    if (reaction != null) pb.reaction = reaction!.toProto();
     return pb.writeToBuffer();
   }
 
@@ -191,6 +203,10 @@ class ChannelMessage {
           ? PictureReport.fromProto(pb.pictureReport)
           : null,
       sign: pb.hasSign() ? Sign.fromProto(pb.sign) : null,
+      replyTo: pb.replyTo.length == Reaction.idLength
+          ? Uint8List.fromList(pb.replyTo)
+          : null,
+      reaction: pb.hasReaction() ? Reaction.fromProto(pb.reaction) : null,
     );
   }
 

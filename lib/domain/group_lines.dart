@@ -13,6 +13,12 @@ class MessageType {
   /// A picture, with its caption as content.
   static const int picture = 2;
 
+  /// The row which carries an own reaction; never shown.
+  static const int reaction = 3;
+
+  /// What stands in the chat.
+  static const List<int> inChat = [text, picture, groupChange];
+
   /// Whether a person wrote it: a text or a picture.
   static bool isFromPerson(int type) => type == text || type == picture;
 

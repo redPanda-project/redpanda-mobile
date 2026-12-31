@@ -52,6 +52,7 @@
 /// | 29 | —         | pictures, picture_pieces                            |
 /// | 30 | —         | six counting columns on pictures                    |
 /// | 31 | —         | chain_counters                                      |
+/// | 32 | —         | reactions, four columns on messages                 |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -377,6 +378,17 @@ const _steps = <int, List<String>>{
     'CREATE TABLE chain_counters (conversation_id TEXT NOT NULL, '
         'member_id TEXT NOT NULL, resends INTEGER NOT NULL DEFAULT 0, '
         'heard_at INTEGER NULL, PRIMARY KEY (conversation_id, member_id))',
+  ],
+  32: <String>[
+    'CREATE TABLE reactions (conversation_id TEXT NOT NULL, '
+        'target_id TEXT NOT NULL, member_id TEXT NOT NULL, '
+        'kind INTEGER NOT NULL, sent_at_ms INTEGER NOT NULL, '
+        'reaction_id TEXT NOT NULL, arrived_at INTEGER NOT NULL, '
+        'PRIMARY KEY (conversation_id, target_id, member_id))',
+    'ALTER TABLE messages ADD COLUMN reply_to TEXT NULL',
+    'ALTER TABLE messages ADD COLUMN routed_at INTEGER NULL',
+    'ALTER TABLE messages ADD COLUMN delivered_at INTEGER NULL',
+    'ALTER TABLE messages ADD COLUMN read_at INTEGER NULL',
   ],
 };
 

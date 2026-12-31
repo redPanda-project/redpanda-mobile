@@ -74,6 +74,7 @@ class ConversationPreviewRepository {
           'UNION SELECT group_id FROM group_channels) c '
           'JOIN messages m ON m.id = (SELECT m2.id FROM messages m2 '
           'WHERE m2.conversation_id = c.cid '
+          'AND m2.type IN (${MessageType.inChat.join(', ')}) '
           'ORDER BY m2.timestamp DESC, m2.id DESC LIMIT 1) '
           'LEFT JOIN group_members gm ON gm.group_id = m.conversation_id '
           'AND gm.member_id = m.sender_member_id',

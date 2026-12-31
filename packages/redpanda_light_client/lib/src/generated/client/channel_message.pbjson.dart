@@ -54,6 +54,15 @@ const ChannelMessage$json = {
       '6': '.im.redpanda.client.v1.Sign',
       '10': 'sign'
     },
+    {'1': 'reply_to', '3': 16, '4': 1, '5': 12, '10': 'replyTo'},
+    {
+      '1': 'reaction',
+      '3': 17,
+      '4': 1,
+      '5': 11,
+      '6': '.im.redpanda.client.v1.Reaction',
+      '10': 'reaction'
+    },
   ],
 };
 
@@ -69,7 +78,47 @@ final $typed_data.Uint8List channelMessageDescriptor = $convert.base64Decode(
     '5kYS5jbGllbnQudjEuUGljdHVyZVIHcGljdHVyZRJLCg5waWN0dXJlX3JlcG9ydBgNIAEoCzIk'
     'LmltLnJlZHBhbmRhLmNsaWVudC52MS5QaWN0dXJlUmVwb3J0Ug1waWN0dXJlUmVwb3J0Eh8KC3'
     'NlbmRlcl9uYW1lGA4gASgJUgpzZW5kZXJOYW1lEi8KBHNpZ24YDyABKAsyGy5pbS5yZWRwYW5k'
-    'YS5jbGllbnQudjEuU2lnblIEc2lnbg==');
+    'YS5jbGllbnQudjEuU2lnblIEc2lnbhIZCghyZXBseV90bxgQIAEoDFIHcmVwbHlUbxI7CghyZW'
+    'FjdGlvbhgRIAEoCzIfLmltLnJlZHBhbmRhLmNsaWVudC52MS5SZWFjdGlvblIIcmVhY3Rpb24=');
+
+@$core.Deprecated('Use reactionDescriptor instead')
+const Reaction$json = {
+  '1': 'Reaction',
+  '2': [
+    {'1': 'target', '3': 1, '4': 1, '5': 12, '10': 'target'},
+    {
+      '1': 'kind',
+      '3': 2,
+      '4': 1,
+      '5': 14,
+      '6': '.im.redpanda.client.v1.Reaction.Kind',
+      '10': 'kind'
+    },
+  ],
+  '4': [Reaction_Kind$json],
+};
+
+@$core.Deprecated('Use reactionDescriptor instead')
+const Reaction_Kind$json = {
+  '1': 'Kind',
+  '2': [
+    {'1': 'UNSPECIFIED', '2': 0},
+    {'1': 'NONE', '2': 1},
+    {'1': 'THUMBS_UP', '2': 2},
+    {'1': 'HEART', '2': 3},
+    {'1': 'LAUGH', '2': 4},
+    {'1': 'SURPRISED', '2': 5},
+    {'1': 'SAD', '2': 6},
+    {'1': 'THANKS', '2': 7},
+  ],
+};
+
+/// Descriptor for `Reaction`. Decode as a `google.protobuf.DescriptorProto`.
+final $typed_data.Uint8List reactionDescriptor = $convert.base64Decode(
+    'CghSZWFjdGlvbhIWCgZ0YXJnZXQYASABKAxSBnRhcmdldBI4CgRraW5kGAIgASgOMiQuaW0ucm'
+    'VkcGFuZGEuY2xpZW50LnYxLlJlYWN0aW9uLktpbmRSBGtpbmQiagoES2luZBIPCgtVTlNQRUNJ'
+    'RklFRBAAEggKBE5PTkUQARINCglUSFVNQlNfVVAQAhIJCgVIRUFSVBADEgkKBUxBVUdIEAQSDQ'
+    'oJU1VSUFJJU0VEEAUSBwoDU0FEEAYSCgoGVEhBTktTEAc=');
 
 @$core.Deprecated('Use pictureDescriptor instead')
 const Picture$json = {

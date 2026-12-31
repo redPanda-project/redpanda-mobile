@@ -39,6 +39,8 @@ class ChannelMessage extends $pb.GeneratedMessage {
     PictureReport? pictureReport,
     $core.String? senderName,
     Sign? sign,
+    $core.List<$core.int>? replyTo,
+    Reaction? reaction,
   }) {
     final result = ChannelMessage._();
     if (messageId != null) result.messageId = messageId;
@@ -55,6 +57,8 @@ class ChannelMessage extends $pb.GeneratedMessage {
     if (pictureReport != null) result.pictureReport = pictureReport;
     if (senderName != null) result.senderName = senderName;
     if (sign != null) result.sign = sign;
+    if (replyTo != null) result.replyTo = replyTo;
+    if (reaction != null) result.reaction = reaction;
     return result;
   }
 
@@ -97,6 +101,10 @@ class ChannelMessage extends $pb.GeneratedMessage {
     ..aOS(14, _omitFieldNames ? '' : 'senderName')
     ..aOM<Sign>(15, _omitFieldNames ? '' : 'sign',
         subBuilder: Sign.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        16, _omitFieldNames ? '' : 'replyTo', $pb.PbFieldType.OY)
+    ..aOM<Reaction>(17, _omitFieldNames ? '' : 'reaction',
+        subBuilder: Reaction.$_createMessage)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -257,6 +265,99 @@ class ChannelMessage extends $pb.GeneratedMessage {
   void clearSign() => $_clearField(15);
   @$pb.TagNumber(15)
   Sign ensureSign() => $_ensure(13);
+
+  @$pb.TagNumber(16)
+  $core.List<$core.int> get replyTo => $_getN(14);
+  @$pb.TagNumber(16)
+  set replyTo($core.List<$core.int> value) => $_setBytes(14, value);
+  @$pb.TagNumber(16)
+  $core.bool hasReplyTo() => $_has(14);
+  @$pb.TagNumber(16)
+  void clearReplyTo() => $_clearField(16);
+
+  /// Never a chat message, but acknowledged like one; content is then ignored.
+  @$pb.TagNumber(17)
+  Reaction get reaction => $_getN(15);
+  @$pb.TagNumber(17)
+  set reaction(Reaction value) => $_setField(17, value);
+  @$pb.TagNumber(17)
+  $core.bool hasReaction() => $_has(15);
+  @$pb.TagNumber(17)
+  void clearReaction() => $_clearField(17);
+  @$pb.TagNumber(17)
+  Reaction ensureReaction() => $_ensure(15);
+}
+
+/// What somebody says to one message. The newest of a person counts, by
+/// timestamp_ms and then message_id.
+class Reaction extends $pb.GeneratedMessage {
+  factory Reaction({
+    $core.List<$core.int>? target,
+    Reaction_Kind? kind,
+  }) {
+    final result = Reaction._();
+    if (target != null) result.target = target;
+    if (kind != null) result.kind = kind;
+    return result;
+  }
+
+  Reaction._();
+
+  factory Reaction.fromBuffer($core.List<$core.int> data,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Reaction()..mergeFromBuffer(data, registry);
+  factory Reaction.fromJson($core.String json,
+          [$pb.ExtensionRegistry registry = $pb.ExtensionRegistry.EMPTY]) =>
+      Reaction()..mergeFromJson(json, registry);
+
+  static final $pb.BuilderInfo _i = $pb.BuilderInfo(
+      _omitMessageNames ? '' : 'Reaction',
+      package: const $pb.PackageName(
+          _omitMessageNames ? '' : 'im.redpanda.client.v1'),
+      createEmptyInstance: Reaction.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        1, _omitFieldNames ? '' : 'target', $pb.PbFieldType.OY)
+    ..aE<Reaction_Kind>(2, _omitFieldNames ? '' : 'kind',
+        enumValues: Reaction_Kind.values)
+    ..hasRequiredFields = false;
+
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Reaction clone() => deepCopy();
+  @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
+  Reaction copyWith(void Function(Reaction) updates) =>
+      super.copyWith((message) => updates(message as Reaction)) as Reaction;
+
+  @$core.override
+  $pb.BuilderInfo get info_ => _i;
+
+  @$core.pragma('dart2js:noInline')
+  @$core.Deprecated('Use Reaction() / Reaction.new instead')
+  static Reaction create() => Reaction._();
+  static $pb.GeneratedMessage $_createMessage() => Reaction._();
+  @$core.override
+  Reaction createEmptyInstance() => Reaction._();
+  @$core.pragma('dart2js:noInline')
+  static Reaction getDefault() => _defaultInstance ??=
+      $pb.GeneratedMessage.$_defaultFor<Reaction>(Reaction.$_createMessage);
+  static Reaction? _defaultInstance;
+
+  @$pb.TagNumber(1)
+  $core.List<$core.int> get target => $_getN(0);
+  @$pb.TagNumber(1)
+  set target($core.List<$core.int> value) => $_setBytes(0, value);
+  @$pb.TagNumber(1)
+  $core.bool hasTarget() => $_has(0);
+  @$pb.TagNumber(1)
+  void clearTarget() => $_clearField(1);
+
+  @$pb.TagNumber(2)
+  Reaction_Kind get kind => $_getN(1);
+  @$pb.TagNumber(2)
+  set kind(Reaction_Kind value) => $_setField(2, value);
+  @$pb.TagNumber(2)
+  $core.bool hasKind() => $_has(1);
+  @$pb.TagNumber(2)
+  void clearKind() => $_clearField(2);
 }
 
 enum Picture_Place { mailbox, notSet }

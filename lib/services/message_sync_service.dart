@@ -491,6 +491,9 @@ class MessageSyncService {
           _db.chainCounters,
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
+          _db.reactions,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
           _db.sessionTags,
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
@@ -539,6 +542,8 @@ class MessageSyncService {
       // Without a channel association the message cannot be shown anywhere.
       return null;
     }
+    // Not a chat message; nothing is kept of it yet.
+    if (msg.body.reaction != null) return null;
     var stored = false;
     await _db.transaction(() async {
       // T251: a group message can still be on its way when the group is left.

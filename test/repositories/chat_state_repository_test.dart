@@ -166,11 +166,26 @@ void main() {
   for (final keep in [false, true]) {
     test('deleting a group (keepMessages: $keep) drops its draft', () async {
       await add('hike');
+      await db
+          .into(db.reactions)
+          .insert(
+            ReactionsCompanion.insert(
+              conversationId: 'hike',
+              targetId: 't',
+              memberId: 'me',
+              kind: 2,
+              sentAtMs: 1,
+              reactionId: 'r',
+              arrivedAt: DateTime(2026),
+            ),
+          );
       await chats.markRead('hike');
       await chats.setDraft('hike', 'Saturday?');
       await GroupRepository(db).deleteGroup('hike', keepMessages: keep);
       final rows = await db.select(db.chatStates).get();
       expect(rows, hasLength(keep ? 1 : 0));
+      // reactions go and stay with the messages
+      expect(await db.select(db.reactions).get(), hasLength(keep ? 1 : 0));
       expect(await chats.draftOf('hike'), isNull);
 
       // a write that comes late, as from a page still open

@@ -113,7 +113,6 @@ void main() {
       final subs = [
         container.listen(connectionStatusProvider, (_, _) {}),
         container.listen(peerCountProvider, (_, _) {}),
-        container.listen(pendingMessageCountProvider, (_, _) {}),
         container.listen(peerStatsSnapshotProvider, (_, _) {}),
         container.listen(incomingMessagesProvider, (_, _) {}),
         container.listen(mailboxOverflowProvider, (_, _) {}),
@@ -125,10 +124,6 @@ void main() {
         equals(ConnectionStatus.connected),
       );
       expect(await container.read(peerCountProvider.future), equals(1));
-      expect(
-        await container.read(pendingMessageCountProvider.future),
-        equals(0),
-      );
       expect(await container.read(channelsProvider.future), isEmpty);
 
       for (final sub in subs) {

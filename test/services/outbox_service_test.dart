@@ -204,6 +204,25 @@ void main() {
       expect((await messageById(id)).messageId, equals('stable-net-id'));
     });
 
+    test('a reply keeps its quote when it is tried again', () async {
+      client.sendError = StateError('no active peer');
+      final id = await outbox.enqueue(
+        conversationId: 'channel-1',
+        body: MessageBody(text: 'yes', replyTo: 'ab' * 16),
+      );
+      await outbox.settled;
+      expect(client.sentBodies, isEmpty);
+
+      client.sendError = null;
+      await outbox.retryNow(id);
+      await outbox.settled;
+
+      expect(
+        client.sentBodies.single,
+        MessageBody(text: 'yes', replyTo: 'ab' * 16),
+      );
+    });
+
     test('BAD_REQUEST (item too large) marks the message failed', () async {
       // MS02b: re-sending an oversize payload can never succeed.
       client.sendError = DepositException(DepositStatus.badRequest);
