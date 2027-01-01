@@ -199,6 +199,72 @@ void main() {
     expect(await attempts(), isEmpty);
   });
 
+  group('a mailbox the contact no longer names', () {
+    Future<void> stored(List<String> mailboxes, List<int?> statuses) async {
+      await ways.storeAttempt(attempt('x', mailboxes: mailboxes));
+      for (final (i, status) in statuses.indexed) {
+        await ways.storeResult(result('x', status, index: i));
+      }
+    }
+
+    Future<Message> row() => db.select(db.messages).getSingle();
+
+    Future<void> setStatus(int status, {DateTime? readAt}) => db
+        .update(db.messages)
+        .write(
+          MessagesCompanion(
+            status: Value(status),
+            retryCount: const Value(2),
+            lastRetryAt: Value(DateTime(2027)),
+            routedAt: Value(DateTime(2027)),
+            readAt: Value(readAt),
+          ),
+        );
+
+    test('queues a routed message again, once', () async {
+      // the first copy expired, a side copy is in the abandoned mailbox
+      await stored(
+        ['a', 'b'],
+        [RoutingAck.statusHandleExpired, RoutingAck.statusStored],
+      );
+      await setStatus(MessageStatus.routed);
+
+      await ways.requeueAbandoned('chat', {'a', 'c'});
+
+      final queued = await row();
+      expect(
+        (queued.status, queued.retryCount, queued.lastRetryAt, queued.routedAt),
+        (MessageStatus.pending, 0, null, null),
+      );
+      await setStatus(MessageStatus.sent);
+      await ways.requeueAbandoned('chat', {'c'});
+      expect((await row()).status, MessageStatus.sent);
+    });
+
+    test('is none while one stored mailbox is still named', () async {
+      await stored(
+        ['a', 'b'],
+        [RoutingAck.statusStored, RoutingAck.statusStored],
+      );
+      await setStatus(MessageStatus.routed);
+
+      await ways.requeueAbandoned('chat', {'b'});
+
+      expect((await row()).status, MessageStatus.routed);
+    });
+
+    test('leaves a delivered or read message alone', () async {
+      await stored(['a'], [RoutingAck.statusStored]);
+      await setStatus(MessageStatus.delivered);
+      await ways.requeueAbandoned('chat', {'c'});
+      expect((await row()).status, MessageStatus.delivered);
+
+      await setStatus(MessageStatus.routed, readAt: DateTime(2027));
+      await ways.requeueAbandoned('chat', {'c'});
+      expect((await row()).status, MessageStatus.routed);
+    });
+  });
+
   group('through the app', () {
     late FakeRedPandaClient client;
     late MessageSyncService sync;
@@ -243,6 +309,33 @@ void main() {
       );
       await sync.stop();
       expect(await attempts(), ['one', 'one']);
+    });
+
+    test('a new set of mailboxes sends what only an old one stored', () async {
+      await ways.storeAttempt(attempt('x', mailboxes: ['aa' * 20]));
+      await ways.storeResult(result('x', RoutingAck.statusStored));
+      await db
+          .update(db.messages)
+          .write(const MessagesCompanion(status: Value(MessageStatus.routed)));
+
+      Future<void> names(int byte) => outbox.onCounterpartOhUpdate(
+        CounterpartOhUpdate(
+          channelId: 'chat',
+          descriptors: [
+            OHDescriptor(
+              serverEndpoint: 'node:1',
+              handleId: List<int>.filled(20, byte),
+              authPublicKey: List<int>.filled(32, 0),
+            ),
+          ],
+        ),
+      );
+
+      await names(0xaa);
+      await outbox.settled;
+      expect(client.sentBodies, isEmpty);
+      await names(0xbb);
+      await waitFor(() => client.sentBodies.isNotEmpty);
     });
 
     test('a way which cannot be written does not block the batch, and nothing '

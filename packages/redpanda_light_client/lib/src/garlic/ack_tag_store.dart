@@ -100,6 +100,10 @@ class AckTagEntry {
   /// The way whose result the app is told; null if none is kept.
   final WayRef? way;
 
+  /// Of a further copy of a message. The first copy leads: only its receipt,
+  /// or the lack of it, re-sends and blames hops.
+  bool get isSide => (way?.index ?? 0) > 0;
+
   const AckTagEntry({
     required this.channelId,
     required this.messageIdHex,

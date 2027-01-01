@@ -2347,16 +2347,22 @@ class RedPandaLightClient implements RedPandaClient {
   }
 
   /// The own mailbox of [channelId] that paths and requests use: a derived
-  /// one if there is one, else one of an earlier app version.
-  OHRegistration? _ownOhFor(String channelId, {bool needsEndpoint = false}) {
-    OHRegistration? previous;
-    for (final oh in _registeredOHs) {
-      if (oh.channelId != channelId) continue;
-      if (needsEndpoint && oh.serverEndpoint == null) continue;
-      if (oh.isDerived) return oh;
-      previous ??= oh;
-    }
-    return previous;
+  /// one if there is one, else one of an earlier app version. [copy] picks
+  /// among several, in turn.
+  OHRegistration? _ownOhFor(
+    String channelId, {
+    bool needsEndpoint = false,
+    int copy = 0,
+  }) {
+    final own = [
+      for (final oh in _registeredOHs)
+        if (oh.channelId == channelId &&
+            (!needsEndpoint || oh.serverEndpoint != null))
+          oh,
+    ];
+    final derived = own.where((oh) => oh.isDerived).toList();
+    final usable = derived.isEmpty ? own : derived;
+    return usable.isEmpty ? null : usable[copy % usable.length];
   }
 
   /// T162: the hops of a path that the [NodeScorer] should learn from — the
@@ -3850,6 +3856,7 @@ class RedPandaLightClient implements RedPandaClient {
       channelId,
       messageIdHex: messageIdHex,
       ways: AttemptWays(channelId, messageIdHex, _emitState),
+      everyReceipt: body.reaction == null,
     );
     return messageIdHex;
   }
@@ -4419,8 +4426,10 @@ class RedPandaLightClient implements RedPandaClient {
   /// Relays are disjoint across the routes as far as there are candidates; the
   /// receiver deduplicates by message_id.
   ///
-  /// Only the first copy requests an R-ACK, so that the app re-sends over fresh
-  /// hops without one (T39) and the [NodeScorer] learns which hops delivered.
+  /// The first copy requests an R-ACK, so that the app re-sends over fresh hops
+  /// without one (T39) and the [NodeScorer] learns which hops delivered. With
+  /// [everyReceipt] the others ask for one too, each into an own mailbox of its
+  /// own; see [AckTagEntry.isSide].
   ///
   /// Throws [DepositException] when not a single route could be built (the
   /// message then stays pending and is retried); a rendezvous recovery is
@@ -4434,6 +4443,7 @@ class RedPandaLightClient implements RedPandaClient {
     String channelId, {
     String? messageIdHex,
     AttemptWays? ways,
+    bool everyReceipt = false,
   }) async {
     final usedNodeIds = <String>{};
     var sent = 0;
@@ -4486,7 +4496,7 @@ class RedPandaLightClient implements RedPandaClient {
       // hosted / could not be resolved), via a 0-hop return path straight into
       // our own mailbox — so a deposit that races an OH registration in a
       // degenerate net is retried instead of being silently lost.
-      final wantAck = i == 0;
+      final wantAck = i == 0 || everyReceipt;
       final closedBy = atHost ? _closedBy(route.path.hops, target) : null;
       final bool acked;
       try {
@@ -4792,9 +4802,13 @@ class RedPandaLightClient implements RedPandaClient {
   /// Whether [hops] end at the host of the own OH of [channelId] (as known
   /// from our own handshake, see [_ownHostHop]).
   bool _endsAtOwnHost(String channelId, List<GarlicHop> hops) {
-    if (hops.isEmpty) return false;
     final ownOh = _ownOhFor(channelId);
-    final hostId = ownOh == null ? null : _ownHostId(ownOh);
+    return ownOh != null && _endsAtHostOf(ownOh, hops);
+  }
+
+  bool _endsAtHostOf(OHRegistration ownOh, List<GarlicHop> hops) {
+    if (hops.isEmpty) return false;
+    final hostId = _ownHostId(ownOh);
     return hostId != null && _hexEncode(hops.last.nodeId) == hostId;
   }
 
@@ -4981,7 +4995,9 @@ class RedPandaLightClient implements RedPandaClient {
     Set<String> keepOut = const {},
     WayRef? way,
   }) {
-    final ownOh = _ownOhFor(channelId);
+    // The receipt of copy i goes to own mailbox i: each route shows another
+    // pair, and one dead mailbox does not swallow them all.
+    final ownOh = _ownOhFor(channelId, copy: way?.index ?? 0);
     if (ownOh == null) return null;
 
     // Return hops: same selector and exclusions as the RGB (the ack OH host
@@ -5020,7 +5036,7 @@ class RedPandaLightClient implements RedPandaClient {
     OnionPath back;
     if (fits(closed)) {
       back = closed;
-    } else if (_endsAtOwnHost(channelId, closed.hops) && fits(withoutLast())) {
+    } else if (_endsAtHostOf(ownOh, closed.hops) && fits(withoutLast())) {
       RpLog.info(
         'RedPandaLightClient: sendMessage() payload of $payloadLength bytes '
         'too large for a host-closed return path, using the shorter one',
@@ -8711,22 +8727,28 @@ class RedPandaLightClient implements RedPandaClient {
           ).any((id) => _hexEncode(id) == target)) {
         _expiredTargets[target] = _elapsed();
       }
-      unawaited(_recoverViaRendezvous(entry.channelId));
+      // A side copy searches only while no copy is known to be stored.
+      if (!entry.isSide || !entry.way!.attempt.stored) {
+        unawaited(_recoverViaRendezvous(entry.channelId));
+      }
     }
     entry.way?.attempt.result(
       entry.way!.index,
       status: ack.status,
       serverTimeMs: ack.timestampMs,
     );
-    _emitState(
-      RoutingAckUpdate.ack(
-        channelId: entry.channelId,
-        messageIdHex: entry.messageIdHex,
-        status: ack.status,
-        latencyMs: latencyMs,
-        memberIdHex: entry.memberIdHex,
-      ),
-    );
+    // Of a side copy only "stored" counts for the message.
+    if (!entry.isSide || ack.status == RoutingAck.statusStored) {
+      _emitState(
+        RoutingAckUpdate.ack(
+          channelId: entry.channelId,
+          messageIdHex: entry.messageIdHex,
+          status: ack.status,
+          latencyMs: latencyMs,
+          memberIdHex: entry.memberIdHex,
+        ),
+      );
+    }
     RpLog.debug(
       'RedPandaLightClient: R-ACK for message ${entry.messageIdHex} '
       '(status ${ack.status}, ${latencyMs}ms)',
@@ -10695,6 +10717,11 @@ class RedPandaLightClient implements RedPandaClient {
   void _reapExpiredAcks([int? nowMs]) {
     final expired = _ackTagStore.takeExpired(ackTimeout, nowMs: nowMs);
     for (final entry in expired) {
+      // A side receipt which is missing blames nobody and re-sends nothing.
+      if (entry.isSide) {
+        entry.way!.attempt.result(entry.way!.index);
+        continue;
+      }
       _nodeScorer.recordFailure(entry.hopNodeIdsHex);
       RpDiag.emit(DiagEvt.ackTimeout, {
         DiagKey.msg: entry.messageIdHex,

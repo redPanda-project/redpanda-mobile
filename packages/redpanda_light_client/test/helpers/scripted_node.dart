@@ -343,6 +343,7 @@ class PeeledPacket {
     this.ackTag,
     this.payload, {
     this.returnRoute = const [],
+    this.ackOhId,
   });
 
   final int cmd;
@@ -355,6 +356,9 @@ class PeeledPacket {
 
   /// Node ids (hex) of the hops of the return path, in order.
   final List<String> returnRoute;
+
+  /// The mailbox (hex) the receipt is asked into.
+  final String? ackOhId;
 }
 
 Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
@@ -381,12 +385,14 @@ Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
     }
     final ohId = Uint8List.fromList(plain.sublist(1, 21));
     Uint8List? ackTag;
+    String? ackOhId;
     final returnRoute = <String>[];
     var offset = 21;
     if (cmd == GarlicBuilder.cmdDeliverTagged) {
       offset = 37;
     } else if (cmd == GarlicBuilder.cmdDeliverAcked) {
       final at = 22 + plain[21];
+      ackOhId = HEX.encode(plain.sublist(at, at + 20));
       ackTag = Uint8List.fromList(plain.sublist(at + 20, at + 36));
       for (var i = 0; i < plain[at + 36]; i++) {
         final start = at + 37 + i * 52;
@@ -402,6 +408,7 @@ Future<PeeledPacket> peel(Uint8List packet, List<TestHop> keyring) async {
       ackTag,
       Uint8List.fromList(plain.sublist(offset + 4, offset + 4 + length)),
       returnRoute: returnRoute,
+      ackOhId: ackOhId,
     );
   }
 }

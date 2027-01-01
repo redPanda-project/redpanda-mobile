@@ -21,6 +21,9 @@ From the send button to two ticks. "App" is the main isolate (`lib/`), "worker" 
 6. The mailbox node answers with an R-ACK: `_handleRoutingAck` → `RoutingAckUpdate` →
    `OutboxService.onRoutingAck` → `routed`, **one tick**. No or a bad answer re-queues the row. Not every send can
    ask for one.
+   Each further copy of a text or photo asks for a receipt too, into another own mailbox. Such a side receipt only
+   reports "stored"; the first copy alone re-sends and blames hops. A `routed` message stored only in mailboxes the
+   contact no longer names is queued again.
 
 ## Receiving
 

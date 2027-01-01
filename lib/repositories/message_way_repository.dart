@@ -77,6 +77,41 @@ class MessageWayRepository {
         );
   }
 
+  /// Queues again, as new, the `routed` messages which were stored only in
+  /// mailboxes the contact no longer names: nobody will fetch them there.
+  Future<void> requeueAbandoned(
+    String conversationId,
+    Set<String> mailboxIds,
+  ) => _db.transaction(() async {
+    final stored =
+        await (_db.select(_db.messageWays)..where(
+              (t) =>
+                  t.conversationId.equals(conversationId) &
+                  t.status.equals(RoutingAck.statusStored),
+            ))
+            .get();
+    final abandoned = {for (final r in stored) r.messageId}.difference({
+      for (final r in stored)
+        if (mailboxIds.contains(r.mailboxId)) r.messageId,
+    });
+    if (abandoned.isEmpty) return;
+    await (_db.update(_db.messages)..where(
+          (t) =>
+              t.conversationId.equals(conversationId) &
+              t.messageId.isIn(abandoned) &
+              t.status.equals(MessageStatus.routed) &
+              t.readAt.isNull(),
+        ))
+        .write(
+          const MessagesCompanion(
+            status: Value(MessageStatus.pending),
+            retryCount: Value(0),
+            lastRetryAt: Value(null),
+            routedAt: Value(null),
+          ),
+        );
+  });
+
   Future<Message?> _message(String conversationId, String messageId) =>
       (_db.select(_db.messages)..where(
             (t) =>

@@ -7,6 +7,8 @@ import 'package:redpanda_light_client/src/client/attempt_ways.dart';
 import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/message_way.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
+import 'package:redpanda_light_client/src/domain/reaction.dart';
+import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
 import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
@@ -89,9 +91,9 @@ void main() {
       expect((first.asksReceipt, first.viaReplyPath), (true, false));
       expect((second.index, second.mailboxId), (1, '0a' * 20));
       expect((second.endsAtHost, second.hostId), (false, null));
-      expect(second.asksReceipt, isFalse);
+      expect(second.asksReceipt, isTrue);
       final sent = await net.peeled();
-      final copy = sent.singleWhere((p) => p.ackTag != null);
+      final copy = sent.singleWhere((p) => p.ohId.first == 9);
       expect(copy.route, [...first.stationIds, host]);
 
       node.mailbox.add(
@@ -127,9 +129,12 @@ void main() {
       DateTime.now().millisecondsSinceEpoch + 100000,
     );
 
-    final result = await one<MessageWayResult>(updates);
-    expect((result.index, result.status, result.serverTimeMs), (0, null, null));
-    expect(result.attemptId, (await one<MessageWaysUpdate>(updates)).attemptId);
+    await waitFor(() => updates.whereType<MessageWayResult>().length == 2);
+    final ways = await one<MessageWaysUpdate>(updates);
+    for (final result in updates.whereType<MessageWayResult>()) {
+      expect((result.status, result.serverTimeMs), (null, null));
+      expect(result.attemptId, ways.attemptId);
+    }
   });
 
   test('a copy over the reply block says so', () async {
@@ -204,4 +209,254 @@ void main() {
     attempt.handedOver();
     expect(reported, hasLength(2));
   });
+
+  group('side receipts:', () {
+    /// A contact with three mailboxes; [ownCount] own ones on the one node.
+    Future<_Chat> chatWith({int ownCount = 3}) async {
+      final net = await ScriptedNetwork.start();
+      addTearDown(net.client.disconnect);
+      final updates = <StateUpdate>[];
+      net.client.stateUpdates.listen(updates.add);
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [
+          for (var i = 0; i < 3; i++)
+            OHDescriptor(
+              serverEndpoint: 'elsewhere$i:1',
+              handleId: List<int>.filled(20, 9 + i),
+              authPublicKey: Uint8List(32),
+            ),
+        ],
+        isChannelCreator: true,
+        // for the lookup of an expired mailbox
+        channelSecret: List<int>.filled(32, 5),
+      );
+      final own = <OHRegistration>[];
+      for (var i = 0; i < ownCount; i++) {
+        own.add(
+          await derivedRegistration(
+            channelId: 'chan',
+            serverEndpoint: 'node0:5000',
+          ),
+        );
+        await net.client.restoreOutboundHandle(own.last);
+      }
+      return _Chat(net, own, updates);
+    }
+
+    test(
+      'each copy of a text asks for a receipt into an own mailbox of its own',
+      () async {
+        final chat = await chatWith();
+
+        await chat.send();
+
+        final copies = await chat.copies();
+        expect(
+          [for (final copy in copies) copy.ackOhId],
+          [for (final oh in chat.own) HEX.encode(oh.ohId)],
+        );
+      },
+    );
+
+    test('with one own mailbox all receipts go there', () async {
+      final chat = await chatWith(ownCount: 1);
+
+      await chat.send();
+
+      final copies = await chat.copies();
+      expect(
+        {for (final copy in copies) copy.ackOhId},
+        {HEX.encode(chat.own.single.ohId)},
+      );
+    });
+
+    test('a reaction asks for one receipt', () async {
+      final chat = await chatWith();
+
+      await chat.net.client.sendMessage(
+        'chan',
+        MessageBody(
+          text: '',
+          reaction: Reaction(
+            target: '01' * 16,
+            kind: ReactionKind.values.first,
+          ),
+        ),
+      );
+
+      final copies = await chat.copies();
+      expect(
+        [for (final copy in copies) copy.ackTag != null],
+        [true, false, false],
+      );
+    });
+
+    test('a text too large for a receipt goes without any', () async {
+      final chat = await chatWith();
+      var length = 100;
+      // The largest text which still goes out.
+      while (true) {
+        await chat.send('a' * length);
+        if (chat.net.client.outstandingAcksForTesting == 0) break;
+        for (final copy in await chat.copies()) {
+          chat.answer(copy, RoutingAck.statusStored);
+        }
+        await chat.fetch();
+        chat.net.nodes.single.garlic.clear();
+        length += 50;
+      }
+
+      final copies = await chat.copies();
+      expect(copies, hasLength(3));
+      expect(copies.map((c) => c.ackTag), everyElement(isNull));
+    });
+
+    test('a side receipt confirms the message, and the silence of the first '
+        'copy re-sends it no more than the app decides', () async {
+      final chat = await chatWith();
+      final id = await chat.send();
+      final copies = await chat.copies();
+
+      chat.answer(copies[1], RoutingAck.statusStored);
+      await chat.fetch();
+
+      final ack = chat.acks.single;
+      expect((ack.messageIdHex, ack.status), (id, RoutingAck.statusStored));
+      expect(chat.results.single.index, 1);
+      // Copy 2 stays silent as well as copy 0: only copy 0 says so.
+      chat.expire();
+      await waitFor(() => chat.results.length == 3);
+      expect(chat.acks.where((a) => a.timedOut), hasLength(1));
+    });
+
+    test(
+      'a side receipt which is missing re-sends nothing and blames no hop',
+      () async {
+        final chat = await chatWith();
+        await chat.send();
+        final copies = await chat.copies();
+        chat.answer(copies[0], RoutingAck.statusStored);
+        await chat.fetch();
+        final before = chat.failures();
+
+        chat.expire();
+
+        await waitFor(() => chat.results.length == 3);
+        expect(chat.acks, hasLength(1));
+        expect(chat.failures(), before);
+      },
+    );
+
+    for (final status in [
+      RoutingAck.statusMailboxFull,
+      RoutingAck.statusRejected,
+      RoutingAck.statusHandleExpired,
+    ]) {
+      test(
+        'status $status of a side copy is only a result of its way',
+        () async {
+          final chat = await chatWith();
+          await chat.send();
+          final copies = await chat.copies();
+
+          chat.answer(copies[2], status);
+          await chat.fetch();
+
+          expect(
+            (chat.results.single.index, chat.results.single.status),
+            (2, status),
+          );
+          expect(chat.acks, isEmpty);
+        },
+      );
+    }
+
+    test(
+      'an expired side mailbox is searched while nothing is stored',
+      () async {
+        final chat = await chatWith();
+        await chat.send();
+        final copies = await chat.copies();
+
+        chat.answer(copies[1], RoutingAck.statusHandleExpired);
+        await chat.fetch();
+
+        await waitFor(() => chat.net.client.outstandingLookupsForTesting > 0);
+      },
+    );
+
+    test('and not once a copy is stored', () async {
+      final chat = await chatWith();
+      await chat.send();
+      final copies = await chat.copies();
+
+      chat.answer(copies[0], RoutingAck.statusStored);
+      chat.answer(copies[1], RoutingAck.statusHandleExpired);
+      await chat.fetch();
+
+      // The lookup would be started before the result is reported.
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(chat.results, hasLength(2));
+      expect(chat.net.client.outstandingLookupsForTesting, 0);
+    });
+  });
+}
+
+class _Chat {
+  _Chat(this.net, this.own, this.updates);
+
+  final ScriptedNetwork net;
+  final List<OHRegistration> own;
+  final List<StateUpdate> updates;
+
+  List<RoutingAckUpdate> get acks =>
+      updates.whereType<RoutingAckUpdate>().toList();
+  List<MessageWayResult> get results =>
+      updates.whereType<MessageWayResult>().toList();
+
+  Future<String> send([String text = 'hello']) =>
+      net.client.sendMessage('chan', MessageBody(text: text));
+
+  /// The three copies, in the order of the contact's mailboxes.
+  Future<List<PeeledPacket>> copies() async {
+    await waitFor(() => net.nodes.single.garlic.length >= 3);
+    final all = await net.peeled();
+    return [
+      for (var i = 0; i < 3; i++)
+        all.lastWhere((p) => p.ohId.isNotEmpty && p.ohId.first == 9 + i),
+    ];
+  }
+
+  int _answered = 0;
+
+  void answer(PeeledPacket copy, int status) {
+    _answered++;
+    net.nodes.single.mailbox.add(
+      MailItem(
+        sessionTag: copy.ackTag,
+        payload: RoutingAck(timestampMs: 1234, status: status).encode(),
+      ),
+    );
+  }
+
+  /// Fetches the answers and waits until each is reported.
+  Future<void> fetch() async {
+    await net.client.fetchMessages(own.first);
+    await waitFor(() => results.length >= _answered);
+  }
+
+  void expire() => net.client.reapExpiredAcksForTesting(
+    DateTime.now().millisecondsSinceEpoch + 100000,
+  );
+
+  /// Failures counted against all relays.
+  int failures() {
+    final ids = {for (final hop in net.relays) HEX.encode(hop.nodeId)};
+    return net.client.nodeScorerForTesting
+        .snapshot()
+        .where((s) => ids.contains(s.nodeIdHex))
+        .fold(0, (sum, s) => sum + s.failureCount);
+  }
 }

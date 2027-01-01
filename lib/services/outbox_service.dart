@@ -1117,6 +1117,10 @@ class OutboxService {
   /// actually changes, so it cannot drive a loop by itself.
   Future<void> onCounterpartOhUpdate(CounterpartOhUpdate update) async {
     if (update.descriptors.isEmpty) return;
+    await MessageWayRepository(_messages.database).requeueAbandoned(
+      update.channelId,
+      {for (final d in update.descriptors) HEX.encode(d.handleId)},
+    );
     onSignOfLife(update.channelId);
     await _messages.noteHeard(update.channelId, '');
   }

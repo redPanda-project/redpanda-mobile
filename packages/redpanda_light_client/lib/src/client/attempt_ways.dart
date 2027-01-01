@@ -1,5 +1,6 @@
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
 import 'package:redpanda_light_client/src/domain/message_way.dart';
+import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 
 /// One way of an attempt, for the receipt it asked for.
@@ -21,6 +22,10 @@ class AttemptWays {
   final int handedOverAtMs = DateTime.now().millisecondsSinceEpoch;
 
   final List<MessageWay> _ways = [];
+
+  /// Whether a receipt of any copy said "stored".
+  bool get stored => _stored;
+  bool _stored = false;
 
   /// Results which came before the ways were reported; null afterwards.
   List<MessageWayResult>? _early = [];
@@ -73,6 +78,7 @@ class AttemptWays {
   );
 
   void result(int index, {int? status, int? serverTimeMs}) {
+    _stored |= status == RoutingAck.statusStored;
     final result = MessageWayResult(
       channelId: channelId,
       messageIdHex: messageIdHex,
