@@ -88,12 +88,14 @@ class OnionRouter24 extends OnionBudgets24 implements OnionRouter {
     String? closingNodeId,
     Set<String> excludeAddresses = const {},
     Set<String> excludeNodeIds = const {},
+    Set<String> preferWithout = const {},
   }) {
     HopPath? select(String? closing) => _hops()?.selectPath(
       count: count,
       closingNodeId: closing,
       excludeAddresses: excludeAddresses,
       excludeNodeIds: {...excludeNodeIds, ?closingNodeId},
+      preferWithout: preferWithout,
     );
     var closed = closingNodeId != null;
     var path = closed ? select(closingNodeId) : null;

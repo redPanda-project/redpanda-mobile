@@ -1,8 +1,5 @@
-/// Which connected node takes which copy of a message, and how the paths of a
-/// copy stay away from the nodes taking the copies.
+/// Which connected node takes which copy of a message.
 library;
-
-import 'package:redpanda_light_client/src/garlic/onion_router.dart';
 
 /// Nodes hosting mailboxes, by address and by node id.
 typedef Hosts = ({Set<String> addresses, Set<String> nodeIds});
@@ -44,16 +41,4 @@ List<T> chooseEntries<T>(
   }
 
   return [for (var i = 0; i < copies; i++) i == 0 ? first : next()];
-}
-
-/// [select] with [nodes] left out, unless that gives a shorter path than
-/// leaving nobody out.
-OnionPath pathKeepingOut(
-  Set<String> nodes,
-  OnionPath Function(Set<String> leftOut) select,
-) {
-  final usual = select(const {});
-  if (nodes.isEmpty) return usual;
-  final without = select(nodes);
-  return without.length >= usual.length ? without : usual;
 }

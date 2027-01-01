@@ -67,6 +67,8 @@ class BundleHopSelector {
     String? closingNodeId,
     Set<String> excludeAddresses = const {},
     Set<String> excludeNodeIds = const {},
+    // see [HopSelector.choose]
+    Set<String> preferWithout = const {},
   }) {
     final bundles = _byNodeId();
     final connected = _connectedNodes();
@@ -108,6 +110,7 @@ class BundleHopSelector {
         ],
         count: count,
         voucherOf: voucherOf,
+        preferWithout: preferWithout,
         takenVouchers: {
           ...taken,
           if (closingNodeId != null) ?voucherOf(closingNodeId),

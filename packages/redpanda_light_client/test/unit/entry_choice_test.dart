@@ -1,6 +1,4 @@
 import 'package:redpanda_light_client/src/garlic/entry_choice.dart';
-import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
-import 'package:redpanda_light_client/src/garlic/onion_router.dart';
 import 'package:test/test.dart';
 
 typedef Node = ({String address, String? id});
@@ -74,29 +72,5 @@ void main() {
 
   test('a host of an own mailbox is taken last', () {
     expect(entries([a, b, c], own: at(ids: {'B'})), ['a:1', 'c:1', 'b:1']);
-  });
-
-  group('a path with nodes left out', () {
-    OnionPath of(int length) => OnionPath([
-      for (var i = 0; i < length; i++)
-        GarlicHop(
-          nodeId: List.filled(20, i),
-          encryptionPublicKey: List.filled(32, i),
-        ),
-    ]);
-
-    test('is taken if it is as long', () {
-      final leftOut = of(3);
-      final path = pathKeepingOut({
-        'A',
-      }, (out) => out.isEmpty ? of(3) : leftOut);
-      expect(path, same(leftOut));
-    });
-
-    test('is not taken if it is shorter', () {
-      final usual = of(3);
-      final path = pathKeepingOut({'A'}, (out) => out.isEmpty ? usual : of(2));
-      expect(path, same(usual));
-    });
   });
 }
