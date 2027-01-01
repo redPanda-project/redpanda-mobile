@@ -102,6 +102,7 @@ typedef WayMessage = ({
   String conversationId,
   String? messageId,
   bool ownText,
+  bool ownPhoto,
   String text,
   DateTime written,
   int status,
@@ -128,6 +129,14 @@ class WayView {
     required this.toMailbox,
     required this.waited,
   });
+
+  WayView withHeadline(String headline) => WayView(
+    columns: columns,
+    headline: headline,
+    subtitles: subtitles,
+    toMailbox: toMailbox,
+    waited: waited,
+  );
 }
 
 DateTime _at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
@@ -135,17 +144,22 @@ DateTime _at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
 /// [status] is the one of the message, [read] whether the contact read it.
 /// [delivered] comes back from the contact, so its line is part of the
 /// subtitle.
+///
+/// Of a [photo] only the mailboxes of its message are shown, with no servers,
+/// and no times of it in the headline; [pieces] is how many the photo has.
 WayView buildWayView(
   MessageAttempt attempt, {
   required int status,
   required bool read,
   required DateTime now,
+  bool photo = false,
+  int? pieces,
 }) {
   final handed = attempt.handedOverAtMs;
   final somewherePicked = attempt.ways.any((w) => w.pickedUpAtMs != null);
   final columns = <WayColumn>[
     for (final w in attempt.ways.take(3))
-      _column(w, now.millisecondsSinceEpoch, somewherePicked),
+      _column(w, now.millisecondsSinceEpoch, somewherePicked, photo),
   ];
 
   Duration? toMailbox;
@@ -153,7 +167,7 @@ WayView buildWayView(
   for (final c in columns) {
     final stored = c.storedAt;
     // With several attempts the times may be of another copy.
-    if (c.severalAttempts) continue;
+    if (photo || c.severalAttempts) continue;
     if (c.pickedUpAt == null || stored == null || c.storedBounded) continue;
     final first = stored.difference(_at(handed));
     if (!first.isNegative) toMailbox = first;
@@ -185,6 +199,12 @@ WayView buildWayView(
     columns: columns,
     headline: headline,
     subtitles: [
+      if (photo)
+        'Shown are the mailboxes of the message which announces '
+            'the photo.',
+      if (pieces != null)
+        'The photo itself travels separately, in $pieces '
+            '${pieces == 1 ? 'piece' : 'pieces'}.',
       if (silent > 0)
         columns.length == 1
             ? 'No receipt from the mailbox.'
@@ -201,7 +221,7 @@ WayView buildWayView(
   );
 }
 
-WayColumn _column(AttemptWay w, int nowMs, bool picked) {
+WayColumn _column(AttemptWay w, int nowMs, bool picked, bool noServers) {
   final way = w.way;
   final handed = w.handedOverAtMs;
   DateTime? storedAt;
@@ -227,17 +247,17 @@ WayColumn _column(AttemptWay w, int nowMs, bool picked) {
   } else {
     state = WayState.waiting;
   }
-  final entry = way.entryId;
+  final entry = noServers ? null : way.entryId;
   return WayColumn(
     state: state,
     chain: [
       if (entry != null &&
           (way.stationIds.isEmpty || way.stationIds.first != entry))
         entry,
-      ...way.stationIds,
+      if (!noServers) ...way.stationIds,
     ],
     entryId: entry,
-    hostId: way.hostId,
+    hostId: noServers ? null : way.hostId,
     endsAtHost: way.endsAtHost,
     viaReplyPath: way.viaReplyPath,
     asksReceipt: way.asksReceipt,
@@ -375,13 +395,16 @@ Callout contactCallout(
   String contact, {
   required String? read,
   required String? delivered,
+  String? photo,
 }) => Callout(
   contact,
   rows: [
     if (read != null) ('Read', read),
     if (delivered != null) ('Delivered', delivered),
   ],
-  text: delivered == null && read == null
+  text: photo != null
+      ? "$contact's phone confirmed the message, not the whole photo."
+      : delivered == null && read == null
       ? 'No receipt from $contact yet.'
       : "The receipt comes back from $contact's phone. $contact's phone chose "
             'this way. Yours does not know it.',

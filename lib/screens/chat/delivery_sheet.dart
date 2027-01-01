@@ -8,6 +8,7 @@ import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/message_way_repository.dart';
 import 'package:redpanda/repositories/sign_repository.dart' show ReadState;
 import 'package:redpanda/screens/chat/message_bubble.dart';
+import 'package:redpanda/screens/chat/way/member_ways.dart';
 import 'package:redpanda/screens/chat/way/way_sheet.dart';
 import 'package:redpanda/screens/home/chat_time.dart';
 import 'package:redpanda/services/outbox_service.dart';
@@ -69,6 +70,9 @@ void showDeliveryDetails(
                 ownText:
                     live.direction == MessageDirection.outgoing &&
                     live.type == MessageType.text,
+                ownPhoto:
+                    live.direction == MessageDirection.outgoing &&
+                    live.type == MessageType.picture,
                 text: live.content,
                 written: live.timestamp,
                 status: live.status,
@@ -92,6 +96,7 @@ void showDeliveryDetails(
                     photoLost: photoLost,
                   ),
                   ..._times(sheetContext, msg, read: read, now: now),
+                  ..._others(msg),
                   ..._trouble(
                     sheetContext,
                     msg,
@@ -229,6 +234,19 @@ List<Widget> _times(
       if (read) pair('Read', msg.readAt),
     ],
   ];
+}
+
+/// For a received message what is not known of its way; for an own one of a
+/// group how far it got with each member.
+List<Widget> _others(Message msg) {
+  if (msg.direction == MessageDirection.incoming) {
+    return const [
+      SizedBox(height: 12),
+      Text('Which way it took to reach this phone is not known here.'),
+    ];
+  }
+  final messageId = msg.messageId;
+  return [if (messageId != null) MemberWays(msg.conversationId, messageId)];
 }
 
 /// Attempts, the next one and "send again", while it has not arrived.

@@ -28,6 +28,9 @@ class WayPicture extends StatefulWidget {
   final String written;
   final String? readAt;
   final String? deliveredAt;
+
+  /// What is said of a photo whose message arrived, but not all of which.
+  final String? photoState;
   final List<WayTick> ticks;
 
   /// What is known of a node, by its id.
@@ -44,6 +47,7 @@ class WayPicture extends StatefulWidget {
     required this.written,
     required this.readAt,
     required this.deliveredAt,
+    this.photoState,
     required this.ticks,
     required this.node,
     required this.time,
@@ -321,7 +325,7 @@ class _WayPictureState extends State<WayPicture>
         ? 'Read ${widget.readAt}'.trim()
         : widget.deliveredAt != null
         ? 'Delivered ${widget.deliveredAt}'.trim()
-        : 'No receipt yet';
+        : widget.photoState ?? 'No receipt yet';
     final contact = Container(
       key: _contact,
       decoration: BoxDecoration(
@@ -753,6 +757,7 @@ class _WayPictureState extends State<WayPicture>
         widget.contact,
         read: widget.readAt,
         delivered: widget.deliveredAt,
+        photo: widget.photoState,
       ),
       'push' => pushCallout,
       'card' => mailboxCallout(
