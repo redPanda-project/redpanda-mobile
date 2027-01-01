@@ -63,6 +63,7 @@ const ChannelMessage$json = {
       '6': '.im.redpanda.client.v1.Reaction',
       '10': 'reaction'
     },
+    {'1': 'ack_mailbox', '3': 18, '4': 1, '5': 12, '10': 'ackMailbox'},
   ],
 };
 
@@ -79,7 +80,8 @@ final $typed_data.Uint8List channelMessageDescriptor = $convert.base64Decode(
     'LmltLnJlZHBhbmRhLmNsaWVudC52MS5QaWN0dXJlUmVwb3J0Ug1waWN0dXJlUmVwb3J0Eh8KC3'
     'NlbmRlcl9uYW1lGA4gASgJUgpzZW5kZXJOYW1lEi8KBHNpZ24YDyABKAsyGy5pbS5yZWRwYW5k'
     'YS5jbGllbnQudjEuU2lnblIEc2lnbhIZCghyZXBseV90bxgQIAEoDFIHcmVwbHlUbxI7CghyZW'
-    'FjdGlvbhgRIAEoCzIfLmltLnJlZHBhbmRhLmNsaWVudC52MS5SZWFjdGlvblIIcmVhY3Rpb24=');
+    'FjdGlvbhgRIAEoCzIfLmltLnJlZHBhbmRhLmNsaWVudC52MS5SZWFjdGlvblIIcmVhY3Rpb24S'
+    'HwoLYWNrX21haWxib3gYEiABKAxSCmFja01haWxib3g=');
 
 @$core.Deprecated('Use reactionDescriptor instead')
 const Reaction$json = {

@@ -262,6 +262,19 @@ void main() {
     expect(rows, [('Read', 'Yes'), ('Delivered', 'Yes')]);
   });
 
+  test('a mailbox it was picked up from gives no reason for a refusal', () {
+    // The receipt of the first attempt was lost, the second was refused.
+    final column = _view([
+      _way(
+        status: RoutingAck.statusMailboxFull,
+        answeredMs: _sent + 1,
+        pickedMs: _sent + 9000,
+        several: true,
+      ),
+    ]).columns.single;
+    expect((column.state, column.refusal), (WayState.pickedUp, null));
+  });
+
   test('no receipt number where no receipt was asked for', () {
     final column = _view([
       _way(asks: false, pickedMs: _sent + 9000, host: _node(9)),

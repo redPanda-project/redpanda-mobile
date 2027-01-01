@@ -266,11 +266,10 @@ class MessageSyncService {
         };
       case ChannelAckUpdate():
         return () async {
-          if (await _outbox.onChannelAck(update)) {
-            await pairing?.onSignOfLife(update.channelId);
-          }
+          final first = await _outbox.onChannelAck(update);
+          if (first) await pairing?.onSignOfLife(update.channelId);
           pictures?.advance();
-          await _ways.dropOldAttempts(update.channelId, update.messageIdHex);
+          await _ways.confirmed(update, first: first, arrived: _messages.now());
         };
       case MessageWaysUpdate():
         await _ways.storeAttempt(update);
