@@ -4,6 +4,8 @@
 library;
 
 import 'package:redpanda_light_client/src/domain/message_body.dart';
+import 'package:redpanda_light_client/src/domain/routing_ack.dart';
+import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -236,6 +238,61 @@ void main() {
         .signer(ed25519Id)
         .deriveKeyPair(List.filled(32, 7), '');
     _rootKeys = [ed.publicKey.bytes, Uint8List(64)..fillRange(0, 64, 7)];
+  });
+
+  test('a send whose first copy cannot be handed over still times '
+      'out', () async {
+    final world = await _World.connected();
+    final updates = <RoutingAckUpdate>[];
+    world.client.stateUpdates.listen((u) {
+      if (u is RoutingAckUpdate) updates.add(u);
+    });
+    final theirs = [
+      for (var i = 0; i < 2; i++)
+        await derivedRegistration(
+          protocol24: true,
+          channelId: 'theirs',
+          serverEndpoint: 'elsewhere$i:1',
+        ),
+    ];
+    world.client.addChannelKeys(
+      'chan',
+      List<int>.filled(32, 7),
+      counterpartOhSet: [
+        for (var i = 0; i < 2; i++)
+          OHDescriptor(
+            serverEndpoint: 'elsewhere$i:1',
+            handleId: theirs[i].ohId,
+            authPublicKey: theirs[i].keypair.publicKeyBytes,
+          ),
+      ],
+      isChannelCreator: true,
+    );
+    await world.client.restoreOutboundHandle(
+      await derivedRegistration(
+        protocol24: true,
+        channelId: 'chan',
+        serverEndpoint: _node,
+      ),
+    );
+    var submits = 0;
+    world.client.beforeSubmitForTesting = () {
+      if (submits++ == 0) throw StateError('not handed over');
+    };
+
+    final id = await world.client.sendMessage(
+      'chan',
+      const MessageBody(text: 'hello'),
+    );
+    expect(submits, 2);
+    expect(world.client.lastSendAckRequested, isTrue);
+    expect(world.client.outstandingAcksForTesting, 1);
+
+    world.client.reapExpiredAcksForTesting(
+      world.time.now.add(const Duration(days: 40000)).millisecondsSinceEpoch,
+    );
+    await world.settle();
+    expect(updates.single.messageIdHex, id);
   });
 
   group('dialing', () {

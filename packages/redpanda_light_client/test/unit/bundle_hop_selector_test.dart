@@ -196,6 +196,29 @@ void main() {
     },
   );
 
+  test('nodes preferred out do not change which others may relay', () async {
+    for (var i = 1; i <= 10; i++) {
+      await world.add(i);
+    }
+    world.connected.addAll([1, 2, 3]);
+    world.named
+      ..[1] = [4, 5, 6, 7, 8]
+      ..[2] = [9]
+      ..[3] = [10];
+    final listed = {for (var i = 4; i <= 8; i++) world.id(i)};
+
+    for (var i = 0; i < 100; i++) {
+      final ids = world.idsOf(
+        world.hops.selectPath(
+          excludeNodeIds: {world.id(1)},
+          preferWithout: {world.id(2), world.id(3)},
+        ),
+      );
+      expect(ids, hasLength(3));
+      expect(ids.intersection(listed), isEmpty);
+    }
+  });
+
   test('expired and policy-refused bundles give no hop', () async {
     await world.add(1, notAfter: _now + _day);
     await world.add(2);

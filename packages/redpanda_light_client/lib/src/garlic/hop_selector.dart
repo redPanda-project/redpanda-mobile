@@ -84,6 +84,7 @@ class HopSelector {
     int count = 3,
     Set<String> excludeAddresses = const {},
     Set<String> excludeNodeIds = const {},
+    Set<String> preferWithout = const {},
   }) {
     final seenNodeIds = <String>{};
     final candidates = <PeerStats>[];
@@ -107,7 +108,11 @@ class HopSelector {
 
     final byId = {for (final peer in candidates) peer.nodeId!: peer};
     return [
-      for (final nodeId in choose(byId.keys.toList(), count: count))
+      for (final nodeId in choose(
+        byId.keys.toList(),
+        count: count,
+        preferWithout: preferWithout,
+      ))
         GarlicHop(
           nodeId: HEX.decode(nodeId),
           encryptionPublicKey: HEX.decode(byId[nodeId]!.encryptionPublicKey!),
@@ -128,11 +133,15 @@ class HopSelector {
   /// voucher, and none one of [takenVouchers], as long as others are left.
   /// This is a preference among the ids neither avoided nor unreachable: those
   /// come before all others.
+  ///
+  /// The ids in [preferWithout] are left out only while the others fill the
+  /// path with nodes nothing is known against.
   List<String> choose(
     List<String> nodeIds, {
     required int count,
     String? Function(String nodeId)? voucherOf,
     Set<String> takenVouchers = const {},
+    Set<String> preferWithout = const {},
   }) {
     final candidates = List.of(nodeIds);
     final (:failing, :unreachable) = _judgeDials();
@@ -186,7 +195,29 @@ class HopSelector {
         ..clear()
         ..addAll(reachable);
     }
-    _applySoftExclusion(candidates, unreachable, enough);
+    final excluded = _softExcluded();
+    _applySoftExclusion(candidates, excluded, unreachable, enough);
+    if (candidates.any(preferWithout.contains)) {
+      bool open(String id) => !takenVouchers.contains(voucherOf?.call(id));
+      final others = [
+        for (final id in candidates)
+          if (!preferWithout.contains(id) &&
+              !excluded.contains(id) &&
+              !down.contains(id) &&
+              !failing.contains(id) &&
+              !(nodeScorer?.failedSinceSuccess(id) ?? false) &&
+              sound(id))
+            id,
+      ];
+      // nor may a node whose voucher is taken move up
+      if (enough(others) &&
+          others.where(open).length >=
+              min(count, candidates.where(open).length)) {
+        candidates
+          ..clear()
+          ..addAll(others);
+      }
+    }
     candidates.shuffle();
 
     // MS06: drop unreliable nodes when the candidate set allows it, then
@@ -263,19 +294,24 @@ class HopSelector {
     return (failing: closed, unreachable: closed.difference(connected));
   }
 
-  /// Narrows [candidates] to the usable ones outside [softExclude] if one of
+  /// The node ids [softExclude] names.
+  Set<String> _softExcluded() {
+    final soft = softExclude?.call();
+    return {
+      ...?soft?.nodeIds,
+      for (final address in soft?.addresses ?? const <String>{})
+        ?knownNodeId(address),
+    };
+  }
+
+  /// Narrows [candidates] to the usable ones outside [excluded] if one of
   /// them is excluded and the usable others are [enough].
   void _applySoftExclusion(
     List<String> candidates,
+    Set<String> excluded,
     Set<String> unreachable,
     bool Function(List<String>) enough,
   ) {
-    final soft = softExclude?.call();
-    if (soft == null) return;
-    final excluded = {
-      ...soft.nodeIds,
-      for (final address in soft.addresses) ?knownNodeId(address),
-    };
     if (!candidates.any(excluded.contains)) return;
 
     final connected = connectedNodeIds?.call() ?? const <String>{};

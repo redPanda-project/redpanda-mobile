@@ -61,6 +61,7 @@ import 'package:redpanda_light_client/src/domain/picture_updates.dart';
 import 'package:redpanda_light_client/src/crypto/picture_pieces.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 import 'package:redpanda_light_client/src/garlic/ack_tag_store.dart';
+import 'package:redpanda_light_client/src/garlic/entry_choice.dart';
 import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/garlic/hop_selector.dart';
 import 'package:redpanda_light_client/src/garlic/onion_router.dart';
@@ -4361,6 +4362,8 @@ class RedPandaLightClient implements RedPandaClient {
     // T234: the target is a mailbox of an earlier app version, see
     // [_endAtHost].
     bool endAtHost = false,
+    // Relays only if too few others do.
+    Set<String> keepOut = const {},
   }) {
     final closingNodeId = endAtHost ? _hostNodeId(ohEndpoint) : null;
     var path = _onion.selectPath(
@@ -4372,6 +4375,7 @@ class RedPandaLightClient implements RedPandaClient {
         ?_hostNodeId(ohEndpoint),
         ...excludeNodeIds,
       },
+      preferWithout: keepOut,
     );
     if (path.isEmpty && excludeNodeIds.isNotEmpty) {
       // Not enough DISJOINT candidates left for this extra route — reuse relay
@@ -4383,6 +4387,7 @@ class RedPandaLightClient implements RedPandaClient {
         closingNodeId: closingNodeId,
         excludeAddresses: {submitVia.address, ..._hostAddresses(ohEndpoint)},
         excludeNodeIds: {?submitVia.discoveredNodeId, ?_hostNodeId(ohEndpoint)},
+        preferWithout: keepOut,
       );
     }
     var selfHop = false;
@@ -4405,19 +4410,14 @@ class RedPandaLightClient implements RedPandaClient {
     return path.isEmpty ? null : (path: path, selfHop: selfHop);
   }
 
-  /// T45: deposits [payload] into EVERY known counterpart OH in [targets], each over
-  /// its OWN garlic route (command 142) — never a direct FlaschenpostPut.
-  /// Forward hop sets are kept disjoint across the routes as far as relay
-  /// candidates allow (best-effort anti-correlation: no single relay observes
-  /// all copies). The receiver deduplicates the copies by message_id.
+  /// T45: deposits [payload] into EVERY counterpart OH in [targets], each over
+  /// its own garlic route (command 142), never a direct FlaschenpostPut. Each
+  /// copy goes to a node of its own, [submitVia] first (see [chooseEntries]).
+  /// Relays are disjoint across the routes as far as there are candidates; the
+  /// receiver deduplicates by message_id.
   ///
-  /// The PRIMARY route (first OH) requests an R-ACK when it travels a genuine
-  /// relay path, so the send is confirmed and the [NodeScorer] learns which
-  /// hops delivered; the remaining routes are redundant fire-and-forget copies
-  /// (a single R-ACK expectation avoids sibling-timeout bookkeeping while the
-  /// extra copies still add delivery redundancy). A missing R-ACK stays
-  /// unconfirmed (T39) — the app re-sends over fresh hops, and the scorer
-  /// steers the retry away from a dead hop.
+  /// Only the first copy requests an R-ACK, so that the app re-sends over fresh
+  /// hops without one (T39) and the [NodeScorer] learns which hops delivered.
   ///
   /// Throws [DepositException] when not a single route could be built (the
   /// message then stays pending and is retried); a rendezvous recovery is
@@ -4435,17 +4435,45 @@ class RedPandaLightClient implements RedPandaClient {
     var sent = 0;
     var primaryHopCount = 0;
     var primaryAckRequested = false;
+    var primaryFailed = false;
     var reachable = false;
+    final entries = chooseEntries(
+      submitVia,
+      _sendablePeers,
+      copies: targets.length,
+      addressOf: (peer) => peer.address,
+      nodeIdOf: (peer) => peer.discoveredNodeId,
+      contact: (
+        addresses: {for (final t in targets) ..._hostAddresses(t.endpoint)},
+        nodeIds: {
+          for (final t in targets) ?_hostNodeId(t.endpoint),
+          // connected under another address
+          for (final t in targets)
+            if (t.endpoint case final at?) ?_knownNodeId(at),
+        },
+      ),
+      own: _ownMailboxHosts(),
+    );
+    // Entries relay only if too few others do.
+    final keepOut = {for (final entry in entries) ?entry.discoveredNodeId};
     for (var i = 0; i < targets.length; i++) {
       final target = targets[i];
       if (target.ohId.length != GarlicHop.nodeIdLength) continue;
       final atHost = _endsAtHost(target);
-      final route = _garlicRoute(
-        submitVia,
-        ohEndpoint: target.endpoint,
-        excludeNodeIds: usedNodeIds,
-        endAtHost: atHost,
-      );
+      var entry = entries[i];
+      ({OnionPath path, bool selfHop})? routeVia(ActivePeer via) =>
+          _garlicRoute(
+            via,
+            ohEndpoint: target.endpoint,
+            excludeNodeIds: usedNodeIds,
+            endAtHost: atHost,
+            keepOut: keepOut,
+          );
+      var route = routeVia(entry);
+      // A further entry with nothing to relay through would see the deposit.
+      if (entry != submitVia && (route == null || route.selfHop)) {
+        route = routeVia(entry = submitVia);
+      }
       if (route == null) continue;
       // The primary route requests an R-ACK so the send gets delivery feedback
       // (and the app re-sends over fresh hops on a timeout, T39/T41). This is
@@ -4457,9 +4485,10 @@ class RedPandaLightClient implements RedPandaClient {
       final wantAck = i == 0;
       try {
         await _sendViaGarlic(
-          submitVia,
+          entry,
           route.path,
           target.ohId,
+          keepOut: keepOut,
           payload,
           channelId,
           messageIdHex: wantAck ? messageIdHex : null,
@@ -4477,20 +4506,25 @@ class RedPandaLightClient implements RedPandaClient {
           'RedPandaLightClient: garlic deposit to one counterpart OH for channel '
           '$channelId failed: $e',
         );
+        primaryFailed |= i == 0;
         continue;
       } catch (e) {
         RpLog.info(
           'RedPandaLightClient: garlic deposit to one counterpart OH for channel '
           '$channelId failed: $e',
         );
+        primaryFailed |= i == 0;
         continue;
       }
       sent++;
       if (!target.isPrevious || _closedBy(route.path.hops, target) != null) {
         reachable = true;
       }
+      // An entry which had to relay does not count for disjointness: with it,
+      // a later copy would get a shorter path.
       for (final hop in route.path.hops) {
-        usedNodeIds.add(_hexEncode(hop.nodeId));
+        final id = _hexEncode(hop.nodeId);
+        if (!keepOut.contains(id)) usedNodeIds.add(id);
       }
       if (i == 0) {
         primaryHopCount = route.selfHop ? 0 : route.path.length;
@@ -4502,6 +4536,20 @@ class RedPandaLightClient implements RedPandaClient {
       throw DepositException(
         'no garlic route could be built for channel $channelId',
       );
+    }
+    // Protocol 24 took the ack tag of the first copy back. Another copy is
+    // out, so the app still gets its timeout: an entry which blames no hop.
+    if (protocol24 &&
+        primaryFailed &&
+        messageIdHex != null &&
+        _routeFor(channelId, payload.length).acked) {
+      _ackTagStore.store(
+        _hexEncode(crypto.random.bytes(GarlicBuilder.sessionTagLength)),
+        channelId: channelId,
+        messageIdHex: messageIdHex,
+        hopNodeIdsHex: const [],
+      );
+      primaryAckRequested = true;
     }
     // Report the primary route's diagnostics regardless of send order.
     lastSendHopCount = primaryHopCount;
@@ -4900,6 +4948,7 @@ class RedPandaLightClient implements RedPandaClient {
     String? memberIdHex,
     bool isRotation = false,
     String? forwardClosingHostHex,
+    Set<String> keepOut = const {},
   }) {
     final ownOh = _ownOhFor(channelId);
     if (ownOh == null) return null;
@@ -4919,6 +4968,7 @@ class RedPandaLightClient implements RedPandaClient {
           ?submitVia.discoveredNodeId,
           ?_hostNodeId(ownOh.serverEndpoint),
         },
+        preferWithout: keepOut,
       ),
       ownOh,
     );
@@ -5042,6 +5092,8 @@ class RedPandaLightClient implements RedPandaClient {
     int? diagRouteIndex,
     // T234: the counterpart's host, when it closes the forward path.
     String? closingHostHex,
+    // See [_garlicRoute], for the return path.
+    Set<String> keepOut = const {},
   }) async {
     if (payload.length > _onion.maxPayload(path.length, suite: path.suite)) {
       // The fixed 2048-byte packet cannot carry this payload over the
@@ -5072,6 +5124,7 @@ class RedPandaLightClient implements RedPandaClient {
             payloadLength: payload.length,
             tagged: false,
             forwardClosingHostHex: closingHostHex,
+            keepOut: keepOut,
           )
         : null;
     final packet = await _deliverAndSubmit(
