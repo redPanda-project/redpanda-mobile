@@ -633,25 +633,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final full = pictures != null && _placesTaken(pictures.values);
     final reactions = ref.watch(reactionsProvider(id)).value;
 
-    final now = DateTime.now();
-    final waiting = [
-      for (final msg in messages)
+    String? waitingFor(Message msg) =>
         msg.direction == MessageDirection.outgoing &&
-                MessageType.isFromPerson(msg.type) &&
-                !readByContact(msg)
-            ? waitingText(
-                msg,
-                now: now,
-                connected: connected,
-                contact: group == null
-                    ? channel?.label ?? 'your contact'
-                    : null,
-                mailboxUnknown: mailboxUnknown,
-                showedCode: channel?.authPrivateKey != null,
-                isOut: isOut,
-              )
-            : null,
-    ];
+            MessageType.isFromPerson(msg.type) &&
+            !readByContact(msg)
+        ? waitingText(
+            msg,
+            now: DateTime.now(),
+            connected: connected,
+            contact: group == null ? channel?.label ?? 'your contact' : null,
+            mailboxUnknown: mailboxUnknown,
+            showedCode: channel?.authPrivateKey != null,
+            isOut: isOut,
+          )
+        : null;
+    final waiting = messages.map(waitingFor).toList();
     for (var i = 0; i < messages.length; i++) {
       if (full &&
           connected &&
@@ -855,7 +851,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     context,
                     msg,
                     isOut: isOut,
-                    waiting: text,
+                    waiting: (row) =>
+                        row.type == MessageType.text ? waitingFor(row) : text,
                     onRetry: () => _retryNow(msg.id),
                     read: read,
                     retry: retry,

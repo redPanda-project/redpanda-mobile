@@ -136,8 +136,8 @@ void main() {
     await ways.storeAttempt(attempt('x', at: 1000));
 
     final [asked, notAsked] = (await shown())!.ways;
-    expect(asked.noReceipt(1000 + 100000), isFalse);
-    expect(asked.noReceipt(1000 + 100001), isTrue);
+    expect(asked.noReceipt(1000 + 130000), isFalse);
+    expect(asked.noReceipt(1000 + 130001), isTrue);
     expect(notAsked.noReceipt(1000 + 600000), isFalse);
   });
 
