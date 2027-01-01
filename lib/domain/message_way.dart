@@ -57,9 +57,10 @@ class AttemptWay {
       (answeredAtMs != null ||
           nowMs - handedOverAtMs > overdueAfter.inMilliseconds);
 
-  /// With some time for the fetch which reads a receipt at the last moment.
+  /// With time for the fetch which reads a receipt at the last moment: longer
+  /// than the pause between two fetches of an idle app.
   static Duration get overdueAfter =>
-      RedPandaLightClient.ackTimeout + const Duration(seconds: 10);
+      RedPandaLightClient.ackTimeout + const Duration(seconds: 40);
 
   /// The entry is the one station: it is one node, not two.
   bool get entryIsOnlyStation =>

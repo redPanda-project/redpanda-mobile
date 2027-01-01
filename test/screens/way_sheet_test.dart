@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/message_way.dart';
 import 'package:redpanda/domain/waiting_text.dart';
 import 'package:redpanda/domain/way_view.dart';
 import 'package:redpanda/screens/chat/delivery_sheet.dart';
@@ -240,7 +241,11 @@ void main() {
     // The sheet reads the real clock, its timer runs in the time of the test.
     await (db.update(db.messageWays)).write(
       MessageWaysCompanion(
-        handedOverAt: Value(DateTime.now().millisecondsSinceEpoch - 99700),
+        handedOverAt: Value(
+          DateTime.now().millisecondsSinceEpoch -
+              AttemptWay.overdueAfter.inMilliseconds +
+              300,
+        ),
       ),
     );
     await tester.pumpAndSettle();
