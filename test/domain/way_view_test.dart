@@ -220,6 +220,47 @@ void main() {
     }
   });
 
+  test('a time of a server which cannot be is left out', () {
+    const day = 24 * 3600 * 1000;
+    WayColumn stored(int ms, {int? pickedMs, bool several = false}) => _view([
+      _way(
+        status: RoutingAck.statusStored,
+        serverMs: ms,
+        answeredMs: _sent + 60000,
+        pickedMs: pickedMs,
+        several: several,
+      ),
+    ]).columns.single;
+    for (final ms in [-1, 0, _sent - 1, _sent + 60001, _sent + 9 * day]) {
+      final column = stored(ms);
+      expect((column.state, column.storedAt), (WayState.stored, null));
+    }
+    expect(stored(_sent).storedAt, isNotNull);
+    expect(stored(_sent + 60000).storedAt, isNotNull);
+    // Picked up before it was stored, or perhaps another copy.
+    const early = _sent + 20000;
+    expect(stored(_sent + 30000, pickedMs: early).storedAt, isNull);
+    expect(stored(_sent + 10000, pickedMs: early).storedAt, isNotNull);
+    expect(
+      stored(_sent + 10000, pickedMs: early, several: true).storedAt,
+      isNull,
+    );
+    final view = _view([
+      _way(
+        status: RoutingAck.statusStored,
+        serverMs: _sent + 30000,
+        answeredMs: _sent + 60000,
+        pickedMs: early,
+      ),
+    ]);
+    expect((view.toMailbox, view.waited), (null, null));
+  });
+
+  test('a receipt without a known time has no empty value', () {
+    final rows = contactCallout('Mia', read: '', delivered: '').rows;
+    expect(rows, [('Read', 'Yes'), ('Delivered', 'Yes')]);
+  });
+
   test('no receipt number where no receipt was asked for', () {
     final column = _view([
       _way(asks: false, pickedMs: _sent + 9000, host: _node(9)),
