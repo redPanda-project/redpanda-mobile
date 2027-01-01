@@ -3,11 +3,11 @@
 # (vendored *.proto -> ./, local client/*.proto -> client/).
 # Verified by test/unit/vendored_protos_test.dart: a hand-edit of the
 # generated code fails CI, which is how the pre-T107 drift stayed invisible.
-# protoc: libprotoc 35.1
+# protoc: libprotoc 25.1
 # protoc_plugin: 25.1.0
-4f992e29e636bf6cc20008644a8f02b327d754824a5b3a6164a2106688e69915  client/channel_message.pb.dart
+3d5f9339bf60a009d138db5ba32112480c616f43f37a5da0d0f22746ee555e07  client/channel_message.pb.dart
 16b8d93e477c112839a65addd7c60fda005d27d63f27a75a8a9916171f2a67e3  client/channel_message.pbenum.dart
-9fb2b2767f67a8ecc07dd21158f5495554ca055b5f2ac050c2da23c8161e75d3  client/channel_message.pbjson.dart
+faba9af607539e1e4b3250126e26e91c207ec528cc02e4aded304d46c0dc8881  client/channel_message.pbjson.dart
 e64597ff01727b4e2d9417f1674243f5c33a1f3a3a779f685aacf154a17d0abb  client/group_control.pb.dart
 750edf1aa244d61e3b4880562bab250cb81a12dca02cfacbed86cbef86155b61  client/group_control.pbenum.dart
 0c70e55406bb4a0a42836750e329cbe6643e0ce34823fa981f68b7723ded0fb7  client/group_control.pbjson.dart
