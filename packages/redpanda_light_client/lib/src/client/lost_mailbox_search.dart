@@ -27,18 +27,26 @@ class LostMailboxSearch {
 
   void close(String channelId) => _open.remove(channelId);
 
-  /// The chats to look up now.
+  /// The chats to look up now; they stay due until [looked].
   List<String> takeDue() {
     final now = _elapsed();
     _open.removeWhere((_, search) => now - search.since >= givenUpAfter);
-    final due = <String>[];
-    for (final MapEntry(:key, :value) in _open.entries.toList()) {
-      if (now < value.next) continue;
-      final doubled = value.pause * 2;
-      final pause = doubled < longestPause ? doubled : longestPause;
-      _open[key] = (since: value.since, next: now + pause, pause: pause);
-      due.add(key);
-    }
-    return due;
+    return [
+      for (final MapEntry(:key, :value) in _open.entries)
+        if (now >= value.next) key,
+    ];
+  }
+
+  /// A lookup of [channelId] went out: the next one waits longer.
+  void looked(String channelId) {
+    final search = _open[channelId];
+    if (search == null) return;
+    final doubled = search.pause * 2;
+    final pause = doubled < longestPause ? doubled : longestPause;
+    _open[channelId] = (
+      since: search.since,
+      next: _elapsed() + pause,
+      pause: pause,
+    );
   }
 }

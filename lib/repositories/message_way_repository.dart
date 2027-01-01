@@ -126,7 +126,9 @@ class MessageWayRepository {
   });
 
   /// [requeueAbandoned] for one message, against the mailboxes stored for the
-  /// contact: "stored" can come in after they changed.
+  /// contact: "stored" can come in after they changed. At most once: not when
+  /// a second attempt is stored outside them. Not for the reply path, which
+  /// may lead to a mailbox the contact has not named yet.
   Future<void> requeueIfAbandoned(
     String conversationId,
     String messageId, {
@@ -136,12 +138,23 @@ class MessageWayRepository {
       _db.channels,
     )..where((t) => t.conversationId.equals(conversationId))).getSingleOrNull();
     if (contact == null) return;
+    final named = {
+      for (final d in knownCounterpartMailboxes(contact))
+        HEX.encode(d.handleId),
+    };
+    final outside = [
+      for (final row in await _rows(conversationId, messageId).get())
+        if (row.status == RoutingAck.statusStored &&
+            !named.contains(row.mailboxId))
+          row,
+    ];
+    if (outside.every((r) => r.viaReplyPath) ||
+        {for (final r in outside) r.attemptId}.length > 1) {
+      return;
+    }
     await requeueAbandoned(
       conversationId,
-      {
-        for (final d in knownCounterpartMailboxes(contact))
-          HEX.encode(d.handleId),
-      },
+      named,
       now: now,
       messageId: messageId,
     );

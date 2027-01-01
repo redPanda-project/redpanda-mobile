@@ -446,6 +446,54 @@ void main() {
       await waitFor(() => client.sentBodies.isNotEmpty);
     });
 
+    Future<void> lateStored(List<MessageWaysUpdate> attempts) async {
+      await db
+          .update(db.channels)
+          .write(counterpartOhColumns(names(0xbb).descriptors));
+      for (final update in attempts) {
+        await ways.storeAttempt(update);
+        await ways.storeResult(
+          result(update.attemptId, RoutingAck.statusStored),
+        );
+      }
+      await outbox.onRoutingAck(ack());
+      await outbox.settled;
+    }
+
+    test('a late "stored" over the reply path sends nothing', () async {
+      await lateStored([
+        MessageWaysUpdate(
+          channelId: 'chat',
+          messageIdHex: 'm1',
+          attemptId: 'x',
+          handedOverAtMs: DateTime.now().millisecondsSinceEpoch,
+          ways: [
+            MessageWay(
+              index: 0,
+              entryId: 'entry',
+              stationIds: const [],
+              mailboxId: 'aa' * 20,
+              hostId: null,
+              endsAtHost: null,
+              asksReceipt: true,
+              viaReplyPath: true,
+            ),
+          ],
+        ),
+      ]);
+
+      expect(client.sentBodies, isEmpty);
+    });
+
+    test('a late "stored" of a second attempt outside sends nothing', () async {
+      await lateStored([
+        attempt('one', mailboxes: ['aa' * 20]),
+        attempt('two', mailboxes: ['aa' * 20]),
+      ]);
+
+      expect(client.sentBodies, isEmpty);
+    });
+
     test('a timeout after "stored" sends nothing', () async {
       await outbox.onRoutingAck(ack());
       await outbox.onRoutingAck(

@@ -8423,6 +8423,8 @@ class RedPandaLightClient implements RedPandaClient {
               DiagKey.mailbox: _hexEncode(oh.ohId),
             });
           }
+          // The contact reads us again.
+          _lostSearch.close(oh.channelId!);
           _emitState(
             ChannelAckUpdate(
               channelId: oh.channelId!,
@@ -10718,7 +10720,12 @@ class RedPandaLightClient implements RedPandaClient {
       // down and tell the app layer so it can re-send over fresh hops.
       _reapExpiredAcks();
       for (final channelId in _lostSearch.takeDue()) {
-        unawaited(_recoverViaRendezvous(channelId));
+        unawaited(
+          _lookupRendezvous(channelId, includeYesterday: true).then((sent) {
+            // Offline or throttled it stays due.
+            if (sent > 0) _lostSearch.looked(channelId);
+          }),
+        );
       }
     } finally {
       _pollInProgress = false;

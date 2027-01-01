@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/attempt_ways.dart';
 import 'package:redpanda_light_client/src/client/lost_mailbox_search.dart';
+import 'package:redpanda_light_client/src/crypto/ratchet.dart';
+import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/message_way.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
@@ -237,7 +239,10 @@ void main() {
     final at = <int>[];
     for (var second = 0; second < 8 * 24 * 3600; second += 30) {
       now = Duration(seconds: second);
-      if (search.takeDue().isNotEmpty) at.add(second);
+      if (search.takeDue().isNotEmpty) {
+        at.add(second);
+        search.looked('chan');
+      }
     }
 
     expect(at.take(5), [30, 90, 210, 450, 930]);
@@ -427,6 +432,74 @@ void main() {
       await later(chat);
       final before = await lookups(chat);
 
+      await later(chat);
+
+      expect(await lookups(chat), before);
+    });
+
+    test('a turn without a lookup stays due', () async {
+      final chat = await deadEnd(storedFirst: true);
+      await later(chat);
+      final before = await lookups(chat);
+
+      // Due, but the last lookup is too recent for another one.
+      chat.net.elapsedOffset += const Duration(minutes: 2);
+      await chat.net.client.runPollCycleForTesting();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(await lookups(chat), before);
+      chat.net.clockOffset += const Duration(minutes: 1);
+      await chat.net.client.runPollCycleForTesting();
+
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(await lookups(chat), greaterThan(before));
+    });
+
+    test('a confirmation of the contact ends the search', () async {
+      final chat = await deadEnd(storedFirst: true);
+      await later(chat);
+      final partner = await RatchetSession.create(
+        channelKey: channelKey,
+        isChannelCreator: false,
+      );
+      chat.net.nodes.single.mailbox.add(
+        MailItem(
+          payload: await partner.encrypt(
+            ChannelMessage(
+              messageId: Uint8List.fromList(List<int>.filled(16, 8)),
+              timestampMs: 1,
+              content: '',
+              ackMessageId: Uint8List.fromList(List<int>.filled(16, 1)),
+            ),
+            'chan',
+          ),
+        ),
+      );
+      await chat.net.client.fetchMessages(chat.own.first);
+      await waitFor(
+        () => chat.updates.whereType<ChannelAckUpdate>().isNotEmpty,
+      );
+      final before = await lookups(chat);
+
+      await later(chat);
+
+      expect(await lookups(chat), before);
+    });
+
+    test('a removed chat takes its search with it', () async {
+      final chat = await deadEnd(storedFirst: true);
+      await later(chat);
+
+      await chat.net.client.removeChannel('chan');
+      // The same chat again, with everything a lookup needs.
+      chat.net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        isChannelCreator: true,
+        channelSecret: List<int>.filled(32, 5),
+      );
+      await chat.net.client.restoreOutboundHandle(chat.own.first);
+      await later(chat);
+      final before = await lookups(chat);
       await later(chat);
 
       expect(await lookups(chat), before);
