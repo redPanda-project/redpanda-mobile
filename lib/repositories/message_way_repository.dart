@@ -6,11 +6,14 @@ import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_direction.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
 import 'package:redpanda/domain/message_way.dart';
+import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// How long the ways of a message are kept.
 const Duration messageWaysKept = Duration(days: 30);
+
+typedef MemberReceipt = ({String memberId, bool inMailbox, bool delivered});
 
 /// Data access for [MessageWays]: over which ways the own 1:1 messages went.
 /// Not sent to anybody; part of the iPhone backup like the chats.
@@ -162,6 +165,36 @@ class MessageWayRepository {
       ],
     );
   }
+
+  /// How far an own group message got with each member who is to get it, in
+  /// the order of the member list; empty for a 1:1 chat.
+  Stream<List<MemberReceipt>> watchMembers(String groupId, String messageId) =>
+      (_db.select(_db.messageReceipts)..where(
+            (t) =>
+                t.conversationId.equals(groupId) &
+                t.messageId.equals(messageId),
+          ))
+          .watch()
+          .asyncMap((rows) async {
+            final groups = GroupRepository(_db);
+            final group = await groups.getGroup(groupId);
+            if (group == null) return const [];
+            final recipients = await groups.recipients(
+              conversationId: groupId,
+              messageId: messageId,
+              ownMemberId: group.myMemberId,
+            );
+            final byMember = {for (final r in rows) r.memberId: r};
+            return [
+              for (final member in await groups.getMembers(groupId))
+                if (recipients.contains(member.memberId))
+                  (
+                    memberId: member.memberId,
+                    inMailbox: byMember[member.memberId]?.routed ?? false,
+                    delivered: byMember[member.memberId]?.delivered ?? false,
+                  ),
+            ];
+          });
 
   /// Once the message is delivered, drops the attempts which are neither shown
   /// nor went to the mailbox it was picked up from.

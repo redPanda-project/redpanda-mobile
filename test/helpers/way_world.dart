@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
@@ -54,6 +56,9 @@ Future<Message> seedWay(
   int stations = 3,
   DateTime? written,
   String contact = 'Mia',
+  int type = MessageType.text,
+  int? photoState,
+  int pieces = 12,
 }) async {
   final sent = written ?? wayWritten;
   await db
@@ -75,7 +80,7 @@ Future<Message> seedWay(
           content: text,
           timestamp: sent,
           status: status,
-          type: MessageType.text,
+          type: type,
           direction: const Value(MessageDirection.outgoing),
           messageId: Value(wayMessageId),
           routedAt: Value(
@@ -90,7 +95,29 @@ Future<Message> seedWay(
           readState: Value(read ? ReadState.readByContact : 0),
         ),
       );
-  await seedAttempt(db, copies, stations: stations, written: sent);
+  if (photoState != null) {
+    await db
+        .into(db.pictures)
+        .insert(
+          PicturesCompanion.insert(
+            conversationId: wayChat,
+            id: 'cd' * 16,
+            outgoing: true,
+            messageId: wayMessageId,
+            size: pieces * 1000,
+            pieceCount: pieces,
+            pieceSize: 1000,
+            sha256: Uint8List(32),
+            state: photoState,
+            pieces: Uint8List(2),
+            lastAt: 0,
+            createdAt: 0,
+          ),
+        );
+  }
+  if (copies.isNotEmpty) {
+    await seedAttempt(db, copies, stations: stations, written: sent);
+  }
   return (db.select(db.messages)..where((t) => t.id.equals(rowId))).getSingle();
 }
 
@@ -160,4 +187,83 @@ Future<void> seedAttempt(
     );
     if (copy == Copy.pickedUp) await pickUp();
   }
+}
+
+const wayGroup = 'garden';
+
+/// An own message of a group with Mia, Ben and Nora: Mia has it, it is in
+/// Ben's mailbox, of Nora nothing is known.
+Future<Message> seedGroupMessage(AppDatabase db) async {
+  await db
+      .into(db.groupChannels)
+      .insert(
+        GroupChannelsCompanion.insert(
+          groupId: wayGroup,
+          label: 'Garden',
+          myMemberId: 'me',
+          mySignSeed: '00' * 32,
+          myX25519Priv: '00' * 32,
+        ),
+      );
+  for (final (id, name) in [
+    ('me', 'Tom'),
+    ('mia', 'Mia'),
+    ('ben', 'Ben'),
+    ('nora', 'Nora'),
+  ]) {
+    await db
+        .into(db.groupMembers)
+        .insert(
+          GroupMembersCompanion.insert(
+            groupId: wayGroup,
+            memberId: id,
+            displayName: name,
+            x25519Pub: '00' * 32,
+            role: 1,
+          ),
+        );
+  }
+  for (final (id, delivered) in [('mia', true), ('ben', false)]) {
+    await db
+        .into(db.messageReceipts)
+        .insert(
+          MessageReceiptsCompanion.insert(
+            conversationId: wayGroup,
+            messageId: wayMessageId,
+            memberId: id,
+            routed: const Value(true),
+            delivered: Value(delivered),
+          ),
+        );
+  }
+  final rowId = await db
+      .into(db.messages)
+      .insert(
+        MessagesCompanion.insert(
+          conversationId: wayGroup,
+          content: 'Garden on Sunday?',
+          timestamp: wayWritten,
+          status: MessageStatus.sent,
+          type: MessageType.text,
+          direction: const Value(MessageDirection.outgoing),
+          messageId: Value(wayMessageId),
+        ),
+      );
+  return (db.select(db.messages)..where((t) => t.id.equals(rowId))).getSingle();
+}
+
+/// A message received from [contact].
+Future<Message> seedReceived(AppDatabase db, {String contact = 'Mia'}) async {
+  final message = await seedWay(db, copies: const [], contact: contact);
+  await (db.update(db.messages)..where((t) => t.id.equals(message.id))).write(
+    MessagesCompanion(
+      content: const Value('I will bring the bread'),
+      direction: const Value(MessageDirection.incoming),
+      status: const Value(MessageStatus.received),
+      arrivedAt: Value(wayWritten.add(const Duration(seconds: 6))),
+    ),
+  );
+  return (db.select(
+    db.messages,
+  )..where((t) => t.id.equals(message.id))).getSingle();
 }

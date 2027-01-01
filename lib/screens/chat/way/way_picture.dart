@@ -28,6 +28,12 @@ class WayPicture extends StatefulWidget {
   final String written;
   final String? readAt;
   final String? deliveredAt;
+
+  /// What is said of a photo whose message arrived, but not all of which.
+  final String? photoState;
+
+  /// The contact confirmed the message of such a photo.
+  final bool messageOnly;
   final List<WayTick> ticks;
 
   /// What is known of a node, by its id.
@@ -44,6 +50,8 @@ class WayPicture extends StatefulWidget {
     required this.written,
     required this.readAt,
     required this.deliveredAt,
+    this.photoState,
+    this.messageOnly = false,
     required this.ticks,
     required this.node,
     required this.time,
@@ -321,7 +329,7 @@ class _WayPictureState extends State<WayPicture>
         ? 'Read ${widget.readAt}'.trim()
         : widget.deliveredAt != null
         ? 'Delivered ${widget.deliveredAt}'.trim()
-        : 'No receipt yet';
+        : widget.photoState ?? 'No receipt yet';
     final contact = Container(
       key: _contact,
       decoration: BoxDecoration(
@@ -510,7 +518,7 @@ class _WayPictureState extends State<WayPicture>
     String time(DateTime at) => widget.time(at).replaceAll(' ', '\u00a0');
     final lines = [
       if (column.storedAt != null) 'Stored ${time(column.storedAt!)}',
-      if (column.state == WayState.pickedUp)
+      if (column.pickedUpAt != null)
         'Picked up ${time(column.pickedUpAt!)}'
       else if (column.state != WayState.stored || column.storedAt == null)
         column.stateText,
@@ -753,6 +761,7 @@ class _WayPictureState extends State<WayPicture>
         widget.contact,
         read: widget.readAt,
         delivered: widget.deliveredAt,
+        messageOnly: widget.messageOnly,
       ),
       'push' => pushCallout,
       'card' => mailboxCallout(

@@ -8,6 +8,7 @@ import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/message_way_repository.dart';
 import 'package:redpanda/repositories/sign_repository.dart' show ReadState;
 import 'package:redpanda/screens/chat/message_bubble.dart';
+import 'package:redpanda/screens/chat/way/member_ways.dart';
 import 'package:redpanda/screens/chat/way/way_sheet.dart';
 import 'package:redpanda/screens/home/chat_time.dart';
 import 'package:redpanda/services/outbox_service.dart';
@@ -51,8 +52,6 @@ void showDeliveryDetails(
   bool photoLost = false,
   DateTime? now,
 }) {
-  // The line the chat shows under it now.
-  final text = waiting(msg);
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -62,6 +61,10 @@ void showDeliveryDetails(
         child: Consumer(
           builder: (_, ref, _) {
             final live = ref.watch(_messageProvider(msg.id)).value ?? msg;
+            // The chat shows a photo as further back than it is stored; the
+            // rest follows the row while the sheet is open.
+            final isText = live.type == MessageType.text;
+            final row = isText ? live : msg;
             return WaySheet(
               message: (
                 conversationId: live.conversationId,
@@ -69,6 +72,9 @@ void showDeliveryDetails(
                 ownText:
                     live.direction == MessageDirection.outgoing &&
                     live.type == MessageType.text,
+                ownPhoto:
+                    live.direction == MessageDirection.outgoing &&
+                    live.type == MessageType.picture,
                 text: live.content,
                 written: live.timestamp,
                 status: live.status,
@@ -85,19 +91,21 @@ void showDeliveryDetails(
                 children: [
                   ..._state(
                     sheetContext,
-                    msg,
+                    row,
                     isOut: isOut,
-                    waiting: text,
+                    // The line the chat shows under it now.
+                    waiting: waiting(live),
                     read: read,
                     photoLost: photoLost,
                   ),
-                  ..._times(sheetContext, msg, read: read, now: now),
+                  ..._times(sheetContext, row, read: read, now: now),
+                  ..._others(row),
                   ..._trouble(
                     sheetContext,
-                    msg,
+                    row,
                     isOut: isOut,
                     read: read,
-                    retry: retry,
+                    retry: isText || retry,
                     now: now,
                     onRetry: onRetry,
                   ),
@@ -229,6 +237,19 @@ List<Widget> _times(
       if (read) pair('Read', msg.readAt),
     ],
   ];
+}
+
+/// For a received message what is not known of its way; for an own one of a
+/// group how far it got with each member.
+List<Widget> _others(Message msg) {
+  if (msg.direction == MessageDirection.incoming) {
+    return const [
+      SizedBox(height: 12),
+      Text('Which way it took to reach this phone is not known here.'),
+    ];
+  }
+  final messageId = msg.messageId;
+  return [if (messageId != null) MemberWays(msg.conversationId, messageId)];
 }
 
 /// Attempts, the next one and "send again", while it has not arrived.
