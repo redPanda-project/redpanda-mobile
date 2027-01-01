@@ -37,9 +37,10 @@ class WayColumn {
   /// Why the node did not store it.
   final String? refusal;
 
-  /// When the node says it stored it, kept between handing over and receipt.
+  /// When the node says it stored it. Null where that cannot be: before the
+  /// handing over, after the receipt or the pick-up, or perhaps of another copy
+  /// than the one picked up.
   final DateTime? storedAt;
-  final bool storedBounded;
   final DateTime? pickedUpAt;
   final bool pickedUpBounded;
 
@@ -61,7 +62,6 @@ class WayColumn {
     required this.receipt,
     required this.refusal,
     required this.storedAt,
-    required this.storedBounded,
     required this.pickedUpAt,
     required this.pickedUpBounded,
     required this.severalAttempts,
@@ -152,13 +152,9 @@ WayView buildWayView(
   Duration? waited;
   for (final c in columns) {
     final stored = c.storedAt;
-    // With several attempts the times may be of another copy.
-    if (c.severalAttempts) continue;
-    if (c.pickedUpAt == null || stored == null || c.storedBounded) continue;
-    final first = stored.difference(_at(handed));
-    if (!first.isNegative) toMailbox = first;
-    final second = c.pickedUpAt!.difference(stored);
-    if (!c.pickedUpBounded && !second.isNegative) waited = second;
+    if (c.pickedUpAt == null || stored == null) continue;
+    toMailbox = stored.difference(_at(handed));
+    if (!c.pickedUpBounded) waited = c.pickedUpAt!.difference(stored);
     break;
   }
 
@@ -204,15 +200,13 @@ WayView buildWayView(
 WayColumn _column(AttemptWay w, int nowMs, bool picked) {
   final way = w.way;
   final handed = w.handedOverAtMs;
-  DateTime? storedAt;
-  var bounded = false;
-  if (w.stored && w.serverTimeMs != null) {
-    var ms = w.serverTimeMs!;
-    if (w.answeredAtMs != null && ms > w.answeredAtMs!) ms = w.answeredAtMs!;
-    if (ms < handed) ms = handed;
-    bounded = ms != w.serverTimeMs;
-    storedAt = _at(ms);
-  }
+  final pickedAt = w.pickedUpAtMs;
+  final claimed = w.stored ? w.serverTimeMs : null;
+  final possible =
+      claimed != null &&
+      claimed >= handed &&
+      claimed <= (w.answeredAtMs ?? nowMs) &&
+      (pickedAt == null || !w.severalAttempts && claimed <= pickedAt);
   final WayState state;
   if (w.pickedUpAtMs != null) {
     state = WayState.pickedUp;
@@ -248,9 +242,8 @@ WayColumn _column(AttemptWay w, int nowMs, bool picked) {
       RoutingAck.statusRejected => 'Refused',
       _ => null,
     },
-    storedAt: storedAt,
-    storedBounded: bounded,
-    pickedUpAt: w.pickedUpAtMs == null ? null : _at(w.pickedUpAtMs!),
+    storedAt: possible ? _at(claimed) : null,
+    pickedUpAt: pickedAt == null ? null : _at(pickedAt),
     pickedUpBounded: w.pickedUpBounded ?? false,
     severalAttempts: w.severalAttempts,
     pale: picked && w.pickedUpAtMs == null,
@@ -378,8 +371,8 @@ Callout contactCallout(
 }) => Callout(
   contact,
   rows: [
-    if (read != null) ('Read', read),
-    if (delivered != null) ('Delivered', delivered),
+    if (read != null) ('Read', read.isEmpty ? 'Yes' : read),
+    if (delivered != null) ('Delivered', delivered.isEmpty ? 'Yes' : delivered),
   ],
   text: delivered == null && read == null
       ? 'No receipt from $contact yet.'

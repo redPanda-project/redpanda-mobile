@@ -577,7 +577,7 @@ class _WayPictureState extends State<WayPicture>
             ('node', i, p),
             label:
                 '${_cardTitle(i)} way, '
-                '${p == 0 && column.chain[p] == column.entryId ? 'entry' : 'station'}'
+                '${column.chain[p] == column.entryId ? 'entry' : 'station'}'
                 ' ${nodeName(column.chain[p])}',
             order: (i + 1) * 100.0 + p,
             child: ConstrainedBox(
