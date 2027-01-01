@@ -213,10 +213,7 @@ Future<ScriptedNetwork> copies({
       for (var i = 0; i < 3; i++)
         OHDescriptor(
           serverEndpoint: i < at.length ? at[i] : 'elsewhere$i:1',
-          handleId: OHRegistration.idFor(
-            List<int>.filled(32, 9 + i),
-            protocol24: false,
-          ),
+          handleId: mailboxOfCopy(i),
           authPublicKey: List<int>.filled(32, 9 + i),
         ),
     ],
@@ -227,6 +224,13 @@ Future<ScriptedNetwork> copies({
   );
   return net;
 }
+
+/// The mailbox of the contact which copy [i] goes to.
+List<int> mailboxOfCopy(int i) =>
+    OHRegistration.idFor(List<int>.filled(32, 9 + i), protocol24: false);
+
+bool isFirstCopy(PeeledPacket packet) =>
+    HEX.encode(packet.ohId) == HEX.encode(mailboxOfCopy(0));
 
 /// The connected nodes of [net], the usual entry first.
 List<ScriptedNode> inOrder(ScriptedNetwork net) => [
@@ -310,7 +314,7 @@ void copyEntries() {
 
     // The other two entries and the one further node: the connected ones are
     // all that is proven.
-    final first = (await net.peeled()).singleWhere((p) => p.ackTag != null);
+    final first = (await net.peeled()).singleWhere(isFirstCopy);
     expect(first.route.toSet(), {
       for (final node in nodes.sublist(1, 4)) HEX.encode(node.hop.nodeId),
     });
@@ -327,7 +331,7 @@ void copyEntries() {
       await send(net, 3 * (i + 1));
     }
 
-    final first = (await net.peeled()).where((p) => p.ackTag != null);
+    final first = (await net.peeled()).where(isFirstCopy);
     expect(first, hasLength(20));
     for (final packet in first) {
       expect(packet.route, hasLength(3));
@@ -377,10 +381,7 @@ void copyEntries() {
     final packets = await net.peeled();
     // The other two nodes are all there is to relay through.
     expect(packets.map((p) => p.route.length), [2, 2, 2]);
-    expect(
-      packets.where((p) => p.ackTag != null).single.returnRoute,
-      hasLength(2),
-    );
+    expect(packets.map((p) => p.returnRoute.length), [2, 2, 2]);
   });
 
   test('fewer nodes than copies: the rest go to the usual entry', () async {

@@ -286,7 +286,8 @@ void main() {
     );
     expect(submits, 2);
     expect(world.client.lastSendAckRequested, isTrue);
-    expect(world.client.outstandingAcksForTesting, 1);
+    // The receipt of the second copy, and the timeout standing in for the first.
+    expect(world.client.outstandingAcksForTesting, 2);
 
     world.client.reapExpiredAcksForTesting(
       world.time.now.add(const Duration(days: 40000)).millisecondsSinceEpoch,
