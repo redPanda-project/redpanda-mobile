@@ -31,6 +31,9 @@ class WayPicture extends StatefulWidget {
 
   /// What is said of a photo whose message arrived, but not all of which.
   final String? photoState;
+
+  /// The contact confirmed the message of such a photo.
+  final bool messageOnly;
   final List<WayTick> ticks;
 
   /// What is known of a node, by its id.
@@ -48,6 +51,7 @@ class WayPicture extends StatefulWidget {
     required this.readAt,
     required this.deliveredAt,
     this.photoState,
+    this.messageOnly = false,
     required this.ticks,
     required this.node,
     required this.time,
@@ -757,7 +761,7 @@ class _WayPictureState extends State<WayPicture>
         widget.contact,
         read: widget.readAt,
         delivered: widget.deliveredAt,
-        photo: widget.photoState,
+        messageOnly: widget.messageOnly,
       ),
       'push' => pushCallout,
       'card' => mailboxCallout(

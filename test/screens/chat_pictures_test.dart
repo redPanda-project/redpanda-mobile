@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +10,7 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/repositories/message_way_repository.dart';
 import 'package:redpanda/repositories/picture_repository.dart';
 import 'package:redpanda/router.dart';
 import 'package:redpanda/screens/chat/chat_screen.dart';
@@ -18,6 +20,7 @@ import 'package:redpanda/services/picture_files.dart';
 import 'package:redpanda/services/picture_picker.dart';
 import 'package:redpanda/services/picture_preparation.dart';
 import 'package:redpanda/shared/app_theme.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/chat_pictures.dart';
@@ -568,6 +571,57 @@ void main() {
       expect(find.text('Photo not delivered'), findsNWidgets(2));
       expect(find.textContaining('Could not be delivered'), findsNothing);
       expect(find.text('Send again now'), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('the line under an open picture of a way follows the photo', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await chat.picture(
+        mine: true,
+        state: SendState.sending,
+        status: MessageStatus.pending,
+        caption: 'look',
+        bytes: jpeg,
+      );
+      await MessageWayRepository(db).storeAttempt(
+        MessageWaysUpdate(
+          channelId: pictureChat,
+          messageIdHex: 'message-1',
+          attemptId: 'aa',
+          handedOverAtMs: DateTime.now().millisecondsSinceEpoch,
+          ways: [
+            MessageWay(
+              index: 0,
+              entryId: '01' * 20,
+              stationIds: const [],
+              mailboxId: '02' * 20,
+              hostId: null,
+              endsAtHost: false,
+              asksReceipt: false,
+              viaReplyPath: false,
+            ),
+          ],
+        ),
+      );
+      await show(tester);
+      await tester.longPress(find.text('look'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Info'));
+      await tester.pumpAndSettle();
+      // Under the bubble and in the sheet.
+      expect(find.text('Sending…'), findsNWidgets(2));
+
+      await (db.update(
+        db.messages,
+      )).write(const MessagesCompanion(status: Value(MessageStatus.delivered)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Photo not complete.'), findsOneWidget);
+      expect(find.text('Sending…'), findsNothing);
       await unmount(tester);
     });
 

@@ -183,7 +183,8 @@ WayView buildWayView(
   } else {
     headline = switch (status) {
       MessageStatus.delivered => 'Delivered.',
-      MessageStatus.routed => 'In the mailbox.',
+      MessageStatus.routed =>
+        photo ? 'Its message is in the mailbox.' : 'In the mailbox.',
       MessageStatus.sent => 'On its way.',
       MessageStatus.failed => 'Not delivered.',
       _ => 'Not delivered yet.',
@@ -197,7 +198,7 @@ WayView buildWayView(
     subtitles: [
       if (photo)
         'Shown are the mailboxes of the message which announces '
-            'the photo.',
+            'the photo. The servers are not shown.',
       if (pieces != null)
         'The photo itself travels separately, in $pieces '
             '${pieces == 1 ? 'piece' : 'pieces'}.',
@@ -389,14 +390,14 @@ Callout contactCallout(
   String contact, {
   required String? read,
   required String? delivered,
-  String? photo,
+  bool messageOnly = false,
 }) => Callout(
   contact,
   rows: [
     if (read != null) ('Read', read.isEmpty ? 'Yes' : read),
     if (delivered != null) ('Delivered', delivered.isEmpty ? 'Yes' : delivered),
   ],
-  text: photo != null
+  text: messageOnly
       ? "$contact's phone confirmed the message, not the whole photo."
       : delivered == null && read == null
       ? 'No receipt from $contact yet.'

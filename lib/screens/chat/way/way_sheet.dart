@@ -171,9 +171,12 @@ class _WaySheetState extends ConsumerState<WaySheet> {
           readAt: read ? timeOf(message.readAt) ?? '' : null,
           deliveredAt: delivered ? timeOf(message.deliveredAt) ?? '' : null,
           photoState: photoState,
+          messageOnly:
+              photoState != null && message.status == MessageStatus.delivered,
           ticks: [
             // Not named where it arrived without word from the mailbox.
-            if (message.routedAt != null || !arrived)
+            // Nor as still to come under a lost photo.
+            if ((message.routedAt != null || !arrived) && (!lost || inMailbox))
               (
                 label: 'In mailbox',
                 icon: Icons.check,

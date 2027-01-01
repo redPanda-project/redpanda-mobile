@@ -52,8 +52,6 @@ void showDeliveryDetails(
   bool photoLost = false,
   DateTime? now,
 }) {
-  // The line the chat shows under it now.
-  final text = waiting(msg);
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -63,6 +61,10 @@ void showDeliveryDetails(
         child: Consumer(
           builder: (_, ref, _) {
             final live = ref.watch(_messageProvider(msg.id)).value ?? msg;
+            // The chat shows a photo as further back than it is stored; the
+            // rest follows the row while the sheet is open.
+            final isText = live.type == MessageType.text;
+            final row = isText ? live : msg;
             return WaySheet(
               message: (
                 conversationId: live.conversationId,
@@ -89,20 +91,21 @@ void showDeliveryDetails(
                 children: [
                   ..._state(
                     sheetContext,
-                    msg,
+                    row,
                     isOut: isOut,
-                    waiting: text,
+                    // The line the chat shows under it now.
+                    waiting: waiting(live),
                     read: read,
                     photoLost: photoLost,
                   ),
-                  ..._times(sheetContext, msg, read: read, now: now),
-                  ..._others(msg),
+                  ..._times(sheetContext, row, read: read, now: now),
+                  ..._others(row),
                   ..._trouble(
                     sheetContext,
-                    msg,
+                    row,
                     isOut: isOut,
                     read: read,
-                    retry: retry,
+                    retry: isText || retry,
                     now: now,
                     onRetry: onRetry,
                   ),

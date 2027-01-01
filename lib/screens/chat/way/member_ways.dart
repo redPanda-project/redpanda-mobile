@@ -13,7 +13,7 @@ final _membersProvider = StreamProvider.autoDispose
           .watchMembers(message.$1, message.$2),
     );
 
-/// The members of a group who are to get an own message, each with how far it
+/// Those an own group message is sent to, each with how far it
 /// got; a tap says what is known of that copy's way. Nothing for a 1:1 chat.
 class MemberWays extends ConsumerStatefulWidget {
   final String conversationId;
@@ -47,11 +47,12 @@ class _MemberWaysState extends ConsumerState<MemberWays> {
         const Divider(height: 24),
         Semantics(
           header: true,
-          child: Text('Members', style: Theme.of(context).textTheme.titleSmall),
+          child: Text('Sent to', style: Theme.of(context).textTheme.titleSmall),
         ),
         for (final (i, member) in members.indexed) ...[
           Semantics(
             button: true,
+            expanded: _open == member.memberId,
             child: InkWell(
               onTap: () => setState(
                 () => _open = _open == member.memberId ? null : member.memberId,
@@ -84,11 +85,8 @@ class _MemberWaysState extends ConsumerState<MemberWays> {
               Callout(
                 names.of(member.memberId),
                 rows: [
-                  // Delivered includes it, also without word of the mailbox.
-                  (
-                    'In their mailbox',
-                    _confirmed(member.inMailbox || member.delivered),
-                  ),
+                  // Left out where no mailbox said so.
+                  if (member.inMailbox) ('In their mailbox', _confirmed(true)),
                   ('Delivered', _confirmed(member.delivered)),
                 ],
                 text:

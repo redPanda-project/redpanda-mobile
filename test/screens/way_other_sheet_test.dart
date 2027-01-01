@@ -177,14 +177,65 @@ void main() {
     expect(find.text('Delivered'), findsNothing);
     expect(find.text('Read'), findsNothing);
     expect(find.text('Not yet'), findsNothing);
+    await tap(tester, find.text('Photo not delivered'));
+    expect(find.textContaining('confirmed the message'), findsOneWidget);
+    await close(tester);
+  });
+
+  for (final (name, status) in [
+    ('failed', MessageStatus.failed),
+    ('routed', MessageStatus.routed),
+    ('sent', MessageStatus.sent),
+  ]) {
+    testWidgets('a lost photo whose message is $name claims no confirmation', (
+      tester,
+    ) async {
+      final message = await seedWay(
+        db,
+        copies: const [Copy.silent],
+        type: MessageType.picture,
+        photoState: SendState.failed,
+        status: status,
+        read: false,
+      );
+      await open(tester, message);
+
+      expect(
+        find.text('In mailbox'),
+        status == MessageStatus.routed ? findsOneWidget : findsNothing,
+      );
+      await tap(tester, find.text('Photo not delivered'));
+      expect(find.text('No receipt from Mia yet.'), findsOneWidget);
+      expect(find.textContaining('confirmed the message'), findsNothing);
+      await close(tester);
+    });
+  }
+
+  testWidgets('a photo whose message is in the mailbox says only that', (
+    tester,
+  ) async {
+    final message = await seedWay(
+      db,
+      copies: const [Copy.stored],
+      type: MessageType.picture,
+      photoState: SendState.sending,
+      status: MessageStatus.routed,
+      read: false,
+    );
+    await open(tester, message);
+
+    expect(find.text('Its message is in the mailbox.'), findsOneWidget);
+    expect(find.textContaining('The servers are not shown.'), findsOneWidget);
     await close(tester);
   });
 
   testWidgets('a group message lists its members and what is known', (
     tester,
   ) async {
-    await open(tester, await seedGroupMessage(db));
+    final message = await seedGroupMessage(db);
+    await open(tester, message);
 
+    expect(find.text('Sent to'), findsOneWidget);
     for (final name in ['Mia', 'Ben', 'Nora']) {
       expect(find.text(name), findsOneWidget);
     }
@@ -207,6 +258,14 @@ void main() {
         .write(const MessageReceiptsCompanion(delivered: Value(true)));
     await tester.pumpAndSettle();
     expect(find.text('Delivered'), findsNWidgets(3));
+
+    // What stands above the members follows too.
+    await (db.update(db.messages)..where((t) => t.id.equals(message.id))).write(
+      const MessagesCompanion(status: Value(MessageStatus.delivered)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Handed to the network'), findsNothing);
+    expect(find.text('Delivered'), findsNWidgets(4));
 
     await tap(tester, find.byKey(const Key('way-callout')));
     expect(find.byKey(const Key('way-callout')), findsNothing);
@@ -244,6 +303,30 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('no mailbox row where no mailbox confirmed it', (tester) async {
+    final message = await seedGroupMessage(db);
+    await (db.update(db.messageReceipts)
+          ..where((t) => t.memberId.equals('mia')))
+        .write(const MessageReceiptsCompanion(routed: Value(false)));
+    await open(tester, message);
+    final handle = tester.ensureSemantics();
+    Matcher row({required bool expanded}) => isSemantics(
+      isButton: true,
+      hasExpandedState: true,
+      isExpanded: expanded,
+    );
+    expect(tester.getSemantics(find.text('Mia')), row(expanded: false));
+
+    await tap(tester, find.text('Mia'));
+
+    expect(find.byKey(const Key('way-callout')), findsOneWidget);
+    // Only Ben's line says it.
+    expect(find.text('In their mailbox'), findsOneWidget);
+    expect(tester.getSemantics(find.text('Mia').first), row(expanded: true));
+    handle.dispose();
+    await close(tester);
+  });
+
   testWidgets('a received message says that its way is not known', (
     tester,
   ) async {
@@ -254,7 +337,7 @@ void main() {
       find.text('Which way it took to reach this phone is not known here.'),
       findsOneWidget,
     );
-    expect(find.text('Members'), findsNothing);
+    expect(find.text('Sent to'), findsNothing);
     expect(find.text('Mailbox'), findsNothing);
     await close(tester);
   });
