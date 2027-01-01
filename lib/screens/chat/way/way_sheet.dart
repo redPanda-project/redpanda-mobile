@@ -67,7 +67,8 @@ class _WaySheetState extends ConsumerState<WaySheet> {
     _overdue?.cancel();
     final left =
         attempt.handedOverAtMs +
-        receiptWait.inMilliseconds -
+        AttemptWay.overdueAfter.inMilliseconds +
+        1 -
         now.millisecondsSinceEpoch;
     if (left > 0 && attempt.ways.any((w) => w.status == null)) {
       _overdue = Timer(Duration(milliseconds: left), () => setState(() {}));
@@ -151,20 +152,25 @@ class _WaySheetState extends ConsumerState<WaySheet> {
                 label: 'In mailbox',
                 icon: Icons.check,
                 read: false,
+                reached: inMailbox,
                 time: inMailbox ? timeOf(message.routedAt) : null,
               ),
-            (
-              label: 'Delivered',
-              icon: Icons.done_all,
-              read: false,
-              time: delivered ? timeOf(message.deliveredAt) : null,
-            ),
+            // Read includes it, also before the confirmation is here.
+            if (delivered || !read)
+              (
+                label: 'Delivered',
+                icon: Icons.done_all,
+                read: false,
+                reached: delivered,
+                time: delivered ? timeOf(message.deliveredAt) : null,
+              ),
             // Without read receipts it is never known.
             if (receipts || read)
               (
                 label: 'Read',
                 icon: Icons.done_all,
                 read: true,
+                reached: read,
                 time: read ? timeOf(message.readAt) : null,
               ),
           ],

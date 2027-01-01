@@ -22,6 +22,7 @@ AttemptWay _way({
   bool several = false,
   bool asks = true,
   bool reply = false,
+  bool? closed = false,
 }) => AttemptWay(
   handedOverAtMs: _sent,
   way: MessageWay(
@@ -30,7 +31,7 @@ AttemptWay _way({
     stationIds: stations ?? [_node(2), _node(3)],
     mailboxId: '0$index' * 20,
     hostId: host,
-    endsAtHost: true,
+    endsAtHost: closed,
     asksReceipt: asks,
     viaReplyPath: reply,
   ),
@@ -169,19 +170,107 @@ void main() {
     );
   });
 
+  test('what the last station sees depends on where the path ends', () {
+    String last(bool? closed, {String? entry, List<String>? stations}) {
+      final column = _view([
+        _way(
+          closed: closed,
+          host: _node(9),
+          entry: entry,
+          stations: stations ?? [_node(2), _node(3)],
+        ),
+      ]).columns.single;
+      return stationCallout(
+        column,
+        column.chain.length - 1,
+        contact: 'Mia',
+        node: null,
+      ).text!;
+    }
+
+    expect(last(true), startsWith('Sees only the server before it'));
+    expect(last(false), startsWith('Sees mailbox numbers'));
+    expect(last(null), startsWith('May see mailbox numbers'));
+    expect(
+      last(true, entry: _node(2), stations: [_node(2)]),
+      startsWith('Sees your internet address and the next station'),
+    );
+    expect(
+      last(null, entry: _node(2), stations: [_node(2)]),
+      startsWith('Sees your internet address. May see mailbox numbers'),
+    );
+  });
+
+  test('no times where it is not known which copy was picked up', () {
+    final view = _view([_stored(pickedMs: _sent + 242000, several: true)]);
+    expect(view.headline, 'Delivered.');
+    expect((view.toMailbox, view.waited), (null, null));
+    final column = view.columns.single;
+    for (final text in [
+      stationCallout(column, 0, contact: 'Mia', node: null).text,
+      mailboxCallout(
+        column,
+        title: 'Mailbox',
+        contact: 'Mia',
+        node: null,
+        time: (_) => '',
+      ).text,
+    ]) {
+      expect(text, contains('which copy was picked up is not known'));
+    }
+  });
+
+  test('no receipt number where no receipt was asked for', () {
+    final column = _view([
+      _way(asks: false, pickedMs: _sent + 9000, host: _node(9)),
+    ]).columns.single;
+    expect(column.state, WayState.pickedUp);
+    for (final text in [
+      stationCallout(column, 2, contact: 'Mia', node: null).text,
+      mailboxCallout(
+        column,
+        title: 'Mailbox',
+        contact: 'Mia',
+        node: null,
+        time: (_) => '',
+      ).text,
+    ]) {
+      expect(text, contains('mailbox numbers'));
+      expect(text, isNot(contains('receipt')));
+    }
+  });
+
+  test('a receipt without a time of the node is a receipt', () {
+    final view = _view([
+      _way(status: RoutingAck.statusStored, answeredMs: _sent + 2500),
+    ], status: MessageStatus.routed);
+    expect(view.columns.single.receipt, isTrue);
+    expect(view.subtitles, ['The dotted lines are the receipts coming back.']);
+  });
+
+  test('an entry which is a later station still sees the address', () {
+    final column = _view([
+      _way(entry: _node(2), stations: [_node(3), _node(2), _node(4)]),
+    ]).columns.single;
+    expect(
+      stationCallout(column, 2, contact: 'Mia', node: null).text,
+      startsWith('Sees your internet address'),
+    );
+  });
+
   test('reliability is unknown without figures, an answer time only when '
       'connected', () {
     final column = _view([_way()]).columns.single;
     List<(String, String)> rows(NetworkNode? node) =>
         stationCallout(column, 0, contact: 'Mia', node: node).rows;
-    expect(rows(null), [('This server', 'Unknown')]);
+    expect(rows(null), [('Seen from this phone', 'Unknown')]);
     final stats = PeerStats(
       address: 'a:1',
       successCount: 20,
       averageLatencyMs: 37,
     );
     expect(rows(NetworkNode(stats, connected: true, hasMailbox: false)), [
-      ('This server', 'Very reliable'),
+      ('Seen from this phone', 'Very reliable'),
       ('Answers in', '37 ms'),
     ]);
     expect(

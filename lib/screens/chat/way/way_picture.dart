@@ -6,8 +6,14 @@ import 'package:redpanda/screens/chat/way/way_bubble.dart';
 import 'package:redpanda/screens/chat/way/way_lines.dart';
 import 'package:redpanda/shared/app_theme.dart';
 
-/// One step of the message; [time] is null while it is not reached.
-typedef WayTick = ({String label, IconData icon, bool read, String? time});
+/// One step of the message; [time] is null where it is not known.
+typedef WayTick = ({
+  String label,
+  IconData icon,
+  bool read,
+  bool reached,
+  String? time,
+});
 
 /// The way of an own message as a picture: the message below, a column for each
 /// way, the contact on top. A tap on a part says what it is.
@@ -139,7 +145,6 @@ class _WayPictureState extends State<WayPicture>
           motion: _motion,
           accent: _colors.accent,
           soft: _colors.soft,
-          idle: _colors.line,
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: _margin),
@@ -152,6 +157,8 @@ class _WayPictureState extends State<WayPicture>
               const SizedBox(height: 44),
               Center(child: _own(inner)),
               ..._calloutFor((p) => p.$1 == 'own'),
+              const SizedBox(height: 8),
+              _hint(),
               const SizedBox(height: 16),
               _ticks(),
               const SizedBox(height: 16),
@@ -176,8 +183,9 @@ class _WayPictureState extends State<WayPicture>
           ? LineKind.strong
           : LineKind.plain;
       final card = _cards[i];
-      // Stacked blocks have no lines to what is above or below them.
-      var below = stacked ? null : _message;
+      // Stacked blocks have no lines to what is above or below them, and
+      // without a known entry none says where the copy was handed over.
+      var below = stacked || column.entryId == null ? null : _message;
       for (var p = 0; p < column.chain.length; p++) {
         final node = _node(i, p);
         if (below != null) {
@@ -214,7 +222,7 @@ class _WayPictureState extends State<WayPicture>
           card,
           _message,
           LineKind.receipt,
-          shape: stacked ? LineShape.fromBlock : LineShape.fromCard,
+          shape: LineShape.fromCard,
           start: 0.65,
           end: 0.9,
         );
@@ -272,7 +280,7 @@ class _WayPictureState extends State<WayPicture>
   Widget _wordsLine(bool compared) {
     final color = compared ? _colors.ok : _colors.accent;
     final line = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 44),
+      constraints: const BoxConstraints(minHeight: 48),
       child: Center(
         widthFactor: 1,
         heightFactor: 1,
@@ -308,10 +316,11 @@ class _WayPictureState extends State<WayPicture>
   }
 
   Widget _top(bool pushAside) {
+    // An empty time: reached, at a time which is not known.
     final reached = widget.readAt != null
-        ? 'Read ${widget.readAt}'
+        ? 'Read ${widget.readAt}'.trim()
         : widget.deliveredAt != null
-        ? 'Delivered ${widget.deliveredAt}'
+        ? 'Delivered ${widget.deliveredAt}'.trim()
         : 'No receipt yet';
     final contact = Container(
       key: _contact,
@@ -525,7 +534,7 @@ class _WayPictureState extends State<WayPicture>
           border: Border.all(
             color: column.missing
                 ? Colors.transparent
-                : _colors.accent.withValues(alpha: column.pale ? 0.35 : 1),
+                : _colors.accent.withValues(alpha: column.quiet ? 0.35 : 1),
           ),
         ),
         child: Column(
@@ -660,7 +669,7 @@ class _WayPictureState extends State<WayPicture>
                   child: Icon(
                     tick.icon,
                     size: 20,
-                    color: tick.time == null
+                    color: !tick.reached
                         ? _colors.soft.withValues(alpha: 0.4)
                         : tick.read
                         ? _colors.read
@@ -674,14 +683,16 @@ class _WayPictureState extends State<WayPicture>
                     children: [
                       Text(
                         tick.label,
-                        style: tick.time == null
-                            ? _small.copyWith(color: _colors.soft)
-                            : _strong,
+                        style: tick.reached
+                            ? _strong
+                            : _small.copyWith(color: _colors.soft),
                       ),
-                      Text(
-                        tick.time ?? 'Not yet',
-                        style: _small.copyWith(color: _colors.soft),
-                      ),
+                      if (!tick.reached || tick.time != null)
+                        Text(
+                          tick.time ??
+                              (tick.read ? 'No read receipt' : 'Not yet'),
+                          style: _small.copyWith(color: _colors.soft),
+                        ),
                     ],
                   ),
                 ),
@@ -716,16 +727,16 @@ class _WayPictureState extends State<WayPicture>
           style: TextStyle(color: _colors.soft),
         ),
       ),
-    const SizedBox(height: 8),
-    // Read aloud each part says that it is a button.
-    ExcludeSemantics(
-      child: Text(
-        'Tap any part of the picture.',
-        textAlign: TextAlign.center,
-        style: _small.copyWith(color: _colors.soft),
-      ),
-    ),
   ];
+
+  // Read aloud each part says that it is a button.
+  Widget _hint() => ExcludeSemantics(
+    child: Text(
+      'Tap any part of the picture.',
+      textAlign: TextAlign.center,
+      style: _small.copyWith(color: _colors.soft),
+    ),
+  );
 
   /// The open callout, if it belongs here.
   List<Widget> _calloutFor(bool Function(_Part) here) {

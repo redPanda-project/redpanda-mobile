@@ -29,9 +29,13 @@ class WayBubble extends StatelessWidget {
     return Semantics(
       liveRegion: true,
       container: true,
+      button: true,
+      onTapHint: 'close',
       sortKey: OrdinalSortKey(order),
       onTap: onClose,
       child: GestureDetector(
+        // One node with the words and the action, not two.
+        excludeFromSemantics: true,
         onTap: onClose,
         child: Container(
           key: const Key('way-callout'),

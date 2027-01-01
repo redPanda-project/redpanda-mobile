@@ -26,7 +26,9 @@ String _statusLabel(Message msg, {required bool isOut, String? waiting}) {
       if (DateTime.now().difference(msg.timestamp) > resendPeriod) {
         return 'Not delivered within ${resendPeriod.inDays} days';
       }
-      return 'Could not be delivered';
+      return msg.status == MessageStatus.pending
+          ? 'Not sent yet, trying again'
+          : 'Could not be delivered';
     default:
       return 'Unknown';
   }
@@ -42,13 +44,15 @@ void showDeliveryDetails(
   BuildContext context,
   Message msg, {
   required bool isOut,
-  required String? waiting,
+  required String? Function(Message row) waiting,
   required VoidCallback onRetry,
   bool read = false,
   bool retry = true,
   bool photoLost = false,
   DateTime? now,
 }) {
+  // The line the chat shows under it now.
+  final text = waiting(msg);
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -83,7 +87,7 @@ void showDeliveryDetails(
                     sheetContext,
                     msg,
                     isOut: isOut,
-                    waiting: waiting,
+                    waiting: text,
                     read: read,
                     photoLost: photoLost,
                   ),
@@ -100,15 +104,13 @@ void showDeliveryDetails(
                 ],
               ),
               below: (liveRead) {
-                // The waiting line of the chat is the one of the state on opening.
-                final same = live.status == msg.status && liveRead == read;
                 return [
                   const SizedBox(height: 12),
                   ..._state(
                     sheetContext,
                     live,
                     isOut: isOut,
-                    waiting: same ? waiting : null,
+                    waiting: liveRead ? null : waiting(live),
                     read: liveRead,
                   ),
                   ..._trouble(
@@ -116,7 +118,8 @@ void showDeliveryDetails(
                     live,
                     isOut: isOut,
                     read: liveRead,
-                    retry: retry,
+                    // The state of the row says whether it can go again.
+                    retry: true,
                     now: now,
                     onRetry: onRetry,
                   ),

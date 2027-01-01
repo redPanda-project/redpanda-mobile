@@ -6,10 +6,6 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 /// What the picture of a message's way says. No I/O. Node ids are in here, so
 /// nothing has a `toString`.
 
-/// When the sheet looks again for a receipt which is overdue, as
-/// [AttemptWay.noReceipt] counts it.
-const Duration receiptWait = Duration(seconds: 100, milliseconds: 100);
-
 enum WayState {
   waiting,
   noReceipt,
@@ -29,7 +25,14 @@ class WayColumn {
   final List<String> chain;
   final String? entryId;
   final String? hostId;
+
+  /// See `MessageWay.endsAtHost`.
+  final bool? endsAtHost;
   final bool viaReplyPath;
+  final bool asksReceipt;
+
+  /// The mailbox said "stored", with or without a time.
+  final bool receipt;
 
   /// Why the node did not store it.
   final String? refusal;
@@ -52,7 +55,10 @@ class WayColumn {
     required this.chain,
     required this.entryId,
     required this.hostId,
+    required this.endsAtHost,
     required this.viaReplyPath,
+    required this.asksReceipt,
+    required this.receipt,
     required this.refusal,
     required this.storedAt,
     required this.storedBounded,
@@ -64,16 +70,21 @@ class WayColumn {
 
   bool get strongCard => state == WayState.pickedUp;
   bool get strongStations => strongCard && !severalAttempts;
-  bool get palePath => pale || (strongCard && severalAttempts);
+
+  /// Nothing is known of a copy which asked for no receipt, unless it is the
+  /// one picked up.
+  bool get quiet => pale || state == WayState.notAsked;
+  bool get palePath => quiet || (strongCard && severalAttempts);
   bool get missing =>
       state == WayState.noReceipt || state == WayState.notStored;
 
-  /// ", also the one for the receipt", where one was asked for.
-  String get _receiptNumber =>
-      state == WayState.notAsked ? '' : ', also the one for the receipt';
+  /// What a node which gets the mailbox number sees of it.
+  String get _numbers =>
+      'mailbox numbers${asksReceipt ? ', also the one for the receipt' : ''}';
 
-  /// A receipt came back from the mailbox.
-  bool get receipt => storedAt != null;
+  String get _unsure => severalAttempts && state == WayState.pickedUp
+      ? ' Sent more than once; which copy was picked up is not known.'
+      : '';
 
   String get stateText => switch (state) {
     WayState.waiting => 'Waiting',
@@ -141,6 +152,8 @@ WayView buildWayView(
   Duration? waited;
   for (final c in columns) {
     final stored = c.storedAt;
+    // With several attempts the times may be of another copy.
+    if (c.severalAttempts) continue;
     if (c.pickedUpAt == null || stored == null || c.storedBounded) continue;
     final first = stored.difference(_at(handed));
     if (!first.isNegative) toMailbox = first;
@@ -225,7 +238,10 @@ WayColumn _column(AttemptWay w, int nowMs, bool picked) {
     ],
     entryId: entry,
     hostId: way.hostId,
+    endsAtHost: way.endsAtHost,
     viaReplyPath: way.viaReplyPath,
+    asksReceipt: way.asksReceipt,
+    receipt: w.stored,
     refusal: switch (w.status) {
       RoutingAck.statusMailboxFull => 'Mailbox full',
       RoutingAck.statusHandleExpired => 'Mailbox expired',
@@ -279,7 +295,7 @@ class Callout {
 }
 
 List<(String, String)> _serverRows(NetworkNode? node) => [
-  ('This server', node?.reliability ?? 'Unknown'),
+  ('Seen from this phone', node?.reliability ?? 'Unknown'),
   if (node != null &&
       node.connected &&
       node.stats.averageLatencyMs < unknownLatencyMs)
@@ -294,15 +310,23 @@ Callout stationCallout(
   required NetworkNode? node,
 }) {
   final id = column.chain[position];
-  final entry = position == 0 && id == column.entryId;
+  final entry = id == column.entryId;
   final last = position == column.chain.length - 1;
-  final holds = id == column.hostId;
+  // The node of the mailbox gets its number; else the last of a path which
+  // does not end there.
+  final gets = id == column.hostId || last && column.endsAtHost == false;
+  final may = !gets && last && column.endsAtHost == null;
   final String sees;
-  if (last || holds) {
+  if (gets) {
     sees = entry
-        ? 'Sees your internet address and mailbox numbers'
-              '${column._receiptNumber}. No names, no text.'
-        : 'Sees mailbox numbers${column._receiptNumber}. No names, no text.';
+        ? 'Sees your internet address and ${column._numbers}. No names, no '
+              'text.'
+        : 'Sees ${column._numbers}. No names, no text.';
+  } else if (may) {
+    sees = entry
+        ? 'Sees your internet address. May see ${column._numbers}. No names, '
+              'no text.'
+        : 'May see ${column._numbers}. No names, no text.';
   } else {
     sees = entry
         ? 'Sees your internet address and the next station. Not the text, not '
@@ -312,9 +336,10 @@ Callout stationCallout(
   return Callout(
     '${entry ? 'Entry' : 'Station'}, node ${nodeName(id)}',
     rows: _serverRows(node),
-    text: column.viaReplyPath
-        ? "$sees $contact's phone chose the stations of this way."
-        : sees,
+    text:
+        '$sees'
+        '${column.viaReplyPath ? " $contact's phone chose the stations of this way." : ''}'
+        '${column._unsure}',
   );
 }
 
@@ -339,9 +364,10 @@ Callout mailboxCallout(
       ('Can it read this?', 'No'),
     ],
     text:
-        '${stored != null ? 'This server says it stored it. ' : ''}'
-        'A mailbox sees mailbox numbers${column._receiptNumber}. No names, no '
-        'text.',
+        '${column.receipt ? 'This server says it stored it. ' : ''}'
+        '${column.state == WayState.notAsked ? 'This copy asked for no receipt, so nothing is known about it. ' : ''}'
+        'A mailbox sees ${column._numbers}. No names, no text.'
+        '${column._unsure}',
   );
 }
 

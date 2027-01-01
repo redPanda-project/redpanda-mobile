@@ -7,15 +7,24 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/waiting_text.dart';
+import 'package:redpanda/domain/way_view.dart';
 import 'package:redpanda/screens/chat/delivery_sheet.dart';
+import 'package:redpanda/screens/chat/way/way_lines.dart';
 import 'package:redpanda/screens/pairing/words_screen.dart';
 import 'package:redpanda/services/pairing_service.dart';
+import 'package:redpanda/services/sign_service.dart';
 import 'package:redpanda/shared/app_theme.dart';
 import 'package:redpanda/shared/providers.dart';
 
 import '../helpers/fake_redpanda_client.dart';
 import '../helpers/test_database.dart';
 import '../helpers/way_world.dart';
+
+class _Receipts extends SignSwitchesNotifier {
+  @override
+  SignSwitches? build() => (readReceipts: true, showOnline: false);
+}
 
 void main() {
   late AppDatabase db;
@@ -38,6 +47,8 @@ void main() {
     bool compared = true,
     bool read = true,
     String? waiting,
+    bool retry = true,
+    bool receipts = false,
     bool still = false,
     bool settle = true,
   }) async {
@@ -58,7 +69,15 @@ void main() {
                 message,
                 isOut: false,
                 read: read,
-                waiting: waiting,
+                retry: retry,
+                waiting: (row) =>
+                    waiting ??
+                    waitingText(
+                      row,
+                      now: DateTime.now(),
+                      connected: true,
+                      contact: 'Mia',
+                    ),
                 onRetry: () => retried++,
               ),
               child: const Text('open'),
@@ -75,6 +94,7 @@ void main() {
       ProviderScope(
         overrides: [
           dbProvider.overrideWithValue(db),
+          if (receipts) signSwitchesProvider.overrideWith(_Receipts.new),
           redPandaClientProvider.overrideWithValue(FakeRedPandaClient()),
           peerStatsSnapshotProvider.overrideWith(
             (ref) => Stream.value(waySnapshot()),
@@ -270,6 +290,230 @@ void main() {
     )).write(const MessagesCompanion(retryCount: Value(-1)));
     await open(tester, await db.select(db.messages).getSingle(), read: false);
     expect(find.text('Too large to send'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('a state which is reached never reads "Not yet"', (tester) async {
+    await seedWay(
+      db,
+      copies: [Copy.stored],
+      status: MessageStatus.routed,
+      read: false,
+    );
+    await (db.update(
+      db.messages,
+    )).write(const MessagesCompanion(routedAt: Value(null)));
+    Future<void> look({required bool read}) async {
+      await open(tester, await db.select(db.messages).getSingle(), read: read);
+    }
+
+    // In the mailbox at a time which is not known.
+    await look(read: false);
+    expect(find.text('In mailbox'), findsOneWidget);
+    expect(find.text('Not yet'), findsOneWidget); // Delivered
+    await close(tester);
+
+    // Read before the confirmation is here: "delivered" is part of it.
+    await look(read: true);
+    expect(find.text('Read'), findsWidgets);
+    expect(find.text('Delivered'), findsNothing);
+    expect(find.text('Not yet'), findsNothing);
+    await close(tester);
+
+    await (db.update(
+      db.messages,
+    )).write(const MessagesCompanion(status: Value(MessageStatus.delivered)));
+    await look(read: true);
+    expect(find.text('Delivered'), findsOneWidget);
+    expect(find.text('Not yet'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a receipt line crosses no other mailbox', (tester) async {
+    for (final copies in [
+      [Copy.silent, Copy.stored],
+      [Copy.silent, Copy.full, Copy.stored],
+    ]) {
+      await db.delete(db.messageWays).go();
+      await db.delete(db.messages).go();
+      await db.delete(db.channels).go();
+      await open(
+        tester,
+        await seedWay(db, copies: copies, read: false),
+        width: 800,
+        read: false,
+      );
+      final area = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is WayLinesPainter,
+      );
+      final canvas = TestRecordingCanvas();
+      (tester.widget<CustomPaint>(area).painter! as WayLinesPainter).paint(
+        canvas,
+        tester.getSize(area),
+      );
+      // The dots of the receipts.
+      final dots = [
+        for (final call in canvas.invocations)
+          // Only they are of the full soft colour and thicker than the rest.
+          if (call.invocation.memberName == #drawPath &&
+              (call.invocation.positionalArguments[1] as Paint).strokeWidth >
+                  1.7 &&
+              (call.invocation.positionalArguments[1] as Paint).color
+                      .toARGB32() ==
+                  AppColors.light.soft.toARGB32())
+            (call.invocation.positionalArguments[0] as Path).getBounds().center,
+      ];
+      expect(dots, isNotEmpty);
+      final origin = tester.getTopLeft(area);
+      for (var i = 1; i < copies.length; i++) {
+        final other = tester
+            .getRect(
+              find
+                  .ancestor(
+                    of: find.text('Mailbox $i'),
+                    matching: find.byType(Container),
+                  )
+                  .first,
+            )
+            .shift(-origin);
+        expect(dots.where(other.contains), isEmpty, reason: 'Mailbox $i');
+      }
+      await close(tester);
+    }
+  });
+
+  testWidgets('the words under the picture follow the message', (tester) async {
+    final message = await seedWay(
+      db,
+      copies: [Copy.unanswered],
+      status: MessageStatus.sent,
+      read: false,
+      written: DateTime.now().subtract(const Duration(minutes: 5)),
+    );
+    // Opened where the chat offers no retry.
+    await open(tester, message, read: false, retry: false);
+    await (db.update(db.messages)).write(
+      MessagesCompanion(
+        status: const Value(MessageStatus.pending),
+        retryCount: const Value(1),
+        lastRetryAt: Value(DateTime.now()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Not sent yet, trying again'), findsOneWidget);
+    expect(find.text('Could not be delivered'), findsNothing);
+    expect(find.text('Send again now'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('without a read receipt it does not say "not yet"', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      await seedWay(db, copies: [Copy.stored], read: false),
+      read: false,
+      receipts: true,
+    );
+    expect(find.text('No read receipt'), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('the targets are large enough and the callout closes', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await open(
+      tester,
+      await seedWay(db, copies: [Copy.stored]),
+      compared: false,
+    );
+    final words = find.ancestor(
+      of: find.text('Not compared yet'),
+      matching: find.byType(ConstrainedBox),
+    );
+    expect(tester.getSize(words.first).height, greaterThanOrEqualTo(48));
+    await tap(tester, find.text('Push'));
+    expect(
+      tester.getSemantics(find.byKey(const Key('way-callout'))),
+      matchesSemantics(
+        label: 'Push\n${pushCallout.text}',
+        isButton: true,
+        isLiveRegion: true,
+        hasTapAction: true,
+        onTapHint: 'close',
+      ),
+    );
+    handle.dispose();
+    await close(tester);
+  });
+
+  testWidgets('no line claims a hand-over which is not known', (tester) async {
+    final message = await seedWay(db, copies: [Copy.stored], read: false);
+    await (db.update(
+      db.messageWays,
+    )).write(const MessageWaysCompanion(entryId: Value(null)));
+    await open(tester, message, read: false, width: 800);
+    final area = find.byWidgetPredicate(
+      (w) => w is CustomPaint && w.painter is WayLinesPainter,
+    );
+    final painter =
+        tester.widget<CustomPaint>(area).painter! as WayLinesPainter;
+    // One from each station to the next, one to the mailbox, one to Mia.
+    expect(
+      painter.lines.where(
+        (l) => l.shape == LineShape.up || l.shape == LineShape.fan,
+      ),
+      hasLength(4),
+    );
+    await close(tester);
+  });
+
+  testWidgets('a copy which asked for no receipt is not an outage', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      await seedWay(
+        db,
+        copies: [Copy.stored, Copy.notAsked, Copy.notAsked],
+        status: MessageStatus.routed,
+        read: false,
+      ),
+      read: false,
+      width: 800,
+    );
+    expect(find.text('Sent'), findsNWidgets(2));
+    expect(find.text('No receipt'), findsNothing);
+    expect(find.textContaining('No receipt from'), findsNothing);
+    expect(find.text('In the mailbox.'), findsOneWidget);
+    await tap(tester, find.text('Mailbox 2'));
+    expect(
+      find.textContaining(
+        'This copy asked for no receipt, so nothing is known about it.',
+      ),
+      findsOneWidget,
+    );
+    await close(tester);
+  });
+
+  testWidgets('a pick-up of a copy which asked for no receipt', (tester) async {
+    await open(
+      tester,
+      await seedWay(db, copies: [Copy.stored, Copy.notAskedPickedUp]),
+      width: 800,
+    );
+    expect(find.textContaining('Picked up '), findsOneWidget);
+    expect(find.textContaining('Stored '), findsOneWidget); // the first copy
+    expect(find.textContaining('to here'), findsNothing);
+    expect(find.text('Delivered.'), findsNothing);
+    expect(find.text('Read.'), findsOneWidget);
+    await tap(tester, find.text('Mailbox 2'));
+    final bubble = find.descendant(
+      of: find.byKey(const Key('way-callout')),
+      matching: find.textContaining('receipt'),
+    );
+    expect(bubble, findsNothing);
     await close(tester);
   });
 

@@ -16,12 +16,10 @@ enum LineShape {
   /// that the gap beside the middle stays free for a few words.
   fan,
 
-  /// A returning receipt: out of [WayLine.from] and down to the left side of
-  /// [WayLine.to].
+  /// A returning receipt: out of [WayLine.from] and down the margin to the
+  /// left side of [WayLine.to]. Out of a card it runs in the gap below the
+  /// cards, past no other one.
   fromCard,
-
-  /// The same past other blocks: out of its side and down the margin.
-  fromBlock,
   fromContact,
 
   /// Between the sides of two boxes.
@@ -59,7 +57,6 @@ class WayLinesPainter extends CustomPainter {
   final Animation<double> motion;
   final Color accent;
   final Color soft;
-  final Color idle;
 
   WayLinesPainter({
     required this.lines,
@@ -67,7 +64,6 @@ class WayLinesPainter extends CustomPainter {
     required this.motion,
     required this.accent,
     required this.soft,
-    required this.idle,
   }) : super(repaint: motion);
 
   @override
@@ -124,15 +120,17 @@ class WayLinesPainter extends CustomPainter {
           ..cubicTo(a.dx, b.dy + 6, b.dx, b.dy + 16, b.dx, b.dy);
       case LineShape.fromCard:
         final end = to!.centerLeft.translate(0, -6);
-        // A narrow card can begin further in than the message.
-        if (end.dx - 14 < from.left) {
-          _elbow(path, from.centerLeft, max(9, end.dx - 14), end);
-        } else {
-          final x = min(from.left + 7, end.dx - 14);
-          _elbow(path, Offset(x, from.bottom), x, end);
-        }
-      case LineShape.fromBlock:
-        _elbow(path, from.centerLeft, 9, to!.centerLeft.translate(0, -6));
+        const r = 5.0;
+        final x = from.left + 14;
+        final y = from.bottom + r;
+        path
+          ..moveTo(x, from.bottom)
+          ..quadraticBezierTo(x, y, x - r, y)
+          ..lineTo(9 + r, y)
+          ..quadraticBezierTo(9, y, 9, y + r)
+          ..lineTo(9, end.dy - r)
+          ..quadraticBezierTo(9, end.dy, 9 + r, end.dy)
+          ..lineTo(end.dx, end.dy);
       case LineShape.fromContact:
         _elbow(path, from.centerLeft, 3, to!.centerLeft.translate(0, 6));
     }
@@ -161,7 +159,7 @@ class WayLinesPainter extends CustomPainter {
       LineKind.strong => (accent, 2.5, 0.0, 0.0),
       LineKind.plain => (accent.withValues(alpha: 0.65), 1.8, 0.0, 0.0),
       LineKind.pale => (accent.withValues(alpha: 0.3), 1.5, 0.0, 0.0),
-      LineKind.idle => (idle, 2.0, 0.0, 0.0),
+      LineKind.idle => (soft.withValues(alpha: 0.35), 1.8, 0.0, 0.0),
       LineKind.missing => (soft.withValues(alpha: 0.7), 1.5, 5.0, 4.0),
       LineKind.receipt => (soft, 1.8, 0.5, 5.0),
       LineKind.push => (soft.withValues(alpha: 0.5), 1.5, 4.0, 4.0),

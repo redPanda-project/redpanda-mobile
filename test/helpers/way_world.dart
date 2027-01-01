@@ -17,7 +17,15 @@ final wayWritten = DateTime(2027, 1, 1, 14, 5, 1);
 String nodeHex(int n) => n.toRadixString(16).padLeft(2, '0') * 20;
 
 /// What happens to one copy.
-enum Copy { stored, pickedUp, silent, full, notAsked, unanswered }
+enum Copy {
+  stored,
+  pickedUp,
+  silent,
+  full,
+  notAsked,
+  notAskedPickedUp,
+  unanswered,
+}
 
 PeerStatsSnapshot waySnapshot() {
   final peers = [
@@ -111,7 +119,9 @@ Future<void> seedAttempt(
             mailboxId: '0${i + 1}' * 20,
             hostId: nodeHex(13 + i),
             endsAtHost: true,
-            asksReceipt: copies[i] != Copy.notAsked,
+            asksReceipt:
+                copies[i] != Copy.notAsked &&
+                copies[i] != Copy.notAskedPickedUp,
             viaReplyPath: false,
           ),
       ],
@@ -119,7 +129,19 @@ Future<void> seedAttempt(
   );
   for (var i = 0; i < copies.length; i++) {
     final copy = copies[i];
-    if (copy == Copy.notAsked || copy == Copy.unanswered) continue;
+    Future<void> pickUp() =>
+        (db.update(db.messageWays)..where((t) => t.way.equals(i))).write(
+          MessageWaysCompanion(
+            pickedUpAt: Value(sent + 240000),
+            pickedUpBounded: const Value(false),
+          ),
+        );
+    if (copy == Copy.notAskedPickedUp) await pickUp();
+    if (copy == Copy.notAsked ||
+        copy == Copy.notAskedPickedUp ||
+        copy == Copy.unanswered) {
+      continue;
+    }
     final at = sent + 2000 + i * 100;
     await repository.storeResult(
       MessageWayResult(
@@ -136,13 +158,6 @@ Future<void> seedAttempt(
         atMs: at + 400,
       ),
     );
-    if (copy == Copy.pickedUp) {
-      await (db.update(db.messageWays)..where((t) => t.way.equals(i))).write(
-        MessageWaysCompanion(
-          pickedUpAt: Value(sent + 240000),
-          pickedUpBounded: const Value(false),
-        ),
-      );
-    }
+    if (copy == Copy.pickedUp) await pickUp();
   }
 }
