@@ -136,8 +136,8 @@ void main() {
     await ways.storeAttempt(attempt('x', at: 1000));
 
     final [asked, notAsked] = (await shown())!.ways;
-    expect(asked.noReceipt(1000 + 100000), isFalse);
-    expect(asked.noReceipt(1000 + 100001), isTrue);
+    expect(asked.noReceipt(1000 + 130000), isFalse);
+    expect(asked.noReceipt(1000 + 130001), isTrue);
     expect(notAsked.noReceipt(1000 + 600000), isFalse);
   });
 
@@ -236,6 +236,38 @@ void main() {
     expect(await attempts(), isEmpty);
   });
 
+  group('the pick-up', () {
+    Future<void> pickUp(String mailbox, int at) => ways.storePickUp(
+      'chat',
+      'm1',
+      mailbox,
+      at,
+      arrived: DateTime.fromMillisecondsSinceEpoch(5000),
+    );
+
+    Future<List<(int?, bool?)>> picked() async => [
+      for (final way in (await shown())!.ways)
+        (way.pickedUpAtMs, way.pickedUpBounded),
+    ];
+
+    test('is kept for its mailbox, between sending and arrival', () async {
+      await ways.storeAttempt(attempt('x', at: 1000));
+
+      await pickUp('b', 2000);
+      expect(await picked(), [(null, null), (2000, false)]);
+      await pickUp('b', 10);
+      expect(await picked(), [(null, null), (1000, true)]);
+      await pickUp('b', 9000);
+      expect(await picked(), [(null, null), (5000, true)]);
+    });
+
+    test('of a mailbox no way went to changes nothing', () async {
+      await ways.storeAttempt(attempt('x', at: 1000));
+      await pickUp('z', 2000);
+      expect(await picked(), [(null, null), (null, null)]);
+    });
+  });
+
   group('through the app', () {
     late FakeRedPandaClient client;
     late MessageSyncService sync;
@@ -280,6 +312,61 @@ void main() {
       );
       await sync.stop();
       expect(await attempts(), ['one', 'one']);
+    });
+
+    ChannelAckUpdate confirmed([String? mailbox]) => ChannelAckUpdate(
+      channelId: 'chat',
+      messageIdHex: 'm1',
+      mailboxIdHex: mailbox,
+      timestampMs: mailbox == null ? null : 2000,
+    );
+
+    Future<List<(String, String)>> pickedUp() async => [
+      for (final row in await db.select(db.messageWays).get())
+        if (row.pickedUpAt != null) (row.attemptId, row.mailboxId),
+    ];
+
+    /// Returns once everything added before is stored, with what follows.
+    Future<void> written() async {
+      client.stateController.add(
+        const RatchetStateUpdate(channelId: 'chat', stateJson: 'done'),
+      );
+      String? state;
+      await waitFor(() {
+        unawaited(
+          db
+              .select(db.channels)
+              .getSingle()
+              .then((c) => state = c.ratchetState),
+        );
+        return state == 'done';
+      });
+    }
+
+    test(
+      'the attempt to the mailbox of the first confirmation is kept',
+      () async {
+        client.stateController
+          ..add(attempt('one', mailboxes: ['c'], at: 1000))
+          ..add(attempt('two', at: 1500))
+          ..add(confirmed('c'))
+          ..add(confirmed('a'));
+        await written();
+
+        expect(await pickedUp(), [('one', 'c')]);
+        expect(await attempts(), ['one']);
+      },
+    );
+
+    test('a confirmation without a mailbox says no pick-up, also not a '
+        'later one', () async {
+      client.stateController
+        ..add(attempt('one'))
+        ..add(confirmed())
+        ..add(confirmed('a'));
+      await written();
+
+      expect(await pickedUp(), isEmpty);
     });
 
     test('a way which cannot be written does not block the batch, and nothing '
