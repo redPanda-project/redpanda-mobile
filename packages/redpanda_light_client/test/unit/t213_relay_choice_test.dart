@@ -295,6 +295,27 @@ void copyEntries() {
     }
   });
 
+  test('with an own mailbox host connected, entries relay while too few '
+      'others are proven', () async {
+    final net = await copies(nodeCount: 5);
+    final nodes = inOrder(net);
+    await net.client.restoreOutboundHandle(
+      await derivedRegistration(
+        channelId: 'other',
+        serverEndpoint: nodes[4].endpoint,
+      ),
+    );
+
+    await send(net, 3);
+
+    // The other two entries and the one further node: the connected ones are
+    // all that is proven.
+    final first = (await net.peeled()).singleWhere((p) => p.ackTag != null);
+    expect(first.route.toSet(), {
+      for (final node in nodes.sublist(1, 4)) HEX.encode(node.hop.nodeId),
+    });
+  });
+
   test('relays known to be bad do not move up for the entries', () async {
     final net = await copies(relayCount: 3);
     final bad = ids(net, 1, 3);

@@ -4471,7 +4471,7 @@ class RedPandaLightClient implements RedPandaClient {
           );
       var route = routeVia(entry);
       // A further entry with nothing to relay through would see the deposit.
-      if (entry != submitVia && (route?.selfHop ?? false)) {
+      if (entry != submitVia && (route == null || route.selfHop)) {
         route = routeVia(entry = submitVia);
       }
       if (route == null) continue;
@@ -4542,7 +4542,7 @@ class RedPandaLightClient implements RedPandaClient {
     if (protocol24 &&
         primaryFailed &&
         messageIdHex != null &&
-        _ownOhFor(channelId) != null) {
+        _routeFor(channelId, payload.length).acked) {
       _ackTagStore.store(
         _hexEncode(crypto.random.bytes(GarlicBuilder.sessionTagLength)),
         channelId: channelId,
