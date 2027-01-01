@@ -45,11 +45,13 @@ class OnionRouter23 extends OnionBudgets23 implements OnionRouter {
     String? closingNodeId,
     Set<String> excludeAddresses = const {},
     Set<String> excludeNodeIds = const {},
+    Set<String> preferWithout = const {},
   }) => OnionPath(
     _selector.selectHops(
       count: count,
       excludeAddresses: excludeAddresses,
       excludeNodeIds: excludeNodeIds,
+      preferWithout: preferWithout,
     ),
   );
 

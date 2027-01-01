@@ -73,6 +73,8 @@ abstract interface class OnionRouter implements OnionBudgets {
     String? closingNodeId,
     Set<String> excludeAddresses = const {},
     Set<String> excludeNodeIds = const {},
+    // Relays only if too few others do, see [HopSelector.choose].
+    Set<String> preferWithout = const {},
   });
 
   /// The one hop of a node known from an own connection to it, by [nodeId]

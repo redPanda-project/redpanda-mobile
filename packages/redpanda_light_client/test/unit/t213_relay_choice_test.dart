@@ -8,6 +8,7 @@ import 'package:redpanda_light_client/src/crypto/ratchet.dart';
 import 'package:redpanda_light_client/src/diagnostics/diag_catalogue.dart';
 import 'package:redpanda_light_client/src/diagnostics/rp_diag.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
+import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
@@ -208,11 +209,15 @@ Future<ScriptedNetwork> copies({
     'chan',
     channelKey,
     counterpartOhSet: [
+      // ids of the current form, whose routes do not have to end at the host
       for (var i = 0; i < 3; i++)
         OHDescriptor(
           serverEndpoint: i < at.length ? at[i] : 'elsewhere$i:1',
-          handleId: List<int>.filled(20, 9 + i),
-          authPublicKey: Uint8List(32),
+          handleId: OHRegistration.idFor(
+            List<int>.filled(32, 9 + i),
+            protocol24: false,
+          ),
+          authPublicKey: List<int>.filled(32, 9 + i),
         ),
     ],
     isChannelCreator: true,
@@ -288,6 +293,59 @@ void copyEntries() {
       expect(packet.route.toSet().intersection(entries), isEmpty);
       expect(packet.returnRoute.toSet().intersection(entries), isEmpty);
     }
+  });
+
+  test('relays known to be bad do not move up for the entries', () async {
+    final net = await copies(relayCount: 3);
+    final bad = ids(net, 1, 3);
+    for (var i = 0; i < 20; i++) {
+      net.client.nodeScorerForTesting.recordFailure(bad.toList());
+    }
+
+    for (var i = 0; i < 20; i++) {
+      await send(net, 3 * (i + 1));
+    }
+
+    final first = (await net.peeled()).where((p) => p.ackTag != null);
+    expect(first, hasLength(20));
+    for (final packet in first) {
+      expect(packet.route, hasLength(3));
+      expect(packet.route.toSet().intersection(bad), isEmpty);
+      expect(packet.returnRoute.toSet().intersection(bad), isEmpty);
+    }
+  });
+
+  test('a node of the contact known by another address takes no further '
+      'copy', () async {
+    late final String alias;
+    final net = await copies(
+      hosts: (net) {
+        final host = inOrder(net)[1];
+        alias = 'alias:1';
+        net.directory.updatePeer(
+          alias,
+          nodeId: HEX.encode(host.hop.nodeId),
+          encryptionPublicKey: HEX.encode(host.hop.keys.publicKey),
+        );
+        return ['elsewhere0:1', alias];
+      },
+    );
+
+    await send(net, 3);
+
+    expect(handed(net), [2, 0, 1]);
+  });
+
+  test('a further entry with nothing to relay through is not used', () async {
+    final net = await copies(
+      nodeCount: 2,
+      relayCount: 0,
+      hosts: (net) => ['elsewhere0:1', inOrder(net)[0].endpoint],
+    );
+
+    await send(net, 3);
+
+    expect(handed(net), [3, 0]);
   });
 
   test('without enough relays the paths keep their length', () async {
