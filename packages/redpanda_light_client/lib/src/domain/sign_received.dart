@@ -23,4 +23,7 @@ class SignReceived extends StateUpdate {
     required this.sentAtMs,
     required this.sign,
   });
+
+  @override
+  String? get batchChannelId => conversationId;
 }

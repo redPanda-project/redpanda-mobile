@@ -11,4 +11,7 @@ class PairingReceived extends StateUpdate {
   final Uint8List? nonce;
 
   const PairingReceived({required this.channelId, this.commit, this.nonce});
+
+  @override
+  String? get batchChannelId => channelId;
 }

@@ -1,20 +1,9 @@
 import 'dart:async';
 
 import 'package:redpanda_light_client/src/crypto/crypto_root.dart';
-import 'package:redpanda_light_client/src/crypto/ratchet.dart';
-import 'package:redpanda_light_client/src/domain/contact_name_update.dart';
-import 'package:redpanda_light_client/src/domain/counterpart_oh_update.dart';
-import 'package:redpanda_light_client/src/domain/decrypted_message.dart';
-import 'package:redpanda_light_client/src/domain/garlic_session_update.dart';
-import 'package:redpanda_light_client/src/domain/group_state.dart';
 import 'package:redpanda_light_client/src/domain/oh_mailbox_update.dart';
-import 'package:redpanda_light_client/src/domain/pairing_received.dart';
-import 'package:redpanda_light_client/src/domain/picture_updates.dart';
 import 'package:redpanda_light_client/src/domain/received_batch.dart';
-import 'package:redpanda_light_client/src/domain/rendezvous_state_update.dart';
-import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/send_exceptions.dart';
-import 'package:redpanda_light_client/src/domain/sign_received.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
 
 /// The batches of a client whose app says when it has stored them.
@@ -42,7 +31,7 @@ class ReceivedBatches {
   bool isBlocked(String? channelId) => _blocked.contains(channelId);
 
   void add(StateUpdate update) {
-    final id = _channelOf(update);
+    final id = update.batchChannelId;
     if (id == null) return _publish(update);
     if (_blocked.contains(id) && !_harmless(update)) return;
     final batch = _open[id] ?? (_sent.containsKey(id) ? _newBatch(id) : null);
@@ -146,28 +135,6 @@ class ReceivedBatches {
       ),
     );
   }
-
-  static String? _channelOf(StateUpdate update) => switch (update) {
-    RatchetStateUpdate(:final channelId) => channelId,
-    GarlicSessionUpdate(:final channelId) => channelId,
-    ChannelAckUpdate(:final channelId) => channelId,
-    RoutingAckUpdate(:final channelId) => channelId,
-    PairingReceived(:final channelId) => channelId,
-    GroupHandshakeEvent(:final channelId) => channelId,
-    CounterpartOhUpdate(:final channelId) => channelId,
-    ContactNameUpdate(:final channelId) => channelId,
-    OhMailboxUpdate(:final channelId) => channelId,
-    OwnOhSetUpdate(:final channelId) => channelId,
-    OwnOhRemovedUpdate(:final channelId) => channelId,
-    RendezvousStateUpdate(:final channelId) => channelId,
-    GroupStateUpdate(:final groupId) => groupId,
-    DecryptedMessage(:final channelId) => channelId,
-    SignReceived(:final conversationId) => conversationId,
-    PicturePieceReceived(:final conversationId) => conversationId,
-    PictureReportReceived(:final conversationId) => conversationId,
-    MailboxDrained(:final conversationId) => conversationId,
-    _ => null,
-  };
 }
 
 /// What [ReceivedBatches.hold] gives.

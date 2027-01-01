@@ -28,6 +28,9 @@ class RatchetStateUpdate extends StateUpdate {
   final String channelId;
   final String stateJson;
   const RatchetStateUpdate({required this.channelId, required this.stateJson});
+
+  @override
+  String? get batchChannelId => channelId;
 }
 
 /// MS03b Double-Ratchet session for one channel (Signal Double Ratchet over

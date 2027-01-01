@@ -129,6 +129,9 @@ class RoutingAckUpdate extends StateUpdate {
   }) : status = null,
        latencyMs = null,
        timedOut = true;
+
+  @override
+  String? get batchChannelId => channelId;
 }
 
 /// Application-layer delivery confirmation (Channel-ACK, Frontend MS06):
@@ -149,4 +152,7 @@ class ChannelAckUpdate extends StateUpdate {
     required this.messageIdHex,
     this.memberIdHex,
   });
+
+  @override
+  String? get batchChannelId => channelId;
 }

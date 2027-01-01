@@ -23,4 +23,7 @@ class OhMailboxUpdate extends StateUpdate {
     this.channelId,
     this.mailboxOverflow = false,
   });
+
+  @override
+  String? get batchChannelId => channelId;
 }

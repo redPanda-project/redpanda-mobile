@@ -21,4 +21,7 @@ class GarlicSessionUpdate extends StateUpdate {
     required this.sessionTags,
     this.pendingRgbHex,
   });
+
+  @override
+  String? get batchChannelId => channelId;
 }

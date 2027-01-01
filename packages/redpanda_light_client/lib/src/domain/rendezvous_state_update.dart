@@ -22,4 +22,7 @@ class RendezvousStateUpdate extends StateUpdate {
     required this.channelId,
     required this.mergeStateJson,
   });
+
+  @override
+  String? get batchChannelId => channelId;
 }

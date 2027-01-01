@@ -29,4 +29,8 @@ class OhFetchStatus extends StateUpdate {
     this.channelId,
     this.detail,
   });
+
+  @override
+  // Only shown, never stored.
+  String? get batchChannelId => null;
 }

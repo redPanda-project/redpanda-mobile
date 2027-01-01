@@ -25,6 +25,12 @@ import 'package:redpanda_light_client/src/domain/received_batch.dart';
 /// (no closures, ports or native resources).
 abstract class StateUpdate {
   const StateUpdate();
+
+  /// The channel or group this must be stored for before anything received is
+  /// confirmed (see [ReceivedBatch]); null if it belongs to none.
+  ///
+  /// Without a default, so that the compiler asks every new subtype.
+  String? get batchChannelId;
 }
 
 /// Typed views on the single state channel.
@@ -50,6 +56,10 @@ extension StateUpdateStream on Stream<StateUpdate> {
 class NodeScoreUpdate extends StateUpdate {
   final List<NodeScore> scores;
   const NodeScoreUpdate(this.scores);
+
+  @override
+  // About nodes, not about a chat.
+  String? get batchChannelId => null;
 }
 
 /// A channel's current own-OH SET after a change (T21 failover / T42
@@ -69,6 +79,9 @@ class OwnOhSetUpdate extends StateUpdate {
   final List<OHRegistration> handles;
 
   const OwnOhSetUpdate({required this.channelId, required this.handles});
+
+  @override
+  String? get batchChannelId => channelId;
 }
 
 /// One own mailbox was given up (it expired, or its host does not have it any
@@ -79,4 +92,7 @@ class OwnOhRemovedUpdate extends StateUpdate {
   final String? channelId;
 
   const OwnOhRemovedUpdate({required this.ohId, required this.channelId});
+
+  @override
+  String? get batchChannelId => channelId;
 }

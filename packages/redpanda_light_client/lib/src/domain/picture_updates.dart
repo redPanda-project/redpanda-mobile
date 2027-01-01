@@ -13,6 +13,9 @@ class PicturePieceReceived extends StateUpdate {
     required this.conversationId,
     required this.bytes,
   });
+
+  @override
+  String? get batchChannelId => conversationId;
 }
 
 /// The contact of [conversationId] reported how its pictures stand. No chat
@@ -25,6 +28,9 @@ class PictureReportReceived extends StateUpdate {
     required this.conversationId,
     required this.report,
   });
+
+  @override
+  String? get batchChannelId => conversationId;
 }
 
 /// A fetch of the own mailbox [ohId] left nothing waiting there. Comes after
@@ -41,4 +47,7 @@ class MailboxDrained extends StateUpdate {
     required this.ohId,
     required this.askedAtMs,
   });
+
+  @override
+  String? get batchChannelId => conversationId;
 }

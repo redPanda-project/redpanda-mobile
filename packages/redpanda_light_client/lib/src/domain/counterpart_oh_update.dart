@@ -19,4 +19,7 @@ class CounterpartOhUpdate extends StateUpdate {
     required this.channelId,
     required this.descriptors,
   });
+
+  @override
+  String? get batchChannelId => channelId;
 }

@@ -15,4 +15,8 @@ class ReceivedBatch extends StateUpdate {
     required this.channelId,
     required this.updates,
   });
+
+  @override
+  // It is the batch, not a part of one.
+  String? get batchChannelId => null;
 }
