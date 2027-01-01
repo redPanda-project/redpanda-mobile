@@ -2,7 +2,7 @@
 
 ## Status: Done (2026-07-08, mobile [#37](https://github.com/redPanda-project/redpanda-mobile/pull/37))
 
-> **Backend-Abhängigkeit**: [Backend MS06](../backend/ms06_two_layer_ack.md) ist **Done** (redpandaj [#229](https://github.com/redPanda-project/redpandaj/pull/229)).
+> **Backend-Abhängigkeit**: [Backend MS06](https://github.com/redPanda-project/docs/blob/main/docs/milestones/backend/ms06_two_layer_ack.md) ist **Done** (redpandaj [#229](https://github.com/redPanda-project/redpandaj/pull/229)).
 > Verbindlich waren die [Decisions (Backend-MS06)](https://github.com/redPanda-project/docs/blob/main/docs/milestones/ms06_two_layer_ack.md#decisions-backend-ms06-2026-07-03):
 > `CMD_DELIVER_ACKED (0x04)` mit Hop-Deskriptor-Return-Path (kein pre-encrypted Block!),
 > `RoutingAck {timestamp_ms, status}` **ohne** `message_id` — die Korrelation läuft über den

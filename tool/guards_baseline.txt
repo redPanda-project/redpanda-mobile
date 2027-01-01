@@ -1,0 +1,76 @@
+# Baseline of tool/check_guards.sh. A new or higher line is a decision somebody
+# reads in the PR; remove lines which are no longer needed.
+#
+# large <path> <lines> <why it may be this long>
+large packages/redpanda_light_client/lib/src/client/redpanda_light_client.dart 11096 the largest class, meant to shrink: new code goes elsewhere
+large packages/redpanda_light_client/lib/src/client/isolate_client.dart 1529 the client's proxy and the worker, grows with each command
+large lib/services/outbox_service.dart 1484 the one send path with its retry rules
+large lib/services/picture_service.dart 1252 both directions of a picture transfer
+large packages/redpanda_light_client/lib/src/crypto/group_ledger.dart 1149 the state of one group
+large packages/redpanda_light_client/lib/src/network/active_peer.dart 1111 one connection, protocol 23 and the entry to 24
+large lib/repositories/group_repository.dart 1059 all group tables
+large lib/screens/chat/chat_screen.dart 1004 the chat screen
+
+# screen <path>: screens which still use the database
+screen lib/screens/channels/channel_status_screen.dart
+screen lib/screens/chat/chat_screen.dart
+screen lib/screens/chat/delivery_sheet.dart
+screen lib/screens/chat/message_bubble.dart
+screen lib/screens/chat/message_list.dart
+screen lib/screens/chat/picture_box.dart
+screen lib/screens/chat/picture_providers.dart
+screen lib/screens/group/group_info_screen.dart
+screen lib/screens/home/home_notices.dart
+
+# plaintext <path>: files which use plaintextTransportForTesting (protocol 23)
+plaintext packages/redpanda_light_client/test/helpers/scripted_node.dart
+plaintext packages/redpanda_light_client/test/helpers/scripted_socket.dart
+plaintext packages/redpanda_light_client/test/unit/down_relay_test.dart
+plaintext packages/redpanda_light_client/test/unit/fetch_pause_resume_test.dart
+plaintext packages/redpanda_light_client/test/unit/group_change_client_test.dart
+plaintext packages/redpanda_light_client/test/unit/group_rotation_size_test.dart
+plaintext packages/redpanda_light_client/test/unit/group_undecodable_state_test.dart
+plaintext packages/redpanda_light_client/test/unit/keyless_mailbox_test.dart
+plaintext packages/redpanda_light_client/test/unit/ms02b_send_status_test.dart
+plaintext packages/redpanda_light_client/test/unit/ms04_send_garlic_test.dart
+plaintext packages/redpanda_light_client/test/unit/ms05_reverse_garlic_test.dart
+plaintext packages/redpanda_light_client/test/unit/node_packet_size_test.dart
+plaintext packages/redpanda_light_client/test/unit/notify_subscribe_test.dart
+plaintext packages/redpanda_light_client/test/unit/pairing_client_test.dart
+plaintext packages/redpanda_light_client/test/unit/picture_carry_test.dart
+plaintext packages/redpanda_light_client/test/unit/picture_receive_test.dart
+plaintext packages/redpanda_light_client/test/unit/protocol24_after_a_switch_test.dart
+plaintext packages/redpanda_light_client/test/unit/protocol24_commands_test.dart
+plaintext packages/redpanda_light_client/test/unit/protocol24_mailbox_requests_test.dart
+plaintext packages/redpanda_light_client/test/unit/received_batch_test.dart
+plaintext packages/redpanda_light_client/test/unit/remove_channel_test.dart
+plaintext packages/redpanda_light_client/test/unit/reply_reaction_test.dart
+plaintext packages/redpanda_light_client/test/unit/reserved_dial_test.dart
+plaintext packages/redpanda_light_client/test/unit/response_queues_test.dart
+plaintext packages/redpanda_light_client/test/unit/seed_dns_test.dart
+plaintext packages/redpanda_light_client/test/unit/sender_name_test.dart
+plaintext packages/redpanda_light_client/test/unit/sign_test.dart
+plaintext packages/redpanda_light_client/test/unit/t160_t161_pairing_test.dart
+plaintext packages/redpanda_light_client/test/unit/t162_host_closes_own_paths_test.dart
+plaintext packages/redpanda_light_client/test/unit/t163_mailbox_host_connection_test.dart
+plaintext packages/redpanda_light_client/test/unit/t167_notify_during_poll_test.dart
+plaintext packages/redpanda_light_client/test/unit/t20_loopback_test.dart
+plaintext packages/redpanda_light_client/test/unit/t212_fetch_serialise_test.dart
+plaintext packages/redpanda_light_client/test/unit/t213_failed_dials_test.dart
+plaintext packages/redpanda_light_client/test/unit/t213_group_routes_test.dart
+plaintext packages/redpanda_light_client/test/unit/t213_relay_choice_test.dart
+plaintext packages/redpanda_light_client/test/unit/t21_oh_failover_test.dart
+plaintext packages/redpanda_light_client/test/unit/t233_fetch_correlation_test.dart
+plaintext packages/redpanda_light_client/test/unit/t234_expired_mailbox_test.dart
+plaintext packages/redpanda_light_client/test/unit/t234_group_mailbox_test.dart
+plaintext packages/redpanda_light_client/test/unit/t234_mailbox_failover_test.dart
+plaintext packages/redpanda_light_client/test/unit/t234_mailbox_id_test.dart
+plaintext packages/redpanda_light_client/test/unit/t239_return_path_hop_test.dart
+plaintext packages/redpanda_light_client/test/unit/t250_unregister_group_test.dart
+plaintext packages/redpanda_light_client/test/unit/t25_channel_doctor_test.dart
+plaintext packages/redpanda_light_client/test/unit/t26_resume_catchup_test.dart
+plaintext packages/redpanda_light_client/test/unit/t33_force_reconnect_test.dart
+plaintext packages/redpanda_light_client/test/unit/t42_multi_oh_test.dart
+plaintext packages/redpanda_light_client/test/unit/v3_receive_test.dart
+plaintext packages/redpanda_light_client/test/unit/v4_loopback_content_test.dart
+plaintext packages/redpanda_light_client/test/unit/v4_undecodable_ratchet_state_test.dart

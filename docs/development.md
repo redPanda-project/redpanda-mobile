@@ -14,6 +14,9 @@ The app uses Riverpod for state, GoRouter for navigation and Drift (SQLite) for 
 isolate, so the interface stays responsive. The cryptography is Ed25519, X25519, AES-256-GCM and HKDF-SHA-256, using
 the `cryptography` package.
 
+[Life of a message](life-of-a-message.md) follows a message through the code;
+[what must never be copied or turned back](never-copy-or-turn-back.md) is about the key state in the database.
+
 The message formats belong to [redpandaj](https://github.com/redPanda-project/redpandaj). The copies in
 `packages/redpanda_light_client/protos/` and the generated code are never edited by hand.
 

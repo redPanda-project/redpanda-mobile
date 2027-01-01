@@ -91,4 +91,7 @@ if [ "$dead" -ne 0 ]; then
   echo "repo map has dead paths — update .claude/skills/repo-mapper/map (see its SKILL.md)" >&2
   exit 1
 fi
+# CI and the pre-push script call only this script, so the guards run from here.
+"$REPO_ROOT/tool/test_check_guards.sh"
+"$REPO_ROOT/tool/check_guards.sh"
 echo "repo map: no dead paths ($count index files)"
