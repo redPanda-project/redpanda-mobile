@@ -147,7 +147,7 @@ void main() {
     await ways.storeAttempt(attempt('later', at: 2000, mailboxes: ['a']));
     await ways.storeResult(result('later', RoutingAck.statusStored));
     await (db.update(db.messageWays)..where((t) => t.attemptId.equals('read')))
-        .write(const MessageWaysCompanion(pickedUpAt: Value(1)));
+        .write(const MessageWaysCompanion(pickedUpAt: Value(2500)));
 
     expect((await shown())!.handedOverAtMs, 1000);
   });
@@ -192,8 +192,14 @@ void main() {
     await ways.dropOldAttempts('chat', 'm1');
     expect(await attempts(), ['old', 'toB', 'new', 'last']);
 
-    await (db.update(db.messageWays)..where((t) => t.attemptId.equals('new')))
-        .write(const MessageWaysCompanion(pickedUpAt: Value(1)));
+    await (db.update(
+      db.messageWays,
+    )..where((t) => t.attemptId.equals('new'))).write(
+      MessageWaysCompanion(
+        // after the handing over
+        pickedUpAt: Value(DateTime.now().millisecondsSinceEpoch),
+      ),
+    );
     await db
         .update(db.messages)
         .write(const MessagesCompanion(status: Value(MessageStatus.delivered)));
@@ -259,6 +265,26 @@ void main() {
       expect(await picked(), [(null, null), (1000, true)]);
       await pickUp('b', 9000);
       expect(await picked(), [(null, null), (5000, true)]);
+    });
+
+    test('stays shown when a further attempt is noted after it', () async {
+      await ways.storeAttempt(attempt('one', at: 1000));
+      await pickUp('a', 2000);
+      // handed over before the pick-up, written after it
+      await ways.storeAttempt(attempt('two', at: 1500));
+      await ways.storeResult(result('two', RoutingAck.statusStored));
+
+      expect(await picked(), [(2000, false), (null, null)]);
+    });
+
+    test('is not shown with an attempt handed over after it', () async {
+      await ways.storeAttempt(attempt('one', at: 1000));
+      await ways.storeAttempt(attempt('two', at: 3000));
+      await ways.storeResult(result('two', RoutingAck.statusStored));
+      await pickUp('a', 2000);
+
+      expect((await shown())!.handedOverAtMs, 1000);
+      expect(await picked(), [(2000, false), (null, null)]);
     });
 
     test('of a mailbox no way went to changes nothing', () async {

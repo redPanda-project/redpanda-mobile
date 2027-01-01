@@ -157,14 +157,15 @@ class MessageWayRepository {
       if (r.pickedUpAt != null) r.mailboxId,
   };
 
-  /// Of the attempts which went to the mailbox of the pick-up, if one is
-  /// known, else of all: the newest with a way which reports "stored", else
-  /// the newest.
+  /// Of the attempts which carry the pick-up and were handed over before it,
+  /// if one is known, else of all: the newest with a way which reports
+  /// "stored", else the newest.
   static String _shownId(List<MessageWayRow> rows) {
-    final picked = _pickedUp(rows);
-    final of = picked.isEmpty
-        ? rows
-        : rows.where((r) => picked.contains(r.mailboxId)).toList();
+    final picked = [
+      for (final r in rows)
+        if (r.pickedUpAt case final at? when r.handedOverAt <= at) r,
+    ];
+    final of = picked.isEmpty ? rows : picked;
     return of
         .lastWhere(
           (r) => r.status == RoutingAck.statusStored,
