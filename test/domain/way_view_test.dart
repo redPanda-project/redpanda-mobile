@@ -109,8 +109,9 @@ void main() {
   test('each way has the state which is known of it', () {
     WayState state(AttemptWay way, {int after = 600000}) =>
         _view([way], after: after).columns.single.state;
-    expect(state(_way(), after: 99000), WayState.waiting);
-    expect(state(_way(), after: 101000), WayState.noReceipt);
+    final overdue = AttemptWay.overdueAfter.inMilliseconds;
+    expect(state(_way(), after: overdue), WayState.waiting);
+    expect(state(_way(), after: overdue + 1), WayState.noReceipt);
     expect(state(_way()), WayState.noReceipt);
     expect(state(_way(answeredMs: _sent + 90000)), WayState.noReceipt);
     expect(state(_way(asks: false)), WayState.notAsked);

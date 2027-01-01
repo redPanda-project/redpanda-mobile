@@ -574,8 +574,10 @@ Future<void> expectInfoOfRead(WidgetTester tester, String text) async {
   await pumpFor(tester, const Duration(seconds: 1));
   await tester.tap(callout);
   await pumpFor(tester, const Duration(seconds: 1));
+  expect(callout, findsNothing);
   Navigator.of(tester.element(mailbox)).pop();
-  await pumpFor(tester, const Duration(seconds: 1));
+  await pumpFor(tester, const Duration(seconds: 2));
+  expect(mailbox, findsNothing);
 }
 
 /// Leaves the app, or comes back to it, as far as the app can tell.
