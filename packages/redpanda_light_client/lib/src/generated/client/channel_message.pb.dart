@@ -41,6 +41,7 @@ class ChannelMessage extends $pb.GeneratedMessage {
     Sign? sign,
     $core.List<$core.int>? replyTo,
     Reaction? reaction,
+    $core.List<$core.int>? ackMailbox,
   }) {
     final result = ChannelMessage._();
     if (messageId != null) result.messageId = messageId;
@@ -59,6 +60,7 @@ class ChannelMessage extends $pb.GeneratedMessage {
     if (sign != null) result.sign = sign;
     if (replyTo != null) result.replyTo = replyTo;
     if (reaction != null) result.reaction = reaction;
+    if (ackMailbox != null) result.ackMailbox = ackMailbox;
     return result;
   }
 
@@ -105,6 +107,8 @@ class ChannelMessage extends $pb.GeneratedMessage {
         16, _omitFieldNames ? '' : 'replyTo', $pb.PbFieldType.OY)
     ..aOM<Reaction>(17, _omitFieldNames ? '' : 'reaction',
         subBuilder: Reaction.$_createMessage)
+    ..a<$core.List<$core.int>>(
+        18, _omitFieldNames ? '' : 'ackMailbox', $pb.PbFieldType.OY)
     ..hasRequiredFields = false;
 
   @$core.Deprecated('See https://github.com/google/protobuf.dart/issues/998.')
@@ -286,6 +290,18 @@ class ChannelMessage extends $pb.GeneratedMessage {
   void clearReaction() => $_clearField(17);
   @$pb.TagNumber(17)
   Reaction ensureReaction() => $_ensure(15);
+
+  /// With ack_message_id only (1:1 only): the mailbox of the one who confirms
+  /// from which the message was first read, its oh_id, 20 bytes. Only one the
+  /// other side was told of; nothing else about the way is ever said.
+  @$pb.TagNumber(18)
+  $core.List<$core.int> get ackMailbox => $_getN(16);
+  @$pb.TagNumber(18)
+  set ackMailbox($core.List<$core.int> value) => $_setBytes(16, value);
+  @$pb.TagNumber(18)
+  $core.bool hasAckMailbox() => $_has(16);
+  @$pb.TagNumber(18)
+  void clearAckMailbox() => $_clearField(18);
 }
 
 /// What somebody says to one message. The newest of a person counts, by
