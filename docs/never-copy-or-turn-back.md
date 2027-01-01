@@ -7,7 +7,7 @@ give an old version of the app: it gives **broken chats**. This page is about th
 
 | State | Where | After an older copy is put back |
 |---|---|---|
-| Ratchet of a 1:1 chat | `channels.ratchet_state` | Used counters come again: the contact drops as many items as were sent since. With the confirmations which the app sends by itself, two messages since in the same direction already leave the chat silent both ways for good (`test/services/old_database_test.dart`). |
+| Ratchet of a 1:1 chat | `channels.ratchet_state` | Used counters come again: the contact drops as many items as were sent since. With the confirmations which the app sends by itself, one received message since can already leave the chat silent both ways for good, two in the same direction always did in the tests (`test/services/old_database_test.dart`). |
 | Sender chains and keys of a group | `group_channels.crypto_state`, `pending_rotations` | Own counters repeat and members drop the messages. Key changes made since are missing, so newer messages stay unread. |
 | Reply paths and their tags | `channels.pending_rgb`, `session_tags` | A used path is used again; replies to newer paths are dropped. |
 | Own mailboxes and read position | `outbound_handles` | Mailboxes given up since are asked again, newer ones are unknown here. |
@@ -39,7 +39,7 @@ deleted there.
 - **iPhone:** by default the database and the picture files are part of the iCloud and computer backup. Restoring
   one gives the state above. With "Include chats in iPhone backup" off (`lib/services/backup_setting.dart`) they are
   marked as excluded at every start, at every change and when the app goes to the background; a restore then brings
-  the settings but no chats. Not covered: a backup made before the switch was turned off, and a journal file
+  the settings and, if it was on, the buffer of the field diagnostics, but no chats. Not covered: a backup made before the switch was turned off, and a journal file
   (`redpanda_db.sqlite-journal`, made and removed with each write) left by an app ended in the middle of a write,
   until the next start. The Documents folder is marked as well. Nothing of this was tried on a real iPhone.
 - **Desktop:** the database is an ordinary file; nothing stops copying it.

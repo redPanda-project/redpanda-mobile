@@ -6,6 +6,30 @@ import 'package:redpanda/services/backup_setting.dart';
 import 'package:redpanda/services/picture_files.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Like the plugin: the cache has the new value before the platform answers.
+class _Refusing implements SharedPreferences {
+  _Refusing({required this.throws});
+
+  final bool throws;
+  bool? _cached;
+
+  @override
+  bool? getBool(String key) => _cached;
+
+  @override
+  Future<bool> setBool(String key, bool value) async {
+    _cached = value;
+    if (throws) throw StateError('platform');
+    return false;
+  }
+
+  @override
+  Future<void> reload() async => _cached = null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   late Directory root;
   late List<(String, bool)> marks;
@@ -58,6 +82,20 @@ void main() {
     await setting().setIncluded(true);
     expect(marks, all(false));
   });
+
+  for (final throws in [false, true]) {
+    test('a store which ${throws ? 'throws' : 'says no'} leaves the old '
+        'choice and marks nothing', () async {
+      final prefs = _Refusing(throws: throws);
+      final refused = BackupSetting(
+        preferences: () async => prefs,
+        exclude: (path, excluded) => marks.add((path, excluded)),
+      );
+      await expectLater(refused.setIncluded(false), throwsA(anything));
+      expect(await refused.included(), isTrue);
+      expect(marks, isEmpty);
+    });
+  }
 
   for (final included in [true, false]) {
     test('a picture written with the switch ${included ? 'on' : 'off'} '

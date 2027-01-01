@@ -37,11 +37,14 @@ class BackupSetting {
   /// Throws if the platform did not store it.
   Future<void> setIncluded(bool on) async {
     final prefs = await _preferences();
-    if (!await prefs.setBool(key, on)) {
+    var stored = false;
+    try {
+      stored = await prefs.setBool(key, on);
+    } finally {
       // The cache has the new value already.
-      await prefs.reload();
-      throw StateError('not stored');
+      if (!stored) await prefs.reload();
     }
+    if (!stored) throw StateError('not stored');
     await apply();
   }
 
@@ -134,9 +137,15 @@ void excludeFromBackup(String path, bool excluded) {
     if (buffer == nullptr) return;
     try {
       buffer.asTypedList(encoded.length).setAll(0, encoded);
-      final url = create(nullptr, buffer, encoded.length, 1);
+      final type = FileSystemEntity.typeSync(path);
+      final isDirectory = type == FileSystemEntityType.directory ? 1 : 0;
+      final url = create(nullptr, buffer, encoded.length, isDirectory);
       if (url == nullptr) return;
-      set(url, key, value, nullptr);
+      // Marking what is not there fails, and that is expected.
+      if (set(url, key, value, nullptr) == 0 &&
+          type != FileSystemEntityType.notFound) {
+        debugPrint('BackupSetting: not marked (excluded: $excluded)');
+      }
       release(url);
     } finally {
       free(buffer);

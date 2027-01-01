@@ -22,8 +22,8 @@ class RatchetException implements Exception {
 
 /// A ratchet state change for one channel; the app layer persists
 /// [stateJson] (Drift `Channels.ratchetState`) so the ratchet survives
-/// app restarts. The state never travels in the QR code or any backup
-/// that leaves the device (master spec MS03b).
+/// app restarts. The state never travels in the QR code; whether a backup of
+/// the device holds it is up to the app.
 class RatchetStateUpdate extends StateUpdate {
   final String channelId;
   final String stateJson;
