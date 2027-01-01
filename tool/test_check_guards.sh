@@ -4,6 +4,9 @@
 #        "check_guards tests: N passed" on success)
 set -euo pipefail
 
+# A pre-push hook exports GIT_DIR & co.; they would redirect every git call.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+
 SUT="$(cd "$(dirname "$0")" && pwd)/check_guards.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

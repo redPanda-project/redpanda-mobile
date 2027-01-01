@@ -15,7 +15,8 @@ Run `tool/pre_push_validation.sh` (format, analysis and unit tests of package an
 `.claude/skills/pre-push-validation/SKILL.md`). A pass is exit code 0 and the last line `PRE_PUSH_VALIDATION_OK`;
 never pipe the script, a pipe swallows the exit code. E2E suites are not needed before a push: CI runs a short
 selection on every PR into `main`, all of them nightly and on demand
-(`gh workflow run flutter_ci.yml --ref <branch>`). Use `--with-e2e` for what the selection does not cover.
+(`gh workflow run flutter_ci.yml --ref <branch>`). Use `--with-e2e` for what the selection does not cover, and always before
+a push that no PR run covers.
 
 No PR is merged before Flutter CI, the E2E selection included, is green on its head commit. GitHub does not
 enforce this, so check it.
@@ -53,7 +54,7 @@ enforce this, so check it.
 ### New kind of message
 "nothing" means that no test or compiler warns.
 
-1. Field in `protos/client/channel_message.proto`, then `tool/generate_protos.sh` (`vendored_protos_test`).
+1. Field in `protos/client/channel_message.proto`, then `tool/generate_protos.sh` (nothing).
 2. Type in `lib/src/domain/`, fields in `ChannelMessage.encode`/`decode` and `MessageBody` with `==` (nothing).
 3. Sending: `_sendToChannel` and `_sendToGroup` each build a `ChannelMessage` (nothing).
 4. Receiving 1:1: `_processItem`. Group: `_handleGroupItem` and the buffer drain `_drainGroupBuffer`; both build
@@ -71,8 +72,8 @@ Paths of 1 to 4 are in `packages/redpanda_light_client/`.
 ### New table
 1. Table class and `@DriftDatabase` list in `lib/database/database.dart`; run build_runner.
 2. Raise `currentSchemaVersion`, add an `if (from < N)` step (`migration_test`).
-3. The previous version gets its DDL in `test/database/historic_schemas.dart`, the version test its number
-   (`migration_test`).
+3. DDL of the new version in `test/database/historic_schemas.dart` (nothing), table name in `_fixtures` of
+   `migration_fixtures_test`, new number in the version test (`migration_test`).
 4. Delete its rows with the contact (`MessageSyncService._delete`) and with the group
    (`GroupRepository.deleteGroup`), or list it with a reason (`delete_leaves_nothing_test`).
 5. Key state? Then `docs/never-copy-or-turn-back.md` (nothing).

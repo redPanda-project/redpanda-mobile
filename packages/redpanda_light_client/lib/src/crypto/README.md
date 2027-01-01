@@ -99,7 +99,8 @@ a regression.
   commit that last changed the file), then the Dart rows.
 - `tool/sync_crypto_registry.sh --check` verifies the lock hash, that the file equals the one at the pinned commit,
   that the pin is on redpandaj `main` (the only branch on the script's `ALLOWED_BRANCHES`; changing that list is a
-  reviewed change) and that the file equals the registry at the tip of `main`. So a registry change merged there
+  reviewed change; the lock's branch must be a plain name, no object id, `HEAD` or revision expression), that the
+  file equals the registry at the tip of `main` and that the pin is the commit which last changed it there. So a registry change merged there
   turns CI here red until it is synced. When no source can tell, pre-push prints a notice and CI
   (`--require-pin-source`) fails; a tip known to differ fails in both.
 - The pin must be on GitHub and stay on redpandaj `main` after the merge (merge commit, no squash).

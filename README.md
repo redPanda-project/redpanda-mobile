@@ -79,8 +79,8 @@ Want to help carry the network? [Run a node](https://github.com/redPanda-project
 
 ## Privacy, honestly
 
-- **What is protected:** nodes cannot read your messages. Over three nodes, no single one of those three sees both
-  where a message comes from and which mailbox it is for.
+- **What is protected:** nodes cannot read your messages. Over three nodes, each of them normally learns only the next
+  stop. The node you are connected to can also be one of the three, even the last, and then sees more.
 - **What is not:** other nodes see more. The one you are connected to sees your IP address. The node that keeps your
   mailbox also sees when messages arrive, and the node that keeps your friend's mailbox can usually tell which mailbox
   is yours. Someone who can watch the whole network can work out who talks to whom.

@@ -14,8 +14,9 @@ give an old version of the app: it gives **broken chats**. This page is about th
 | Waiting messages and resend bounds | `messages.status`, `chain_counters` | Messages already sent go out again. |
 | Crypto policy and key bundles (protocol 24) | `stored_policies`, `key_bundles` | What was learned since is forgotten. |
 
-Channel secrets and own group identity keys (`channels.channel_secret`, `group_channels.my_sign_seed`) do not
-move; every copy of them needs the same protection as the original. Picture files lie outside the database;
+Fixed secrets, among others `channels.channel_secret`, `encryption_key` and `auth_private_key`, and
+`group_channels.my_sign_seed` and `my_x25519_priv`, do not move; every copy of them needs the same protection as the
+original. Picture files lie outside the database;
 `PictureFiles.cleanUp` deletes those without a row.
 
 Nothing in the app notices that its database is old or a second copy. A message which cannot be decrypted is
@@ -28,11 +29,13 @@ logged and dropped. The way out is to remove the contact and pair again, or to b
 - **Android:** backup and device transfer are off (`android/app/src/main/AndroidManifest.xml`,
   `android/app/src/main/res/xml/data_extraction_rules.xml`, checked by `test/android_manifest_test.dart`).
 - A half-run schema migration rolls back as a whole (`AppDatabase._atomic`).
-- Nothing is sent or confirmed from state which is not stored yet (`ReceivedBatches`).
+- What was received is stored before it is confirmed and before the chat sends again (`ReceivedBatches`).
 
 ## What does not
 
-- **iPhone:** the database is part of the iCloud and computer backup. Restoring one gives the state above.
+- The own sending step is only reported to the app; the send does not wait until it is stored.
+- **iPhone:** the database is part of the iCloud and computer backup. Restoring one gives the state above, and
+  picture files, which are excluded from the backup, are missing.
 - **Desktop:** the database is an ordinary file; nothing stops copying it.
 - A new table with key state is not noticed by any test.
 

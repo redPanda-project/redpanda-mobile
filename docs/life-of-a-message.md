@@ -12,8 +12,9 @@ From the send button to two ticks. "App" is the main isolate (`lib/`), "worker" 
 3. Worker: `sendMessage` → `_sendToChannel` builds a `ChannelMessage` and encrypts it with the chat's
    `RatchetSession`. Not before everything received for this chat is stored (`ReceivedBatches.whenStored`). The new
    ratchet state goes to the app (`RatchetStateUpdate`).
-4. The packet goes over the contact's reply path if one is pending (`_sendViaRgb`), else over garlic routes into
-   each of their mailboxes (`_depositViaGarlicToAll`).
+4. The packet goes over the contact's reply path (`_sendViaRgb`) if one is pending, the message fits it and the
+   forward path would not be the only one to get an R-ACK (`_routeFor`); else over garlic routes into each of their
+   mailboxes (`_depositViaGarlicToAll`).
 5. The app marks the row `sent`: handed to a node, no more.
 6. The mailbox node answers with an R-ACK: `_handleRoutingAck` → `RoutingAckUpdate` →
    `OutboxService.onRoutingAck` → `routed`, **one tick**. No or a bad answer re-queues the row. Not every send can
