@@ -47,7 +47,10 @@ class _MemberWaysState extends ConsumerState<MemberWays> {
         const Divider(height: 24),
         Semantics(
           header: true,
-          child: Text('Sent to', style: Theme.of(context).textTheme.titleSmall),
+          child: Text(
+            'Recipients',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
         ),
         for (final (i, member) in members.indexed) ...[
           Semantics(

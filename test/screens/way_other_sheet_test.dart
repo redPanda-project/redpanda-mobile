@@ -235,7 +235,7 @@ void main() {
     final message = await seedGroupMessage(db);
     await open(tester, message);
 
-    expect(find.text('Sent to'), findsOneWidget);
+    expect(find.text('Recipients'), findsOneWidget);
     for (final name in ['Mia', 'Ben', 'Nora']) {
       expect(find.text(name), findsOneWidget);
     }
@@ -337,7 +337,7 @@ void main() {
       find.text('Which way it took to reach this phone is not known here.'),
       findsOneWidget,
     );
-    expect(find.text('Sent to'), findsNothing);
+    expect(find.text('Recipients'), findsNothing);
     expect(find.text('Mailbox'), findsNothing);
     await close(tester);
   });
