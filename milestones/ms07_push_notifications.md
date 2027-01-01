@@ -2,7 +2,13 @@
 
 ## Status: Missing
 
-> **Backend-Abhängigkeit**: Blocked bis [Backend MS07](../backend/ms07_push_notifications.md) Done.
+> **Hinweis (Stand 2027-01): Der Plan ist in Teilen überholt.** `RegisterOhRequest` hat kein Feld für einen
+> Push-Token, und die nächsten Nummern sind anders belegt (`owner_signature`, `auth_keys`, `auth_signature`).
+> `registerOutboundHandle({channelId})` und `fetchMessages(oh)` in `client_facade.dart` sehen anders aus als im
+> ursprünglichen Plan. Heute holt der Netzwerk-Client im Hintergrund-Isolate selbst ab (Abfragen und Hinweise des
+> Knotens), auf Android gehalten durch `lib/services/foreground_service.dart`; auf iOS nur bei offener App.
+
+> **Backend-Abhängigkeit**: Blocked bis [Backend MS07](https://github.com/redPanda-project/docs/blob/main/docs/milestones/backend/ms07_push_notifications.md) Done.
 > Benötigt: Push-Token-Verarbeitung bei OH-Registration, FCM/APNs Wake-Up Sending.
 
 ## Goal
@@ -25,135 +31,19 @@ Push-Token bei OH-Registration mitschicken. Auf Wake-Up Push reagieren: Backgrou
 
 ## Spec
 
-### 1. Push-Token Retrieval
+### 1. Push-Token holen und mitschicken
 
-**Neue Datei `push/push_service.dart`:**
+Token beim Start holen, bei Wechsel die Postfächer neu registrieren, den Token nur verschlüsselt an den Knoten des
+Postfachs geben. Die Felder dafür in `RegisterOhRequest` und die Client-Schnittstelle sind neu zu entwerfen.
 
-```dart
-class PushService {
-  final FirebaseMessaging _messaging = FirebaseMessaging.instance;
+### 2. Aufwachen und abholen
 
-  Future<String?> getToken() async {
-    // iOS: Request permission first
-    final settings = await _messaging.requestPermission(
-      alert: true,
-      badge: true,
-      sound: true,
-    );
-    if (settings.authorizationStatus == AuthorizationStatus.denied) return null;
+Ein Push weckt nur. Abholen, Entschlüsseln und Speichern müssen über den bestehenden Weg laufen (ein
+Netzwerk-Client, `MessageSyncService`): ein zweiter Client, der selbst in die Datenbank schreibt, würde den
+Ratchet-Zustand auseinanderlaufen lassen (`docs/never-copy-or-turn-back.md`). Für iOS, das stille Pushes drosselt,
+braucht es zusätzlich einen periodischen Abruf.
 
-    return await _messaging.getToken();
-  }
-
-  Stream<String> get onTokenRefresh => _messaging.onTokenRefresh;
-}
-```
-
-### 2. Push-Token bei OH-Registration
-
-**`RedPandaLightClient.registerOutboundHandle()` — Erweiterung:**
-
-```dart
-Future<OHRegistration> registerOutboundHandle() async {
-  final pushToken = await pushService.getToken();
-
-  final request = RegisterOhRequest()
-    ..ohId = ohId
-    ..ohAuthPublicKey = keypair.publicKeyBytes
-    ..requestedExpiresAt = ...
-    ..timestampMs = ...
-    ..nonce = ...
-    ..signature = ...;
-
-  // Push-Token verschlüsselt mitschicken
-  if (pushToken != null) {
-    final ohNodeEncPubKey = await getOHNodeEncryptionKey();
-    request.encryptedPushToken = CryptoUtils.aesGcmEncrypt(
-      CryptoUtils.x25519(ephemeralKey, ohNodeEncPubKey),
-      nonce, utf8.encode(pushToken), Uint8List(0),
-    );
-    request.pushProvider = Platform.isIOS ? 2 : 1; // 1=FCM, 2=APNs
-  }
-
-  await sendCommand(CMD_REGISTER_OH, request.writeToBuffer());
-  // ...
-}
-```
-
-### 3. Background Message Handler
-
-**`main.dart`:**
-
-```dart
-// Top-level function (muss außerhalb von Klassen sein für Isolate)
-@pragma('vm:entry-point')
-Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  // App ist im Background oder killed
-  // 1. Drift DB öffnen
-  final db = AppDatabase();
-
-  // 2. OH-Registrierungen laden
-  final ohs = await db.getOutboundHandles();
-
-  // 3. Für jedes OH: fetchMessages()
-  final client = RedPandaLightClient(seeds: defaultSeeds);
-  await client.connect();
-
-  for (final oh in ohs) {
-    try {
-      final messages = await client.fetchMessages(oh);
-      for (final msg in messages) {
-        await db.insertMessageIfNew(msg);
-      }
-    } catch (e) {
-      // Retry beim nächsten Push oder Foreground-Open
-    }
-  }
-
-  await client.disconnect();
-
-  // 4. Lokale Notification anzeigen
-  if (totalNewMessages > 0) {
-    await showLocalNotification(
-      title: 'Redpanda',
-      body: '$totalNewMessages neue Nachricht${totalNewMessages > 1 ? "en" : ""}',
-    );
-  }
-}
-
-void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp();
-  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-  // ...
-}
-```
-
-### 4. Foreground Message Handler
-
-```dart
-// In App-State (z.B. via Provider):
-FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-  // App ist im Foreground — sofort fetchen
-  ref.read(redPandaClientProvider).fetchAllOHs();
-});
-```
-
-### 5. Token Refresh
-
-```dart
-// In PushService:
-void startTokenRefreshListener() {
-  _messaging.onTokenRefresh.listen((newToken) async {
-    // OH neu registrieren mit neuem Token
-    for (final oh in registeredOHs) {
-      await registerOutboundHandle(existingOhId: oh.ohId, pushToken: newToken);
-    }
-  });
-}
-```
-
-### 6. Local Notifications
+### 3. Local Notifications
 
 **Package: `flutter_local_notifications`**
 
@@ -182,23 +72,7 @@ class LocalNotificationService {
 }
 ```
 
-### 7. iOS Background Fetch Fallback
-
-iOS throttles silent pushes (max ~2-3/Stunde). Fallback:
-
-```dart
-// In main.dart oder AppDelegate:
-void registerBackgroundTask() {
-  Workmanager().registerPeriodicTask(
-    'redpanda_fetch',
-    'fetchMessages',
-    frequency: Duration(minutes: 15),
-    constraints: Constraints(networkType: NetworkType.connected),
-  );
-}
-```
-
-### 8. Platform-spezifische Config
+### 4. Platform-spezifische Config
 
 **Android:**
 - `android/app/google-services.json` — Firebase Config
@@ -217,7 +91,7 @@ void registerBackgroundTask() {
 | **New**: `push/push_service.dart` | Token-Retrieval, Refresh-Listener |
 | **New**: `push/local_notification_service.dart` | Lokale Notifications anzeigen |
 | **New**: `push/background_fetch.dart` | iOS/Android Background Fetch Fallback |
-| `client/redpanda_light_client.dart` | Push-Token in `registerOutboundHandle()` |
+| `packages/redpanda_light_client/lib/src/client/redpanda_light_client.dart` | Push-Token in `registerOutboundHandle()` |
 | `main.dart` | Firebase init, Background-Handler registrieren |
 | `providers.dart` | `pushServiceProvider`, `localNotificationProvider` |
 | `android/app/google-services.json` | Firebase Config (NEW) |

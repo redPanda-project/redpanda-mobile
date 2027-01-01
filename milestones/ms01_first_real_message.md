@@ -2,7 +2,7 @@
 
 ## Status: Done
 
-> **Backend-Abhängigkeit**: [Backend MS01](../backend/ms01_first_real_message.md) Done — erfüllt.
+> **Backend-Abhängigkeit**: [Backend MS01](https://github.com/redPanda-project/docs/blob/main/docs/milestones/backend/ms01_first_real_message.md) Done — erfüllt.
 > Benötigt: Wire-Protokoll (Command Bytes + Protobuf), FlaschenpostPut → OH-Mailbox Routing funktioniert.
 
 ## Goal

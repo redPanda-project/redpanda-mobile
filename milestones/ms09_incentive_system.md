@@ -2,7 +2,7 @@
 
 ## Status: Missing
 
-> **Backend-Abhängigkeit**: Blocked bis [Backend MS09](../backend/ms09_incentive_system.md) Done.
+> **Backend-Abhängigkeit**: Blocked bis [Backend MS09](https://github.com/redPanda-project/docs/blob/main/docs/milestones/backend/ms09_incentive_system.md) Done.
 > Benötigt: `CMD_REPUTATION_QUERY`, DHT-basierte Report-Speicherung, graduated PoW-Verifikation.
 
 ## Goal

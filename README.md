@@ -30,10 +30,12 @@ network of nodes that anyone can run, even on a Raspberry Pi.
 - **See what happened to a message.** One tick: it is in your friend's mailbox. Two ticks: it is on their phone. Blue ticks: they read it.
   The list of chats tells you when a message is still waiting or was not sent.
 - **Write to someone who is offline.** Encrypted messages wait in a mailbox in the network.
+- **Send photos** in one-to-one chats, made small (at most 50 KB) and without their location data.
 - **Remove a contact**, together with your messages with them on your phone.
 - **Find out what is wrong.** Every one-to-one chat has a status page and a connection doctor.
 
-**Not there yet:** push notifications, photos and voice messages, using one identity on several devices.
+**Not there yet:** push notifications, photos in groups, voice messages, videos and files, using one identity on
+several devices.
 
 | Platform | State |
 |---|---|
@@ -77,12 +79,14 @@ Want to help carry the network? [Run a node](https://github.com/redPanda-project
 
 ## Privacy, honestly
 
-- **What is protected:** nodes cannot read your messages, and no single relay sees both ends of a conversation.
-- **What is not:** the node that keeps your mailbox sees your IP address and when messages arrive. The node that keeps
-  your friend's mailbox can usually tell which mailbox is yours. Someone who can watch the whole network can work out
-  who talks to whom.
+- **What is protected:** nodes cannot read your messages. Over three nodes, no single one of those three sees both
+  where a message comes from and which mailbox it is for.
+- **What is not:** other nodes see more. The one you are connected to sees your IP address. The node that keeps your
+  mailbox also sees when messages arrive, and the node that keeps your friend's mailbox can usually tell which mailbox
+  is yours. Someone who can watch the whole network can work out who talks to whom.
 - **The network is still small,** and most of its nodes are run by the project. Until many independent people run
-  nodes, the detour over several nodes protects less than it could, and a message may take fewer stops.
+  nodes, one operator may see several stops of the same message, and a message may take fewer stops, down to only the
+  node you are connected to.
 - **On your phone:** chats and their keys are stored without extra encryption, protected by the phone's own lock and
   encryption. On Android they stay out of backups, so a new phone starts with an empty app. On an iPhone they are still
   part of the iCloud backup.

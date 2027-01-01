@@ -2,7 +2,7 @@
 
 ## Status: Done (2026-06-12 — mobile [#29](https://github.com/redPanda-project/redpanda-mobile/pull/29))
 
-> **Backend-Abhängigkeit erfüllt**: [Backend MS04](../backend/ms04_multi_hop_garlic.md) ist Done (2026-06-12, redpandaj [#224](https://github.com/redPanda-project/redpandaj/pull/224)) —
+> **Backend-Abhängigkeit erfüllt**: [Backend MS04](https://github.com/redPanda-project/docs/blob/main/docs/milestones/backend/ms04_multi_hop_garlic.md) ist Done (2026-06-12, redpandaj [#224](https://github.com/redPanda-project/redpandaj/pull/224)) —
 > Relay-Peeling funktioniert, `PeerInfoProto.encryption_public_key` wird im Peer-Austausch mitgeliefert.
 >
 > **Verbindlich sind die [Decisions (Backend-MS04) in der Master-Spec](https://github.com/redPanda-project/docs/blob/main/docs/milestones/ms04_multi_hop_garlic.md#decisions-backend-ms04-2026-06-12)** —
