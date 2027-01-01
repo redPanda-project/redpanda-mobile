@@ -22,8 +22,10 @@ From the send button to two ticks. "App" is the main isolate (`lib/`), "worker" 
    `OutboxService.onRoutingAck` → `routed`, **one tick**. No or a bad answer re-queues the row. Not every send can
    ask for one.
    Each further copy of a text or photo asks for a receipt too, into another own mailbox. Such a side receipt only
-   reports "stored"; the first copy alone re-sends and blames hops. A `routed` message stored only in mailboxes the
-   contact no longer names is queued again.
+   reports "stored"; only the first copy blames hops and re-sends, and only while no copy is stored. If the first copy
+   finds its mailbox expired and another is stored, the worker repeats the lookup of the contact (`LostMailboxSearch`,
+   memory only). A `routed` message stored only in mailboxes the contact no longer names is queued again, counted
+   towards the resend bound.
 
 ## Receiving
 

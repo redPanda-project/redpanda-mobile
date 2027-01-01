@@ -9,6 +9,7 @@ import 'package:collection/collection.dart' show mergeSort;
 import 'package:meta/meta.dart';
 
 import 'package:redpanda_light_client/src/client/attempt_ways.dart';
+import 'package:redpanda_light_client/src/client/lost_mailbox_search.dart';
 import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
@@ -3211,6 +3212,7 @@ class RedPandaLightClient implements RedPandaClient {
       return false; // identical — a duplicate announce
     }
     _channelCounterpartOhSet[channelId] = deduped;
+    _lostSearch.close(channelId);
     for (final old in previous ?? const <_CounterpartOh>[]) {
       if (!deduped.any((t) => _sameBytes(t.ohId, old.ohId))) {
         _expiredTargets.remove(_hexEncode(old.ohId));
@@ -3253,6 +3255,8 @@ class RedPandaLightClient implements RedPandaClient {
   /// T234: counterpart mailbox id (hex) → when the last HANDLE_EXPIRED receipt
   /// for it arrived ([_elapsed]). Kept in memory only.
   final Map<String, Duration> _expiredTargets = {};
+
+  late final _lostSearch = LostMailboxSearch(() => _elapsed());
 
   /// Whether a path to [target] ends at its host.
   bool _endsAtHost(_CounterpartOh? target) {
@@ -6370,7 +6374,7 @@ class RedPandaLightClient implements RedPandaClient {
     if (!_rendezvous.knows(channelId)) return 0;
     // Throttle first (before any peer scan / key derivation): recovery fires
     // on every failing send/deposit, so a retry burst must be cheaply rejected.
-    final nowThrottle = DateTime.now();
+    final nowThrottle = _now();
     final lastAttempt = _lastRecoveryAttempt[channelId];
     if (!force &&
         lastAttempt != null &&
@@ -8726,6 +8730,7 @@ class RedPandaLightClient implements RedPandaClient {
             entry.channelId,
           ).any((id) => _hexEncode(id) == target)) {
         _expiredTargets[target] = _elapsed();
+        if (entry.way?.index == 0) entry.way!.attempt.lostMailbox = target;
       }
       // A side copy searches only while no copy is known to be stored.
       if (!entry.isSide || !entry.way!.attempt.stored) {
@@ -8737,6 +8742,11 @@ class RedPandaLightClient implements RedPandaClient {
       status: ack.status,
       serverTimeMs: ack.timestampMs,
     );
+    final lost = entry.way?.attempt.deadEnd;
+    if (lost != null &&
+        counterpartOhIds(entry.channelId).any((id) => _hexEncode(id) == lost)) {
+      _lostSearch.open(entry.channelId);
+    }
     // Of a side copy only "stored" counts for the message.
     if (!entry.isSide || ack.status == RoutingAck.statusStored) {
       _emitState(
@@ -9161,6 +9171,7 @@ class RedPandaLightClient implements RedPandaClient {
     _ratchetSessions.remove(channelId);
     _scannedChannels.remove(channelId);
     _pendingRgbs.remove(channelId);
+    _lostSearch.close(channelId);
     _sessionTagStore.removeChannel(channelId);
     _ackTagStore.removeChannel(channelId);
     _recordLookupTags.removeWhere((tag, lookup) {
@@ -10633,6 +10644,16 @@ class RedPandaLightClient implements RedPandaClient {
     }
   }
 
+  @visibleForTesting
+  Future<void> runPollCycleForTesting() => _runPollCycle();
+
+  /// A set learned from the contact or its record.
+  @visibleForTesting
+  bool learnCounterpartSetForTesting(
+    String channelId,
+    List<OHDescriptor> descriptors,
+  ) => _replaceCounterpartOhSet(channelId, descriptors);
+
   Future<void> _runPollCycle() async {
     if (_pollInProgress) return; // previous cycle still running
     _pollInProgress = true;
@@ -10696,6 +10717,9 @@ class RedPandaLightClient implements RedPandaClient {
       // MS06: sends whose R-ACK never arrived — score the involved hops
       // down and tell the app layer so it can re-send over fresh hops.
       _reapExpiredAcks();
+      for (final channelId in _lostSearch.takeDue()) {
+        unawaited(_recoverViaRendezvous(channelId));
+      }
     } finally {
       _pollInProgress = false;
       _cycleFetchPhase.clear();

@@ -86,7 +86,8 @@ class MessageLifecycle {
   /// - `sent` waits for delivery feedback: R-ACK (`routed`), Channel-ACK
   ///   (`delivered`) or an ack timeout / rejection that re-queues it
   ///   (`pending`).
-  /// - `routed` may only be upgraded by the Channel-ACK.
+  /// - `routed` may only be upgraded by the Channel-ACK; two repository
+  ///   methods queue it again (`requeueUnconfirmed`, `requeueAbandoned`).
   /// - `failed` is NOT terminal: an R-ACK or Channel-ACK arriving after the
   ///   last attempt proves the message got through after all, and the user
   ///   can re-queue it by hand.

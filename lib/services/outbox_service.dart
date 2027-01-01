@@ -242,6 +242,9 @@ class OutboxService {
   /// the attempt to have happened.
   Future<void> get settled => _passFuture ?? Future<void>.value();
 
+  /// The clock of the resend rules.
+  DateTime now() => _messages.now();
+
   /// Starts the schedule. The first call also queues [recoverAfterRestart]
   /// ahead of the first pass (TD137) — this is the process start. Not when a
   /// pass already ran: rows it sent carry live ack tags and must stay `sent`.
@@ -1117,10 +1120,6 @@ class OutboxService {
   /// actually changes, so it cannot drive a loop by itself.
   Future<void> onCounterpartOhUpdate(CounterpartOhUpdate update) async {
     if (update.descriptors.isEmpty) return;
-    await MessageWayRepository(_messages.database).requeueAbandoned(
-      update.channelId,
-      {for (final d in update.descriptors) HEX.encode(d.handleId)},
-    );
     onSignOfLife(update.channelId);
     await _messages.noteHeard(update.channelId, '');
   }
@@ -1366,6 +1365,11 @@ class OutboxService {
           update.channelId,
           update.messageIdHex,
         )) {
+          await MessageWayRepository(_messages.database).requeueIfAbandoned(
+            update.channelId,
+            update.messageIdHex,
+            now: _messages.now(),
+          );
           _onStored(update.channelId, null);
         }
         break;

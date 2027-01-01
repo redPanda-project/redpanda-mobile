@@ -26,12 +26,20 @@ class AttemptWays {
   /// Whether a receipt of any copy said "stored".
   bool get stored => _stored;
   bool _stored = false;
+  bool _sideStored = false;
+
+  /// The mailbox the first copy found expired.
+  String? lostMailbox;
+
+  /// [lostMailbox], once a further copy is stored: nothing sends again.
+  String? get deadEnd => _sideStored ? lostMailbox : null;
 
   /// Results which came before the ways were reported; null afterwards.
   List<MessageWayResult>? _early = [];
 
   /// Notes the copy [index] which went over [hopIds] to [mailboxId].
-  /// [closed]: the last of them is the host; null if that cannot be told.
+  /// [closed]: the last of them is the host; null if that cannot be told. A
+  /// path whose last hop is [hostId] ends there in any case.
   void add({
     required int index,
     required String? entryId,
@@ -41,20 +49,23 @@ class AttemptWays {
     required bool? closed,
     required bool asksReceipt,
     bool viaReplyPath = false,
-  }) => _ways.add(
-    MessageWay(
-      index: index,
-      entryId: entryId,
-      stationIds: closed == true
-          ? hopIds.sublist(0, hopIds.length - 1)
-          : hopIds,
-      mailboxId: mailboxId,
-      hostId: closed == true ? hopIds.last : hostId,
-      endsAtHost: closed,
-      asksReceipt: asksReceipt,
-      viaReplyPath: viaReplyPath,
-    ),
-  );
+  }) {
+    final ends = hopIds.lastOrNull == hostId && hostId != null ? true : closed;
+    _ways.add(
+      MessageWay(
+        index: index,
+        entryId: entryId,
+        stationIds: ends == true
+            ? hopIds.sublist(0, hopIds.length - 1)
+            : hopIds,
+        mailboxId: mailboxId,
+        hostId: ends == true ? hopIds.last : hostId,
+        endsAtHost: ends,
+        asksReceipt: asksReceipt,
+        viaReplyPath: viaReplyPath,
+      ),
+    );
+  }
 
   /// Notes the one copy over a reply block of the contact. A block longer than
   /// [ownLength], the length of ours, ends at the host; of a shorter one only
@@ -72,13 +83,14 @@ class AttemptWays {
     hopIds: hopIds,
     mailboxId: mailboxId,
     hostId: hostId,
-    closed: hopIds.length > ownLength || hopIds.last == hostId ? true : null,
+    closed: hopIds.length > ownLength ? true : null,
     asksReceipt: asksReceipt,
     viaReplyPath: true,
   );
 
   void result(int index, {int? status, int? serverTimeMs}) {
     _stored |= status == RoutingAck.statusStored;
+    _sideStored |= index > 0 && status == RoutingAck.statusStored;
     final result = MessageWayResult(
       channelId: channelId,
       messageIdHex: messageIdHex,

@@ -124,12 +124,6 @@ class MessageRepository {
   /// Removes [row] with its receipts.
   Future<void> deleteWithReceipts(Message row) => _db.transaction(() async {
     await (_db.delete(_db.messages)..where((t) => t.id.equals(row.id))).go();
-    await (_db.delete(_db.messageWays)..where(
-          (t) =>
-              t.conversationId.equals(row.conversationId) &
-              t.messageId.equals(row.messageId ?? ''),
-        ))
-        .go();
     await (_db.delete(_db.messageReceipts)..where(
           (t) =>
               t.conversationId.equals(row.conversationId) &
@@ -585,7 +579,8 @@ class MessageRepository {
 
   /// Puts the own messages of [conversationId] which were handed to the
   /// network and not confirmed back to new, to be sent again at once: the
-  /// contact may no longer be able to read them. The one exception to
+  /// contact may no longer be able to read them. Like
+  /// `MessageWayRepository.requeueAbandoned` an exception to
   /// [MessageLifecycle].
   Future<void> requeueUnconfirmed(String conversationId) async {
     await (_db.update(_db.messages)..where(

@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redpanda/database/counterpart_oh.dart';
 import 'package:redpanda/database/database.dart';
 import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/message_way.dart';
+import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
 import 'package:redpanda/repositories/message_way_repository.dart';
@@ -121,7 +123,7 @@ void main() {
       (first.stored, first.serverTimeMs, first.answeredAtMs),
       (true, 70, 80),
     );
-    expect((second.stored, second.noReceipt), (false, false));
+    expect(second.stored, isFalse);
     expect(first.severalAttempts, isFalse);
   });
 
@@ -129,7 +131,27 @@ void main() {
     await ways.storeAttempt(attempt('x'));
     await ways.storeResult(result('x', null));
 
-    expect((await shown())!.ways.first.noReceipt, isTrue);
+    expect((await shown())!.ways.first.noReceipt(0), isTrue);
+  });
+
+  test('a receipt which nobody waits for any more counts as missing', () async {
+    await ways.storeAttempt(attempt('x', at: 1000));
+
+    final [asked, notAsked] = (await shown())!.ways;
+    expect(asked.noReceipt(1000 + 100000), isFalse);
+    expect(asked.noReceipt(1000 + 100001), isTrue);
+    expect(notAsked.noReceipt(1000 + 600000), isFalse);
+  });
+
+  test('an attempt to the mailbox of the pick-up is shown before a newer '
+      'one', () async {
+    await ways.storeAttempt(attempt('read', at: 1000, mailboxes: ['b']));
+    await ways.storeAttempt(attempt('later', at: 2000, mailboxes: ['a']));
+    await ways.storeResult(result('later', RoutingAck.statusStored));
+    await (db.update(db.messageWays)..where((t) => t.attemptId.equals('read')))
+        .write(const MessageWaysCompanion(pickedUpAt: Value(1)));
+
+    expect((await shown())!.handedOverAtMs, 1000);
   });
 
   test('only own texts and photos of a 1:1 chat have ways', () async {
@@ -178,24 +200,41 @@ void main() {
         .update(db.messages)
         .write(const MessagesCompanion(status: Value(MessageStatus.delivered)));
     await ways.dropOldAttempts('chat', 'm1');
-    expect(await attempts(), ['toB', 'new', 'last']);
+    // 'new' is the one shown now
+    expect(await attempts(), ['toB', 'new']);
   });
 
   test('ways older than thirty days are purged, at most once a day', () async {
     final now = DateTime(2027, 3, 1);
     int daysAgo(int days) =>
         now.subtract(Duration(days: days)).millisecondsSinceEpoch;
-    await ways.storeAttempt(attempt('old', at: daysAgo(31)));
+    await message('m2');
+    await message('m3');
+    await ways.storeAttempt(attempt('old', messageId: 'm2', at: daysAgo(31)));
     await ways.storeAttempt(attempt('young', at: daysAgo(29)));
 
     await ways.purgeIfDue(now);
     expect(await attempts(), ['young', 'young']);
 
     await ways.purgeIfDue(now.add(const Duration(hours: 23)));
-    await ways.storeAttempt(attempt('older', at: daysAgo(40)));
+    await ways.storeAttempt(attempt('older', messageId: 'm3', at: daysAgo(40)));
     await ways.purgeIfDue(now.add(const Duration(hours: 23)));
     expect(await attempts(), contains('older'));
     await ways.purgeIfDue(now.add(const Duration(days: 2)));
+    expect(await attempts(), isEmpty);
+  });
+
+  test('the ways of a message stay together until the newest is old', () async {
+    final now = DateTime(2027, 3, 1);
+    int daysAgo(int days) =>
+        now.subtract(Duration(days: days)).millisecondsSinceEpoch;
+    await ways.storeAttempt(attempt('first', at: daysAgo(35)));
+    await ways.storeAttempt(attempt('again', at: daysAgo(28)));
+
+    await ways.purgeIfDue(now);
+    expect(await attempts(), ['first', 'first', 'again', 'again']);
+
+    await ways.purgeIfDue(now.add(const Duration(days: 3)));
     expect(await attempts(), isEmpty);
   });
 
@@ -229,16 +268,27 @@ void main() {
       );
       await setStatus(MessageStatus.routed);
 
-      await ways.requeueAbandoned('chat', {'a', 'c'});
+      await ways.requeueAbandoned('chat', {'a', 'c'}, now: DateTime.now());
 
       final queued = await row();
       expect(
         (queued.status, queued.retryCount, queued.lastRetryAt, queued.routedAt),
-        (MessageStatus.pending, 0, null, null),
+        (MessageStatus.pending, 1, null, null),
       );
       await setStatus(MessageStatus.sent);
-      await ways.requeueAbandoned('chat', {'c'});
+      await ways.requeueAbandoned('chat', {'c'}, now: DateTime.now());
       expect((await row()).status, MessageStatus.sent);
+    });
+
+    test('is none for a message which would be given up instead', () async {
+      await stored(['a'], [RoutingAck.statusStored]);
+      await setStatus(MessageStatus.routed);
+
+      await ways.requeueAbandoned('chat', {
+        'c',
+      }, now: DateTime.now().add(const Duration(days: 31)));
+
+      expect((await row()).status, MessageStatus.routed);
     });
 
     test('is none while one stored mailbox is still named', () async {
@@ -248,7 +298,7 @@ void main() {
       );
       await setStatus(MessageStatus.routed);
 
-      await ways.requeueAbandoned('chat', {'b'});
+      await ways.requeueAbandoned('chat', {'b'}, now: DateTime.now());
 
       expect((await row()).status, MessageStatus.routed);
     });
@@ -256,11 +306,11 @@ void main() {
     test('leaves a delivered or read message alone', () async {
       await stored(['a'], [RoutingAck.statusStored]);
       await setStatus(MessageStatus.delivered);
-      await ways.requeueAbandoned('chat', {'c'});
+      await ways.requeueAbandoned('chat', {'c'}, now: DateTime.now());
       expect((await row()).status, MessageStatus.delivered);
 
       await setStatus(MessageStatus.routed, readAt: DateTime(2027));
-      await ways.requeueAbandoned('chat', {'c'});
+      await ways.requeueAbandoned('chat', {'c'}, now: DateTime.now());
       expect((await row()).status, MessageStatus.routed);
     });
   });
@@ -311,31 +361,101 @@ void main() {
       expect(await attempts(), ['one', 'one']);
     });
 
-    test('a new set of mailboxes sends what only an old one stored', () async {
-      await ways.storeAttempt(attempt('x', mailboxes: ['aa' * 20]));
-      await ways.storeResult(result('x', RoutingAck.statusStored));
-      await db
-          .update(db.messages)
-          .write(const MessagesCompanion(status: Value(MessageStatus.routed)));
+    CounterpartOhUpdate names(int byte) => CounterpartOhUpdate(
+      channelId: 'chat',
+      descriptors: [
+        OHDescriptor(
+          serverEndpoint: 'node:1',
+          handleId: List<int>.filled(20, byte),
+          authPublicKey: List<int>.filled(32, 0),
+        ),
+      ],
+    );
 
-      Future<void> names(int byte) => outbox.onCounterpartOhUpdate(
-        CounterpartOhUpdate(
+    Future<void> storedIn(String messageId, String mailbox) async {
+      await ways.storeAttempt(
+        attempt(messageId, messageId: messageId, mailboxes: [mailbox]),
+      );
+      await ways.storeResult(
+        MessageWayResult(
           channelId: 'chat',
-          descriptors: [
-            OHDescriptor(
-              serverEndpoint: 'node:1',
-              handleId: List<int>.filled(20, byte),
-              authPublicKey: List<int>.filled(32, 0),
-            ),
-          ],
+          messageIdHex: messageId,
+          attemptId: messageId,
+          index: 0,
+          status: RoutingAck.statusStored,
+          serverTimeMs: 70,
+          atMs: 80,
         ),
       );
+    }
 
-      await names(0xaa);
+    Future<void> allRouted() => db
+        .update(db.messages)
+        .write(const MessagesCompanion(status: Value(MessageStatus.routed)));
+
+    RoutingAckUpdate ack() => const RoutingAckUpdate.ack(
+      channelId: 'chat',
+      messageIdHex: 'm1',
+      status: RoutingAck.statusStored,
+      latencyMs: 1,
+    );
+
+    test('a new set of mailboxes sends what only an old one stored', () async {
+      await storedIn('m1', 'aa' * 20);
+      await allRouted();
+
+      client.stateController.add(names(0xaa));
+      await sync.stop();
       await outbox.settled;
       expect(client.sentBodies, isEmpty);
-      await names(0xbb);
+      sync.start();
+      client.stateController.add(names(0xbb));
       await waitFor(() => client.sentBodies.isNotEmpty);
+    });
+
+    test('at the resend bound one of them goes, and is counted', () async {
+      for (final id in ['m2', 'm3']) {
+        await message(id);
+      }
+      for (final id in ['m1', 'm2', 'm3']) {
+        await storedIn(id, 'aa' * 20);
+      }
+      await allRouted();
+      final messages = MessageRepository(db);
+      for (var i = 0; i < maxUnconfirmedResends - 1; i++) {
+        await messages.noteResend('chat', ['']);
+      }
+
+      client.stateController.add(names(0xbb));
+      await waitFor(() => client.sentBodies.isNotEmpty);
+      await sync.stop();
+      await outbox.settled;
+
+      expect(client.sentBodies, hasLength(1));
+      expect((await messages.resendBound('chat', [''])).isOver(''), isTrue);
+    });
+
+    test('a "stored" which comes after the set changed sends again', () async {
+      await db
+          .update(db.channels)
+          .write(counterpartOhColumns(names(0xbb).descriptors));
+      await storedIn('m1', 'aa' * 20);
+
+      client.stateController.add(ack());
+
+      await waitFor(() => client.sentBodies.isNotEmpty);
+    });
+
+    test('a timeout after "stored" sends nothing', () async {
+      await outbox.onRoutingAck(ack());
+      await outbox.onRoutingAck(
+        const RoutingAckUpdate.timeout(channelId: 'chat', messageIdHex: 'm1'),
+      );
+      await outbox.settled;
+
+      final row = await db.select(db.messages).getSingle();
+      expect(row.status, MessageStatus.routed);
+      expect(client.sentBodies, isEmpty);
     });
 
     test('a way which cannot be written does not block the batch, and nothing '

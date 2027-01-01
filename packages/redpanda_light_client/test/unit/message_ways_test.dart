@@ -4,6 +4,7 @@ import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
 import 'package:redpanda_light_client/src/client/attempt_ways.dart';
+import 'package:redpanda_light_client/src/client/lost_mailbox_search.dart';
 import 'package:redpanda_light_client/src/domain/message_body.dart';
 import 'package:redpanda_light_client/src/domain/message_way.dart';
 import 'package:redpanda_light_client/src/domain/oh_descriptor.dart';
@@ -12,6 +13,7 @@ import 'package:redpanda_light_client/src/domain/oh_registration.dart';
 import 'package:redpanda_light_client/src/domain/reverse_garlic_block.dart';
 import 'package:redpanda_light_client/src/domain/routing_ack.dart';
 import 'package:redpanda_light_client/src/domain/state_update.dart';
+import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart'
     show MailItem;
 import 'package:redpanda_light_client/src/network/active_peer.dart';
@@ -188,6 +190,25 @@ void main() {
     expect((open.hostId, open.endsAtHost), ('h', null));
   });
 
+  test('a path whose only hop is the host has no station', () {
+    final reported = <StateUpdate>[];
+    AttemptWays('chan', 'id', reported.add)
+      ..add(
+        index: 1,
+        entryId: 'h',
+        hopIds: ['h'],
+        mailboxId: 'm',
+        hostId: 'h',
+        closed: false,
+        asksReceipt: false,
+      )
+      ..handedOver();
+
+    final way = (reported.single as MessageWaysUpdate).ways.single;
+    expect(way.stationIds, isEmpty);
+    expect((way.hostId, way.endsAtHost), ('h', true));
+  });
+
   test('a result which comes first waits for the ways', () {
     final reported = <StateUpdate>[];
     final attempt = AttemptWays('chan', 'id', reported.add)
@@ -208,6 +229,26 @@ void main() {
     expect(reported, [isA<MessageWaysUpdate>(), isA<MessageWayResult>()]);
     attempt.handedOver();
     expect(reported, hasLength(2));
+  });
+
+  test('the repeated search waits longer each time and gives up', () {
+    var now = Duration.zero;
+    final search = LostMailboxSearch(() => now)..open('chan');
+    final at = <int>[];
+    for (var second = 0; second < 8 * 24 * 3600; second += 30) {
+      now = Duration(seconds: second);
+      if (search.takeDue().isNotEmpty) at.add(second);
+    }
+
+    expect(at.take(5), [30, 90, 210, 450, 930]);
+    expect(at[at.length - 1] - at[at.length - 2], 30 * 60);
+    expect(at.last, lessThan(7 * 24 * 3600));
+
+    search
+      ..open('chan')
+      ..close('chan');
+    now += const Duration(hours: 1);
+    expect(search.takeDue(), isEmpty);
   });
 
   group('side receipts:', () {
@@ -259,6 +300,137 @@ void main() {
         );
       },
     );
+
+    test('two own mailboxes take the receipts in turn', () async {
+      final chat = await chatWith(ownCount: 2);
+
+      await chat.send();
+
+      final [first, second] = [for (final oh in chat.own) HEX.encode(oh.ohId)];
+      expect(
+        [for (final copy in await chat.copies()) copy.ackOhId],
+        [first, second, first],
+      );
+    });
+
+    test('an announcement of mailboxes asks for one receipt', () async {
+      final net = await ScriptedNetwork.start(nodeCount: 3);
+      addTearDown(net.client.disconnect);
+      net.client.addChannelKeys(
+        'chan',
+        channelKey,
+        counterpartOhSet: [
+          for (var i = 0; i < 3; i++)
+            OHDescriptor(
+              serverEndpoint: 'elsewhere$i:1',
+              handleId: List<int>.filled(20, 9 + i),
+              authPublicKey: Uint8List(32),
+            ),
+        ],
+        isChannelCreator: true,
+      );
+      await net.client.restoreOutboundHandle(
+        await derivedRegistration(
+          channelId: 'chan',
+          serverEndpoint: 'node0:5000',
+        ),
+      );
+
+      // further own mailboxes, which the contact is told
+      await net.client.sweepOhRedundancy();
+
+      var copies = <PeeledPacket>[];
+      for (var i = 0; copies.length < 3 && i < 100; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        copies = [
+          for (final p in await net.peeled())
+            if (p.ohId.isNotEmpty && p.ohId.first >= 9 && p.ohId.first < 12) p,
+        ];
+      }
+      expect(copies.length, greaterThanOrEqualTo(3));
+      final asked = copies.where((p) => p.ackTag != null);
+      expect({for (final p in asked) p.ohId.first}, {9});
+      expect(net.client.outstandingAcksForTesting, asked.length);
+    });
+
+    test('the word comparison asks for none', () async {
+      final chat = await chatWith();
+
+      await chat.net.client.sendPairing(
+        'chan',
+        commit: List<int>.filled(32, 1),
+      );
+
+      expect((await chat.copies()).map((c) => c.ackTag), everyElement(isNull));
+      expect(chat.net.client.outstandingAcksForTesting, 0);
+    });
+
+    /// The lookups of the contact sent so far.
+    Future<int> lookups(_Chat chat) async => (await chat.net.peeled())
+        .where((p) => p.cmd == GarlicBuilder.cmdRecordLookup)
+        .length;
+
+    /// A side copy stored, the first copy in an expired mailbox, and the
+    /// first round of lookups, today's and yesterday's, unanswered.
+    Future<_Chat> deadEnd({required bool storedFirst}) async {
+      final chat = await chatWith();
+      await chat.send();
+      final copies = await chat.copies();
+      final answers = [
+        (copies[2], RoutingAck.statusStored),
+        (copies[0], RoutingAck.statusHandleExpired),
+      ];
+      for (final (copy, status) in storedFirst ? answers : answers.reversed) {
+        chat.answer(copy, status);
+        await chat.fetch();
+      }
+      for (var sent = 0; sent < 2; sent = await lookups(chat)) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      return chat;
+    }
+
+    /// Runs poll cycles, a minute on.
+    Future<void> later(_Chat chat) async {
+      chat.net.clockOffset += const Duration(minutes: 2);
+      chat.net.elapsedOffset += const Duration(minutes: 2);
+      await chat.net.client.runPollCycleForTesting();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+
+    for (final storedFirst in [true, false]) {
+      test('a dead first mailbox is searched again '
+          '(${storedFirst ? 'stored' : 'expired'} first)', () async {
+        final chat = await deadEnd(storedFirst: storedFirst);
+        // the first cycle also publishes, which reads the record itself
+        await later(chat);
+        final before = await lookups(chat);
+
+        await later(chat);
+
+        expect(await lookups(chat), greaterThan(before));
+      });
+    }
+
+    test('and not once the set of the contact changed', () async {
+      final chat = await deadEnd(storedFirst: true);
+      expect(
+        chat.net.client.learnCounterpartSetForTesting('chan', [
+          OHDescriptor(
+            serverEndpoint: 'moved:1',
+            handleId: List<int>.filled(20, 20),
+            authPublicKey: Uint8List(32),
+          ),
+        ]),
+        isTrue,
+      );
+      await later(chat);
+      final before = await lookups(chat);
+
+      await later(chat);
+
+      expect(await lookups(chat), before);
+    });
 
     test('with one own mailbox all receipts go there', () async {
       final chat = await chatWith(ownCount: 1);

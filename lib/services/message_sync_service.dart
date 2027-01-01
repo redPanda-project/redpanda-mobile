@@ -283,7 +283,13 @@ class MessageSyncService {
       case OwnOhRemovedUpdate():
         await _outboundHandles.delete(HEX.encode(update.ohId));
       case CounterpartOhUpdate():
-        await handleCounterpartOhUpdate(update);
+        // One write: a mailbox set which is known is not reported again.
+        await _db.transaction(() async {
+          await handleCounterpartOhUpdate(update);
+          await _ways.requeueAbandoned(update.channelId, {
+            for (final d in update.descriptors) HEX.encode(d.handleId),
+          }, now: _outbox.now());
+        });
         return () async {
           await _outbox.onCounterpartOhUpdate(update);
           await pairing?.onContactMailbox(update.channelId);
