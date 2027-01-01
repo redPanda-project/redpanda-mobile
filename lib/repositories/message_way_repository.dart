@@ -13,7 +13,7 @@ import 'package:redpanda_light_client/redpanda_light_client.dart';
 const Duration messageWaysKept = Duration(days: 30);
 
 /// Data access for [MessageWays]: over which ways the own 1:1 messages went.
-/// On this device only.
+/// Not sent to anybody; part of the iPhone backup like the chats.
 class MessageWayRepository {
   final AppDatabase _db;
 
@@ -100,13 +100,27 @@ class MessageWayRepository {
   Stream<MessageAttempt?> watch(String conversationId, String messageId) =>
       _rows(conversationId, messageId).watch().map(_shown);
 
-  /// The newest attempt with a way which reports "stored", else the newest.
-  static String _shownId(List<MessageWayRow> rows) => rows
-      .lastWhere(
-        (r) => r.status == RoutingAck.statusStored,
-        orElse: () => rows.last,
-      )
-      .attemptId;
+  /// The mailboxes the message was picked up from.
+  static Set<String> _pickedUp(List<MessageWayRow> rows) => {
+    for (final r in rows)
+      if (r.pickedUpAt != null) r.mailboxId,
+  };
+
+  /// Of the attempts which went to the mailbox of the pick-up, if one is
+  /// known, else of all: the newest with a way which reports "stored", else
+  /// the newest.
+  static String _shownId(List<MessageWayRow> rows) {
+    final picked = _pickedUp(rows);
+    final of = picked.isEmpty
+        ? rows
+        : rows.where((r) => picked.contains(r.mailboxId)).toList();
+    return of
+        .lastWhere(
+          (r) => r.status == RoutingAck.statusStored,
+          orElse: () => of.last,
+        )
+        .attemptId;
+  }
 
   static MessageAttempt? _shown(List<MessageWayRow> rows) {
     if (rows.isEmpty) return null;
@@ -130,6 +144,7 @@ class MessageWayRepository {
               asksReceipt: row.asksReceipt,
               viaReplyPath: row.viaReplyPath,
             ),
+            handedOverAtMs: row.handedOverAt,
             status: row.status,
             serverTimeMs: row.serverTimeMs,
             answeredAtMs: row.answeredAt,
@@ -151,10 +166,7 @@ class MessageWayRepository {
         if (message?.status != MessageStatus.delivered) return;
         final rows = await _rows(conversationId, messageId).get();
         if (rows.isEmpty) return;
-        final picked = {
-          for (final r in rows)
-            if (r.pickedUpAt != null) r.mailboxId,
-        };
+        final picked = _pickedUp(rows);
         final kept = {
           _shownId(rows),
           for (final r in rows)
@@ -169,8 +181,8 @@ class MessageWayRepository {
             .go();
       });
 
-  /// Drops what is older than [messageWaysKept]; at most once a day, so it can
-  /// be called often.
+  /// Drops the ways of the messages whose newest attempt is older than
+  /// [messageWaysKept]; at most once a day, so it can be called often.
   Future<void> purgeIfDue(DateTime now) async {
     final last = _purged;
     if (last != null && now.difference(last).abs() < const Duration(days: 1)) {
@@ -179,9 +191,16 @@ class MessageWayRepository {
     _purged = now;
     try {
       final oldest = now.subtract(messageWaysKept).millisecondsSinceEpoch;
-      await (_db.delete(
-        _db.messageWays,
-      )..where((t) => t.handedOverAt.isSmallerThanValue(oldest))).go();
+      await _db.customUpdate(
+        'DELETE FROM message_ways WHERE NOT EXISTS (SELECT 1 '
+        'FROM message_ways n '
+        'WHERE n.conversation_id = message_ways.conversation_id '
+        'AND n.message_id = message_ways.message_id '
+        'AND n.handed_over_at >= ?)',
+        variables: [Variable.withInt(oldest)],
+        updates: {_db.messageWays},
+        updateKind: UpdateKind.delete,
+      );
     } catch (e) {
       _purged = last;
       debugPrint('MessageWayRepository: not purged (${e.runtimeType})');

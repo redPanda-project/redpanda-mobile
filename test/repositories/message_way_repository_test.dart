@@ -121,7 +121,7 @@ void main() {
       (first.stored, first.serverTimeMs, first.answeredAtMs),
       (true, 70, 80),
     );
-    expect((second.stored, second.noReceipt), (false, false));
+    expect(second.stored, isFalse);
     expect(first.severalAttempts, isFalse);
   });
 
@@ -129,7 +129,27 @@ void main() {
     await ways.storeAttempt(attempt('x'));
     await ways.storeResult(result('x', null));
 
-    expect((await shown())!.ways.first.noReceipt, isTrue);
+    expect((await shown())!.ways.first.noReceipt(0), isTrue);
+  });
+
+  test('a receipt which nobody waits for any more counts as missing', () async {
+    await ways.storeAttempt(attempt('x', at: 1000));
+
+    final [asked, notAsked] = (await shown())!.ways;
+    expect(asked.noReceipt(1000 + 100000), isFalse);
+    expect(asked.noReceipt(1000 + 100001), isTrue);
+    expect(notAsked.noReceipt(1000 + 600000), isFalse);
+  });
+
+  test('an attempt to the mailbox of the pick-up is shown before a newer '
+      'one', () async {
+    await ways.storeAttempt(attempt('read', at: 1000, mailboxes: ['b']));
+    await ways.storeAttempt(attempt('later', at: 2000, mailboxes: ['a']));
+    await ways.storeResult(result('later', RoutingAck.statusStored));
+    await (db.update(db.messageWays)..where((t) => t.attemptId.equals('read')))
+        .write(const MessageWaysCompanion(pickedUpAt: Value(1)));
+
+    expect((await shown())!.handedOverAtMs, 1000);
   });
 
   test('only own texts and photos of a 1:1 chat have ways', () async {
@@ -178,24 +198,41 @@ void main() {
         .update(db.messages)
         .write(const MessagesCompanion(status: Value(MessageStatus.delivered)));
     await ways.dropOldAttempts('chat', 'm1');
-    expect(await attempts(), ['toB', 'new', 'last']);
+    // 'new' is the one shown now
+    expect(await attempts(), ['toB', 'new']);
   });
 
   test('ways older than thirty days are purged, at most once a day', () async {
     final now = DateTime(2027, 3, 1);
     int daysAgo(int days) =>
         now.subtract(Duration(days: days)).millisecondsSinceEpoch;
-    await ways.storeAttempt(attempt('old', at: daysAgo(31)));
+    await message('m2');
+    await message('m3');
+    await ways.storeAttempt(attempt('old', messageId: 'm2', at: daysAgo(31)));
     await ways.storeAttempt(attempt('young', at: daysAgo(29)));
 
     await ways.purgeIfDue(now);
     expect(await attempts(), ['young', 'young']);
 
     await ways.purgeIfDue(now.add(const Duration(hours: 23)));
-    await ways.storeAttempt(attempt('older', at: daysAgo(40)));
+    await ways.storeAttempt(attempt('older', messageId: 'm3', at: daysAgo(40)));
     await ways.purgeIfDue(now.add(const Duration(hours: 23)));
     expect(await attempts(), contains('older'));
     await ways.purgeIfDue(now.add(const Duration(days: 2)));
+    expect(await attempts(), isEmpty);
+  });
+
+  test('the ways of a message stay together until the newest is old', () async {
+    final now = DateTime(2027, 3, 1);
+    int daysAgo(int days) =>
+        now.subtract(Duration(days: days)).millisecondsSinceEpoch;
+    await ways.storeAttempt(attempt('first', at: daysAgo(35)));
+    await ways.storeAttempt(attempt('again', at: daysAgo(28)));
+
+    await ways.purgeIfDue(now);
+    expect(await attempts(), ['first', 'first', 'again', 'again']);
+
+    await ways.purgeIfDue(now.add(const Duration(days: 3)));
     expect(await attempts(), isEmpty);
   });
 

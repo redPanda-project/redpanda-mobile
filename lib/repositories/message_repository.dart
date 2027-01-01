@@ -124,12 +124,6 @@ class MessageRepository {
   /// Removes [row] with its receipts.
   Future<void> deleteWithReceipts(Message row) => _db.transaction(() async {
     await (_db.delete(_db.messages)..where((t) => t.id.equals(row.id))).go();
-    await (_db.delete(_db.messageWays)..where(
-          (t) =>
-              t.conversationId.equals(row.conversationId) &
-              t.messageId.equals(row.messageId ?? ''),
-        ))
-        .go();
     await (_db.delete(_db.messageReceipts)..where(
           (t) =>
               t.conversationId.equals(row.conversationId) &

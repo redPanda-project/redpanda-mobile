@@ -183,6 +183,25 @@ void main() {
     expect((open.hostId, open.endsAtHost), ('h', null));
   });
 
+  test('a path whose only hop is the host has no station', () {
+    final reported = <StateUpdate>[];
+    AttemptWays('chan', 'id', reported.add)
+      ..add(
+        index: 1,
+        entryId: 'h',
+        hopIds: ['h'],
+        mailboxId: 'm',
+        hostId: 'h',
+        closed: false,
+        asksReceipt: false,
+      )
+      ..handedOver();
+
+    final way = (reported.single as MessageWaysUpdate).ways.single;
+    expect(way.stationIds, isEmpty);
+    expect((way.hostId, way.endsAtHost), ('h', true));
+  });
+
   test('a result which comes first waits for the ways', () {
     final reported = <StateUpdate>[];
     final attempt = AttemptWays('chan', 'id', reported.add)

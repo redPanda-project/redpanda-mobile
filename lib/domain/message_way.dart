@@ -16,6 +16,9 @@ class MessageAttempt {
 class AttemptWay {
   final MessageWay way;
 
+  /// [MessageAttempt.handedOverAtMs].
+  final int handedOverAtMs;
+
   /// `RoutingAck.status` of the receipt; null without one.
   final int? status;
 
@@ -35,6 +38,7 @@ class AttemptWay {
 
   const AttemptWay({
     required this.way,
+    required this.handedOverAtMs,
     required this.status,
     required this.serverTimeMs,
     required this.answeredAtMs,
@@ -45,8 +49,17 @@ class AttemptWay {
 
   bool get stored => status == RoutingAck.statusStored;
 
-  /// A receipt was asked for and did not come in time.
-  bool get noReceipt => status == null && answeredAtMs != null;
+  /// A receipt was asked for and did not come in time. The time counts too:
+  /// after a restart nobody waits for it any more.
+  bool noReceipt(int nowMs) =>
+      way.asksReceipt &&
+      status == null &&
+      (answeredAtMs != null ||
+          nowMs - handedOverAtMs >
+              (RedPandaLightClient.ackTimeout + _slack).inMilliseconds);
+
+  /// For the fetch which reads a receipt at the last moment.
+  static const Duration _slack = Duration(seconds: 10);
 
   /// The entry is the one station: it is one node, not two.
   bool get entryIsOnlyStation =>
