@@ -10859,6 +10859,1052 @@ class ReactionsCompanion extends UpdateCompanion<ReactionRow> {
   }
 }
 
+class $MessageWaysTable extends MessageWays
+    with TableInfo<$MessageWaysTable, MessageWayRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MessageWaysTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _conversationIdMeta = const VerificationMeta(
+    'conversationId',
+  );
+  @override
+  late final GeneratedColumn<String> conversationId = GeneratedColumn<String>(
+    'conversation_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _attemptIdMeta = const VerificationMeta(
+    'attemptId',
+  );
+  @override
+  late final GeneratedColumn<String> attemptId = GeneratedColumn<String>(
+    'attempt_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _wayMeta = const VerificationMeta('way');
+  @override
+  late final GeneratedColumn<int> way = GeneratedColumn<int>(
+    'way',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _handedOverAtMeta = const VerificationMeta(
+    'handedOverAt',
+  );
+  @override
+  late final GeneratedColumn<int> handedOverAt = GeneratedColumn<int>(
+    'handed_over_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _entryIdMeta = const VerificationMeta(
+    'entryId',
+  );
+  @override
+  late final GeneratedColumn<String> entryId = GeneratedColumn<String>(
+    'entry_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _stationIdsMeta = const VerificationMeta(
+    'stationIds',
+  );
+  @override
+  late final GeneratedColumn<String> stationIds = GeneratedColumn<String>(
+    'station_ids',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mailboxIdMeta = const VerificationMeta(
+    'mailboxId',
+  );
+  @override
+  late final GeneratedColumn<String> mailboxId = GeneratedColumn<String>(
+    'mailbox_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _hostIdMeta = const VerificationMeta('hostId');
+  @override
+  late final GeneratedColumn<String> hostId = GeneratedColumn<String>(
+    'host_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _endsAtHostMeta = const VerificationMeta(
+    'endsAtHost',
+  );
+  @override
+  late final GeneratedColumn<bool> endsAtHost = GeneratedColumn<bool>(
+    'ends_at_host',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("ends_at_host" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _asksReceiptMeta = const VerificationMeta(
+    'asksReceipt',
+  );
+  @override
+  late final GeneratedColumn<bool> asksReceipt = GeneratedColumn<bool>(
+    'asks_receipt',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("asks_receipt" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _viaReplyPathMeta = const VerificationMeta(
+    'viaReplyPath',
+  );
+  @override
+  late final GeneratedColumn<bool> viaReplyPath = GeneratedColumn<bool>(
+    'via_reply_path',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("via_reply_path" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<int> status = GeneratedColumn<int>(
+    'status',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _serverTimeMsMeta = const VerificationMeta(
+    'serverTimeMs',
+  );
+  @override
+  late final GeneratedColumn<int> serverTimeMs = GeneratedColumn<int>(
+    'server_time_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _answeredAtMeta = const VerificationMeta(
+    'answeredAt',
+  );
+  @override
+  late final GeneratedColumn<int> answeredAt = GeneratedColumn<int>(
+    'answered_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _pickedUpAtMeta = const VerificationMeta(
+    'pickedUpAt',
+  );
+  @override
+  late final GeneratedColumn<int> pickedUpAt = GeneratedColumn<int>(
+    'picked_up_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _pickedUpBoundedMeta = const VerificationMeta(
+    'pickedUpBounded',
+  );
+  @override
+  late final GeneratedColumn<bool> pickedUpBounded = GeneratedColumn<bool>(
+    'picked_up_bounded',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("picked_up_bounded" IN (0, 1))',
+    ),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    conversationId,
+    messageId,
+    attemptId,
+    way,
+    handedOverAt,
+    entryId,
+    stationIds,
+    mailboxId,
+    hostId,
+    endsAtHost,
+    asksReceipt,
+    viaReplyPath,
+    status,
+    serverTimeMs,
+    answeredAt,
+    pickedUpAt,
+    pickedUpBounded,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'message_ways';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MessageWayRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('conversation_id')) {
+      context.handle(
+        _conversationIdMeta,
+        conversationId.isAcceptableOrUnknown(
+          data['conversation_id']!,
+          _conversationIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_conversationIdMeta);
+    }
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageIdMeta);
+    }
+    if (data.containsKey('attempt_id')) {
+      context.handle(
+        _attemptIdMeta,
+        attemptId.isAcceptableOrUnknown(data['attempt_id']!, _attemptIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_attemptIdMeta);
+    }
+    if (data.containsKey('way')) {
+      context.handle(
+        _wayMeta,
+        way.isAcceptableOrUnknown(data['way']!, _wayMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_wayMeta);
+    }
+    if (data.containsKey('handed_over_at')) {
+      context.handle(
+        _handedOverAtMeta,
+        handedOverAt.isAcceptableOrUnknown(
+          data['handed_over_at']!,
+          _handedOverAtMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_handedOverAtMeta);
+    }
+    if (data.containsKey('entry_id')) {
+      context.handle(
+        _entryIdMeta,
+        entryId.isAcceptableOrUnknown(data['entry_id']!, _entryIdMeta),
+      );
+    }
+    if (data.containsKey('station_ids')) {
+      context.handle(
+        _stationIdsMeta,
+        stationIds.isAcceptableOrUnknown(data['station_ids']!, _stationIdsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_stationIdsMeta);
+    }
+    if (data.containsKey('mailbox_id')) {
+      context.handle(
+        _mailboxIdMeta,
+        mailboxId.isAcceptableOrUnknown(data['mailbox_id']!, _mailboxIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mailboxIdMeta);
+    }
+    if (data.containsKey('host_id')) {
+      context.handle(
+        _hostIdMeta,
+        hostId.isAcceptableOrUnknown(data['host_id']!, _hostIdMeta),
+      );
+    }
+    if (data.containsKey('ends_at_host')) {
+      context.handle(
+        _endsAtHostMeta,
+        endsAtHost.isAcceptableOrUnknown(
+          data['ends_at_host']!,
+          _endsAtHostMeta,
+        ),
+      );
+    }
+    if (data.containsKey('asks_receipt')) {
+      context.handle(
+        _asksReceiptMeta,
+        asksReceipt.isAcceptableOrUnknown(
+          data['asks_receipt']!,
+          _asksReceiptMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_asksReceiptMeta);
+    }
+    if (data.containsKey('via_reply_path')) {
+      context.handle(
+        _viaReplyPathMeta,
+        viaReplyPath.isAcceptableOrUnknown(
+          data['via_reply_path']!,
+          _viaReplyPathMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_viaReplyPathMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('server_time_ms')) {
+      context.handle(
+        _serverTimeMsMeta,
+        serverTimeMs.isAcceptableOrUnknown(
+          data['server_time_ms']!,
+          _serverTimeMsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('answered_at')) {
+      context.handle(
+        _answeredAtMeta,
+        answeredAt.isAcceptableOrUnknown(data['answered_at']!, _answeredAtMeta),
+      );
+    }
+    if (data.containsKey('picked_up_at')) {
+      context.handle(
+        _pickedUpAtMeta,
+        pickedUpAt.isAcceptableOrUnknown(
+          data['picked_up_at']!,
+          _pickedUpAtMeta,
+        ),
+      );
+    }
+    if (data.containsKey('picked_up_bounded')) {
+      context.handle(
+        _pickedUpBoundedMeta,
+        pickedUpBounded.isAcceptableOrUnknown(
+          data['picked_up_bounded']!,
+          _pickedUpBoundedMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+    {conversationId, messageId, attemptId, way},
+  ];
+  @override
+  MessageWayRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MessageWayRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      conversationId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}conversation_id'],
+      )!,
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      )!,
+      attemptId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}attempt_id'],
+      )!,
+      way: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}way'],
+      )!,
+      handedOverAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}handed_over_at'],
+      )!,
+      entryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}entry_id'],
+      ),
+      stationIds: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}station_ids'],
+      )!,
+      mailboxId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mailbox_id'],
+      )!,
+      hostId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}host_id'],
+      ),
+      endsAtHost: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}ends_at_host'],
+      ),
+      asksReceipt: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}asks_receipt'],
+      )!,
+      viaReplyPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}via_reply_path'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}status'],
+      ),
+      serverTimeMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}server_time_ms'],
+      ),
+      answeredAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}answered_at'],
+      ),
+      pickedUpAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}picked_up_at'],
+      ),
+      pickedUpBounded: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}picked_up_bounded'],
+      ),
+    );
+  }
+
+  @override
+  $MessageWaysTable createAlias(String alias) {
+    return $MessageWaysTable(attachedDatabase, alias);
+  }
+}
+
+class MessageWayRow extends DataClass implements Insertable<MessageWayRow> {
+  final int id;
+  final String conversationId;
+  final String messageId;
+  final String attemptId;
+  final int way;
+  final int handedOverAt;
+  final String? entryId;
+  final String stationIds;
+  final String mailboxId;
+  final String? hostId;
+  final bool? endsAtHost;
+  final bool asksReceipt;
+  final bool viaReplyPath;
+  final int? status;
+  final int? serverTimeMs;
+  final int? answeredAt;
+  final int? pickedUpAt;
+  final bool? pickedUpBounded;
+  const MessageWayRow({
+    required this.id,
+    required this.conversationId,
+    required this.messageId,
+    required this.attemptId,
+    required this.way,
+    required this.handedOverAt,
+    this.entryId,
+    required this.stationIds,
+    required this.mailboxId,
+    this.hostId,
+    this.endsAtHost,
+    required this.asksReceipt,
+    required this.viaReplyPath,
+    this.status,
+    this.serverTimeMs,
+    this.answeredAt,
+    this.pickedUpAt,
+    this.pickedUpBounded,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['conversation_id'] = Variable<String>(conversationId);
+    map['message_id'] = Variable<String>(messageId);
+    map['attempt_id'] = Variable<String>(attemptId);
+    map['way'] = Variable<int>(way);
+    map['handed_over_at'] = Variable<int>(handedOverAt);
+    if (!nullToAbsent || entryId != null) {
+      map['entry_id'] = Variable<String>(entryId);
+    }
+    map['station_ids'] = Variable<String>(stationIds);
+    map['mailbox_id'] = Variable<String>(mailboxId);
+    if (!nullToAbsent || hostId != null) {
+      map['host_id'] = Variable<String>(hostId);
+    }
+    if (!nullToAbsent || endsAtHost != null) {
+      map['ends_at_host'] = Variable<bool>(endsAtHost);
+    }
+    map['asks_receipt'] = Variable<bool>(asksReceipt);
+    map['via_reply_path'] = Variable<bool>(viaReplyPath);
+    if (!nullToAbsent || status != null) {
+      map['status'] = Variable<int>(status);
+    }
+    if (!nullToAbsent || serverTimeMs != null) {
+      map['server_time_ms'] = Variable<int>(serverTimeMs);
+    }
+    if (!nullToAbsent || answeredAt != null) {
+      map['answered_at'] = Variable<int>(answeredAt);
+    }
+    if (!nullToAbsent || pickedUpAt != null) {
+      map['picked_up_at'] = Variable<int>(pickedUpAt);
+    }
+    if (!nullToAbsent || pickedUpBounded != null) {
+      map['picked_up_bounded'] = Variable<bool>(pickedUpBounded);
+    }
+    return map;
+  }
+
+  MessageWaysCompanion toCompanion(bool nullToAbsent) {
+    return MessageWaysCompanion(
+      id: Value(id),
+      conversationId: Value(conversationId),
+      messageId: Value(messageId),
+      attemptId: Value(attemptId),
+      way: Value(way),
+      handedOverAt: Value(handedOverAt),
+      entryId: entryId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(entryId),
+      stationIds: Value(stationIds),
+      mailboxId: Value(mailboxId),
+      hostId: hostId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(hostId),
+      endsAtHost: endsAtHost == null && nullToAbsent
+          ? const Value.absent()
+          : Value(endsAtHost),
+      asksReceipt: Value(asksReceipt),
+      viaReplyPath: Value(viaReplyPath),
+      status: status == null && nullToAbsent
+          ? const Value.absent()
+          : Value(status),
+      serverTimeMs: serverTimeMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(serverTimeMs),
+      answeredAt: answeredAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(answeredAt),
+      pickedUpAt: pickedUpAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(pickedUpAt),
+      pickedUpBounded: pickedUpBounded == null && nullToAbsent
+          ? const Value.absent()
+          : Value(pickedUpBounded),
+    );
+  }
+
+  factory MessageWayRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MessageWayRow(
+      id: serializer.fromJson<int>(json['id']),
+      conversationId: serializer.fromJson<String>(json['conversationId']),
+      messageId: serializer.fromJson<String>(json['messageId']),
+      attemptId: serializer.fromJson<String>(json['attemptId']),
+      way: serializer.fromJson<int>(json['way']),
+      handedOverAt: serializer.fromJson<int>(json['handedOverAt']),
+      entryId: serializer.fromJson<String?>(json['entryId']),
+      stationIds: serializer.fromJson<String>(json['stationIds']),
+      mailboxId: serializer.fromJson<String>(json['mailboxId']),
+      hostId: serializer.fromJson<String?>(json['hostId']),
+      endsAtHost: serializer.fromJson<bool?>(json['endsAtHost']),
+      asksReceipt: serializer.fromJson<bool>(json['asksReceipt']),
+      viaReplyPath: serializer.fromJson<bool>(json['viaReplyPath']),
+      status: serializer.fromJson<int?>(json['status']),
+      serverTimeMs: serializer.fromJson<int?>(json['serverTimeMs']),
+      answeredAt: serializer.fromJson<int?>(json['answeredAt']),
+      pickedUpAt: serializer.fromJson<int?>(json['pickedUpAt']),
+      pickedUpBounded: serializer.fromJson<bool?>(json['pickedUpBounded']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'conversationId': serializer.toJson<String>(conversationId),
+      'messageId': serializer.toJson<String>(messageId),
+      'attemptId': serializer.toJson<String>(attemptId),
+      'way': serializer.toJson<int>(way),
+      'handedOverAt': serializer.toJson<int>(handedOverAt),
+      'entryId': serializer.toJson<String?>(entryId),
+      'stationIds': serializer.toJson<String>(stationIds),
+      'mailboxId': serializer.toJson<String>(mailboxId),
+      'hostId': serializer.toJson<String?>(hostId),
+      'endsAtHost': serializer.toJson<bool?>(endsAtHost),
+      'asksReceipt': serializer.toJson<bool>(asksReceipt),
+      'viaReplyPath': serializer.toJson<bool>(viaReplyPath),
+      'status': serializer.toJson<int?>(status),
+      'serverTimeMs': serializer.toJson<int?>(serverTimeMs),
+      'answeredAt': serializer.toJson<int?>(answeredAt),
+      'pickedUpAt': serializer.toJson<int?>(pickedUpAt),
+      'pickedUpBounded': serializer.toJson<bool?>(pickedUpBounded),
+    };
+  }
+
+  MessageWayRow copyWith({
+    int? id,
+    String? conversationId,
+    String? messageId,
+    String? attemptId,
+    int? way,
+    int? handedOverAt,
+    Value<String?> entryId = const Value.absent(),
+    String? stationIds,
+    String? mailboxId,
+    Value<String?> hostId = const Value.absent(),
+    Value<bool?> endsAtHost = const Value.absent(),
+    bool? asksReceipt,
+    bool? viaReplyPath,
+    Value<int?> status = const Value.absent(),
+    Value<int?> serverTimeMs = const Value.absent(),
+    Value<int?> answeredAt = const Value.absent(),
+    Value<int?> pickedUpAt = const Value.absent(),
+    Value<bool?> pickedUpBounded = const Value.absent(),
+  }) => MessageWayRow(
+    id: id ?? this.id,
+    conversationId: conversationId ?? this.conversationId,
+    messageId: messageId ?? this.messageId,
+    attemptId: attemptId ?? this.attemptId,
+    way: way ?? this.way,
+    handedOverAt: handedOverAt ?? this.handedOverAt,
+    entryId: entryId.present ? entryId.value : this.entryId,
+    stationIds: stationIds ?? this.stationIds,
+    mailboxId: mailboxId ?? this.mailboxId,
+    hostId: hostId.present ? hostId.value : this.hostId,
+    endsAtHost: endsAtHost.present ? endsAtHost.value : this.endsAtHost,
+    asksReceipt: asksReceipt ?? this.asksReceipt,
+    viaReplyPath: viaReplyPath ?? this.viaReplyPath,
+    status: status.present ? status.value : this.status,
+    serverTimeMs: serverTimeMs.present ? serverTimeMs.value : this.serverTimeMs,
+    answeredAt: answeredAt.present ? answeredAt.value : this.answeredAt,
+    pickedUpAt: pickedUpAt.present ? pickedUpAt.value : this.pickedUpAt,
+    pickedUpBounded: pickedUpBounded.present
+        ? pickedUpBounded.value
+        : this.pickedUpBounded,
+  );
+  MessageWayRow copyWithCompanion(MessageWaysCompanion data) {
+    return MessageWayRow(
+      id: data.id.present ? data.id.value : this.id,
+      conversationId: data.conversationId.present
+          ? data.conversationId.value
+          : this.conversationId,
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      attemptId: data.attemptId.present ? data.attemptId.value : this.attemptId,
+      way: data.way.present ? data.way.value : this.way,
+      handedOverAt: data.handedOverAt.present
+          ? data.handedOverAt.value
+          : this.handedOverAt,
+      entryId: data.entryId.present ? data.entryId.value : this.entryId,
+      stationIds: data.stationIds.present
+          ? data.stationIds.value
+          : this.stationIds,
+      mailboxId: data.mailboxId.present ? data.mailboxId.value : this.mailboxId,
+      hostId: data.hostId.present ? data.hostId.value : this.hostId,
+      endsAtHost: data.endsAtHost.present
+          ? data.endsAtHost.value
+          : this.endsAtHost,
+      asksReceipt: data.asksReceipt.present
+          ? data.asksReceipt.value
+          : this.asksReceipt,
+      viaReplyPath: data.viaReplyPath.present
+          ? data.viaReplyPath.value
+          : this.viaReplyPath,
+      status: data.status.present ? data.status.value : this.status,
+      serverTimeMs: data.serverTimeMs.present
+          ? data.serverTimeMs.value
+          : this.serverTimeMs,
+      answeredAt: data.answeredAt.present
+          ? data.answeredAt.value
+          : this.answeredAt,
+      pickedUpAt: data.pickedUpAt.present
+          ? data.pickedUpAt.value
+          : this.pickedUpAt,
+      pickedUpBounded: data.pickedUpBounded.present
+          ? data.pickedUpBounded.value
+          : this.pickedUpBounded,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MessageWayRow(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('messageId: $messageId, ')
+          ..write('attemptId: $attemptId, ')
+          ..write('way: $way, ')
+          ..write('handedOverAt: $handedOverAt, ')
+          ..write('entryId: $entryId, ')
+          ..write('stationIds: $stationIds, ')
+          ..write('mailboxId: $mailboxId, ')
+          ..write('hostId: $hostId, ')
+          ..write('endsAtHost: $endsAtHost, ')
+          ..write('asksReceipt: $asksReceipt, ')
+          ..write('viaReplyPath: $viaReplyPath, ')
+          ..write('status: $status, ')
+          ..write('serverTimeMs: $serverTimeMs, ')
+          ..write('answeredAt: $answeredAt, ')
+          ..write('pickedUpAt: $pickedUpAt, ')
+          ..write('pickedUpBounded: $pickedUpBounded')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    conversationId,
+    messageId,
+    attemptId,
+    way,
+    handedOverAt,
+    entryId,
+    stationIds,
+    mailboxId,
+    hostId,
+    endsAtHost,
+    asksReceipt,
+    viaReplyPath,
+    status,
+    serverTimeMs,
+    answeredAt,
+    pickedUpAt,
+    pickedUpBounded,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MessageWayRow &&
+          other.id == this.id &&
+          other.conversationId == this.conversationId &&
+          other.messageId == this.messageId &&
+          other.attemptId == this.attemptId &&
+          other.way == this.way &&
+          other.handedOverAt == this.handedOverAt &&
+          other.entryId == this.entryId &&
+          other.stationIds == this.stationIds &&
+          other.mailboxId == this.mailboxId &&
+          other.hostId == this.hostId &&
+          other.endsAtHost == this.endsAtHost &&
+          other.asksReceipt == this.asksReceipt &&
+          other.viaReplyPath == this.viaReplyPath &&
+          other.status == this.status &&
+          other.serverTimeMs == this.serverTimeMs &&
+          other.answeredAt == this.answeredAt &&
+          other.pickedUpAt == this.pickedUpAt &&
+          other.pickedUpBounded == this.pickedUpBounded);
+}
+
+class MessageWaysCompanion extends UpdateCompanion<MessageWayRow> {
+  final Value<int> id;
+  final Value<String> conversationId;
+  final Value<String> messageId;
+  final Value<String> attemptId;
+  final Value<int> way;
+  final Value<int> handedOverAt;
+  final Value<String?> entryId;
+  final Value<String> stationIds;
+  final Value<String> mailboxId;
+  final Value<String?> hostId;
+  final Value<bool?> endsAtHost;
+  final Value<bool> asksReceipt;
+  final Value<bool> viaReplyPath;
+  final Value<int?> status;
+  final Value<int?> serverTimeMs;
+  final Value<int?> answeredAt;
+  final Value<int?> pickedUpAt;
+  final Value<bool?> pickedUpBounded;
+  const MessageWaysCompanion({
+    this.id = const Value.absent(),
+    this.conversationId = const Value.absent(),
+    this.messageId = const Value.absent(),
+    this.attemptId = const Value.absent(),
+    this.way = const Value.absent(),
+    this.handedOverAt = const Value.absent(),
+    this.entryId = const Value.absent(),
+    this.stationIds = const Value.absent(),
+    this.mailboxId = const Value.absent(),
+    this.hostId = const Value.absent(),
+    this.endsAtHost = const Value.absent(),
+    this.asksReceipt = const Value.absent(),
+    this.viaReplyPath = const Value.absent(),
+    this.status = const Value.absent(),
+    this.serverTimeMs = const Value.absent(),
+    this.answeredAt = const Value.absent(),
+    this.pickedUpAt = const Value.absent(),
+    this.pickedUpBounded = const Value.absent(),
+  });
+  MessageWaysCompanion.insert({
+    this.id = const Value.absent(),
+    required String conversationId,
+    required String messageId,
+    required String attemptId,
+    required int way,
+    required int handedOverAt,
+    this.entryId = const Value.absent(),
+    required String stationIds,
+    required String mailboxId,
+    this.hostId = const Value.absent(),
+    this.endsAtHost = const Value.absent(),
+    required bool asksReceipt,
+    required bool viaReplyPath,
+    this.status = const Value.absent(),
+    this.serverTimeMs = const Value.absent(),
+    this.answeredAt = const Value.absent(),
+    this.pickedUpAt = const Value.absent(),
+    this.pickedUpBounded = const Value.absent(),
+  }) : conversationId = Value(conversationId),
+       messageId = Value(messageId),
+       attemptId = Value(attemptId),
+       way = Value(way),
+       handedOverAt = Value(handedOverAt),
+       stationIds = Value(stationIds),
+       mailboxId = Value(mailboxId),
+       asksReceipt = Value(asksReceipt),
+       viaReplyPath = Value(viaReplyPath);
+  static Insertable<MessageWayRow> custom({
+    Expression<int>? id,
+    Expression<String>? conversationId,
+    Expression<String>? messageId,
+    Expression<String>? attemptId,
+    Expression<int>? way,
+    Expression<int>? handedOverAt,
+    Expression<String>? entryId,
+    Expression<String>? stationIds,
+    Expression<String>? mailboxId,
+    Expression<String>? hostId,
+    Expression<bool>? endsAtHost,
+    Expression<bool>? asksReceipt,
+    Expression<bool>? viaReplyPath,
+    Expression<int>? status,
+    Expression<int>? serverTimeMs,
+    Expression<int>? answeredAt,
+    Expression<int>? pickedUpAt,
+    Expression<bool>? pickedUpBounded,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (messageId != null) 'message_id': messageId,
+      if (attemptId != null) 'attempt_id': attemptId,
+      if (way != null) 'way': way,
+      if (handedOverAt != null) 'handed_over_at': handedOverAt,
+      if (entryId != null) 'entry_id': entryId,
+      if (stationIds != null) 'station_ids': stationIds,
+      if (mailboxId != null) 'mailbox_id': mailboxId,
+      if (hostId != null) 'host_id': hostId,
+      if (endsAtHost != null) 'ends_at_host': endsAtHost,
+      if (asksReceipt != null) 'asks_receipt': asksReceipt,
+      if (viaReplyPath != null) 'via_reply_path': viaReplyPath,
+      if (status != null) 'status': status,
+      if (serverTimeMs != null) 'server_time_ms': serverTimeMs,
+      if (answeredAt != null) 'answered_at': answeredAt,
+      if (pickedUpAt != null) 'picked_up_at': pickedUpAt,
+      if (pickedUpBounded != null) 'picked_up_bounded': pickedUpBounded,
+    });
+  }
+
+  MessageWaysCompanion copyWith({
+    Value<int>? id,
+    Value<String>? conversationId,
+    Value<String>? messageId,
+    Value<String>? attemptId,
+    Value<int>? way,
+    Value<int>? handedOverAt,
+    Value<String?>? entryId,
+    Value<String>? stationIds,
+    Value<String>? mailboxId,
+    Value<String?>? hostId,
+    Value<bool?>? endsAtHost,
+    Value<bool>? asksReceipt,
+    Value<bool>? viaReplyPath,
+    Value<int?>? status,
+    Value<int?>? serverTimeMs,
+    Value<int?>? answeredAt,
+    Value<int?>? pickedUpAt,
+    Value<bool?>? pickedUpBounded,
+  }) {
+    return MessageWaysCompanion(
+      id: id ?? this.id,
+      conversationId: conversationId ?? this.conversationId,
+      messageId: messageId ?? this.messageId,
+      attemptId: attemptId ?? this.attemptId,
+      way: way ?? this.way,
+      handedOverAt: handedOverAt ?? this.handedOverAt,
+      entryId: entryId ?? this.entryId,
+      stationIds: stationIds ?? this.stationIds,
+      mailboxId: mailboxId ?? this.mailboxId,
+      hostId: hostId ?? this.hostId,
+      endsAtHost: endsAtHost ?? this.endsAtHost,
+      asksReceipt: asksReceipt ?? this.asksReceipt,
+      viaReplyPath: viaReplyPath ?? this.viaReplyPath,
+      status: status ?? this.status,
+      serverTimeMs: serverTimeMs ?? this.serverTimeMs,
+      answeredAt: answeredAt ?? this.answeredAt,
+      pickedUpAt: pickedUpAt ?? this.pickedUpAt,
+      pickedUpBounded: pickedUpBounded ?? this.pickedUpBounded,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (conversationId.present) {
+      map['conversation_id'] = Variable<String>(conversationId.value);
+    }
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (attemptId.present) {
+      map['attempt_id'] = Variable<String>(attemptId.value);
+    }
+    if (way.present) {
+      map['way'] = Variable<int>(way.value);
+    }
+    if (handedOverAt.present) {
+      map['handed_over_at'] = Variable<int>(handedOverAt.value);
+    }
+    if (entryId.present) {
+      map['entry_id'] = Variable<String>(entryId.value);
+    }
+    if (stationIds.present) {
+      map['station_ids'] = Variable<String>(stationIds.value);
+    }
+    if (mailboxId.present) {
+      map['mailbox_id'] = Variable<String>(mailboxId.value);
+    }
+    if (hostId.present) {
+      map['host_id'] = Variable<String>(hostId.value);
+    }
+    if (endsAtHost.present) {
+      map['ends_at_host'] = Variable<bool>(endsAtHost.value);
+    }
+    if (asksReceipt.present) {
+      map['asks_receipt'] = Variable<bool>(asksReceipt.value);
+    }
+    if (viaReplyPath.present) {
+      map['via_reply_path'] = Variable<bool>(viaReplyPath.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<int>(status.value);
+    }
+    if (serverTimeMs.present) {
+      map['server_time_ms'] = Variable<int>(serverTimeMs.value);
+    }
+    if (answeredAt.present) {
+      map['answered_at'] = Variable<int>(answeredAt.value);
+    }
+    if (pickedUpAt.present) {
+      map['picked_up_at'] = Variable<int>(pickedUpAt.value);
+    }
+    if (pickedUpBounded.present) {
+      map['picked_up_bounded'] = Variable<bool>(pickedUpBounded.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MessageWaysCompanion(')
+          ..write('id: $id, ')
+          ..write('conversationId: $conversationId, ')
+          ..write('messageId: $messageId, ')
+          ..write('attemptId: $attemptId, ')
+          ..write('way: $way, ')
+          ..write('handedOverAt: $handedOverAt, ')
+          ..write('entryId: $entryId, ')
+          ..write('stationIds: $stationIds, ')
+          ..write('mailboxId: $mailboxId, ')
+          ..write('hostId: $hostId, ')
+          ..write('endsAtHost: $endsAtHost, ')
+          ..write('asksReceipt: $asksReceipt, ')
+          ..write('viaReplyPath: $viaReplyPath, ')
+          ..write('status: $status, ')
+          ..write('serverTimeMs: $serverTimeMs, ')
+          ..write('answeredAt: $answeredAt, ')
+          ..write('pickedUpAt: $pickedUpAt, ')
+          ..write('pickedUpBounded: $pickedUpBounded')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -10889,6 +11935,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $StoredPiecesTable storedPieces = $StoredPiecesTable(this);
   late final $ChainCountersTable chainCounters = $ChainCountersTable(this);
   late final $ReactionsTable reactions = $ReactionsTable(this);
+  late final $MessageWaysTable messageWays = $MessageWaysTable(this);
   late final Index idxMessagesConvMessageId = Index(
     'idx_messages_conv_message_id',
     'CREATE UNIQUE INDEX idx_messages_conv_message_id ON messages (conversation_id, message_id)',
@@ -10932,6 +11979,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     storedPieces,
     chainCounters,
     reactions,
+    messageWays,
     idxMessagesConvMessageId,
     idxMessagesConversationId,
     idxMessagesStatus,
@@ -17348,6 +18396,467 @@ typedef $$ReactionsTableProcessedTableManager =
       ReactionRow,
       PrefetchHooks Function()
     >;
+typedef $$MessageWaysTableCreateCompanionBuilder =
+    MessageWaysCompanion Function({
+      Value<int> id,
+      required String conversationId,
+      required String messageId,
+      required String attemptId,
+      required int way,
+      required int handedOverAt,
+      Value<String?> entryId,
+      required String stationIds,
+      required String mailboxId,
+      Value<String?> hostId,
+      Value<bool?> endsAtHost,
+      required bool asksReceipt,
+      required bool viaReplyPath,
+      Value<int?> status,
+      Value<int?> serverTimeMs,
+      Value<int?> answeredAt,
+      Value<int?> pickedUpAt,
+      Value<bool?> pickedUpBounded,
+    });
+typedef $$MessageWaysTableUpdateCompanionBuilder =
+    MessageWaysCompanion Function({
+      Value<int> id,
+      Value<String> conversationId,
+      Value<String> messageId,
+      Value<String> attemptId,
+      Value<int> way,
+      Value<int> handedOverAt,
+      Value<String?> entryId,
+      Value<String> stationIds,
+      Value<String> mailboxId,
+      Value<String?> hostId,
+      Value<bool?> endsAtHost,
+      Value<bool> asksReceipt,
+      Value<bool> viaReplyPath,
+      Value<int?> status,
+      Value<int?> serverTimeMs,
+      Value<int?> answeredAt,
+      Value<int?> pickedUpAt,
+      Value<bool?> pickedUpBounded,
+    });
+
+class $$MessageWaysTableFilterComposer
+    extends Composer<_$AppDatabase, $MessageWaysTable> {
+  $$MessageWaysTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get attemptId => $composableBuilder(
+    column: $table.attemptId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get way => $composableBuilder(
+    column: $table.way,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get handedOverAt => $composableBuilder(
+    column: $table.handedOverAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get entryId => $composableBuilder(
+    column: $table.entryId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get stationIds => $composableBuilder(
+    column: $table.stationIds,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mailboxId => $composableBuilder(
+    column: $table.mailboxId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get hostId => $composableBuilder(
+    column: $table.hostId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get endsAtHost => $composableBuilder(
+    column: $table.endsAtHost,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get asksReceipt => $composableBuilder(
+    column: $table.asksReceipt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get viaReplyPath => $composableBuilder(
+    column: $table.viaReplyPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get serverTimeMs => $composableBuilder(
+    column: $table.serverTimeMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get answeredAt => $composableBuilder(
+    column: $table.answeredAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get pickedUpAt => $composableBuilder(
+    column: $table.pickedUpAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get pickedUpBounded => $composableBuilder(
+    column: $table.pickedUpBounded,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$MessageWaysTableOrderingComposer
+    extends Composer<_$AppDatabase, $MessageWaysTable> {
+  $$MessageWaysTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get attemptId => $composableBuilder(
+    column: $table.attemptId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get way => $composableBuilder(
+    column: $table.way,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get handedOverAt => $composableBuilder(
+    column: $table.handedOverAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get entryId => $composableBuilder(
+    column: $table.entryId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get stationIds => $composableBuilder(
+    column: $table.stationIds,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mailboxId => $composableBuilder(
+    column: $table.mailboxId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get hostId => $composableBuilder(
+    column: $table.hostId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get endsAtHost => $composableBuilder(
+    column: $table.endsAtHost,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get asksReceipt => $composableBuilder(
+    column: $table.asksReceipt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get viaReplyPath => $composableBuilder(
+    column: $table.viaReplyPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get serverTimeMs => $composableBuilder(
+    column: $table.serverTimeMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get answeredAt => $composableBuilder(
+    column: $table.answeredAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get pickedUpAt => $composableBuilder(
+    column: $table.pickedUpAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get pickedUpBounded => $composableBuilder(
+    column: $table.pickedUpBounded,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MessageWaysTableAnnotationComposer
+    extends Composer<_$AppDatabase, $MessageWaysTable> {
+  $$MessageWaysTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get conversationId => $composableBuilder(
+    column: $table.conversationId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get messageId =>
+      $composableBuilder(column: $table.messageId, builder: (column) => column);
+
+  GeneratedColumn<String> get attemptId =>
+      $composableBuilder(column: $table.attemptId, builder: (column) => column);
+
+  GeneratedColumn<int> get way =>
+      $composableBuilder(column: $table.way, builder: (column) => column);
+
+  GeneratedColumn<int> get handedOverAt => $composableBuilder(
+    column: $table.handedOverAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get entryId =>
+      $composableBuilder(column: $table.entryId, builder: (column) => column);
+
+  GeneratedColumn<String> get stationIds => $composableBuilder(
+    column: $table.stationIds,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get mailboxId =>
+      $composableBuilder(column: $table.mailboxId, builder: (column) => column);
+
+  GeneratedColumn<String> get hostId =>
+      $composableBuilder(column: $table.hostId, builder: (column) => column);
+
+  GeneratedColumn<bool> get endsAtHost => $composableBuilder(
+    column: $table.endsAtHost,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get asksReceipt => $composableBuilder(
+    column: $table.asksReceipt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get viaReplyPath => $composableBuilder(
+    column: $table.viaReplyPath,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get serverTimeMs => $composableBuilder(
+    column: $table.serverTimeMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get answeredAt => $composableBuilder(
+    column: $table.answeredAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get pickedUpAt => $composableBuilder(
+    column: $table.pickedUpAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get pickedUpBounded => $composableBuilder(
+    column: $table.pickedUpBounded,
+    builder: (column) => column,
+  );
+}
+
+class $$MessageWaysTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $MessageWaysTable,
+          MessageWayRow,
+          $$MessageWaysTableFilterComposer,
+          $$MessageWaysTableOrderingComposer,
+          $$MessageWaysTableAnnotationComposer,
+          $$MessageWaysTableCreateCompanionBuilder,
+          $$MessageWaysTableUpdateCompanionBuilder,
+          (
+            MessageWayRow,
+            BaseReferences<_$AppDatabase, $MessageWaysTable, MessageWayRow>,
+          ),
+          MessageWayRow,
+          PrefetchHooks Function()
+        > {
+  $$MessageWaysTableTableManager(_$AppDatabase db, $MessageWaysTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MessageWaysTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MessageWaysTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MessageWaysTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> conversationId = const Value.absent(),
+                Value<String> messageId = const Value.absent(),
+                Value<String> attemptId = const Value.absent(),
+                Value<int> way = const Value.absent(),
+                Value<int> handedOverAt = const Value.absent(),
+                Value<String?> entryId = const Value.absent(),
+                Value<String> stationIds = const Value.absent(),
+                Value<String> mailboxId = const Value.absent(),
+                Value<String?> hostId = const Value.absent(),
+                Value<bool?> endsAtHost = const Value.absent(),
+                Value<bool> asksReceipt = const Value.absent(),
+                Value<bool> viaReplyPath = const Value.absent(),
+                Value<int?> status = const Value.absent(),
+                Value<int?> serverTimeMs = const Value.absent(),
+                Value<int?> answeredAt = const Value.absent(),
+                Value<int?> pickedUpAt = const Value.absent(),
+                Value<bool?> pickedUpBounded = const Value.absent(),
+              }) => MessageWaysCompanion(
+                id: id,
+                conversationId: conversationId,
+                messageId: messageId,
+                attemptId: attemptId,
+                way: way,
+                handedOverAt: handedOverAt,
+                entryId: entryId,
+                stationIds: stationIds,
+                mailboxId: mailboxId,
+                hostId: hostId,
+                endsAtHost: endsAtHost,
+                asksReceipt: asksReceipt,
+                viaReplyPath: viaReplyPath,
+                status: status,
+                serverTimeMs: serverTimeMs,
+                answeredAt: answeredAt,
+                pickedUpAt: pickedUpAt,
+                pickedUpBounded: pickedUpBounded,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String conversationId,
+                required String messageId,
+                required String attemptId,
+                required int way,
+                required int handedOverAt,
+                Value<String?> entryId = const Value.absent(),
+                required String stationIds,
+                required String mailboxId,
+                Value<String?> hostId = const Value.absent(),
+                Value<bool?> endsAtHost = const Value.absent(),
+                required bool asksReceipt,
+                required bool viaReplyPath,
+                Value<int?> status = const Value.absent(),
+                Value<int?> serverTimeMs = const Value.absent(),
+                Value<int?> answeredAt = const Value.absent(),
+                Value<int?> pickedUpAt = const Value.absent(),
+                Value<bool?> pickedUpBounded = const Value.absent(),
+              }) => MessageWaysCompanion.insert(
+                id: id,
+                conversationId: conversationId,
+                messageId: messageId,
+                attemptId: attemptId,
+                way: way,
+                handedOverAt: handedOverAt,
+                entryId: entryId,
+                stationIds: stationIds,
+                mailboxId: mailboxId,
+                hostId: hostId,
+                endsAtHost: endsAtHost,
+                asksReceipt: asksReceipt,
+                viaReplyPath: viaReplyPath,
+                status: status,
+                serverTimeMs: serverTimeMs,
+                answeredAt: answeredAt,
+                pickedUpAt: pickedUpAt,
+                pickedUpBounded: pickedUpBounded,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$MessageWaysTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $MessageWaysTable,
+      MessageWayRow,
+      $$MessageWaysTableFilterComposer,
+      $$MessageWaysTableOrderingComposer,
+      $$MessageWaysTableAnnotationComposer,
+      $$MessageWaysTableCreateCompanionBuilder,
+      $$MessageWaysTableUpdateCompanionBuilder,
+      (
+        MessageWayRow,
+        BaseReferences<_$AppDatabase, $MessageWaysTable, MessageWayRow>,
+      ),
+      MessageWayRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -17396,4 +18905,6 @@ class $AppDatabaseManager {
       $$ChainCountersTableTableManager(_db, _db.chainCounters);
   $$ReactionsTableTableManager get reactions =>
       $$ReactionsTableTableManager(_db, _db.reactions);
+  $$MessageWaysTableTableManager get messageWays =>
+      $$MessageWaysTableTableManager(_db, _db.messageWays);
 }

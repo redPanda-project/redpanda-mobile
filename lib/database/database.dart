@@ -432,6 +432,37 @@ class MessageReceipts extends Table {
   Set<Column> get primaryKey => {conversationId, messageId, memberId};
 }
 
+/// The ways of the own 1:1 messages, one row per attempt and way, in the order
+/// they were stored. See `MessageWayRepository`.
+@DataClassName('MessageWayRow')
+class MessageWays extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get conversationId => text()();
+  TextColumn get messageId => text()(); // `Messages.messageId`
+  TextColumn get attemptId => text()();
+  IntColumn get way => integer()(); // number of the copy
+  // Milliseconds since the epoch, as all times here.
+  IntColumn get handedOverAt => integer()();
+  TextColumn get entryId => text().nullable()();
+  TextColumn get stationIds => text()(); // comma separated
+  TextColumn get mailboxId => text()();
+  TextColumn get hostId => text().nullable()();
+  BoolColumn get endsAtHost => boolean().nullable()();
+  BoolColumn get asksReceipt => boolean()();
+  BoolColumn get viaReplyPath => boolean()();
+  IntColumn get status => integer().nullable()(); // of the receipt
+  IntColumn get serverTimeMs => integer().nullable()(); // by the node
+  // When the receipt was read or given up; with no [status]: no receipt.
+  IntColumn get answeredAt => integer().nullable()();
+  IntColumn get pickedUpAt => integer().nullable()();
+  BoolColumn get pickedUpBounded => boolean().nullable()();
+
+  @override
+  List<Set<Column>> get uniqueKeys => [
+    {conversationId, messageId, attemptId, way},
+  ];
+}
+
 // What bounds the resends of a chat, per member.
 @DataClassName('ChainCounterRow')
 class ChainCounters extends Table {
@@ -558,6 +589,7 @@ class OutboundHandles extends Table {
     StoredPieces,
     ChainCounters,
     Reactions,
+    MessageWays,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -569,7 +601,7 @@ class AppDatabase extends _$AppDatabase {
   /// The schema every migration path has to arrive at. A constant so tests
   /// can enumerate the historic versions (`2 .. currentSchemaVersion - 1`)
   /// without an instance (T124).
-  static const int currentSchemaVersion = 32;
+  static const int currentSchemaVersion = 33;
 
   @override
   int get schemaVersion => currentSchemaVersion;
@@ -944,6 +976,9 @@ class AppDatabase extends _$AppDatabase {
               await m.addColumn(messages, column);
             }
           }
+        }
+        if (from < 33 && to >= 33) {
+          await m.createTable(messageWays);
         }
       }),
     );

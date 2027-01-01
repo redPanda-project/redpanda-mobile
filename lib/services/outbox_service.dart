@@ -9,6 +9,7 @@ import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/resend_plan.dart' as resend;
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/repositories/message_way_repository.dart';
 import 'package:redpanda/repositories/picture_repository.dart';
 import 'package:redpanda/repositories/reaction_repository.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -251,14 +252,16 @@ class OutboxService {
       _started = true;
       _recoveryDue = _passFuture == null;
     }
-    _timer ??= Timer.periodic(
-      checkInterval,
-      (_) => unawaited(
+    final ways = MessageWayRepository(_messages.database);
+    unawaited(ways.purgeIfDue(_messages.now()));
+    _timer ??= Timer.periodic(checkInterval, (_) {
+      unawaited(ways.purgeIfDue(_messages.now()));
+      unawaited(
         runPass().catchError(
           (Object e) => debugPrint('OutboxService: retry pass failed: $e'),
         ),
-      ),
-    );
+      );
+    });
     // T27: on (re)connect, re-send pending messages immediately instead of
     // waiting out their backoff window — a message that failed because the
     // device was offline is deliverable the moment the connection is back

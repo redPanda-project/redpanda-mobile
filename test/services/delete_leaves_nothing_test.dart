@@ -43,6 +43,7 @@ void main() {
     'contact_signs': '1:1 chats only',
     'pictures': '1:1 chats only',
     'picture_pieces': '1:1 chats only',
+    'message_ways': '1:1 chats only',
   };
   const chatColumns = ['conversation_id', 'channel_id', 'uuid'];
   const groupColumns = ['group_id', 'conversation_id', 'channel_id'];

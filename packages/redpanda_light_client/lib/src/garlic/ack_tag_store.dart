@@ -1,3 +1,5 @@
+import 'package:redpanda_light_client/src/client/attempt_ways.dart';
+
 /// In-memory lookup of outstanding R-ACK session tags (Frontend MS06).
 ///
 /// Maps a 16-byte ack session tag (lowercase hex) to the message that
@@ -26,6 +28,7 @@ class AckTagStore {
     String? memberIdHex,
     bool isRotation = false,
     String? targetOhIdHex,
+    WayRef? way,
   }) {
     _entries[tagHex] = AckTagEntry(
       channelId: channelId,
@@ -35,6 +38,7 @@ class AckTagStore {
       memberIdHex: memberIdHex,
       isRotation: isRotation,
       targetOhIdHex: targetOhIdHex,
+      way: way,
     );
   }
 
@@ -93,6 +97,9 @@ class AckTagEntry {
   /// T234: the mailbox (hex) the message was deposited for, if recorded.
   final String? targetOhIdHex;
 
+  /// The way whose result the app is told; null if none is kept.
+  final WayRef? way;
+
   const AckTagEntry({
     required this.channelId,
     required this.messageIdHex,
@@ -101,5 +108,6 @@ class AckTagEntry {
     this.memberIdHex,
     this.isRotation = false,
     this.targetOhIdHex,
+    this.way,
   });
 }
