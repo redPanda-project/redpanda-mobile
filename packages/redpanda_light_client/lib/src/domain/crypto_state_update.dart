@@ -59,6 +59,10 @@ class PolicyStoreRequest extends StateUpdate {
   final Uint8List? replaces;
 
   const PolicyStoreRequest({required this.signedPolicy, this.replaces});
+
+  @override
+  // The policy belongs to no chat.
+  String? get batchChannelId => null;
 }
 
 /// Identities whose stored state changed.
@@ -69,6 +73,10 @@ class BundleCacheUpdate extends StateUpdate {
   final List<Uint8List> removed;
 
   const BundleCacheUpdate({this.upserts = const [], this.removed = const []});
+
+  @override
+  // Identities are not kept per chat.
+  String? get batchChannelId => null;
 }
 
 /// The crypto policy in effect, published once it is known and on every change.
@@ -79,4 +87,8 @@ class CryptoPolicyStatus extends StateUpdate {
   final bool updateRequired;
 
   const CryptoPolicyStatus({required this.epoch, required this.updateRequired});
+
+  @override
+  // Only shown, never stored.
+  String? get batchChannelId => null;
 }

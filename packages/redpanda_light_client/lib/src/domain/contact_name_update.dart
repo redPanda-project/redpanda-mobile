@@ -10,4 +10,7 @@ class ContactNameUpdate extends StateUpdate {
   final String name;
 
   const ContactNameUpdate({required this.channelId, required this.name});
+
+  @override
+  String? get batchChannelId => channelId;
 }

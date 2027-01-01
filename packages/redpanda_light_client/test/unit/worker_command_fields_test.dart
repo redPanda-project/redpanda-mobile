@@ -37,6 +37,9 @@ class _Call extends StateUpdate {
   final String method;
   final List<Object?> positional;
   final Map<String, Object?> named;
+
+  @override
+  String? get batchChannelId => null;
 }
 
 /// Stands in for the client inside the worker and reports every call.

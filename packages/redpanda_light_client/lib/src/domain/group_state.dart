@@ -182,6 +182,9 @@ class GroupStateUpdate extends StateUpdate {
     this.behind = const {},
     this.revision = 0,
   });
+
+  @override
+  String? get batchChannelId => groupId;
 }
 
 /// What became of a change asked for with `changeGroup`.
@@ -232,6 +235,9 @@ class GroupHandshakeEvent extends StateUpdate {
     this.ohId,
     this.ohEndpoint,
   });
+
+  @override
+  String? get batchChannelId => channelId;
 }
 
 /// Upper bound on the size of a group that already exists (master spec

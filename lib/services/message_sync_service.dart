@@ -295,12 +295,15 @@ class MessageSyncService {
         await _cryptoState.storePolicy(update);
       case BundleCacheUpdate():
         await _cryptoState.storeBundles(update);
-      default:
-        // Not persisted here: OhFetchStatus (UI-only, channel_health),
-        // CryptoPolicyStatus (UI-only) and RendezvousStateUpdate (consumed by
-        // the isolate client's worker-restore projection, TD117 — it never
-        // needs to outlive the app).
+      // Not persisted here: status for display only.
+      case OhFetchStatus():
+      case CryptoPolicyStatus():
+      // Consumed by the isolate client's worker-restore projection (TD117); it
+      // never needs to outlive the app.
+      case RendezvousStateUpdate():
         break;
+      default:
+        debugPrint('MessageSyncService: ${update.runtimeType} not stored');
     }
     return null;
   }

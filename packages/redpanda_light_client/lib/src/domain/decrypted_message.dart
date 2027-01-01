@@ -33,4 +33,7 @@ class DecryptedMessage extends StateUpdate {
     this.viaSessionTag = false,
     this.senderMemberIdHex,
   });
+
+  @override
+  String? get batchChannelId => channelId;
 }
