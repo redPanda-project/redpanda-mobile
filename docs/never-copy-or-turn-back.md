@@ -7,7 +7,7 @@ give an old version of the app: it gives **broken chats**. This page is about th
 
 | State | Where | After an older copy is put back |
 |---|---|---|
-| Ratchet of a 1:1 chat | `channels.ratchet_state` | Own counters were used already: the contact drops those messages. Once both sides have moved on, theirs cannot be read either. |
+| Ratchet of a 1:1 chat | `channels.ratchet_state` | Used counters come again: the contact drops as many items as were sent since. With the confirmations which the app sends by itself, two messages since in the same direction already leave the chat silent both ways for good (`test/services/old_database_test.dart`). |
 | Sender chains and keys of a group | `group_channels.crypto_state`, `pending_rotations` | Own counters repeat and members drop the messages. Key changes made since are missing, so newer messages stay unread. |
 | Reply paths and their tags | `channels.pending_rgb`, `session_tags` | A used path is used again; replies to newer paths are dropped. |
 | Own mailboxes and read position | `outbound_handles` | Mailboxes given up since are asked again, newer ones are unknown here. |
@@ -22,7 +22,9 @@ original. Picture files lie outside the database;
 Nothing in the app notices that its database is old or a second copy. A message which cannot be decrypted is
 logged and dropped. The way out is to remove the contact and pair again, or to be invited to the group again.
 
-**Two copies running at once** also share mailboxes: whichever fetches first takes the items.
+**Two copies running at once** drop each other's messages, and after a few turns one of the two is cut off for
+good. They also share mailboxes: whichever fetches first takes the items, and what was confirmed to the node is
+deleted there.
 
 ## What protects today
 
