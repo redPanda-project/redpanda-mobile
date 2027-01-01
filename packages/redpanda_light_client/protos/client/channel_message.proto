@@ -57,6 +57,10 @@ message ChannelMessage {
   bytes reply_to = 16; // the message this one answers: its message_id
   // Never a chat message, but acknowledged like one; content is then ignored.
   Reaction reaction = 17;
+  // With ack_message_id only (1:1 only): the mailbox of the one who confirms
+  // from which the message was first read, its oh_id, 20 bytes. Only one the
+  // other side was told of; nothing else about the way is ever said.
+  bytes ack_mailbox = 18;
 }
 
 // What somebody says to one message. The newest of a person counts, by

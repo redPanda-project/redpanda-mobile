@@ -29,11 +29,13 @@ From the send button to two ticks. "App" is the main isolate (`lib/`), "worker" 
 2. What one fetch changed in a chat travels as one `ReceivedBatch`.
 3. App: `MessageSyncService._persistBatch` writes it in one transaction (`_storeMessage` →
    `insertIncomingIfNew`, which drops a second copy by message id).
-4. Only then `confirmReceived`. The worker now sends the Channel-ACK to the sender (`_sendChannelAck`) and
+4. Only then `confirmReceived`. The worker now sends the Channel-ACK to the sender (`_sendChannelAck`; in a 1:1
+   chat it names the own mailbox the message was read from, if that one is announced to the contact) and
    acknowledges the fetch to the node, which deletes the items (`_finishFetch`). If the database cannot be written,
    nothing is confirmed and the node hands the items out again.
 5. The sender fetches the Channel-ACK the same way: `ChannelAckUpdate` → `OutboxService.onChannelAck` →
-   `delivered`, **two ticks**.
+   `delivered`, **two ticks**. From the first confirmation, `MessageWayRepository.confirmed` also notes on the ways
+   where and when the contact says it picked the message up.
 6. The screen follows the database (`MessageRepository.watchConversation`). Read receipts are a separate quiet
    signal (`SignService`) and colour the two ticks.
 

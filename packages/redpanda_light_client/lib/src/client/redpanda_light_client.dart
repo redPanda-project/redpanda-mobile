@@ -9,6 +9,7 @@ import 'package:collection/collection.dart' show mergeSort;
 import 'package:meta/meta.dart';
 
 import 'package:redpanda_light_client/src/client/attempt_ways.dart';
+import 'package:redpanda_light_client/src/client/channel_ack.dart';
 import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
@@ -8403,12 +8404,7 @@ class RedPandaLightClient implements RedPandaClient {
               DiagKey.mailbox: _hexEncode(oh.ohId),
             });
           }
-          _emitState(
-            ChannelAckUpdate(
-              channelId: oh.channelId!,
-              messageIdHex: _hexEncode(channelMessage.ackMessageId!),
-            ),
-          );
+          _emitState(receivedAck(oh.channelId!, channelMessage));
           diag.accept();
           return;
         }
@@ -8508,7 +8504,7 @@ class RedPandaLightClient implements RedPandaClient {
       for (final ackedId in run.ackedMessageIds) {
         if (notStored.contains(_hexEncode(ackedId))) continue;
         unawaited(
-          _sendChannelAck(oh.channelId!, ackedId).catchError((Object e) {
+          _sendChannelAck(oh, ackedId).catchError((Object e) {
             RpLog.info('RedPandaLightClient: failed to send channel ack: $e');
           }),
         );
@@ -8749,7 +8745,8 @@ class RedPandaLightClient implements RedPandaClient {
   ///
   /// Requests no R-ACK of its own (ACKs stay lightweight; a lost ACK is
   /// repaired by the next one) and never consumes the pending RGB.
-  Future<void> _sendChannelAck(String channelId, Uint8List ackedId) async {
+  Future<void> _sendChannelAck(OHRegistration oh, Uint8List ackedId) async {
+    final channelId = oh.channelId!;
     final sessionFuture = _ratchetSessions[channelId];
     if (sessionFuture == null) return;
     final removals = _unregistrations[channelId];
@@ -8769,14 +8766,12 @@ class RedPandaLightClient implements RedPandaClient {
       return;
     }
 
-    final random = Random.secure();
-    final ackMessage = ChannelMessage(
-      messageId: Uint8List.fromList(
-        List<int>.generate(16, (_) => random.nextInt(256)),
-      ),
-      timestampMs: DateTime.now().millisecondsSinceEpoch,
-      content: '',
-      ackMessageId: ackedId,
+    final ackMessage = channelAck(
+      ackedId: ackedId,
+      readFrom: oh.ohId,
+      announced: _ownDescriptorsFor(channelId),
+      // no route to an own ACK has more hops
+      budget: _onion.maxPayload(defaultHopCount + 1),
     );
     final session = await sessionFuture;
     final payload = await _batches.whenStored(

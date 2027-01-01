@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -80,6 +82,55 @@ class MessageWayRepository {
         );
   }
 
+  /// What the confirmation of a 1:1 contact means for the ways: the [first]
+  /// one says where the message was picked up, then the attempts which are no
+  /// longer of use go.
+  Future<void> confirmed(
+    ChannelAckUpdate update, {
+    required bool first,
+    required DateTime arrived,
+  }) async {
+    if (update.mailboxIdHex case final mailbox? when first) {
+      await storePickUp(
+        update.channelId,
+        update.messageIdHex,
+        mailbox,
+        update.timestampMs ?? 0,
+        arrived: arrived,
+      );
+    }
+    await dropOldAttempts(update.channelId, update.messageIdHex);
+  }
+
+  /// Notes that the contact says it picked the message up from [mailboxId] at
+  /// [atMs] by its clock. The time is kept between the handing over to that
+  /// mailbox and [arrived], and marked if that changed it. Changes nothing if
+  /// no way of the message went there.
+  Future<void> storePickUp(
+    String conversationId,
+    String messageId,
+    String mailboxId,
+    int atMs, {
+    required DateTime arrived,
+  }) => _db.transaction(() async {
+    final there = [
+      for (final row in await _rows(conversationId, messageId).get())
+        if (row.mailboxId == mailboxId) row,
+    ];
+    if (there.isEmpty) return;
+    final sent = there.map((r) => r.handedOverAt).reduce(min);
+    // Not before [sent], also if this device's clock was set back since.
+    final at = max(sent, min(atMs, arrived.millisecondsSinceEpoch));
+    await (_db.update(
+      _db.messageWays,
+    )..where((t) => t.id.isIn([for (final r in there) r.id]))).write(
+      MessageWaysCompanion(
+        pickedUpAt: Value(at),
+        pickedUpBounded: Value(at != atMs),
+      ),
+    );
+  });
+
   Future<Message?> _message(String conversationId, String messageId) =>
       (_db.select(_db.messages)..where(
             (t) =>
@@ -114,14 +165,15 @@ class MessageWayRepository {
       if (r.pickedUpAt != null) r.mailboxId,
   };
 
-  /// Of the attempts which went to the mailbox of the pick-up, if one is
-  /// known, else of all: the newest with a way which reports "stored", else
-  /// the newest.
+  /// Of the attempts which carry the pick-up and were handed over before it,
+  /// if one is known, else of all: the newest with a way which reports
+  /// "stored", else the newest.
   static String _shownId(List<MessageWayRow> rows) {
-    final picked = _pickedUp(rows);
-    final of = picked.isEmpty
-        ? rows
-        : rows.where((r) => picked.contains(r.mailboxId)).toList();
+    final picked = [
+      for (final r in rows)
+        if (r.pickedUpAt case final at? when r.handedOverAt <= at) r,
+    ];
+    final of = picked.isEmpty ? rows : picked;
     return of
         .lastWhere(
           (r) => r.status == RoutingAck.statusStored,

@@ -84,6 +84,12 @@ class ChannelMessage {
   /// signs takes it for a confirmation of something unknown. 1:1 only.
   final Sign? sign;
 
+  /// With a Channel-ACK of a 1:1 chat: the id of the own mailbox the
+  /// acknowledged message was read from, [mailboxIdLength] bytes.
+  final Uint8List? ackMailbox;
+
+  static const int mailboxIdLength = 20;
+
   /// The message this one answers: its id, [Reaction.idLength] bytes.
   final Uint8List? replyTo;
 
@@ -108,6 +114,7 @@ class ChannelMessage {
     this.sign,
     this.replyTo,
     this.reaction,
+    this.ackMailbox,
   });
 
   /// True when this message is a Channel-ACK (MS06).
@@ -152,6 +159,7 @@ class ChannelMessage {
     if (sign != null) pb.sign = sign!.toProto();
     if (replyTo?.length == Reaction.idLength) pb.replyTo = replyTo!;
     if (reaction != null) pb.reaction = reaction!.toProto();
+    if (ackMailbox?.length == mailboxIdLength) pb.ackMailbox = ackMailbox!;
     return pb.writeToBuffer();
   }
 
@@ -207,6 +215,9 @@ class ChannelMessage {
           ? Uint8List.fromList(pb.replyTo)
           : null,
       reaction: pb.hasReaction() ? Reaction.fromProto(pb.reaction) : null,
+      ackMailbox: pb.ackMailbox.length == mailboxIdLength
+          ? Uint8List.fromList(pb.ackMailbox)
+          : null,
     );
   }
 

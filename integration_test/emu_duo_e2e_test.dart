@@ -565,6 +565,9 @@ Future<void> expectInfoOfRead(WidgetTester tester, String text) async {
       ? find.text('Mailbox')
       : find.text('Mailbox 1');
   await expectSign(tester, mailbox);
+  // Not demanded: a read sign which overtakes the confirmation leaves it out.
+  final pickedUp = find.textContaining('Picked up').evaluate().isNotEmpty;
+  log('Info says "Picked up": $pickedUp');
   await tester.ensureVisible(mailbox);
   await pumpFor(tester, const Duration(seconds: 1));
   await tester.tap(mailbox);

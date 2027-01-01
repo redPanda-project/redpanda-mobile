@@ -259,7 +259,8 @@ WayColumn _column(AttemptWay w, int nowMs, bool picked, bool noServers) {
     viaReplyPath: way.viaReplyPath,
     asksReceipt: way.asksReceipt,
     receipt: w.stored,
-    refusal: switch (w.status) {
+    // With a pick-up it is of another attempt.
+    refusal: switch (pickedAt == null ? w.status : null) {
       RoutingAck.statusMailboxFull => 'Mailbox full',
       RoutingAck.statusHandleExpired => 'Mailbox expired',
       RoutingAck.statusRejected => 'Refused',

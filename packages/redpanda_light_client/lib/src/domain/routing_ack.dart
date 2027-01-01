@@ -147,10 +147,19 @@ class ChannelAckUpdate extends StateUpdate {
   /// Null for 1:1 acks.
   final String? memberIdHex;
 
+  /// The mailbox of the contact it read the message from (hex), if it says
+  /// so. 1:1 only.
+  final String? mailboxIdHex;
+
+  /// When the contact confirmed, by its clock. 1:1 only.
+  final int? timestampMs;
+
   const ChannelAckUpdate({
     required this.channelId,
     required this.messageIdHex,
     this.memberIdHex,
+    this.mailboxIdHex,
+    this.timestampMs,
   });
 
   @override

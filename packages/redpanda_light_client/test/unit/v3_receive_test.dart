@@ -17,7 +17,10 @@ import 'package:fixnum/fixnum.dart' as fixnum;
 import 'package:hex/hex.dart';
 import 'package:test/test.dart';
 
+import 'package:redpanda_light_client/src/client/channel_ack.dart';
 import 'package:redpanda_light_client/src/client/redpanda_light_client.dart';
+import 'package:redpanda_light_client/src/generated/client/channel_message.pb.dart'
+    as client_pb;
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
 import 'package:redpanda_light_client/src/crypto/group_control.dart';
 import 'package:redpanda_light_client/src/crypto/message_crypto_v3.dart';
@@ -37,6 +40,7 @@ import 'package:redpanda_light_client/src/garlic/garlic_builder.dart';
 import 'package:redpanda_light_client/src/generated/outbound.pb.dart';
 import 'package:redpanda_light_client/src/network/active_peer.dart';
 
+import '../helpers/derived_registration.dart';
 import '../helpers/garlic_test_utils.dart';
 import '../helpers/scripted_socket.dart';
 import '../helpers/wait_for.dart';
@@ -716,5 +720,100 @@ void main() {
     rig.batches.add([rig.item(await rig.v4(chat(1, 'hello')))]);
     final messages = await rig.client.fetchMessages(rig.ownOh);
     expect(messages.map((m) => m.body.text), ['hello']);
+  });
+
+  /// The channel ACKs sent to the partner, once there are [count].
+  Future<List<ChannelMessage>> acks(Rig rig, int count) async {
+    await waitFor(() => rig.depositsToPartner.length >= count);
+    await settle();
+    return [
+      for (final payload in List.of(rig.depositsToPartner))
+        await rig.partner.decrypt(payload, channelId),
+    ];
+  }
+
+  Future<OHRegistration> announced(Rig rig) async {
+    final oh = await derivedRegistration(
+      channelId: channelId,
+      serverEndpoint: 'scripted:1',
+    );
+    await rig.client.restoreOutboundHandle(oh);
+    return oh;
+  }
+
+  final mailbox = List<int>.filled(20, 5);
+
+  group('the mailbox a receipt names', () {
+    test('the ACK names the mailbox of the copy read first', () async {
+      final rig = await Rig.create();
+      final first = await announced(rig);
+      final second = await announced(rig);
+      final payload = await rig.v4(chat(1, 'one'));
+      rig.batches.add([rig.item(payload)]);
+      await rig.client.fetchMessages(second);
+      rig.batches.add([rig.item(payload)]);
+      await rig.client.fetchMessages(first);
+
+      final sent = (await acks(rig, 1)).single;
+      expect(sent.ackMailbox, second.ohId);
+      expect((sent.replyPath, sent.content), (null, ''));
+    });
+
+    test('a mailbox the contact was not told of stays unnamed', () async {
+      final rig = await Rig.create();
+      // without an endpoint it is in no announcement
+      rig.batches.add([rig.item(await rig.v4(chat(1, 'one')))]);
+      await rig.client.fetchMessages(rig.ownOh);
+
+      final sent = (await acks(rig, 1)).single;
+      expect(sent.isChannelAck, isTrue);
+      expect(sent.ackMailbox, isNull);
+    });
+
+    test('a received ACK reports mailbox and time; a wrong length is '
+        'ignored', () async {
+      final rig = await Rig.create();
+      Uint8List raw(int length) {
+        final message = ChannelMessage(
+          messageId: id(length),
+          timestampMs: 1234,
+          content: '',
+          ackMessageId: id(2),
+        );
+        final pb = client_pb.ChannelMessage.fromBuffer(message.encode())
+          ..ackMailbox = List.filled(length, 5);
+        return pb.writeToBuffer();
+      }
+
+      expect(ChannelMessage.decode(raw(19)).ackMailbox, isNull);
+      expect(ChannelMessage.decode(raw(21)).isChannelAck, isTrue);
+      rig.batches.add([
+        rig.item(
+          await rig.v4(
+            channelAck(
+              ackedId: id(2),
+              readFrom: mailbox,
+              announced: [
+                OHDescriptor(
+                  serverEndpoint: 'node:1',
+                  handleId: mailbox,
+                  authPublicKey: Uint8List(32),
+                ),
+              ],
+            ),
+          ),
+        ),
+        rig.item(await rig.v4(ChannelMessage.decode(raw(19)))),
+      ]);
+      await rig.client.fetchMessages(rig.ownOh);
+      await waitFor(() => rig.states.whereType<ChannelAckUpdate>().length == 2);
+
+      final updates = rig.states.whereType<ChannelAckUpdate>().toList();
+      expect(
+        [for (final u in updates) u.mailboxIdHex],
+        [HEX.encode(mailbox), null],
+      );
+      expect(updates.last.timestampMs, 1234);
+    });
   });
 }
