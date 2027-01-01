@@ -34,8 +34,12 @@ logged and dropped. The way out is to remove the contact and pair again, or to b
 ## What does not
 
 - The own sending step is only reported to the app; the send does not wait until it is stored.
-- **iPhone:** the database is part of the iCloud and computer backup. Restoring one gives the state above, and
-  picture files, which are excluded from the backup, are missing.
+- **iPhone:** by default the database and the picture files are part of the iCloud and computer backup. Restoring
+  one gives the state above. With "Include chats in iPhone backup" off (`lib/services/backup_setting.dart`) they are
+  marked as excluded at every start, at every change and when the app goes to the background; a restore then brings
+  the settings but no chats. Not covered: a backup made before the switch was turned off, and a journal file
+  (`redpanda_db.sqlite-journal`, made and removed with each write) left by an app ended in the middle of a write,
+  until the next start. The Documents folder is marked as well. Nothing of this was tried on a real iPhone.
 - **Desktop:** the database is an ordinary file; nothing stops copying it.
 - A new table with key state is not noticed by any test.
 

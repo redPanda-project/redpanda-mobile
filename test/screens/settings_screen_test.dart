@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
 import 'package:redpanda/screens/settings/settings_screen.dart';
+import 'package:redpanda/services/backup_setting.dart';
 import 'package:redpanda/services/crash_reports.dart';
 import 'package:redpanda/services/field_diagnostics.dart';
 import 'package:redpanda/shared/providers.dart';
@@ -61,11 +62,28 @@ class _Diagnostics extends FieldDiagnosticsService {
   Future<void> setDeviceName(String value) async => name = value;
 }
 
+class _Backup extends BackupSetting {
+  bool on = true;
+  bool fails = false;
+
+  @override
+  Future<bool> included() async => on;
+
+  @override
+  Future<void> setIncluded(bool value) async {
+    if (fails) throw StateError('not stored');
+    on = value;
+  }
+}
+
 void main() {
   late _Profile profile;
   late _Diagnostics diagnostics;
 
+  late _Backup backup;
+
   setUp(() {
+    backup = _Backup();
     profile = _Profile();
     diagnostics = _Diagnostics();
   });
@@ -82,6 +100,7 @@ void main() {
         overrides: [
           redPandaClientProvider.overrideWithValue(client),
           profileRepositoryProvider.overrideWithValue(profile),
+          backupSettingProvider.overrideWithValue(backup),
           fieldDiagnosticsServiceProvider.overrideWithValue(diagnostics),
           crashReportServiceProvider.overrideWithValue(
             CrashReportService(
@@ -191,6 +210,43 @@ void main() {
     expect(diagnostics.name, 'Mi 10');
   });
 
+  final backupSwitch = find.widgetWithText(
+    SwitchListTile,
+    'Include chats in iPhone backup',
+  );
+
+  testWidgets('the iPhone has the backup switch, on at first', (tester) async {
+    await pump(tester);
+    expect(
+      find.text('Whoever can open the backup can read them.'),
+      findsOneWidget,
+    );
+    expect(tester.widget<SwitchListTile>(backupSwitch).value, isTrue);
+
+    await tester.ensureVisible(backupSwitch);
+    await tester.tap(backupSwitch);
+    await tester.pumpAndSettle();
+    expect(backup.on, isFalse);
+    expect(tester.widget<SwitchListTile>(backupSwitch).value, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('a backup switch which cannot be stored says so and stays', (
+    tester,
+  ) async {
+    backup.fails = true;
+    await pump(tester);
+    await tester.ensureVisible(backupSwitch);
+    await tester.tap(backupSwitch);
+    await tester.pumpAndSettle();
+    expect(find.text('Could not save this.'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(backupSwitch).value, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('Android has no backup switch', (tester) async {
+    await pump(tester);
+    expect(backupSwitch, findsNothing);
+  });
+
   testWidgets('tapping the source code copies the address', (tester) async {
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -216,15 +272,22 @@ void main() {
     expect(find.text('Link copied'), findsOneWidget);
   });
 
-  testWidgets('320 px and text scale 2: no overflow', (tester) async {
-    tester.view.physicalSize = const Size(320, 568);
-    tester.view.devicePixelRatio = 1;
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await pump(tester);
-    await tester.ensureVisible(find.text('Source code'));
-    await tester.pump();
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    '320 px and text scale 2: no overflow',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pump(tester);
+      await tester.ensureVisible(find.text('Source code'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
 }

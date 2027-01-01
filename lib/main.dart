@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/router.dart';
+import 'package:redpanda/services/backup_setting.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/crash_reports.dart';
 import 'package:redpanda/services/field_diagnostics.dart';
@@ -92,6 +93,9 @@ class _MyAppState extends ConsumerState<MyApp> {
           ref.read(redPandaClientProvider).connectionStatus,
         );
 
+    // Files may be new since the last start.
+    unawaited(ref.read(backupSettingProvider).apply());
+
     // MS02: persist incoming messages/cursors, restore OHs, retry sends
     final syncService = ref.read(messageSyncServiceProvider);
     syncService.start();
@@ -148,6 +152,8 @@ class _MyAppState extends ConsumerState<MyApp> {
       RpDiag.emit(DiagEvt.appLifecycle, {DiagKey.state: state.name});
       client.onPause();
       unawaited(diagnostics.onPause());
+      // A backup runs while the app is away.
+      unawaited(ref.read(backupSettingProvider).apply());
     } else if (state == AppLifecycleState.resumed) {
       RpDiag.emit(DiagEvt.appLifecycle, {DiagKey.state: state.name});
       client.onResume();

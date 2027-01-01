@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,11 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:redpanda/main.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/group_repository.dart';
+import 'package:redpanda/services/backup_setting.dart';
 import 'package:redpanda/services/channel_health.dart';
 import 'package:redpanda/services/group_service.dart';
 import 'package:redpanda/services/message_sync_service.dart';
 import 'package:redpanda/shared/providers.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'helpers/fake_redpanda_client.dart';
 import 'helpers/test_database.dart';
@@ -130,6 +133,62 @@ void main() {
     await container.read(messageSyncServiceProvider).restorePersistedState();
 
     expect(client.registeredGroups.single.groupId, 'a' * 64);
+  });
+
+  testWidgets('the backup marks are set at the start and again when the app '
+      'goes to the background', (tester) async {
+    SharedPreferences.setMockInitialValues({BackupSetting.key: false});
+    final marks = <String>[];
+    final db = createTestDatabase();
+    final client = _Client();
+    addTearDown(() async {
+      await client.disconnect();
+      await db.close();
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          dbProvider.overrideWithValue(db),
+          redPandaClientProvider.overrideWithValue(client),
+          channelsProvider.overrideWith((ref) => Stream.value(const [])),
+          backupSettingProvider.overrideWithValue(
+            BackupSetting(
+              documents: () async => Directory('docs'),
+              support: () async => Directory('support'),
+              exclude: (path, excluded) => marks.add('$path $excluded'),
+            ),
+          ),
+        ],
+        child: const MyApp(),
+      ),
+    );
+    await tester.pump();
+    expect(marks, contains('docs/redpanda_db.sqlite true'));
+
+    marks.clear();
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    expect(marks, contains('docs/redpanda_db.sqlite true'));
+
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(MyApp)),
+    );
+    await tester.runAsync(container.read(groupServiceProvider).stop);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 3));
   });
 
   testWidgets('a mailbox check is kept from the start on', (tester) async {
