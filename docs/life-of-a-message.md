@@ -52,5 +52,15 @@ The same, with these differences.
 - A new member joins and keys change over the one-to-one chats and the group mailboxes; see `GroupService` and
   `GroupRepository`.
 
+## What "Info" shows
+
+- An own text or photo of a 1:1 chat with stored ways: a picture of them (`lib/screens/chat/way/`,
+  `lib/domain/way_view.dart`). Of a photo only the mailboxes of its message and its number of pieces; the ways of
+  the pieces are not kept.
+- An own group message: the times, and for each member whether it is confirmed (`member_ways.dart`,
+  `message_receipts`). The ways to members are not kept.
+- A received message, and an own one without stored ways: the times. The way a message took to this phone is not
+  stored.
+
 Reactions take the same way: a hidden row in `messages` carries an own one. Pictures add pieces which do not move
 the ratchet (`PictureService`, `milestones/ms10_pictures.md`).

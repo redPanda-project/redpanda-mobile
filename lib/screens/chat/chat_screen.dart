@@ -630,36 +630,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         readByContact(messages[index]) &&
         (sentPicture(messages[index])?.state ?? SendState.complete) ==
             SendState.complete;
-    final full = pictures != null && _placesTaken(pictures.values);
     final reactions = ref.watch(reactionsProvider(id)).value;
 
-    final now = DateTime.now();
-    final waiting = [
-      for (final msg in messages)
+    String? waitingFor(Message msg) =>
         msg.direction == MessageDirection.outgoing &&
-                MessageType.isFromPerson(msg.type) &&
-                !readByContact(msg)
-            ? waitingText(
-                msg,
-                now: now,
-                connected: connected,
-                contact: group == null
-                    ? channel?.label ?? 'your contact'
-                    : null,
-                mailboxUnknown: mailboxUnknown,
-                showedCode: channel?.authPrivateKey != null,
-                isOut: isOut,
-              )
-            : null,
-    ];
-    for (var i = 0; i < messages.length; i++) {
-      if (full &&
-          connected &&
-          waiting[i] != null &&
-          sentPicture(messages[i])?.state == SendState.waiting) {
-        waiting[i] = _waitingForPlace;
-      }
+            MessageType.isFromPerson(msg.type) &&
+            !readByContact(msg)
+        ? waitingText(
+            msg,
+            now: DateTime.now(),
+            connected: connected,
+            contact: group == null ? channel?.label ?? 'your contact' : null,
+            mailboxUnknown: mailboxUnknown,
+            showedCode: channel?.authPrivateKey != null,
+            isOut: isOut,
+          )
+        : null;
+    // With the pictures as [held] now: an open sheet asks again.
+    String? lineOf(Message msg, Map<(String, bool), PictureRow>? held) {
+      final line = waitingFor(msg);
+      final waits = held?[(msg.messageId ?? '', true)]?.state;
+      return line != null &&
+              connected &&
+              waits == SendState.waiting &&
+              _placesTaken(held!.values)
+          ? _waitingForPlace
+          : line;
     }
+
+    final waiting = [for (final msg in messages) lineOf(msg, pictures)];
 
     final String? status;
     if (group != null) {
@@ -855,7 +854,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     context,
                     msg,
                     isOut: isOut,
-                    waiting: text,
+                    waiting: (row) =>
+                        lineOf(row, ref.read(chatPicturesProvider(id)).value),
                     onRetry: () => _retryNow(msg.id),
                     read: read,
                     retry: retry,
