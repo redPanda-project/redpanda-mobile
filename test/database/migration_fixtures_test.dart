@@ -36,6 +36,7 @@ const _fixtures = [
       'picture_pieces',
       'chain_counters',
       'reactions',
+      'message_ways',
     },
   ),
   (
@@ -50,6 +51,7 @@ const _fixtures = [
       'picture_pieces',
       'chain_counters',
       'reactions',
+      'message_ways',
     },
   ),
   (
@@ -63,6 +65,7 @@ const _fixtures = [
       'picture_pieces',
       'chain_counters',
       'reactions',
+      'message_ways',
     },
   ),
 ];

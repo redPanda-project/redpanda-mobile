@@ -22,8 +22,8 @@ void main() {
       await db.close();
     });
 
-    test('schema version is 32', () {
-      expect(db.schemaVersion, equals(32));
+    test('schema version is 33', () {
+      expect(db.schemaVersion, equals(33));
     });
 
     // T114 renamed the Dart-side names of these columns (peer* → counterpart*,

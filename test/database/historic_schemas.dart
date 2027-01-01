@@ -53,6 +53,7 @@
 /// | 30 | —         | six counting columns on pictures                    |
 /// | 31 | —         | chain_counters                                      |
 /// | 32 | —         | reactions, four columns on messages                 |
+/// | 33 | —         | message_ways                                        |
 ///
 /// Version 1 is deliberately absent: the initial commit already declares
 /// `schemaVersion => 2`, so no build of this app ever wrote a v1 database, and
@@ -389,6 +390,21 @@ const _steps = <int, List<String>>{
     'ALTER TABLE messages ADD COLUMN routed_at INTEGER NULL',
     'ALTER TABLE messages ADD COLUMN delivered_at INTEGER NULL',
     'ALTER TABLE messages ADD COLUMN read_at INTEGER NULL',
+  ],
+  33: <String>[
+    'CREATE TABLE message_ways (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, '
+        'conversation_id TEXT NOT NULL, message_id TEXT NOT NULL, '
+        'attempt_id TEXT NOT NULL, way INTEGER NOT NULL, '
+        'handed_over_at INTEGER NOT NULL, entry_id TEXT NULL, '
+        'station_ids TEXT NOT NULL, mailbox_id TEXT NOT NULL, '
+        'host_id TEXT NULL, '
+        'ends_at_host INTEGER NULL CHECK (ends_at_host IN (0, 1)), '
+        'asks_receipt INTEGER NOT NULL CHECK (asks_receipt IN (0, 1)), '
+        'via_reply_path INTEGER NOT NULL CHECK (via_reply_path IN (0, 1)), '
+        'status INTEGER NULL, server_time_ms INTEGER NULL, '
+        'answered_at INTEGER NULL, picked_up_at INTEGER NULL, '
+        'picked_up_bounded INTEGER NULL CHECK (picked_up_bounded IN (0, 1)), '
+        'UNIQUE (conversation_id, message_id, attempt_id, way))',
   ],
 };
 

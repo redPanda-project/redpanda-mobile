@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:meta/meta.dart';
 
+import 'package:redpanda_light_client/src/client/attempt_ways.dart';
 import 'package:redpanda_light_client/src/client_facade.dart';
 import 'package:redpanda_light_client/src/crypto/api/api.dart';
 import 'package:redpanda_light_client/src/crypto/channel_message.dart';
@@ -3800,6 +3801,7 @@ class RedPandaLightClient implements RedPandaClient {
           payload,
           channelId,
           messageIdHex: messageIdHex,
+          ways: AttemptWays(channelId, messageIdHex, _emitState),
         );
         if (_unregistrations[channelId] == removals) {
           _pendingRgbs.remove(channelId); // single-use
@@ -3847,6 +3849,7 @@ class RedPandaLightClient implements RedPandaClient {
       payload,
       channelId,
       messageIdHex: messageIdHex,
+      ways: AttemptWays(channelId, messageIdHex, _emitState),
     );
     return messageIdHex;
   }
@@ -4430,6 +4433,7 @@ class RedPandaLightClient implements RedPandaClient {
     Uint8List payload,
     String channelId, {
     String? messageIdHex,
+    AttemptWays? ways,
   }) async {
     final usedNodeIds = <String>{};
     var sent = 0;
@@ -4483,8 +4487,10 @@ class RedPandaLightClient implements RedPandaClient {
       // our own mailbox — so a deposit that races an OH registration in a
       // degenerate net is retried instead of being silently lost.
       final wantAck = i == 0;
+      final closedBy = atHost ? _closedBy(route.path.hops, target) : null;
+      final bool acked;
       try {
-        await _sendViaGarlic(
+        acked = await _sendViaGarlic(
           entry,
           route.path,
           target.ohId,
@@ -4495,7 +4501,8 @@ class RedPandaLightClient implements RedPandaClient {
           diagMessageIdHex: messageIdHex,
           targetHost: target.endpoint,
           diagRouteIndex: i,
-          closingHostHex: atHost ? _closedBy(route.path.hops, target) : null,
+          closingHostHex: closedBy,
+          way: ways == null ? null : (attempt: ways, index: i),
         );
       } on DepositException catch (e) {
         // A payload that exceeds the garlic budget is permanently
@@ -4517,6 +4524,15 @@ class RedPandaLightClient implements RedPandaClient {
         continue;
       }
       sent++;
+      ways?.add(
+        index: i,
+        entryId: entry.discoveredNodeId,
+        hopIds: [for (final hop in route.path.hops) _hexEncode(hop.nodeId)],
+        mailboxId: _hexEncode(target.ohId),
+        hostId: _hostNodeId(target.endpoint),
+        closed: closedBy != null,
+        asksReceipt: acked,
+      );
       if (!target.isPrevious || _closedBy(route.path.hops, target) != null) {
         reachable = true;
       }
@@ -4551,6 +4567,7 @@ class RedPandaLightClient implements RedPandaClient {
       );
       primaryAckRequested = true;
     }
+    ways?.handedOver();
     // Report the primary route's diagnostics regardless of send order.
     lastSendHopCount = primaryHopCount;
     lastSendViaRgb = false;
@@ -4875,8 +4892,13 @@ class RedPandaLightClient implements RedPandaClient {
     Uint8List payload,
     String channelId, {
     String? messageIdHex,
+    AttemptWays? ways,
   }) async {
     final over = _onion.blockPath(rgb)!;
+    final targetHost = _channelCounterpartOhSet[channelId]
+        ?.where((t) => _hexEncode(t.ohId) == _hexEncode(rgb.ohId))
+        .firstOrNull
+        ?.endpoint;
     final returnPath = messageIdHex != null
         ? _buildReturnPath(
             channelId,
@@ -4884,12 +4906,10 @@ class RedPandaLightClient implements RedPandaClient {
             messageIdHex: messageIdHex,
             forward: over,
             targetOhId: rgb.ohId,
-            targetHost: _channelCounterpartOhSet[channelId]
-                ?.where((t) => _hexEncode(t.ohId) == _hexEncode(rgb.ohId))
-                .firstOrNull
-                ?.endpoint,
+            targetHost: targetHost,
             payloadLength: payload.length,
             tagged: true,
+            way: ways == null ? null : (attempt: ways, index: 0),
           )
         : null;
     final packet = await _deliverAndSubmit(
@@ -4900,6 +4920,16 @@ class RedPandaLightClient implements RedPandaClient {
       sessionTag: rgb.sessionTag,
       returnPath: returnPath,
     );
+    ways
+      ?..addReply(
+        entryId: submitVia.discoveredNodeId,
+        hopIds: [for (final hop in over.hops) _hexEncode(hop.nodeId)],
+        mailboxId: _hexEncode(rgb.ohId),
+        hostId: _hostNodeId(targetHost),
+        ownLength: defaultHopCount,
+        asksReceipt: returnPath != null,
+      )
+      ..handedOver();
     _diagSendAttempt(
       kind: 'rgb-reply',
       submitVia: submitVia,
@@ -4949,6 +4979,7 @@ class RedPandaLightClient implements RedPandaClient {
     bool isRotation = false,
     String? forwardClosingHostHex,
     Set<String> keepOut = const {},
+    WayRef? way,
   }) {
     final ownOh = _ownOhFor(channelId);
     if (ownOh == null) return null;
@@ -5038,6 +5069,7 @@ class RedPandaLightClient implements RedPandaClient {
       memberIdHex: memberIdHex,
       isRotation: isRotation,
       targetOhIdHex: targetOhId == null ? null : _hexEncode(targetOhId),
+      way: way,
     );
     return result;
   }
@@ -5079,7 +5111,9 @@ class RedPandaLightClient implements RedPandaClient {
   /// The `diag*` parameters only feed the T180 `send.attempt` event:
   /// [diagMessageIdHex] names the message even when no R-ACK is requested
   /// (redundant fan-out copies, self-hop loopbacks).
-  Future<void> _sendViaGarlic(
+  ///
+  /// Returns whether an R-ACK was asked for.
+  Future<bool> _sendViaGarlic(
     ActivePeer submitVia,
     OnionPath path,
     List<int> counterpartOhId,
@@ -5094,6 +5128,7 @@ class RedPandaLightClient implements RedPandaClient {
     String? closingHostHex,
     // See [_garlicRoute], for the return path.
     Set<String> keepOut = const {},
+    WayRef? way,
   }) async {
     if (payload.length > _onion.maxPayload(path.length, suite: path.suite)) {
       // The fixed 2048-byte packet cannot carry this payload over the
@@ -5125,6 +5160,7 @@ class RedPandaLightClient implements RedPandaClient {
             tagged: false,
             forwardClosingHostHex: closingHostHex,
             keepOut: keepOut,
+            way: way,
           )
         : null;
     final packet = await _deliverAndSubmit(
@@ -5161,6 +5197,7 @@ class RedPandaLightClient implements RedPandaClient {
       'flaschenpost v2 over ${path.length} hops for channel $channelId'
       '${returnPath != null ? ' (R-ACK requested)' : ''}',
     );
+    return returnPath != null;
   }
 
   @override
@@ -8676,6 +8713,11 @@ class RedPandaLightClient implements RedPandaClient {
       }
       unawaited(_recoverViaRendezvous(entry.channelId));
     }
+    entry.way?.attempt.result(
+      entry.way!.index,
+      status: ack.status,
+      serverTimeMs: ack.timestampMs,
+    );
     _emitState(
       RoutingAckUpdate.ack(
         channelId: entry.channelId,
@@ -10664,6 +10706,7 @@ class RedPandaLightClient implements RedPandaClient {
       // MS08: an unconfirmed rotation box simply stays pending — the
       // periodic retry re-sends it; no message status to update.
       if (entry.isRotation) continue;
+      entry.way?.attempt.result(entry.way!.index);
       _emitState(
         RoutingAckUpdate.timeout(
           channelId: entry.channelId,

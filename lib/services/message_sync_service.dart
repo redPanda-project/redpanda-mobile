@@ -10,6 +10,7 @@ import 'package:redpanda/domain/group_lines.dart';
 import 'package:redpanda/domain/resend_plan.dart';
 import 'package:redpanda/repositories/group_repository.dart';
 import 'package:redpanda/repositories/message_repository.dart';
+import 'package:redpanda/repositories/message_way_repository.dart';
 import 'package:redpanda/repositories/outbound_handle_repository.dart';
 import 'package:redpanda/repositories/channel_repository.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
@@ -91,6 +92,7 @@ class MessageSyncService {
   Future<void> _persistPending = Future.value();
 
   late final _cryptoState = CryptoStateStore(_client, _db);
+  late final _ways = MessageWayRepository(_db);
 
   MessageSyncService(
     this._client,
@@ -268,7 +270,12 @@ class MessageSyncService {
             await pairing?.onSignOfLife(update.channelId);
           }
           pictures?.advance();
+          await _ways.dropOldAttempts(update.channelId, update.messageIdHex);
         };
+      case MessageWaysUpdate():
+        await _ways.storeAttempt(update);
+      case MessageWayResult():
+        await _ways.storeResult(update);
       case NodeScoreUpdate():
         await handleNodeScores(update.scores);
       case OwnOhSetUpdate():
@@ -335,14 +342,16 @@ class MessageSyncService {
               if (follow != null) follows.add(follow);
             } catch (e) {
               // Only a message, a handshake, a name, a sign, a picture piece
-              // or report can be left out: a
+              // or report, or what is shown of a way can be left out: a
               // state that is missing would not fit what is stored beyond it.
               if (update is! DecryptedMessage &&
                       update is! GroupHandshakeEvent &&
                       update is! ContactNameUpdate &&
                       update is! SignReceived &&
                       update is! PicturePieceReceived &&
-                      update is! PictureReportReceived ||
+                      update is! PictureReportReceived &&
+                      update is! MessageWaysUpdate &&
+                      update is! MessageWayResult ||
                   isStorageError(e)) {
                 rethrow;
               }
@@ -491,6 +500,9 @@ class MessageSyncService {
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
           _db.messageReceipts,
+        )..where((t) => t.conversationId.equals(id))).go();
+        await (_db.delete(
+          _db.messageWays,
         )..where((t) => t.conversationId.equals(id))).go();
         await (_db.delete(
           _db.chainCounters,
