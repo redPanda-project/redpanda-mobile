@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redpanda/domain/network_view.dart';
 import 'package:redpanda/repositories/profile_repository.dart';
+import 'package:redpanda/screens/settings/backup_switch.dart';
 import 'package:redpanda/screens/settings/crash_report_section.dart';
 import 'package:redpanda/screens/settings/field_diagnostics_section.dart';
 import 'package:redpanda/screens/settings/text_dialog.dart';
@@ -62,6 +64,8 @@ class SettingsScreen extends ConsumerWidget {
                 const _NetworkRow(),
                 const SectionTitle('Privacy'),
                 const _SignSwitches(),
+                if (defaultTargetPlatform == TargetPlatform.iOS)
+                  const BackupSwitch(),
                 const CrashReportSection(),
                 const SectionTitle('For testers'),
                 const FieldDiagnosticsSection(),

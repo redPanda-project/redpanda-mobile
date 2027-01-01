@@ -70,8 +70,8 @@ class Channels extends Table {
   DateTimeColumn get lastSeen => dateTime().nullable()(); // Last message time?
 
   // MS03b: serialized channel ratchet state (RatchetSession.toJson). Key
-  // material — lives only in this on-device database and is never exported
-  // in the QR code or any backup that leaves the device.
+  // material — stored in this database, never exported in the QR code; an
+  // iPhone backup holds it unless the user turned that off.
   TextColumn get ratchetState => text().nullable()();
 
   // MS05: latest unused ReverseGarlicBlock received from the channel

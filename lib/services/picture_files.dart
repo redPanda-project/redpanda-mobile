@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:ffi';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:hex/hex.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:redpanda/services/backup_setting.dart';
 import 'package:redpanda_light_client/redpanda_light_client.dart';
 
 /// The files of the pictures:
@@ -15,11 +15,14 @@ class PictureFiles {
   PictureFiles({
     required Future<List<String>> Function() keep,
     Future<Directory> Function()? support,
+    BackupSetting? backup,
   }) : _keep = keep, // ignore: prefer_initializing_formals
-       _support = support ?? getApplicationSupportDirectory;
+       _support = support ?? getApplicationSupportDirectory,
+       _backup = backup ?? BackupSetting();
 
   final Future<List<String>> Function() _keep;
   final Future<Directory> Function() _support;
+  final BackupSetting _backup;
   Future<void>? _cleaned;
 
   /// The name of a picture's file, relative to [directory].
@@ -55,7 +58,7 @@ class PictureFiles {
     final target = await file(name);
     final root = await directory();
     await target.parent.create(recursive: true);
-    excludeFromBackup(root.path);
+    await _backup.mark([root.path]);
     final part = File('${target.path}.tmp');
     try {
       await part.writeAsBytes(bytes, flush: true);
@@ -86,68 +89,5 @@ class PictureFiles {
     } on FileSystemException catch (e) {
       debugPrint('PictureFiles: delete (${e.runtimeType})');
     }
-  }
-}
-
-/// iOS would back the pictures up. Sets `kCFURLIsExcludedFromBackupKey` on
-/// [path] through CoreFoundation; does nothing elsewhere and never throws.
-void excludeFromBackup(String path) {
-  if (!Platform.isIOS) return;
-  try {
-    final lib = DynamicLibrary.process();
-    final malloc = lib
-        .lookupFunction<
-          Pointer<Uint8> Function(IntPtr),
-          Pointer<Uint8> Function(int)
-        >('malloc');
-    final free = lib
-        .lookupFunction<
-          Void Function(Pointer<Uint8>),
-          void Function(Pointer<Uint8>)
-        >('free');
-    final create = lib
-        .lookupFunction<
-          Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, IntPtr, Uint8),
-          Pointer<Void> Function(Pointer<Void>, Pointer<Uint8>, int, int)
-        >('CFURLCreateFromFileSystemRepresentation');
-    final set = lib
-        .lookupFunction<
-          Uint8 Function(
-            Pointer<Void>,
-            Pointer<Void>,
-            Pointer<Void>,
-            Pointer<Void>,
-          ),
-          int Function(
-            Pointer<Void>,
-            Pointer<Void>,
-            Pointer<Void>,
-            Pointer<Void>,
-          )
-        >('CFURLSetResourcePropertyForKey');
-    final release = lib
-        .lookupFunction<
-          Void Function(Pointer<Void>),
-          void Function(Pointer<Void>)
-        >('CFRelease');
-    final key = lib
-        .lookup<Pointer<Void>>('kCFURLIsExcludedFromBackupKey')
-        .value;
-    final yes = lib.lookup<Pointer<Void>>('kCFBooleanTrue').value;
-
-    final encoded = utf8.encode(path);
-    final buffer = malloc(encoded.length);
-    if (buffer == nullptr) return;
-    try {
-      buffer.asTypedList(encoded.length).setAll(0, encoded);
-      final url = create(nullptr, buffer, encoded.length, 1);
-      if (url == nullptr) return;
-      set(url, key, yes, nullptr);
-      release(url);
-    } finally {
-      free(buffer);
-    }
-  } catch (e) {
-    debugPrint('PictureFiles: backup exclusion (${e.runtimeType})');
   }
 }

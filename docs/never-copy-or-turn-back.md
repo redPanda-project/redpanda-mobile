@@ -7,7 +7,7 @@ give an old version of the app: it gives **broken chats**. This page is about th
 
 | State | Where | After an older copy is put back |
 |---|---|---|
-| Ratchet of a 1:1 chat | `channels.ratchet_state` | Own counters were used already: the contact drops those messages. Once both sides have moved on, theirs cannot be read either. |
+| Ratchet of a 1:1 chat | `channels.ratchet_state` | Used counters come again: the contact drops as many items as were sent since. With the confirmations which the app sends by itself, one received message since can already leave the chat silent both ways for good, two in the same direction always did in the tests (`test/services/old_database_test.dart`). |
 | Sender chains and keys of a group | `group_channels.crypto_state`, `pending_rotations` | Own counters repeat and members drop the messages. Key changes made since are missing, so newer messages stay unread. |
 | Reply paths and their tags | `channels.pending_rgb`, `session_tags` | A used path is used again; replies to newer paths are dropped. |
 | Own mailboxes and read position | `outbound_handles` | Mailboxes given up since are asked again, newer ones are unknown here. |
@@ -22,7 +22,9 @@ original. Picture files lie outside the database;
 Nothing in the app notices that its database is old or a second copy. A message which cannot be decrypted is
 logged and dropped. The way out is to remove the contact and pair again, or to be invited to the group again.
 
-**Two copies running at once** also share mailboxes: whichever fetches first takes the items.
+**Two copies running at once** drop each other's messages, and after a few turns one of the two is cut off for
+good. They also share mailboxes: whichever fetches first takes the items, and what was confirmed to the node is
+deleted there.
 
 ## What protects today
 
@@ -34,8 +36,12 @@ logged and dropped. The way out is to remove the contact and pair again, or to b
 ## What does not
 
 - The own sending step is only reported to the app; the send does not wait until it is stored.
-- **iPhone:** the database is part of the iCloud and computer backup. Restoring one gives the state above, and
-  picture files, which are excluded from the backup, are missing.
+- **iPhone:** by default the database and the picture files are part of the iCloud and computer backup. Restoring
+  one gives the state above. With "Include chats in iPhone backup" off (`lib/services/backup_setting.dart`) they are
+  marked as excluded at every start, at every change and when the app goes to the background; a restore then brings
+  the settings and, if it was on, the buffer of the field diagnostics, but no chats. Not covered: a backup made before the switch was turned off, and a journal file
+  (`redpanda_db.sqlite-journal`, made and removed with each write) left by an app ended in the middle of a write,
+  until the next start. The Documents folder is marked as well. Nothing of this was tried on a real iPhone.
 - **Desktop:** the database is an ordinary file; nothing stops copying it.
 - A new table with key state is not noticed by any test.
 
