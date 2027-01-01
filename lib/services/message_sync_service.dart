@@ -722,8 +722,8 @@ class MessageSyncService {
   }
 
   /// Persists advanced ratchet state (MS03b) so the channel ratchet
-  /// survives app restarts. On-device only — `ratchetState` never travels
-  /// in the QR code or any off-device backup.
+  /// survives app restarts. `ratchetState` never travels in the QR code; an
+  /// iPhone backup holds it unless the user turned that off.
   Future<void> handleRatchetStateUpdate(RatchetStateUpdate update) async {
     await (_db.update(_db.channels)
           ..where((c) => c.conversationId.equals(update.channelId)))
