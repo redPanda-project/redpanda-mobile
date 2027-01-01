@@ -41,8 +41,9 @@ class WayColumn {
   /// handing over, after the receipt or the pick-up, or perhaps of another copy
   /// than the one picked up.
   final DateTime? storedAt;
+
+  /// Null too where the time had to be bounded: nobody reported that one.
   final DateTime? pickedUpAt;
-  final bool pickedUpBounded;
 
   /// Several attempts went to this mailbox: its stations are not known to be
   /// the ones of the copy picked up.
@@ -63,7 +64,6 @@ class WayColumn {
     required this.refusal,
     required this.storedAt,
     required this.pickedUpAt,
-    required this.pickedUpBounded,
     required this.severalAttempts,
     required this.pale,
   });
@@ -166,9 +166,9 @@ WayView buildWayView(
   Duration? waited;
   for (final c in columns) {
     final stored = c.storedAt;
-    if (photo || c.pickedUpAt == null || stored == null) continue;
+    if (photo || c.state != WayState.pickedUp || stored == null) continue;
     toMailbox = stored.difference(_at(handed));
-    if (!c.pickedUpBounded) waited = c.pickedUpAt!.difference(stored);
+    waited = c.pickedUpAt?.difference(stored);
     break;
   }
 
@@ -221,12 +221,14 @@ WayColumn _column(AttemptWay w, int nowMs, bool picked, bool noServers) {
   final way = w.way;
   final handed = w.handedOverAtMs;
   final pickedAt = w.pickedUpAtMs;
+  final bounded = w.pickedUpBounded ?? false;
   final claimed = w.stored ? w.serverTimeMs : null;
   final possible =
       claimed != null &&
       claimed >= handed &&
       claimed <= (w.answeredAtMs ?? nowMs) &&
-      (pickedAt == null || !w.severalAttempts && claimed <= pickedAt);
+      (pickedAt == null ||
+          !w.severalAttempts && (bounded || claimed <= pickedAt));
   final WayState state;
   if (w.pickedUpAtMs != null) {
     state = WayState.pickedUp;
@@ -263,8 +265,7 @@ WayColumn _column(AttemptWay w, int nowMs, bool picked, bool noServers) {
       _ => null,
     },
     storedAt: possible ? _at(claimed) : null,
-    pickedUpAt: pickedAt == null ? null : _at(pickedAt),
-    pickedUpBounded: w.pickedUpBounded ?? false,
+    pickedUpAt: pickedAt == null || bounded ? null : _at(pickedAt),
     severalAttempts: w.severalAttempts,
     pale: picked && w.pickedUpAtMs == null,
   );

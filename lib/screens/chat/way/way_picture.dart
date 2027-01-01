@@ -514,7 +514,7 @@ class _WayPictureState extends State<WayPicture>
     String time(DateTime at) => widget.time(at).replaceAll(' ', '\u00a0');
     final lines = [
       if (column.storedAt != null) 'Stored ${time(column.storedAt!)}',
-      if (column.state == WayState.pickedUp)
+      if (column.pickedUpAt != null)
         'Picked up ${time(column.pickedUpAt!)}'
       else if (column.state != WayState.stored || column.storedAt == null)
         column.stateText,

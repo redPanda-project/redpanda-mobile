@@ -148,7 +148,8 @@ void main() {
       shownState(message, await db.select(db.pictures).getSingle()),
     );
 
-    expect(find.text('In the mailbox.'), findsOneWidget);
+    expect(find.text('Photo not complete.'), findsOneWidget);
+    expect(find.text('In the mailbox.'), findsNothing);
     expect(find.text('Delivered.'), findsNothing);
     expect(find.text('Photo not complete'), findsOneWidget);
     expect(
@@ -209,6 +210,37 @@ void main() {
 
     await tap(tester, find.byKey(const Key('way-callout')));
     expect(find.byKey(const Key('way-callout')), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a pick-up whose time had to be bounded has none', (
+    tester,
+  ) async {
+    final message = await seedWay(
+      db,
+      copies: const [Copy.pickedUp, Copy.stored],
+      read: false,
+    );
+    // Bounded to before the mailbox says it stored the copy.
+    await (db.update(db.messageWays)..where((t) => t.way.equals(0))).write(
+      MessageWaysCompanion(
+        pickedUpAt: Value(wayWritten.millisecondsSinceEpoch + 1000),
+        pickedUpBounded: const Value(true),
+      ),
+    );
+    await open(tester, message);
+
+    expect(find.text('2 s to here'), findsOneWidget);
+    expect(find.textContaining('waited'), findsNothing);
+    expect(find.text('Picked up'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'Picked up.+\d')), findsNothing);
+    // The stored time of both mailboxes.
+    expect(find.textContaining(RegExp(r'^Stored.+2:05')), findsNWidgets(2));
+
+    await tap(tester, find.text('Mailbox 1'));
+    expect(find.text('Picked up by Mia'), findsNothing);
+    expect(find.text('Stored'), findsOneWidget);
+    expect(find.text('State'), findsOneWidget);
     await close(tester);
   });
 

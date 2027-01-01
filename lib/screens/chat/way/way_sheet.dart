@@ -157,7 +157,7 @@ class _WaySheetState extends ConsumerState<WaySheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         WayPicture(
-          view: lost ? view.withHeadline('Photo not delivered.') : view,
+          view: photoState == null ? view : view.withHeadline('$photoState.'),
           contact: contact.label,
           wordsCompared: pairing is PairingWords ? pairing.compared : null,
           onCompare: () {
