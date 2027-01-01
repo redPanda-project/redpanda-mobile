@@ -2,7 +2,7 @@
 # reads in the PR; remove lines which are no longer needed.
 #
 # large <path> <lines> <why it may be this long>
-large packages/redpanda_light_client/lib/src/client/redpanda_light_client.dart 11096 the largest class, meant to shrink: new code goes elsewhere
+large packages/redpanda_light_client/lib/src/client/redpanda_light_client.dart 11116 the largest class, meant to shrink: new code goes elsewhere (here 20 lines of wiring for an entry per copy)
 large packages/redpanda_light_client/lib/src/client/isolate_client.dart 1529 the client's proxy and the worker, grows with each command
 large lib/services/outbox_service.dart 1484 the one send path with its retry rules
 large lib/services/picture_service.dart 1252 both directions of a picture transfer

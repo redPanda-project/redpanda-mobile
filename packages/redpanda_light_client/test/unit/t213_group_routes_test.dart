@@ -45,10 +45,12 @@ class Group {
   static Future<Group> start({
     int relayCount = 0,
     bool announcesKey = true,
+    int nodeCount = 1,
     // Further members by the endpoint of their mailbox, null for none.
     List<String?> more = const [],
   }) async {
     final net = await ScriptedNetwork.start(
+      nodeCount: nodeCount,
       relayCount: relayCount,
       announcesKey: announcesKey,
     );
@@ -147,6 +149,25 @@ void main() {
   tearDownAll(() => ActivePeer.plaintextTransportForTesting = false);
 
   group('group paths use the routes of direct chats', () {
+    test('every copy of a group message goes to the usual entry', () async {
+      final g = await Group.start(
+        nodeCount: 3,
+        relayCount: 6,
+        more: ['elsewhere:2', 'elsewhere:3'],
+      );
+
+      await g.client.sendMessage(groupId, const MessageBody(text: 'hello'));
+
+      final usual = g.client.activePeerAddresses.first;
+      await waitFor(
+        () => g.net.nodes.fold(0, (sum, n) => sum + n.garlic.length) == 3,
+      );
+      expect(
+        {for (final n in g.net.nodes) n.endpoint: n.garlic.length},
+        {for (final n in g.net.nodes) n.endpoint: n.endpoint == usual ? 3 : 0},
+      );
+    });
+
     test('a group message with no relay goes over the connected node as '
         'garlic and asks for an R-ACK', () async {
       final g = await Group.start();
