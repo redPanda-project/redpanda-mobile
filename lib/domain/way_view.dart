@@ -1,0 +1,374 @@
+import 'package:redpanda/domain/message_lifecycle.dart';
+import 'package:redpanda/domain/message_way.dart';
+import 'package:redpanda/domain/network_view.dart';
+import 'package:redpanda_light_client/redpanda_light_client.dart';
+
+/// What the picture of a message's way says. No I/O. Node ids are in here, so
+/// nothing has a `toString`.
+
+/// When the sheet looks again for a receipt which is overdue, as
+/// [AttemptWay.noReceipt] counts it.
+const Duration receiptWait = Duration(seconds: 100, milliseconds: 100);
+
+enum WayState {
+  waiting,
+  noReceipt,
+  notAsked,
+  stored,
+  spare,
+  pickedUp,
+  notStored,
+}
+
+/// One way, as one column of the picture.
+class WayColumn {
+  final WayState state;
+
+  /// The nodes from this phone to the mailbox: the entry first, each once,
+  /// without the host.
+  final List<String> chain;
+  final String? entryId;
+  final String? hostId;
+  final bool viaReplyPath;
+
+  /// Why the node did not store it.
+  final String? refusal;
+
+  /// When the node says it stored it, kept between handing over and receipt.
+  final DateTime? storedAt;
+  final bool storedBounded;
+  final DateTime? pickedUpAt;
+  final bool pickedUpBounded;
+
+  /// Several attempts went to this mailbox: its stations are not known to be
+  /// the ones of the copy picked up.
+  final bool severalAttempts;
+
+  /// Another mailbox is the one it was picked up from.
+  final bool pale;
+
+  const WayColumn({
+    required this.state,
+    required this.chain,
+    required this.entryId,
+    required this.hostId,
+    required this.viaReplyPath,
+    required this.refusal,
+    required this.storedAt,
+    required this.storedBounded,
+    required this.pickedUpAt,
+    required this.pickedUpBounded,
+    required this.severalAttempts,
+    required this.pale,
+  });
+
+  bool get strongCard => state == WayState.pickedUp;
+  bool get strongStations => strongCard && !severalAttempts;
+  bool get palePath => pale || (strongCard && severalAttempts);
+  bool get missing =>
+      state == WayState.noReceipt || state == WayState.notStored;
+
+  /// ", also the one for the receipt", where one was asked for.
+  String get _receiptNumber =>
+      state == WayState.notAsked ? '' : ', also the one for the receipt';
+
+  /// A receipt came back from the mailbox.
+  bool get receipt => storedAt != null;
+
+  String get stateText => switch (state) {
+    WayState.waiting => 'Waiting',
+    WayState.noReceipt => 'No receipt',
+    WayState.notAsked => 'Sent',
+    WayState.stored => 'Stored',
+    WayState.spare => 'Spare copy',
+    WayState.pickedUp => 'Picked up',
+    WayState.notStored => 'Not stored',
+  };
+}
+
+/// What the picture needs of the message itself.
+typedef WayMessage = ({
+  String conversationId,
+  String? messageId,
+  bool ownText,
+  String text,
+  DateTime written,
+  int status,
+  DateTime? routedAt,
+  DateTime? deliveredAt,
+  DateTime? readAt,
+  bool readByContact,
+});
+
+class WayView {
+  final List<WayColumn> columns;
+  final String headline;
+  final List<String> subtitles;
+
+  /// From handing over to the mailbox it was picked up from, and from there
+  /// to the pick-up. Null where not known.
+  final Duration? toMailbox;
+  final Duration? waited;
+
+  const WayView({
+    required this.columns,
+    required this.headline,
+    required this.subtitles,
+    required this.toMailbox,
+    required this.waited,
+  });
+}
+
+DateTime _at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
+
+/// [status] is the one of the message, [read] whether the contact read it.
+/// [delivered] comes back from the contact, so its line is part of the
+/// subtitle.
+WayView buildWayView(
+  MessageAttempt attempt, {
+  required int status,
+  required bool read,
+  required DateTime now,
+}) {
+  final handed = attempt.handedOverAtMs;
+  final somewherePicked = attempt.ways.any((w) => w.pickedUpAtMs != null);
+  final columns = <WayColumn>[
+    for (final w in attempt.ways.take(3))
+      _column(w, now.millisecondsSinceEpoch, somewherePicked),
+  ];
+
+  Duration? toMailbox;
+  Duration? waited;
+  for (final c in columns) {
+    final stored = c.storedAt;
+    if (c.pickedUpAt == null || stored == null || c.storedBounded) continue;
+    final first = stored.difference(_at(handed));
+    if (!first.isNegative) toMailbox = first;
+    final second = c.pickedUpAt!.difference(stored);
+    if (!c.pickedUpBounded && !second.isNegative) waited = second;
+    break;
+  }
+
+  final delivered = read || status == MessageStatus.delivered;
+  final String headline;
+  if (toMailbox != null && waited != null) {
+    // Two clocks are in play.
+    headline =
+        'About ${longDuration(toMailbox)}. Then ${longDuration(waited)}.';
+  } else if (read) {
+    headline = 'Read.';
+  } else {
+    headline = switch (status) {
+      MessageStatus.delivered => 'Delivered.',
+      MessageStatus.routed => 'In the mailbox.',
+      MessageStatus.sent => 'On its way.',
+      MessageStatus.failed => 'Not delivered.',
+      _ => 'Not delivered yet.',
+    };
+  }
+
+  final silent = columns.where((c) => c.state == WayState.noReceipt).length;
+  return WayView(
+    columns: columns,
+    headline: headline,
+    subtitles: [
+      if (silent > 0)
+        columns.length == 1
+            ? 'No receipt from the mailbox.'
+            : silent == columns.length
+            ? 'No receipt from any mailbox.'
+            : silent == 1
+            ? 'No receipt from one mailbox.'
+            : 'No receipt from two mailboxes.',
+      if (delivered || columns.any((c) => c.receipt))
+        'The dotted lines are the receipts coming back.',
+    ],
+    toMailbox: toMailbox,
+    waited: waited,
+  );
+}
+
+WayColumn _column(AttemptWay w, int nowMs, bool picked) {
+  final way = w.way;
+  final handed = w.handedOverAtMs;
+  DateTime? storedAt;
+  var bounded = false;
+  if (w.stored && w.serverTimeMs != null) {
+    var ms = w.serverTimeMs!;
+    if (w.answeredAtMs != null && ms > w.answeredAtMs!) ms = w.answeredAtMs!;
+    if (ms < handed) ms = handed;
+    bounded = ms != w.serverTimeMs;
+    storedAt = _at(ms);
+  }
+  final WayState state;
+  if (w.pickedUpAtMs != null) {
+    state = WayState.pickedUp;
+  } else if (w.stored) {
+    state = picked ? WayState.spare : WayState.stored;
+  } else if (w.status != null) {
+    state = WayState.notStored;
+  } else if (!way.asksReceipt) {
+    state = WayState.notAsked;
+  } else if (w.noReceipt(nowMs)) {
+    state = WayState.noReceipt;
+  } else {
+    state = WayState.waiting;
+  }
+  final entry = way.entryId;
+  return WayColumn(
+    state: state,
+    chain: [
+      if (entry != null &&
+          (way.stationIds.isEmpty || way.stationIds.first != entry))
+        entry,
+      ...way.stationIds,
+    ],
+    entryId: entry,
+    hostId: way.hostId,
+    viaReplyPath: way.viaReplyPath,
+    refusal: switch (w.status) {
+      RoutingAck.statusMailboxFull => 'Mailbox full',
+      RoutingAck.statusHandleExpired => 'Mailbox expired',
+      RoutingAck.statusRejected => 'Refused',
+      _ => null,
+    },
+    storedAt: storedAt,
+    storedBounded: bounded,
+    pickedUpAt: w.pickedUpAtMs == null ? null : _at(w.pickedUpAtMs!),
+    pickedUpBounded: w.pickedUpBounded ?? false,
+    severalAttempts: w.severalAttempts,
+    pale: picked && w.pickedUpAtMs == null,
+  );
+}
+
+/// [d] in its unit, rounded.
+(int, int) _span(Duration d) {
+  final seconds = d.inSeconds;
+  if (seconds < 60) return (seconds, 0);
+  final minutes = (seconds / 60).round();
+  if (minutes < 60) return (minutes, 1);
+  final hours = (seconds / 3600).round();
+  if (hours < 24) return (hours, 2);
+  return ((seconds / 86400).round(), 3);
+}
+
+String longDuration(Duration d) {
+  final (n, unit) = _span(d);
+  if (unit == 0 && n < 1) return 'under a second';
+  final word = const ['second', 'minute', 'hour', 'day'][unit];
+  return '$n $word${n == 1 ? '' : 's'}';
+}
+
+String shortDuration(Duration d) {
+  final (n, unit) = _span(d);
+  if (unit == 0 && n < 1) return 'under 1 s';
+  return '$n ${const ['s', 'min', 'h', 'd'][unit]}';
+}
+
+/// The name of a node, as on the network page.
+String nodeName(String hexId) =>
+    NodeId.fromHex(hexId).toBase58().substring(0, 4);
+
+/// The few lines a tap on a part of the picture shows.
+class Callout {
+  final String title;
+  final List<(String, String)> rows;
+  final String? text;
+
+  const Callout(this.title, {this.rows = const [], this.text});
+}
+
+List<(String, String)> _serverRows(NetworkNode? node) => [
+  ('This server', node?.reliability ?? 'Unknown'),
+  if (node != null &&
+      node.connected &&
+      node.stats.averageLatencyMs < unknownLatencyMs)
+    ('Answers in', '${node.stats.averageLatencyMs} ms'),
+];
+
+/// The node at [position] of the chain of [column], counted from this phone.
+Callout stationCallout(
+  WayColumn column,
+  int position, {
+  required String contact,
+  required NetworkNode? node,
+}) {
+  final id = column.chain[position];
+  final entry = position == 0 && id == column.entryId;
+  final last = position == column.chain.length - 1;
+  final holds = id == column.hostId;
+  final String sees;
+  if (last || holds) {
+    sees = entry
+        ? 'Sees your internet address and mailbox numbers'
+              '${column._receiptNumber}. No names, no text.'
+        : 'Sees mailbox numbers${column._receiptNumber}. No names, no text.';
+  } else {
+    sees = entry
+        ? 'Sees your internet address and the next station. Not the text, not '
+              'for whom.'
+        : 'Sees only the server before it and the one after it. Not the text.';
+  }
+  return Callout(
+    '${entry ? 'Entry' : 'Station'}, node ${nodeName(id)}',
+    rows: _serverRows(node),
+    text: column.viaReplyPath
+        ? "$sees $contact's phone chose the stations of this way."
+        : sees,
+  );
+}
+
+Callout mailboxCallout(
+  WayColumn column, {
+  required String title,
+  required String contact,
+  required NetworkNode? node,
+  required String Function(DateTime) time,
+}) {
+  final host = column.hostId;
+  final stored = column.storedAt;
+  final picked = column.pickedUpAt;
+  return Callout(
+    host == null ? title : '$title, node ${nodeName(host)}',
+    rows: [
+      if (stored != null) ('Stored', time(stored)),
+      if (picked != null) ('Picked up by $contact', time(picked)),
+      if (picked == null) ('State', column.stateText),
+      if (column.refusal != null) ('Reason', column.refusal!),
+      if (host != null) ..._serverRows(node),
+      ('Can it read this?', 'No'),
+    ],
+    text:
+        '${stored != null ? 'This server says it stored it. ' : ''}'
+        'A mailbox sees mailbox numbers${column._receiptNumber}. No names, no '
+        'text.',
+  );
+}
+
+Callout contactCallout(
+  String contact, {
+  required String? read,
+  required String? delivered,
+}) => Callout(
+  contact,
+  rows: [
+    if (read != null) ('Read', read),
+    if (delivered != null) ('Delivered', delivered),
+  ],
+  text: delivered == null && read == null
+      ? 'No receipt from $contact yet.'
+      : "The receipt comes back from $contact's phone. $contact's phone chose "
+            'this way. Yours does not know it.',
+);
+
+const pushCallout = Callout(
+  'Push',
+  text:
+      'Planned. A push will only say that something is waiting, never what or '
+      'from whom.',
+);
+
+const ownCallout = Callout(
+  'Your phone',
+  text: 'It wrote the message and handed over each copy.',
+);
