@@ -96,6 +96,11 @@ class MessageWayRepository {
     )
     ..orderBy([(t) => OrderingTerm.asc(t.id)]);
 
+  /// The row of one message, for the sheet which stays open.
+  Stream<Message?> watchMessage(int id) => (_db.select(
+    _db.messages,
+  )..where((t) => t.id.equals(id))).watchSingleOrNull();
+
   /// The shown attempt of a message; null if none is known.
   Stream<MessageAttempt?> watch(String conversationId, String messageId) =>
       _rows(conversationId, messageId).watch().map(_shown);
