@@ -548,8 +548,9 @@ final readTicks = find.byWidgetPredicate(
   (w) => w is Text && (w.data?.startsWith('Read ') ?? false),
 );
 
-/// The Info sheet of the own read message [text]. The mailbox line is not
-/// asked for: it is left out where that confirmation came late or never.
+/// The Info sheet of the own read message [text]: the picture of its way. The
+/// mailbox tick is not asked for: it is left out where that confirmation came
+/// late or never. A tap on a mailbox opens its callout, one on that closes it.
 Future<void> expectInfoOfRead(WidgetTester tester, String text) async {
   // The quote of the answer says the same and comes first in the list, which
   // runs from the newest.
@@ -557,10 +558,23 @@ Future<void> expectInfoOfRead(WidgetTester tester, String text) async {
   await expectSign(tester, find.text('Info'));
   await pumpFor(tester, const Duration(seconds: 1));
   await tester.tap(find.text('Info'));
-  for (final label in ['Written', 'Delivered', 'Read']) {
+  for (final label in ['Delivered', 'Read']) {
     await expectSign(tester, find.text(label));
   }
-  Navigator.of(tester.element(find.text('Written'))).pop();
+  final mailbox = find.text('Mailbox 1').evaluate().isEmpty
+      ? find.text('Mailbox')
+      : find.text('Mailbox 1');
+  await expectSign(tester, mailbox);
+  await tester.ensureVisible(mailbox);
+  await pumpFor(tester, const Duration(seconds: 1));
+  await tester.tap(mailbox);
+  final callout = find.byKey(const Key('way-callout'));
+  await expectSign(tester, callout);
+  await tester.ensureVisible(callout);
+  await pumpFor(tester, const Duration(seconds: 1));
+  await tester.tap(callout);
+  await pumpFor(tester, const Duration(seconds: 1));
+  Navigator.of(tester.element(mailbox)).pop();
   await pumpFor(tester, const Duration(seconds: 1));
 }
 
